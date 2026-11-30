@@ -4,8 +4,9 @@
 // State lives as ONE facts predicate per project — `sources_sync` in facts/<slug>.json — not
 // in state.json: it is derived (re-derivable by pulling again), machine-written, machine-read,
 // and must never travel with a state export (docs/project-facts.md). It records when we last
-// pulled, what each puller reported, how many passes failed in a row (→ backoff) and which
-// kinds need a human to re-run `orch sources auth` (→ no blind retries).
+// pulled, what each puller reported, how many passes failed in a row (→ backoff), which kinds
+// fail on their own (→ one alert after an hour, one on recovery) and which kinds need a human to
+// re-run `orch sources auth` (→ no blind retries).
 import { nowParts } from '../schedule.js';
 import { FactStore, projectSubject, type Fact } from '../facts.js';
 import type { ProjectConfig } from '../projects.js';
@@ -18,6 +19,8 @@ export const DEFAULT_INTERVAL_MIN = 15;
 export const BACKOFF_CAP_MS = 2 * 3_600_000;
 /** How often a kind flagged `needsReauth` is probed again — the operator may have fixed it. */
 export const REAUTH_PROBE_MS = BACKOFF_CAP_MS;
+/** How long a kind may fail (not re-auth) before the operator hears about it — once. */
+export const FAILING_ALERT_MS = 3_600_000;
 /** Local wall-clock hour of the daily credential health check (in AVEN_TZ). */
 export const AUTH_CHECK_HOUR = 6;
 
@@ -31,14 +34,32 @@ export interface SourceRunSummary {
   errors: string[];
 }
 
+/** A kind whose puller keeps failing with an error that is not re-auth. */
+export interface FailingKind {
+  /** ISO start of the first pass of this streak. */
+  since: string;
+  /** Passes in a row that failed for this kind. */
+  passes: number;
+  /** The first error line of the latest failure, cut for an alert. */
+  error: string;
+  /** The operator was told (failingNotices) — a recovery is reported, a repeat is not. */
+  alerted?: boolean;
+}
+
 export interface SourcesSyncState {
   /** ISO start of the last pass (attempted, successful or not). */
   lastRunAt?: string;
   /** ISO of the last pass in which every puller reported ok. */
   lastOkAt?: string;
   lastSummary: Partial<Record<SourceKind, SourceRunSummary>>;
-  /** Passes in a row with at least one failure; drives the backoff factor 2^n (capped). */
+  /**
+   * Passes in a row in which the pass itself threw or every kind it tried failed (no network, a dead
+   * host); drives the backoff factor 2^n (capped). One kind failing beside working ones does not
+   * count — that kind is in `failing` and is retried every pass.
+   */
   consecutiveFailures: number;
+  /** Kinds failing on their own (not re-auth), by kind; cleared by the kind's next ok. */
+  failing: Partial<Record<SourceKind, FailingKind>>;
   /** Kinds whose credentials a human must renew; excluded from pulls except for a 2-hourly probe. */
   needsReauth: SourceKind[];
   /** ISO of the last time a `needsReauth` kind was probed. */
@@ -47,7 +68,7 @@ export interface SourcesSyncState {
   lastError?: string;
 }
 
-export const emptySyncState = (): SourcesSyncState => ({ lastSummary: {}, consecutiveFailures: 0, needsReauth: [] });
+export const emptySyncState = (): SourcesSyncState => ({ lastSummary: {}, consecutiveFailures: 0, failing: {}, needsReauth: [] });
 
 // ── scheduling ─────────────────────────────────────────────────────────────
 
@@ -80,6 +101,9 @@ export function applyRun(state: SourcesSyncState, kindsPlanned: SourceKind[], su
     ...state,
     lastRunAt: now.toISOString(),
     lastSummary: { ...state.lastSummary },
+    // A kind no longer planned is no longer configured (a failing kind is planned every pass; a
+    // re-auth one leaves `failing` when it turns re-auth), so its streak goes with it.
+    failing: Object.fromEntries(Object.entries(state.failing).filter(([k]) => error || kindsPlanned.includes(k as SourceKind))),
     needsReauth: [...state.needsReauth],
   };
   delete next.lastError;
@@ -90,18 +114,68 @@ export function applyRun(state: SourcesSyncState, kindsPlanned: SourceKind[], su
     } else if (s.ok) {
       next.needsReauth = next.needsReauth.filter((k) => k !== s.kind);
     }
+    if (s.ok || s.reauth) delete next.failing[s.kind];
+    else {
+      const prev = state.failing[s.kind];
+      next.failing[s.kind] = {
+        since: prev?.since ?? now.toISOString(),
+        passes: (prev?.passes ?? 0) + 1,
+        error: firstLine(s.errors[0] ?? 'failed without an error line'),
+        ...(prev?.alerted ? { alerted: true } : {}),
+      };
+    }
   }
   // The detection itself counts as a probe: a kind that just turned dead must wait the full
   // REAUTH_PROBE_MS before it is tried again, same as one re-probed and still dead.
   if (summaries.some((s) => s.reauth) || kindsPlanned.some((k) => state.needsReauth.includes(k))) next.reauthProbeAt = now.toISOString();
   const allOk = !error && summaries.length > 0 && summaries.every((s) => s.ok);
   if (error) next.lastError = error;
-  // A pass that only re-probed dead grants and found them still dead is not a NEW failure:
-  // backoff is for transient trouble; re-auth has its own 2-hour cadence.
-  const onlyReauthFailures = !error && summaries.every((s) => s.ok || s.reauth);
-  next.consecutiveFailures = allOk ? 0 : onlyReauthFailures && summaries.length ? state.consecutiveFailures : state.consecutiveFailures + 1;
+  // Backoff is for trouble that hits the whole pass — it threw, or every kind it tried failed (no
+  // network). One kind failing while others work slows nobody: it stays in `failing`, is tried again
+  // next pass and reaches the operator through failingNotices. Re-auth kinds have their own 2-hour
+  // probe, so a pass that only re-probed dead grants changes nothing here.
+  const tried = summaries.filter((s) => !s.reauth);
+  const wholePassFailed = !!error || (tried.length > 0 && tried.every((s) => !s.ok));
+  next.consecutiveFailures = wholePassFailed ? state.consecutiveFailures + 1 : tried.length ? 0 : state.consecutiveFailures;
   if (allOk) next.lastOkAt = now.toISOString();
   return next;
+}
+
+const firstLine = (e: string): string => {
+  const l = e.split('\n')[0]!.trim();
+  return l.length > 200 ? `${l.slice(0, 199)}…` : l;
+};
+
+/** `25 min`, `3 h 5 min`, `6 d` — how long a kind has been failing, in an alert or the status line. */
+export function durationText(ms: number): string {
+  const min = Math.max(0, Math.floor(ms / 60_000));
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 48) return min % 60 ? `${h} h ${min % 60} min` : `${h} h`;
+  return `${Math.floor(h / 24)} d`;
+}
+
+/**
+ * What the operator should hear after a pass about kinds failing on their own: one notice when a
+ * kind has failed for FAILING_ALERT_MS (marked `alerted`, so the next passes stay quiet — across a
+ * restart too, the mark is in the state), and one when an alerted kind reports ok again. A kind that
+ * turned re-auth gets the re-auth alert instead, not a recovery.
+ */
+export function failingNotices(slug: string, prev: SourcesSyncState, next: SourcesSyncState, now: Date): { state: SourcesSyncState; notices: string[] } {
+  const notices: string[] = [];
+  const failing = { ...next.failing };
+  for (const [kind, f] of Object.entries(failing) as [SourceKind, FailingKind][]) {
+    if (f.alerted || now.getTime() - Date.parse(f.since) < FAILING_ALERT_MS) continue;
+    failing[kind] = { ...f, alerted: true };
+    const passes = f.passes === 1 ? '1 pass' : `${f.passes} passes in a row`;
+    notices.push(`sources *${slug}*: ${kind} has been failing for ${durationText(now.getTime() - Date.parse(f.since))} (${passes}): ${f.error} — the other kinds keep their interval.`);
+  }
+  for (const [kind, f] of Object.entries(prev.failing) as [SourceKind, FailingKind][]) {
+    if (f.alerted && !failing[kind] && next.lastSummary[kind]?.ok) {
+      notices.push(`sources *${slug}*: ${kind} recovered after ${durationText(now.getTime() - Date.parse(f.since))}.`);
+    }
+  }
+  return { state: { ...next, failing }, notices };
 }
 
 // ── facts round-trip ───────────────────────────────────────────────────────
@@ -139,7 +213,7 @@ const hhmm = (iso: string, tz: string): string => {
   return `${String(p.ho).padStart(2, '0')}:${String(p.mi).padStart(2, '0')}`;
 };
 
-/** `sources: last pull 13:45, 327 records, next in 7m | reauth needed: google` */
+/** `sources: last pull 13:45, 327 records, next in 7m | failing: youtrack (2 h 10 min) | reauth needed: google` */
 export function statusLine(state: SourcesSyncState, intervalMin: number, now: Date, tz: string): string {
   const parts: string[] = [];
   if (!state.lastRunAt) parts.push('never pulled, due now');
@@ -149,7 +223,9 @@ export function statusLine(state: SourcesSyncState, intervalMin: number, now: Da
     parts.push(`last pull ${hhmm(state.lastRunAt, tz)}, ${records} records, ${dueIn ? `next in ${dueIn}m` : 'due now'}`);
     if (state.consecutiveFailures) parts.push(`${state.consecutiveFailures} failing`);
   }
-  const line = `sources: ${parts.join(', ')}`;
+  let line = `sources: ${parts.join(', ')}`;
+  const failing = Object.entries(state.failing ?? {}) as [SourceKind, FailingKind][];
+  if (failing.length) line += ` | failing: ${failing.map(([k, f]) => `${k} (${durationText(now.getTime() - Date.parse(f.since))})`).join(', ')}`;
   return state.needsReauth.length ? `${line} | reauth needed: ${state.needsReauth.join(', ')}` : line;
 }
 
@@ -209,7 +285,10 @@ export function createSourcesTicker(d: TickerDeps): SourcesTicker {
     } finally {
       pulling.delete(p.slug);
     }
+    const told = failingNotices(p.slug, state, next, d.now());
+    next = told.state;
     writeSyncState(d.facts, p.slug, next, d.now());
+    for (const n of told.notices) d.alert(n);
     const key = next.needsReauth.join(',');
     if (key && reauthAlerted.get(p.slug) !== key) {
       reauthAlerted.set(p.slug, key);

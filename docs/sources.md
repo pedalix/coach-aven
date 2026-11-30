@@ -227,8 +227,15 @@ rotated, and the number improves measurably instead of by feel. Run it after the
 The bot pulls on its own: a fifth poller (`src/pollers.ts` → `src/sources/sync.ts`) ticks
 every minute and runs `pull → store build → replica` for every project whose pass is due.
 
-- **Cadence.** `sources.intervalMinutes` per project (default 15). A pass with any failure
-  doubles the wait — 15 → 30 → 60 → 120 min, capped at two hours — and a clean pass resets it.
+- **Cadence.** `sources.intervalMinutes` per project (default 15). A pass that fails as a whole —
+  it threw, or every kind it tried failed (no network) — doubles the wait — 15 → 30 → 60 → 120 min,
+  capped at two hours — and a pass in which any kind works resets it.
+- **One kind failing.** A kind failing with an error that is not re-auth while the others work (a
+  tracker answering 400, a mailbox answering 5xx) slows nobody: it is tried again every pass and
+  recorded in `failing` (since when, passes in a row, the first error line). After an hour the
+  operator gets ONE alert (`alertOps`) naming the kind, how long and the error; when it reports ok
+  again, one more line says it recovered. The mark is in the state, so a restart does not repeat
+  the alert. The status line shows `| failing: <kind> (<how long>)`.
 - **Single-flight.** One pass per project at a time, projects sequentially: one process, one
   disk, and the pullers already parallelise inside (accounts, conversations).
 - **Re-auth.** A kind whose puller reports `reauth` (Google `invalid_grant`, a revoked Slack
@@ -237,8 +244,8 @@ every minute and runs `pull → store build → replica` for every project whose
   (`alertOps`) per distinct situation — not a nag every two hours. It is released the moment
   a probe reports ok again, i.e. after `orch sources auth <slug> <kind> …` on the bot host.
 - **One surface down.** Within `msgraph`, mail, calendar, chats, channels and files are tried on their own: a
-  mailbox answering 5xx for hours does not stop the same account's Teams chats. The pass still counts as failed (the
-  backoff above grows), and only a dead grant stops the account's remaining kinds — they share its token.
+  mailbox answering 5xx for hours does not stop the same account's Teams chats. The kind still counts as failing (see
+  above), and only a dead grant stops the account's remaining kinds — they share its token.
 - **No sandbox involvement.** Pulls run on the bot host with tokens the sandbox never sees;
   the replica swap is an atomic rename, so an in-flight turn keeps reading the old file.
 - **Daily credential check.** At 06:00 (`AVEN_TZ`) every configured kind's `check` runs
@@ -251,7 +258,7 @@ every minute and runs `pull → store build → replica` for every project whose
 **Daemon mode** (OpenSpec `sources-daemon`): `orch sources daemon` runs this same ticker, the
 daily check and the HTTP face in one process where the data lives, and the bot ingests nothing
 for a project with `sources.daemon` — or for any project when `SOURCES_DAEMON=1` (a daemon on
-the same host ingests). The daemon has no chat: its re-auth and auth-check alerts sit in its
+the same host ingests). The daemon has no chat: its re-auth, failing-kind and auth-check alerts sit in its
 status, and the bot's minute watcher passes each one on once (plus one alert when the daemon has
 not answered for ten minutes, and one when it is back). See *Remote access*.
 
@@ -272,6 +279,7 @@ derived, re-derivable by pulling again, never in `state.json`, never in an expor
       "slack":  { "ok": true, "reauth": false, "records": 15,  "finishedAt": "…", "errors": [] }
     },
     "consecutiveFailures": 0,
+    "failing": { "youtrack": { "since": "…", "passes": 5, "error": "acme.youtrack.cloud: HTTP 400 …", "alerted": true } },
     "needsReauth": [],
     "reauthProbeAt": "…",
     "lastError": "…"
