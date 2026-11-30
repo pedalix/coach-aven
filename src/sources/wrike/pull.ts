@@ -15,7 +15,7 @@
 // WRIKE_API_TOKEN) — Wrike has no token file, the value lives in the bot's / daemon's `.env`.
 import type { PullContext, PullSummary, WrikeSourcesConfig } from '../types.js';
 import { createHttp, TrackerHttpError, type Http } from '../trackers/http.js';
-import { runTrackerPull } from '../trackers/writer.js';
+import { mergeTrackerSummaries, runTrackerPull } from '../trackers/writer.js';
 import type { TaskRecord } from '../trackers/task.js';
 import { commentsFromWrike, contactIdsOf, dataOf, folderTitles, normaliseWrikeTask, statusMap, updatedSince, WRIKE_TASK_FIELDS, type WrikeStatus } from './normalise.js';
 
@@ -126,20 +126,6 @@ export async function* fetchWrikeFolder(http: Http, host: string, cache: WrikeCa
   log(`  ${folder} (${folders.size} folders in the subtree): ${n} tasks`);
 }
 
-/** One summary for the kind: ok when every folder was, reauth when any needs a human, counts per folder. */
-export function mergeSummaries(parts: PullSummary[], now: () => Date = () => new Date()): PullSummary {
-  const t = now().toISOString();
-  return {
-    kind: 'wrike',
-    ok: parts.every((p) => p.ok),
-    reauth: parts.some((p) => p.reauth),
-    counts: Object.assign({}, ...parts.map((p) => p.counts)) as Record<string, number>,
-    errors: parts.flatMap((p) => p.errors),
-    startedAt: parts[0]?.startedAt ?? t,
-    finishedAt: parts.at(-1)?.finishedAt ?? t,
-  };
-}
-
 /** The first-pull horizon: `--since`, else the config's `since`, else 30 days before `now` (a date, as `since` is). */
 export function wrikeSince(cfg: WrikeSourcesConfig, o: { since?: string }, now: Date): string {
   return o.since ?? cfg.since ?? new Date(now.getTime() - WRIKE_DEFAULT_SINCE_DAYS * 86_400_000).toISOString().slice(0, 10);
@@ -169,7 +155,7 @@ export async function pullWrikeWith(ctx: PullContext, cfg: WrikeSourcesConfig, h
       }),
     );
   }
-  return mergeSummaries(parts, now);
+  return mergeTrackerSummaries('wrike', parts, now);
 }
 
 export async function pullWrike(ctx: PullContext, cfg: WrikeSourcesConfig, o: { full?: boolean; since?: string } = {}): Promise<PullSummary> {

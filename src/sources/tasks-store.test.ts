@@ -69,3 +69,30 @@ test('MCP: search finds tasks (incl. comments), tasks lists open work due-first,
     db.close();
   }
 });
+
+test('the newest state of a task wins whatever the file order: a stale line in a file read later does not overwrite it', () => {
+  const root = mkdtempSync(join(tmpdir(), 'tasks-order-'));
+  const raw = join(root, 'raw');
+  const acct = join(raw, 'youtrack', 'bluefin-example.youtrack.cloud');
+  mkdirSync(join(acct, 'CG'), { recursive: true });
+  // The per-project file (sorted first) holds the newer state; the old account-level file (sorted
+  // after the project directories) still holds the state from before the move.
+  appendFileSync(join(acct, 'CG', 'tasks.jsonl'), `${JSON.stringify(scrubTask({ ...t0, status: 'Done', statusCategory: 'done', updated: '2026-10-12T09:30:00.000Z' }))}\n`);
+  appendFileSync(join(acct, 'tasks.jsonl'), `${JSON.stringify(scrubTask(t0))}\n`);
+  // Same stamp, later line: still replaces (a re-scrubbed line).
+  appendFileSync(join(acct, 'CG', 'tasks.jsonl'), `${JSON.stringify(scrubTask({ ...t0, id: '2-9', key: 'CG-59', title: 'First' }))}\n`);
+  appendFileSync(join(acct, 'CG', 'tasks.jsonl'), `${JSON.stringify(scrubTask({ ...t0, id: '2-9', key: 'CG-59', title: 'Second' }))}\n`);
+  const people = join(root, 'people.json');
+  writeFileSync(people, '[]');
+  buildStore({ slug: 't', rawDir: raw, storePath: join(root, 'store.sqlite'), replicaDir: join(root, 'replica'), peoplePath: people, log: () => {} });
+  const db = openReadOnly(join(root, 'replica', 'store.sqlite'));
+  try {
+    const rows = db.prepare('SELECT key, status, title, updated FROM tasks ORDER BY key').all() as { key: string; status: string; title: string; updated: string }[];
+    assert.deepEqual(rows.map((r) => [r.key, r.status, r.title, r.updated]), [
+      ['CG-50', 'Done', 'Payment webhook times out', '2026-10-12T09:30:00.000Z'],
+      ['CG-59', 'In Progress', 'Second', '2026-10-05T08:30:00.000Z'],
+    ]);
+  } finally {
+    db.close();
+  }
+});

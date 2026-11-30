@@ -516,7 +516,12 @@ class Statements {
         assignee_raw=excluded.assignee_raw, assignee_person=excluded.assignee_person, reporter_raw=excluded.reporter_raw, reporter_person=excluded.reporter_person,
         due=excluded.due, created=excluded.created, updated=excluded.updated, project=excluded.project, url=excluded.url, labels=excluded.labels,
         text=excluded.text, comments=excluded.comments, comments_text=excluded.comments_text, scrub_withheld=excluded.scrub_withheld,
-        scrub_kinds=excluded.scrub_kinds, deleted=0`);
+        scrub_kinds=excluded.scrub_kinds, deleted=0
+      WHERE excluded.updated >= tasks.updated`);
+    // ^ The newest state wins whatever the file order: a rebuild reads raw files sorted by path, and
+    // a tracker that moved to per-scope files (YouTrack: `<host>/tasks.jsonl` → `<host>/<project>/`)
+    // has its old account-level file sorted AFTER the scope directories. Equal stamps still replace
+    // (a re-scrubbed line), and a tombstone's empty `updated` never blocks a revival.
     this.taskTomb = db.prepare('INSERT INTO tasks(ref, source, account, deleted) VALUES (?, ?, ?, 1) ON CONFLICT(ref) DO UPDATE SET deleted=1');
     this.meetUpsert = db.prepare(`INSERT INTO meetings(ref, source, account, id, title, start, "end", attendees, summary, next_steps, transcript, url, scrub_withheld, scrub_kinds, deleted)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
