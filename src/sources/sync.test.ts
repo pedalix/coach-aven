@@ -12,7 +12,9 @@ import {
   authCheckDue,
   backoffMs,
   createSourcesTicker,
+  durationText,
   emptySyncState,
+  failingNotices,
   fromFact,
   nextDueAt,
   planPull,
@@ -210,5 +212,111 @@ describe('sources sync: ticker', () => {
     const s = readSyncState(facts, 'ops');
     assert.equal(s.lastError, 'token file missing');
     assert.equal(s.consecutiveFailures, 1);
+  });
+});
+
+describe('sources sync: one kind failing on its own', () => {
+  const fail = (kind: SourceKind, error = 'HTTP 400 https://tracker.example/api/issues: invalid_query\nsecond line') => summary(kind, { ok: false, counts: {}, errors: [error] });
+
+  it('does not slow the pass: the others keep the interval, the kind is retried every pass and tracked in `failing`', () => {
+    let s = applyRun(emptySyncState(), ['google', 'slack'], [fail('google'), summary('slack')], T0);
+    assert.equal(s.consecutiveFailures, 0);
+    assert.equal(nextDueAt(s, 15), at(15).getTime());
+    assert.deepEqual(s.failing, { google: { since: T0.toISOString(), passes: 1, error: 'HTTP 400 https://tracker.example/api/issues: invalid_query' } });
+    assert.equal(s.lastOkAt, undefined, 'lastOkAt still means every kind ok');
+    assert.deepEqual(planPull(s, ['google', 'slack'], 15, at(15)), ['google', 'slack'], 'no parking: tried again next pass');
+    s = applyRun(s, ['google', 'slack'], [fail('google'), summary('slack')], at(15));
+    assert.deepEqual([s.consecutiveFailures, s.failing.google?.passes, s.failing.google?.since], [0, 2, T0.toISOString()]);
+    s = applyRun(s, ['google', 'slack'], [summary('google'), summary('slack')], at(30));
+    assert.deepEqual([s.consecutiveFailures, s.failing, s.lastOkAt], [0, {}, at(30).toISOString()]);
+  });
+
+  it('every kind failing (no network) still backs off, as a pass that threw does', () => {
+    const s = applyRun(emptySyncState(), ['google', 'slack'], [fail('google'), fail('slack')], T0);
+    assert.equal(s.consecutiveFailures, 1);
+    assert.equal(nextDueAt(s, 15), at(30).getTime());
+    assert.deepEqual(Object.keys(s.failing), ['google', 'slack']);
+  });
+
+  it('a kind that turns re-auth or leaves the config leaves `failing`; a pass that threw keeps it', () => {
+    const s = applyRun(emptySyncState(), ['google', 'slack'], [fail('google'), summary('slack')], T0);
+    assert.deepEqual(applyRun(s, ['google', 'slack'], [summary('google', { ok: false, reauth: true }), summary('slack')], at(15)).failing, {});
+    assert.deepEqual(applyRun(s, ['slack'], [summary('slack')], at(15)).failing, {});
+    assert.deepEqual(applyRun(s, ['google', 'slack'], [], at(15), 'disk full').failing, s.failing);
+  });
+
+  it('failingNotices: quiet for the first hour, one notice after it, no repeat, one recovery', () => {
+    let s = applyRun(emptySyncState(), ['google', 'slack'], [fail('google'), summary('slack')], T0);
+    for (let m = 15; m < 60; m += 15) {
+      const prev = s;
+      s = applyRun(s, ['google', 'slack'], [fail('google'), summary('slack')], at(m));
+      assert.deepEqual(failingNotices('ops', prev, s, at(m)).notices, [], `quiet at ${m} min`);
+    }
+    let prev = s;
+    s = applyRun(s, ['google', 'slack'], [fail('google'), summary('slack')], at(60));
+    let told = failingNotices('ops', prev, s, at(60));
+    assert.deepEqual(told.notices, ['sources *ops*: google has been failing for 1 h (5 passes in a row): HTTP 400 https://tracker.example/api/issues: invalid_query — the other kinds keep their interval.']);
+    assert.equal(told.state.failing.google?.alerted, true);
+    s = told.state;
+    prev = s;
+    s = applyRun(s, ['google', 'slack'], [fail('google'), summary('slack')], at(75));
+    assert.equal(s.failing.google?.alerted, true, 'the mark survives the next pass (and a restart: it is in the state)');
+    assert.deepEqual(failingNotices('ops', prev, s, at(75)).notices, []);
+    prev = s;
+    s = applyRun(s, ['google', 'slack'], [summary('google'), summary('slack')], at(90));
+    told = failingNotices('ops', prev, s, at(90));
+    assert.deepEqual(told.notices, ['sources *ops*: google recovered after 1 h 30 min.']);
+    assert.deepEqual(told.state.failing, {});
+  });
+
+  it('failingNotices: no recovery for a kind never reported, nor for one that turned re-auth', () => {
+    const quick = applyRun(emptySyncState(), ['google', 'slack'], [fail('google'), summary('slack')], T0);
+    const healed = applyRun(quick, ['google', 'slack'], [summary('google'), summary('slack')], at(15));
+    assert.deepEqual(failingNotices('ops', quick, healed, at(15)).notices, []);
+    const alerted = failingNotices('ops', quick, quick, at(61)).state;
+    const dead = applyRun(alerted, ['google', 'slack'], [summary('google', { ok: false, reauth: true }), summary('slack')], at(75));
+    assert.deepEqual(failingNotices('ops', alerted, dead, at(75)).notices, []);
+  });
+
+  it('durationText: minutes, hours with minutes, days', () => {
+    assert.deepEqual([0, 59, 60, 125, 47 * 60, 48 * 60, 25 * 24 * 60].map((m) => durationText(m * 60_000)), ['0 min', '59 min', '1 h', '2 h 5 min', '47 h', '2 d', '25 d']);
+  });
+
+  it('status line names the failing kind and for how long; old facts without `failing` read as none', () => {
+    const s = applyRun(emptySyncState(), ['google', 'slack'], [fail('google'), summary('slack', { counts: { c: 4 } })], T0);
+    assert.equal(statusLine(s, 15, at(8), 'UTC'), 'sources: last pull 10:00, 4 records, next in 7m | failing: google (8 min)');
+    const old = fromFact({ ...toFact('ops', s, T0), value: { lastSummary: {}, consecutiveFailures: 3, needsReauth: [] } });
+    assert.deepEqual(old.failing, {});
+  });
+
+  it('ticker: the other kinds keep their cadence, the operator hears once after an hour and once on recovery', async () => {
+    const facts = new FactStore(mkdtempSync(join(tmpdir(), 'aven-facts-')));
+    let now = T0;
+    let broken = true;
+    const calls: SourceKind[][] = [];
+    const alerts: string[] = [];
+    const ticker = createSourcesTicker({
+      projects: () => [project('ops')],
+      facts,
+      now: () => now,
+      alert: (t) => alerts.push(t),
+      pull: async (_p, kinds) => {
+        calls.push(kinds);
+        return kinds.map((k) => (k === 'google' && broken ? fail('google') : summary(k)));
+      },
+    });
+    for (let m = 0; m <= 75; m += 15) {
+      now = at(m);
+      await ticker.tick();
+    }
+    assert.equal(calls.length, 6, 'a pass every 15 minutes, as without the failure');
+    assert.ok(calls.every((k) => k.join() === 'google,slack'));
+    assert.equal(alerts.length, 1);
+    assert.match(alerts[0]!, /^sources \*ops\*: google has been failing for 1 h \(5 passes in a row\): HTTP 400/);
+    broken = false;
+    now = at(90);
+    await ticker.tick();
+    assert.deepEqual(alerts.slice(1), ['sources *ops*: google recovered after 1 h 30 min.']);
+    assert.deepEqual(readSyncState(facts, 'ops').failing, {});
   });
 });
