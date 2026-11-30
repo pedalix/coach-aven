@@ -13,9 +13,9 @@
 ## 3. Docs
 
 - [x] 3.1 `docs/configuration.md`: the two settings; `docs/sandbox-drivers.md`: the item leaves *Not yet done*, a short section on sizing (limits cap, they do not reserve)
-- [ ] 3.2 `npm run typecheck`, `npm test`, `openspec validate sandbox-limits --strict`, `openspec validate sandbox-drivers --type spec --strict` after the archive
+- [x] 3.2 `npm run typecheck`, `npm test`, `openspec validate sandbox-limits --strict`, `openspec validate sandbox-drivers --type spec --strict` after the archive
 
 ## 4. After the merge
 
-- [ ] 4.1 Probe `docker update` on a RUNNING container under sysbox on a canary host (the cgroup's `memory.max` and `cpu.max` change)
-- [ ] 4.2 Set the two values on the first installation in its ops repository, on the maintainer's word; confirm every container carries them after its next prepare
+- [x] 4.1 Probe `docker update` on a RUNNING container under sysbox on a canary host (the cgroup's `memory.max` and `cpu.max` change)
+- [x] 4.2 Set the two values on the first installation in its ops repository, on the maintainer's word; confirm every container carries them after its next prepare
