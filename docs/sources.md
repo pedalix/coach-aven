@@ -452,10 +452,14 @@ created, updated, project, url, labels[], text, comments:[{author, ts, text}], d
 `assignee`/`reporter` are e-mails where the tracker exposes them, else `youtrack:<login>`,
 `jira:<accountId>`, `asana:<gid>` — add those strings to a person's `identities` in the people file
 to join them (Wrike writes `Name <email>`, which joins by the address; see below). Raw files are
-`raw/<kind>/<account>/tasks.jsonl` + `cursor.json` (Wrike: one directory per configured folder,
-`raw/wrike/<host>/<folder>/`, each with its own cursor); the store gets a
-`tasks` table and `tasks_fts` (title, description, comments) with the same tokenizer and the same
-"deleted means gone from the index" triggers.
+`raw/<kind>/<account>/tasks.jsonl` + `cursor.json` (Wrike and YouTrack: one directory per configured
+folder or project, `raw/wrike/<host>/<folder>/`, `raw/youtrack/<host>/<project>/`, each with its own
+cursor — a folder or project added later starts at `since`, and one failing does not stop the others);
+the store gets a `tasks` table and `tasks_fts` (title, description, comments) with the same tokenizer and
+the same "deleted means gone from the index" triggers. A task row is replaced only by a line whose
+`updated` is not older, so the state the store keeps is the newest whatever order the raw files are read
+in (a rebuild reads them sorted by path: YouTrack's former account-level `tasks.jsonl` sorts after
+its project directories).
 
 The cursor is **inclusive** (`updated >= max(updated)`, minute-granular in Jira), so the rows at the
 cursor come back on every pass for ever — with overlap 0 just the same. `cursor.json` therefore keeps,
@@ -476,7 +480,7 @@ and map move together, only on success. Raw tracker files used to grow ~5 MB/day
 
 | Tracker | Credentials | What is pulled | Limits |
 | --- | --- | --- | --- |
-| YouTrack | permanent token: `tokenEnv` (reuse the bot's `YOUTRACK_TOKEN`) or `youtrack.json {token}` via `auth … youtrack add` | per project, `updated` since the cursor; with `assignee`, only issues that person is assigned to, reported or commented on. Query verified on Cloud: a parenthesised OR group needs explicit `and`, the keyword is `reporter:` (not `by:`), and no `sort by:` after a group | paced 5 req/s |
+| YouTrack | permanent token: `tokenEnv` (reuse the bot's `YOUTRACK_TOKEN`) or `youtrack.json {token}` via `auth … youtrack add` | per project, each with its own cursor, `updated` since it; a configured project the token cannot see (deleted, renamed, access removed) or an archived one is skipped with a log line — not a failure — and resumes at its kept cursor when it is back (the list comes from `GET /api/admin/projects`); with `assignee`, only issues that person is assigned to, reported or commented on. Query verified on Cloud: a parenthesised OR group needs explicit `and`, the keyword is `reporter:` (not `by:`), and no `sort by:` after a group | paced 5 req/s |
 | Jira Cloud | e-mail + API token: `fromNetrc` (the host's `machine <site>` entry) or `jira.json {email, token}` via `auth … jira add --email …` | `POST /rest/api/3/search/jql` (the enhanced search; `nextPageToken` paging); default JQL "involves me" (assignee/reporter/watcher/comment), a configured `jql` replaces it, `updated >=` is always ANDed. ADF → plain text | paced 4 req/s, `Retry-After` honoured |
 | Asana | PAT: `asana.json {token}` via `auth … asana add` | `GET /tasks?assignee=me&workspace=…&modified_since=…` (search is premium-only) plus, per `projects` gid, `GET /tasks?project=…&modified_since=…` **kept only when the task is assigned to me or lists me as a follower** (Asana adds every @mentioned user as a follower, so a colleague's task that mentions me arrives, the rest of the board does not); `me` is resolved once per pull via `/users/me` (or the configured gid / e-mail). Comment stories per kept task. Status = board section, `completed` → done | 150 rpm free tier → paced at 450 ms |
 | Wrike | permanent token in the env var `tokenEnv` (default `WRIKE_API_TOKEN`); no token file, so `auth … wrike check` only | per configured folder or space: every task in it and beneath it, subtasks included, updated since that folder's cursor — see [Wrike](#wrike) | paced 5 req/s, `Retry-After` honoured |

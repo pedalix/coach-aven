@@ -128,6 +128,23 @@ export async function runTrackerPull(ctx: PullContext, run: TrackerRun): Promise
   return { kind: run.kind, ok: errors.length === 0, reauth, counts, errors, startedAt, finishedAt: now().toISOString() };
 }
 
+/**
+ * One summary for a kind pulled scope by scope (Wrike folders, YouTrack projects): ok when every
+ * scope was, reauth when any needs a human, counts per scope. No scope at all is ok.
+ */
+export function mergeTrackerSummaries(kind: TrackerKind, parts: PullSummary[], now: () => Date = () => new Date()): PullSummary {
+  const t = now().toISOString();
+  return {
+    kind,
+    ok: parts.every((p) => p.ok),
+    reauth: parts.some((p) => p.reauth),
+    counts: Object.assign({}, ...parts.map((p) => p.counts)) as Record<string, number>,
+    errors: parts.flatMap((p) => p.errors),
+    startedAt: parts[0]?.startedAt ?? t,
+    finishedAt: parts.at(-1)?.finishedAt ?? t,
+  };
+}
+
 /** Token files for trackers are tiny JSON blobs; written 600 in a 700 dir like every other source. */
 export function readTokenFile<T>(path: string): T | undefined {
   try {
