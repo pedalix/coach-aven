@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sq, safeToken, execScript, startSessionScript, streamSessionScript, runningProbeScript, parseContainerStates, listingStates, ensureSandboxScript, imageScript, imageErrorText, DOCKER_SILENT_EXIT, transportArgv, LOCAL_HOST, deleteSandboxScript, SshDockerDriver, bootScript, stopSandboxScript, runSsh, type SshRun, type SshRunOpts } from './sshdocker.js';
+import { sq, safeToken, execScript, startSessionScript, streamSessionScript, runningProbeScript, parseContainerStates, listingStates, ensureSandboxScript, imageScript, imageErrorText, DOCKER_SILENT_EXIT, transportArgv, LOCAL_HOST, deleteSandboxScript, SshDockerDriver, bootScript, stopSandboxScript, runSsh, TIMEOUT_EXIT, timeoutText, type SshRun, type SshRunOpts } from './sshdocker.js';
 import type { Config } from './config.js';
 import { sandboxActivity } from './idlestop.js';
 
@@ -382,6 +382,25 @@ test('runSsh — local mode: a timeout ends the whole call, the processes its sc
   assert.equal(r.stdout.includes('finished'), false);
   assert.notEqual(r.code, 0);
   assert.equal((await runSsh(LOCAL_HOST, 'sh -s', { stdin: 'echo hi\n' })).stdout, 'hi\n', 'a call without a timeout as before');
+});
+
+test('runSsh — a call its timeout ended says so: exit 124 and the timeout on stderr, after what the call said itself', { skip: process.platform !== 'linux' }, async () => {
+  const r = await runSsh(LOCAL_HOST, 'sh -s', { stdin: 'echo started >&2\nsleep 5\n', timeoutMs: 300 });
+  assert.equal(r.code, TIMEOUT_EXIT);
+  assert.equal(r.stderr, 'started\ntimed out after 300 ms — the call was killed');
+  const quick = await runSsh(LOCAL_HOST, 'sh -s', { stdin: 'echo ok; exit 3\n', timeoutMs: 5_000 });
+  assert.deepEqual(quick, { code: 3, stdout: 'ok\n', stderr: '' }, 'a call that ends in time keeps its own code, and no timeout line');
+  assert.equal(timeoutText(180_000), 'timed out after 180 s — the call was killed');
+});
+
+test('SshDockerDriver — a warm-up its timeout ended names the timeout, not a bare "exit 1" (2026-12-01)', { skip: process.platform !== 'linux' }, async () => {
+  // The real transport, local mode, the warm-up's 180 s cut to 200 ms: the engine that answers too slowly.
+  const run: SshRun = (_host, _cmd, opts = {}) => runSsh(LOCAL_HOST, 'sh -s', { ...opts, stdin: 'sleep 5\n', timeoutMs: 200 });
+  const cfg = { sshDocker: { host: LOCAL_HOST, runtime: 'privileged' }, snapshot: { image: 'img' }, sandbox: { namePrefix: 'proj-' } } as unknown as Config;
+  await assert.rejects(
+    new SshDockerDriver(cfg, run).ensureSandbox('proj-slow', 'slow'),
+    (e: Error) => e.message === 'ensureSandbox proj-slow failed (exit 124): \n--- stderr ---\ntimed out after 200 ms — the call was killed',
+  );
 });
 
 test('stopSandboxScript — by name, labels proven in the same call, the inner dockerd first on dind, then docker stop', () => {
