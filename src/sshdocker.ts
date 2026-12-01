@@ -438,6 +438,17 @@ export function transportArgv(host: string, remoteCmd: string): { cmd: string; a
 // stop, an exec with a timeout): that call runs on until it ends by itself, since its timeout ended
 // with the bot. Under systemd nothing changes: stopping the unit signals every process in its
 // cgroup (KillMode=control-group, the default), whatever its group or session.
+//
+// A call its timeout ended says so: exit TIMEOUT_EXIT and a stderr line naming the timeout. It used to
+// come back as a bare `exit 1` with no output (a killed child has no code), and on 2026-12-01 a
+// warm-up that ran out of its 180 s behind a Docker engine answering every call in ~24 s read as
+// "ensureSandbox … failed (exit 1):" — pointing at the container, not at the slow engine.
+export const TIMEOUT_EXIT = 124; // what coreutils `timeout` exits with
+
+export function timeoutText(ms: number): string {
+  return `timed out after ${ms % 1000 === 0 ? `${ms / 1000} s` : `${ms} ms`} — the call was killed`;
+}
+
 export function runSsh(host: string, remoteCmd: string, opts: SshRunOpts = {}): Promise<SshResult> {
   return new Promise((resolve, reject) => {
     const t = transportArgv(host, remoteCmd);
@@ -449,8 +460,10 @@ export function runSsh(host: string, remoteCmd: string, opts: SshRunOpts = {}): 
     let stdout = '';
     let stderr = '';
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
     if (opts.timeoutMs && opts.timeoutMs > 0) {
       timer = setTimeout(() => {
+        timedOut = true;
         if (group && child.pid) {
           try {
             process.kill(-child.pid, 'SIGKILL');
@@ -485,6 +498,12 @@ export function runSsh(host: string, remoteCmd: string, opts: SshRunOpts = {}): 
       // Flush a trailing partial character (a truncated stream ends mid-sequence).
       emit(out.flush());
       stderr += err.flush();
+      // `code === null`: killed by the signal. A child that exited on its own just as the timer fired
+      // keeps its real code.
+      if (timedOut && code === null) {
+        resolve({ code: TIMEOUT_EXIT, stdout, stderr: `${stderr}${stderr && !stderr.endsWith('\n') ? '\n' : ''}${timeoutText(opts.timeoutMs!)}` });
+        return;
+      }
       resolve({ code: code ?? 1, stdout, stderr });
     });
     if (opts.stdin !== undefined) child.stdin.end(opts.stdin);
