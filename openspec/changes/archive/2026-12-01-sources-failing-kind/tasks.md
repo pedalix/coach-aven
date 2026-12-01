@@ -11,4 +11,4 @@
 - [x] 2.1 (2026-11-30) `docs/sources.md` → *Poller* (cadence, one kind failing, one surface down, daemon alerts) and the `sources_sync` example. Verify with `src/doclinks.test.ts`.
 - [x] 2.2 (2026-11-30) No ledger row: bucket 1, no flag. No Slack surface change (no new command or button), so no Home tab update.
 - [x] 2.3 (2026-11-30) `npm run typecheck`, `npm test`, `openspec validate sources-failing-kind --strict`, the public guard with the private list. Verify: all green.
-- [ ] 2.4 Canary: after the deploy the home tenant's `/aven status` shows no `failing` suffix while its sources are ok. — after the merge, by the operator.
+- [x] 2.4 (2026-11-30: home's first pass on sha-fd68c8a reset the backoff 62 → 0 while a DNS blip put slack and msgraph in `failing` alone; the next pass had no failed kind; prod's first pass on v0.62.2 — `failing` {}, backoff 301 → 0, first all-ok pass since 11-05. Read from the `sources_sync` fact the status line is built from.) Canary: after the deploy the home tenant's `/aven status` shows no `failing` suffix while its sources are ok.

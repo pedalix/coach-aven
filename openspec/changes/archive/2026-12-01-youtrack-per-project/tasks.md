@@ -15,4 +15,4 @@
 - [x] 3.2 (2026-11-30) No ledger row: bucket 1, no flag. No Slack surface changes, so no Home tab update.
 - [x] 3.3 (2026-11-30) `npm run typecheck`, `npm test`, `openspec validate youtrack-per-project --strict`, the public guard. Verify: all green.
 - [x] 3.4 (2026-11-30) Live read-only pass against a real YouTrack Cloud account with a temp outDir (deleted afterwards): the project list read, a configured project the account no longer has skipped, the source ok, the projects after it pulled.
-- [ ] 3.5 Canary: after the deploy, the home tenant's first pass shows one `<host>/<project>` line per project and the skip line for a project the token cannot see, and the `sources` status is ok. — after the merge, by the operator.
+- [x] 3.5 (2026-11-30: home on sha-b88fa36 — one `<host>/<project>` line per project, the gone project skipped, youtrack ok; prod on v0.62.1 — two gone projects skipped, 1299 records, 131 task states new to the store) Canary: after the deploy, the home tenant's first pass shows one `<host>/<project>` line per project and the skip line for a project the token cannot see, and the `sources` status is ok.
