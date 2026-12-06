@@ -1,79 +1,37 @@
-# Proposal — sources served by depth (v1)
+# Proposal — sources served by depth (v2)
 
-Proposal only, 2026-11-04. The spec delta, design and tasks are to be generated from this once it is
-accepted. The research behind it (the origin of the idea, seventeen implementations surveyed, what each
-measures and what none does, the evaluation design and a step-by-step brief) lives in the maintainer's
-notebook, not here; this file holds what has been decided.
+Design agreed in discussion on 2026-12-05; implementation and rollout are not authorised by this document.
 
 ## Why
 
-The sources store already is the agent's context: an append-only, scrubbed raw archive per project; one
-SQLite built from it deterministically; every row with its `raw_ref` and `permalink`; full-text search; and a
-ladder of tools that goes snippet (`search`) → record (`get`) → transcript (`transcript`). What it cannot do
-is answer at a coarser level than one record. An agent asked "what happened in support last week" or "what is
-this thread about" has to search, open records one by one and hold them all in context — the cost is paid in
-tokens on every question, and the rare decisive item is as likely to be dropped by the agent's own skimming as
-found.
+The project's append-only scrubbed source archive and deterministic SQLite index already give the agent evidence through `search`, `get` and `transcript`. Repeatedly reconstructing larger contexts at record level costs tokens and can miss the rare decisive item. Add two lengths of derived summaries as a navigational aid, not a second source of truth.
 
-The idea borrowed is StrongDM's *Pyramid Summaries*: the same material at several sizes, an agent scans at the
-smallest and expands only what it needs, through tool calls. The idea kept from our own store: every derived
-text must lead back to raw, and raw is the only source of truth. Nothing in the surveyed systems does both over
-mail, chat, tasks and calls with provenance; the ones that come closest (claude-mem's ladder with token cost,
-Graphiti's "invalidated, not deleted", MemForest's refresh of dirty paths only) are borrowed as design, no code.
-
-Two things this is **not**: an embedding index (the store has none, by decision) and a memory the agent writes
-into. The agent's own experience is Dream's business and stays apart from the sources.
+Company Brain replaced Dream on 2026-11-25. Typed auto-memory, the host mirror, answer/use logs and targeted nightly tidy preserve and revise experience. Sources-depth should improve access to recorded observations; Brain should preserve the outcome of investigations and reusable methods, including the limits of their applicability. Neither an archive entry, a generated summary nor a frequently used memory record establishes semantic truth by itself.
 
 ## What Changes
 
-- **One new derived layer: summaries of groups of records.** Two kinds of key — a period × container (a week
-  of a channel, a mailbox, a tracker project, a person) and a unit (a thread, a call, a task with its comments).
-  Each summary has two lengths, a short one to scan (≈16 words) and a long one to decide on (≈120 words); not
-  the 2/4/8/16-word pyramid, which is a display trick, not a reading need. Each carries `refs` — store refs,
-  never free text — and the fingerprint of the raw lines those refs stood for when it was written.
-- **Summaries are written by a routine into a ledger; the build indexes the ledger.** The store build stays
-  deterministic, with no model and no network in it. A routine (the same mechanism as the nightly dream) writes
-  one ledger line per key; `buildStore` reads the ledger into a `summaries` table with full-text search and
-  computes `stale` by comparing the stored fingerprint with the current raw lines of the `refs`. A ref that no
-  longer exists marks the summary stale. A ledger line whose refs are not in the store is rejected, not indexed.
-- **Stale summaries stay readable and say so.** Nothing is deleted on a raw change; the row is flagged, the
-  tools show the flag, and the routine re-summarises only stale and new keys. One level of refresh; no cascade.
-- **The agent chooses the depth.** `search` gains `depth` — `index` (summary rows), `summary`, `record` — and a
-  new tool `overview {since, until, container?, person?}` returns the period summaries for a window. Every
-  summary row returned carries its `refs`, its `stale` flag and its token count, so the agent can see what a
-  descent costs. No router decides for it; that is a later experiment, if the data asks for one.
-- **The prompt says how to read it.** The sources paragraph of the system prompt tells the agent to start at
-  `overview`, descend only for what it will cite, and cite `refs`, never a summary.
-- **Dream stays apart; one rule crosses.** A dream entry that rests on source material lists the `ref`s it
-  rests on (a prompt change), so a stale ref can be found from either side. Dream's storage does not change.
-- **Behind a flag, off by default.** `SOURCES_DEPTH=1`. Off, every tool answers byte-for-byte as today and the
-  routine does not run; a test pins it.
+- Add a derived summary ledger for period × container/person and unit (thread, call, task with comments), with short (~16 words) and long (~120 words) text, direct raw-record refs, generation metadata and a fingerprint of all eligible members and their revisions.
+- Keep `buildStore` deterministic, model-free and network-free; index the ledger into SQLite/FTS, calculating validity from the same raw snapshot. Retain accessible stale summaries as labelled navigation only. Suppress invalid, revoked, missing-evidence or otherwise unsafe derivatives.
+- Add `overview {since, until, container?, person?}` and `search.depth = index | summary | record` to the common read-only tool table. Keep the existing record/transcript path, explicit evidence citation, and direct raw search fallback. No automatic depth router.
+- Add versioned evidence bases for source-derived Brain records without changing the existing four kinds or the investigation status contract. Keep evidence identity, host-derived use provenance and independent verification separate.
+- Detect changed/missing/unversioned evidence and review-due conditions in the existing Brain lint/tidy lifecycle; do not regenerate or verify Brain records merely because a summary refreshed. Preserve the existing tidy budget and three-attempt rule.
+- Test retrieval and accumulated experience independently in a four-arm, paired experiment on approximately 20 real cases, with held-out analogues, changed conditions, raw correction fixtures and independent semantic audits.
 
 ## Capabilities
 
 ### New Capabilities
-- `sources-summaries`: the summary layer over the sources store — keys, two lengths, refs and fingerprint,
-  the ledger-in / index-out rule, staleness, the routine that writes it and its budget.
+
+- `sources-summaries`: derived summaries, ledger/index, provenance, validity, retrieval and bounded generation.
 
 ### Modified Capabilities
-- `sources-store` (or whichever spec names the MCP tools): `search.depth`, the `overview` tool, `refs` /
-  `stale` / `tokens` on summary rows, the prompt paragraph.
-- `memory` (Dream): entries derived from sources carry their refs.
+
+- `sources-remote-access`: common tool parity and scoped read-only delivery.
+- `host-tools`: session-channel/daemon forwarding parity and project-bound evidence resolution.
+- `company-brain`: versioned source basis and targeted evidence review. This capability is defined by the active `company-brain` change at the reviewed main commit; coordinate/archive that change first, or reconcile both deltas explicitly before applying this change.
 
 ## Impact
 
-- **Rollout:** bucket 3, flag off by default; canary on the maintainer's personal installation, then one
-  customer project. `docs/rollout.md` gets one row. The flag flips to default only if the evaluation below says
-  so; otherwise the layer stays a scan aid and the flag is retired.
-- **Evaluation, agreed before results are seen:** ~20 real cases from the canary installations, same sources,
-  same model, the agent run with today's tools and with `overview` + `depth`. Counted: required evidence found;
-  rare decisive items missed; unsupported conclusions; tokens and tool calls; human minutes. Two checks nobody
-  in the survey runs: after a raw correction, how many summaries are marked stale versus silently wrong; and
-  for a random sample of summaries, whether the `refs` support the text. Stop rule: evidence found drops or rare
-  misses rise → the layer never becomes a source.
-- **Code:** `src/sources/store.ts` (schema, ledger indexing, `stale`), `src/sources/mcp.ts` and the tools table
-  (`depth`, `overview`, the prompt paragraph), `src/pollers.ts` (the routine kind), `src/dream.ts` (one prompt
-  line), a lab runner in `src/lab/` for the evaluation. The cases and expected evidence live in the ops repos.
-- **Not in this change:** embeddings; a graph; a depth router; a cascade of raw corrections through several
-  layers; an agent-facing `remember`; any change to how Dream stores its memory; a separate service or
-  database.
+- **Rollout:** bucket 3, `SOURCES_DEPTH=1`, off by default. Off preserves existing source tool schemas/results/prompt, generation and existing Brain behaviour. Brain itself remains always on; laboratory memory isolation is not a production `BRAIN` switch. Owner approval is required for implementation, canary and flag retirement; the outcome gates in `design.md` precede each expansion.
+- **Code:** `src/sources/store.ts`, common tool table `snapshot/plain/sources-mcp.mjs`, `src/sources/mcp.ts`, existing source-owner scheduling in `src/pollers.ts`/daemon as applicable, `src/hostrouter.ts`, existing Brain parser/index/store/lint/night/tidy and `src/prompt.ts`, lab runner and `docs/rollout.md`.
+- **Data:** derived ledger and SQLite table per existing project/source owner; evidence status in the existing Brain mirror/index. No second database or memory service. Actual deployment topology, data-processing authority and raw/version mapping must be checked before generation is enabled.
+- **Non-goals:** embeddings, graph, automatic router, summary-to-memory promotion, cascading summary/Brain dependencies, cross-project sharing, Dream restoration, general semantic verification service, new confirmation UI, or automatically retiring security/policy records. No change to attribution learning, tracker completion semantics or existing deterministic readouts.
