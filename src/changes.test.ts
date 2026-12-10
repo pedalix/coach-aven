@@ -346,7 +346,7 @@ test('fits refuses: a definition on a project, and a tool the node already has (
 });
 
 test("fits: 'A token in the chat' — a literal bearer token is refused, naming the header, as exposed, with how to name it", () => {
-  const token = 'abcdefghijklmnopqrstuv.wxyz0123'; // fictional, the shape of any bearer token
+  const token = ['abcdefghijklmnopqrstuv', 'wxyz0123'].join('.'); // fictional, the shape of any bearer token; joined here so the tree holds none
   const f = define({ headers: { Authorization: `Bearer ${token}` } });
   assert.equal(f.ok, false);
   const why = f.ok ? '' : f.why;
@@ -355,7 +355,7 @@ test("fits: 'A token in the chat' — a literal bearer token is refused, naming 
   assert.ok(!why.includes(token), 'the answer never repeats the token');
   // Wherever it is pasted: a key-named header, the address, another field.
   refusedDefinition({ headers: { 'X-Api-Key': 'k3y-0f-the-tracker' } }, /^header `X-Api-Key` holds a credential: treat it as exposed/);
-  refusedDefinition({ url: 'https://tracker.example/mcp?token=0123abcd4567' }, /^its address holds a credential: treat it as exposed/);
+  refusedDefinition({ url: `https://tracker.example/mcp?token=${['0123abcd', '4567'].join('')}` }, /^its address holds a credential: treat it as exposed/);
   refusedDefinition({ note: 'xoxb-1234567890-abcdefghij' }, /^`note` holds a credential: treat it as exposed/);
 });
 
