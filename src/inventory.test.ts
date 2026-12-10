@@ -1,0 +1,329 @@
+// The inventory document and its table (OpenSpec agent-inventory, tasks 1.1–1.7). Pure: a registry built here, the
+// state as state.json holds it (a real Store over a temporary file), the environment as names that are set.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { bareUrl, inventory, inventoryText, NOT_COVERED, onlyProject, type InventorySettings } from './inventory.js';
+import type { ProjectConfig, ProjectsRegistry } from './projects.js';
+import { Store } from './state.js';
+import { DEFAULT_GRANT_MS, type GrantRecord } from './grants.js';
+import type { OperatorEntry } from './operators.js';
+
+const NOW = new Date('2026-03-02T14:10:00Z');
+// The shapes of src/grants.test.ts (`grant`) and src/operators.test.ts (`entry`), as state.json keeps them.
+const T0 = Date.parse('2026-03-02T14:00:00Z');
+const grant = (o: Partial<GrantRecord> = {}): GrantRecord => ({
+  slug: 'shop',
+  capability: 'workflows',
+  at: new Date(T0).toISOString(),
+  until: new Date(T0 + DEFAULT_GRANT_MS).toISOString(),
+  by: 'U_DANA',
+  channel: 'C_SHOP',
+  ...o,
+});
+const entry = (user: string, by = 'UDANA'): OperatorEntry => ({ user, by, at: '2026-03-02T10:00:00.000Z' });
+
+/** A Store over a state.json with exactly these records. */
+function stateWith(data: Record<string, unknown> = {}): Store {
+  const path = join(mkdtempSync(join(tmpdir(), 'inventory-')), 'state.json');
+  writeFileSync(path, JSON.stringify({ projects: {}, ...data }));
+  return new Store(path);
+}
+const settings = (o: Partial<InventorySettings> = {}): InventorySettings => ({ operatorControls: false, homeTenants: [], configuredOperators: [], slack: true, endpoint: false, ...o });
+const hasOf = (env: Record<string, string>) => (name: string) => (env[name] ?? '') !== '';
+const project = (slug: string, o: Partial<ProjectConfig> = {}): ProjectConfig => ({ slug, repos: [`Harbor/${slug}`], ...o });
+
+const shop = project('shop', {
+  repos: ['Harbor/shop', 'Harbor/shop-theme'],
+  cliVersion: '2.1.314',
+  sandbox: { dind: true, mounts: ['/srv/harbor/assets:/assets'], image: 'ghcr.example/harbor/laravel:1' },
+  mcp: [{ name: 'gw', url: 'https://gateway.example/gw/shop/mcp', headers: { Authorization: 'Bearer ${GATEWAY_KEY_SHOP}' } }],
+});
+const booking = project('booking', { gitFlow: 'direct' });
+const twoProjects: ProjectsRegistry = { projects: [shop, booking] };
+
+test('Scenario: Two projects — shop, then booking, each with its repositories, MCP entries, git flow, sandbox options and CLI pin', () => {
+  const doc = inventory(twoProjects, stateWith(), hasOf({}), settings({ cliVersion: '2.1.300' }), NOW);
+  assert.deepEqual(doc.projects.map((p) => p.slug), ['shop', 'booking'], "the registry's order");
+  const [s, b] = doc.projects;
+  assert.deepEqual(s!.repos, ['Harbor/shop', 'Harbor/shop-theme']);
+  assert.equal(s!.gitFlow, 'pr', 'no gitFlow in the config: the PR flow');
+  assert.equal(b!.gitFlow, 'direct');
+  assert.deepEqual(s!.sandbox, { privileged: true, dind: true, mounts: [{ source: '/srv/harbor/assets', target: '/assets', mode: 'ro' }], image: 'ghcr.example/harbor/laravel:1' });
+  assert.deepEqual(b!.sandbox, { privileged: false, dind: false, mounts: [] });
+  assert.deepEqual(s!.cli, { version: '2.1.314', source: 'project' }, "the project's pin wins");
+  assert.deepEqual(b!.cli, { version: '2.1.300', source: 'installation' });
+  assert.equal(inventory(twoProjects, stateWith(), hasOf({}), settings(), NOW).projects[1]!.cli, undefined, 'no pin anywhere: none shown');
+  assert.deepEqual(s!.mcp.map((e) => e.name), ['gw']);
+  const text = inventoryText(doc);
+  assert.ok(text.indexOf('\nshop\n') < text.indexOf('\nbooking\n'));
+  assert.match(text, /repos {5}Harbor\/shop, Harbor\/shop-theme · git flow pr/);
+  assert.match(text, /sandbox {3}docker-in-docker · image ghcr\.example\/harbor\/laravel:1\n {12}mount \/srv\/harbor\/assets → \/assets \(ro\)/);
+});
+
+test('Scenario: A project with no MCP entries — its entry says it has none, and the entry is still printed', () => {
+  const doc = inventory(twoProjects, stateWith(), hasOf({}), settings(), NOW);
+  assert.deepEqual(doc.projects[1]!.mcp, []);
+  const block = inventoryText(doc).split('\nbooking\n')[1]!;
+  assert.match(block, /^ {2}mcp {7}none$/m);
+});
+
+test('Scenario: A remote entry with an authorization header — gw, kind remote, the URL, the header name and the reference; neither the word after Bearer nor the value', () => {
+  const env = { GATEWAY_KEY_SHOP: 'the-gateway-key-value' };
+  const doc = inventory(twoProjects, stateWith(), hasOf(env), settings(), NOW);
+  assert.deepEqual(doc.projects[0]!.mcp[0], { name: 'gw', kind: 'remote', url: 'https://gateway.example/gw/shop/mcp', headers: [{ key: 'Authorization', refs: [{ name: 'GATEWAY_KEY_SHOP', set: true }] }] });
+  const text = inventoryText(doc);
+  assert.match(text, /gw — remote https:\/\/gateway\.example\/gw\/shop\/mcp\n {14}header Authorization: GATEWAY_KEY_SHOP \(set\)/);
+  for (const out of [text, JSON.stringify(doc)]) {
+    assert.ok(!out.includes('the-gateway-key-value'), "the variable's value");
+    assert.ok(!out.includes('Bearer'), 'the header value as written');
+  }
+});
+
+test('Scenario: A value written into the config — the header is marked literal and not printed', () => {
+  const reg: ProjectsRegistry = { projects: [project('shop', { mcp: [{ name: 'grafana', url: 'https://grafana.example/mcp', headers: { 'X-Grafana-Org': 'harbor-ops-42' } }] })] };
+  const doc = inventory(reg, stateWith(), hasOf({}), settings(), NOW);
+  assert.deepEqual(doc.projects[0]!.mcp[0]!.headers, [{ key: 'X-Grafana-Org', refs: [], literal: true }]);
+  assert.equal(doc.totals.unsetReferences, 0, 'a literal is not a reference');
+  const text = inventoryText(doc);
+  assert.match(text, /header X-Grafana-Org: literal value \(not shown\)/);
+  assert.ok(!text.includes('harbor-ops-42') && !JSON.stringify(doc).includes('harbor-ops-42'));
+});
+
+test('Scenario: A reference the environment does not set — shown unset, and the totals count one unset reference', () => {
+  const doc = inventory(twoProjects, stateWith(), hasOf({ GATEWAY_KEY_SHOP: '' }), settings(), NOW);
+  assert.deepEqual(doc.projects[0]!.mcp[0]!.headers, [{ key: 'Authorization', refs: [{ name: 'GATEWAY_KEY_SHOP', set: false }] }], 'an empty value is unset, as the bot would send an empty header');
+  assert.equal(doc.totals.unsetReferences, 1);
+  const text = inventoryText(doc);
+  assert.match(text, /header Authorization: GATEWAY_KEY_SHOP \(UNSET\)/);
+  assert.match(text, /^Inventory of this installation at 2026-03-02 14:10 UTC — 2 projects, 1 MCP entry, 1 unset reference, 0 active grants$/m);
+  // One name twice in an entry is one unset credential; a second name is a second.
+  const twice: ProjectsRegistry = { projects: [project('shop', { mcp: [{ name: 'gw', url: 'https://gateway.example/mcp', headers: { Authorization: 'Bearer ${K}', 'X-Key': '${K}:${L}' } }] })] };
+  assert.equal(inventory(twice, stateWith(), hasOf({}), settings(), NOW).totals.unsetReferences, 2);
+});
+
+test('Scenario: A gateway route without a client pair — the client pair is unset and counted; the project pair, the installation pair and a half pair', () => {
+  const route = (slug: string): ProjectConfig =>
+    project(slug, { mcp: [{ name: 'tracker', url: `https://gateway.example/gw/${slug}/mcp`, auth: 'gateway-m2m', oauth: { tokenUrl: 'https://login.harbor.example/oauth2/token?tenant=x', scope: `gateway/${slug}`, audience: `https://gateway.example/gw/${slug}/mcp` } }] });
+  const reg: ProjectsRegistry = { projects: [route('booking')] };
+  const none = inventory(reg, stateWith(), hasOf({}), settings(), NOW);
+  assert.deepEqual(none.projects[0]!.mcp[0], {
+    name: 'tracker',
+    kind: 'gateway',
+    url: 'https://gateway.example/gw/booking/mcp',
+    token: { url: 'https://login.harbor.example/oauth2/token', scope: 'gateway/booking', audience: 'https://gateway.example/gw/booking/mcp', client: { set: false } },
+  });
+  assert.equal(none.totals.unsetReferences, 1);
+  assert.match(inventoryText(none), /client pair UNSET — neither GATEWAY_OAUTH_BOOKING_ID \+ GATEWAY_OAUTH_BOOKING_SECRET nor GATEWAY_OAUTH_ID \+ GATEWAY_OAUTH_SECRET/);
+  assert.match(inventoryText(none), /token from https:\/\/login\.harbor\.example\/oauth2\/token · scope gateway\/booking · audience https:\/\/gateway\.example\/gw\/booking\/mcp/);
+  const client = (env: Record<string, string>) => inventory(reg, stateWith(), hasOf(env), settings(), NOW).projects[0]!.mcp[0]!.token!.client;
+  assert.deepEqual(client({ GATEWAY_OAUTH_BOOKING_ID: 'a', GATEWAY_OAUTH_BOOKING_SECRET: 'b' }), { set: true, pair: 'project' });
+  assert.deepEqual(client({ GATEWAY_OAUTH_ID: 'a', GATEWAY_OAUTH_SECRET: 'b' }), { set: true, pair: 'installation' });
+  assert.deepEqual(client({ GATEWAY_OAUTH_BOOKING_ID: 'a', GATEWAY_OAUTH_ID: 'a', GATEWAY_OAUTH_SECRET: 'b' }), { set: false, half: true }, 'a half pair never falls back (gwtoken.ts)');
+  assert.deepEqual(client({ GATEWAY_OAUTH_ID: 'a' }), { set: false });
+  const half = inventory(reg, stateWith(), hasOf({ GATEWAY_OAUTH_BOOKING_SECRET: 'b' }), settings(), NOW);
+  assert.match(inventoryText(half), /client pair UNSET — only one half of GATEWAY_OAUTH_BOOKING_ID \+ GATEWAY_OAUTH_BOOKING_SECRET is set/);
+  assert.match(inventoryText(inventory(reg, stateWith(), hasOf({ GATEWAY_OAUTH_ID: 'a', GATEWAY_OAUTH_SECRET: 'b' }), settings(), NOW)), /client pair GATEWAY_OAUTH_ID \+ GATEWAY_OAUTH_SECRET \(set, the installation's\)/);
+});
+
+test('each kind: a local command shows its program and env keys, never its arguments; a URL loses user info, query and fragment', () => {
+  const reg: ProjectsRegistry = {
+    projects: [project('shop', { mcp: [{ name: 'grafana', command: 'npx', args: ['-y', 'mcp-grafana', '--org', 'harbor-ops'], env: { GRAFANA_TOKEN: '${GRAFANA_TOKEN}', GRAFANA_URL: 'https://grafana.harbor.example' } }] })],
+  };
+  const doc = inventory(reg, stateWith(), hasOf({ GRAFANA_TOKEN: 'x' }), settings(), NOW);
+  assert.deepEqual(doc.projects[0]!.mcp[0], { name: 'grafana', kind: 'command', command: 'npx', env: [{ key: 'GRAFANA_TOKEN', refs: [{ name: 'GRAFANA_TOKEN', set: true }] }, { key: 'GRAFANA_URL', refs: [], literal: true }] });
+  assert.ok(!JSON.stringify(doc).includes('mcp-grafana') && !inventoryText(doc).includes('harbor-ops'));
+  assert.match(inventoryText(doc), /grafana — local command npx\n {14}env GRAFANA_TOKEN: GRAFANA_TOKEN \(set\)\n {14}env GRAFANA_URL: literal value \(not shown\)/);
+  assert.equal(bareUrl('https://owen:pw@gateway.example:8443/gw/shop/mcp?key=abc#frag'), 'https://gateway.example:8443/gw/shop/mcp');
+  assert.equal(bareUrl('not a url'), '(not a URL)');
+  assert.equal(bareUrl('mailto:owen@harbor.example'), '(not an http URL)');
+  assert.equal(inventory({ projects: [project('shop', { mcp: [{ name: 'x', command: 'run', url: 'http://127.0.0.1:3416/mcp' }] })] }, stateWith(), hasOf({}), settings(), NOW).projects[0]!.mcp[0]!.kind, 'remote', 'a url wins, as buildMcpServers reads it');
+});
+
+// Task 1.3: the one test that would catch a value reaching either form by any path.
+test('no secret: a marker in every header, environment value, URL credential and argument is in neither the JSON nor the text form', () => {
+  const M = 'ZZMARKERZZ';
+  const reg: ProjectsRegistry = {
+    projects: [
+      project('shop', {
+        mcp: [
+          { name: 'gw', url: `https://owen:${M}@gateway.example/gw/shop/mcp?token=${M}#${M}`, headers: { Authorization: `Bearer ${M}`, 'X-Key': `\${GATEWAY_KEY_SHOP}-${M}`, 'X-Org': M } },
+          { name: 'local', command: 'npx', args: ['--token', M], env: { TOKEN: M, MIXED: `${M}\${GRAFANA_TOKEN}` } },
+          { name: 'tracker', url: `https://gateway.example/gw/shop/t?k=${M}`, auth: 'gateway-m2m', oauth: { tokenUrl: `https://u:${M}@login.harbor.example/token?x=${M}`, scope: 'gateway/shop' } },
+        ],
+      }),
+    ],
+  };
+  const env = { GATEWAY_KEY_SHOP: M, GRAFANA_TOKEN: M, GATEWAY_OAUTH_SHOP_ID: M, GATEWAY_OAUTH_SHOP_SECRET: M };
+  const doc = inventory(reg, stateWith(), hasOf(env), settings(), NOW);
+  const json = JSON.stringify(doc, null, 2);
+  const text = inventoryText(doc);
+  assert.ok(!json.includes(M), json);
+  assert.ok(!text.includes(M), text);
+  assert.match(text, /GATEWAY_KEY_SHOP \(set\)/, 'the names are there, the values are not');
+});
+
+test('Scenario: A messaging project that may not send — host lists the messaging tools receive-only; sources gives its kinds and the daemon; a declared entry is shown instead', () => {
+  const reg: ProjectsRegistry = {
+    projects: [
+      project('shop', { messaging: { send: true } }),
+      project('booking', { messaging: { accept: ['shop'] }, sources: { youtrack: { url: 'https://yt.example', projects: ['BK'] }, jira: { site: 'harbor.atlassian.example' }, daemon: { url: 'http://127.0.0.1:3416', tokenEnv: 'SOURCES_DAEMON_TOKEN' } } }),
+      project('caldora', { mcp: [{ name: 'host', command: 'own-host' }, { name: 'sources', url: 'https://daemon.example/mcp' }], sources: { youtrack: { url: 'https://yt.example', projects: ['CD'] } } }),
+      project('clientsite'),
+    ],
+  };
+  const doc = inventory(reg, stateWith(), hasOf({}), settings(), NOW);
+  const served = Object.fromEntries(doc.projects.map((p) => [p.slug, p.served]));
+  assert.deepEqual(served.shop, [{ server: 'host', brain: true, messaging: 'send' }]);
+  assert.deepEqual(served.booking, [{ server: 'host', brain: true, messaging: 'receive-only' }, { server: 'sources', kinds: ['youtrack', 'jira'], daemon: true }], 'kinds in SOURCE_KINDS order');
+  assert.deepEqual(served.caldora, [{ server: 'host', declared: true }, { server: 'sources', declared: true }], "a project's own entry of either name");
+  assert.deepEqual(served.clientsite, [{ server: 'host', brain: true }], 'no messaging block: brain_history alone');
+  const text = inventoryText(doc);
+  assert.match(text, /served {4}host — brain_history; messaging, receive-only\n {12}sources — youtrack, jira; the data is with a daemon/);
+  assert.match(text, /served {4}host — the project's own entry\n {12}sources — the project's own entry/);
+});
+
+test('Scenario: No workspaces block — every entry says the home workspace alone sees the project', () => {
+  const doc = inventory(twoProjects, stateWith(), hasOf({}), settings({ homeTenants: ['T0HARBOR'] }), NOW);
+  for (const p of doc.projects) assert.deepEqual(p.reach.workspaces, [{ tenant: 'T0HARBOR', home: true, drive: { mode: 'open', users: [], admins: [] } }]);
+  // The settings name no home id (a static-token Slack installation): the home workspace, by that name.
+  const unnamed = inventory(twoProjects, stateWith(), hasOf({}), settings(), NOW);
+  for (const p of unnamed.projects) assert.deepEqual(p.reach.workspaces, [{ tenant: null, home: true, drive: { mode: 'open', users: [], admins: [] } }]);
+  assert.match(inventoryText(unnamed), /reach {5}workspace home \(its id is not in the settings\) — open/);
+  // Home's own allow-list is read from the state.
+  const restricted = inventory(twoProjects, stateWith({ teamAccess: { T0HARBOR: { mode: 'allowlist', users: ['U0SAM'], admins: ['U0OWEN'] } } }), hasOf({}), settings({ homeTenants: ['T0HARBOR'] }), NOW);
+  assert.deepEqual(restricted.projects[0]!.reach.workspaces[0]!.drive, { mode: 'allowlist', users: ['U0SAM'], admins: ['U0OWEN'] });
+});
+
+test('Scenario: A project two workspaces see — both tenants, and for the second the allow-list and its two people', () => {
+  const reg: ProjectsRegistry = { projects: [project('monitoring'), project('shop')], workspaces: { T0HARBOR: ['monitoring', 'shop'], T0BLUEFIN: { projects: ['monitoring'], channelPrefix: '' } } };
+  const state = stateWith({ teamAccess: { T0BLUEFIN: { mode: 'allowlist', users: ['U0MIRA', 'U0SAM'], admins: [] } }, installations: { T0BLUEFIN: { user: { id: 'U0NORA' } } } });
+  const doc = inventory(reg, state, hasOf({}), settings({ homeTenants: ['T0HARBOR'] }), NOW);
+  assert.deepEqual(doc.projects[0]!.reach.workspaces, [
+    { tenant: 'T0HARBOR', home: true, drive: { mode: 'open', users: [], admins: [] } },
+    { tenant: 'T0BLUEFIN', home: false, drive: { mode: 'allowlist', users: ['U0MIRA', 'U0SAM'], admins: [] } },
+  ]);
+  assert.deepEqual(doc.projects[1]!.reach.workspaces.map((w) => w.tenant), ['T0HARBOR'], 'shop: one tenant');
+  assert.match(inventoryText(doc), /workspace T0HARBOR \(home\) — open\n {12}workspace T0BLUEFIN — allow-list: U0MIRA, U0SAM\n/);
+  // A client workspace without a record: open, its installer seeded as admin (access.ts defaults).
+  const seeded = inventory(reg, stateWith({ installations: { T0BLUEFIN: { user: { id: 'U0NORA' } } } }), hasOf({}), settings({ homeTenants: ['T0HARBOR'] }), NOW);
+  assert.deepEqual(seeded.projects[0]!.reach.workspaces[1], { tenant: 'T0BLUEFIN', home: false, drive: { mode: 'open', users: ['U0NORA'], admins: ['U0NORA'] } });
+  assert.match(inventoryText(seeded), /workspace T0BLUEFIN — open; admins: U0NORA/);
+});
+
+test('an allow-list workspace and OPERATOR_CONTROLS off and on: operators, the everyone rule, accept and the endpoint', () => {
+  const reg: ProjectsRegistry = { projects: [project('shop', { messaging: { send: true, accept: ['*', 'bluefin/caldora', 'user:mira@harbor.example', 'group:support'] } })], workspaces: { T0HARBOR: ['shop'] } };
+  const state = stateWith({ teamAccess: { T0HARBOR: { mode: 'allowlist', users: ['U0SAM'], admins: ['U0OWEN'] } }, operators: [entry('UOWEN')] });
+  const reach = (s: Partial<InventorySettings>) => inventory(reg, state, hasOf({}), settings({ homeTenants: ['T0HARBOR'], ...s }), NOW).projects[0]!.reach;
+  assert.deepEqual(reach({}).workspaces[0]!.drive, { mode: 'allowlist', users: ['U0SAM'], admins: ['U0OWEN'] });
+  // Off: the chat list is not read; on Slack everyone at home is an operator, whatever the list says.
+  assert.deepEqual(reach({}).operators, { named: [], chat: [], everyone: true });
+  // Off on Teams or the web: the config's names are the operators, never everyone.
+  assert.deepEqual(reach({ slack: false, configuredOperators: ['29:owen-aad'] }).operators, { named: ['29:owen-aad'], chat: [], everyone: false });
+  // On: the chat list is in force and ends the everyone rule; an empty list keeps it on Slack.
+  assert.deepEqual(reach({ operatorControls: true }).operators, { named: [], chat: [entry('UOWEN')], everyone: false });
+  assert.deepEqual(inventory(reg, stateWith(), hasOf({}), settings({ operatorControls: true }), NOW).projects[0]!.reach.operators.everyone, true);
+  assert.deepEqual(reach({}).accept, { agents: ['*', 'bluefin/caldora'], people: ['mira@harbor.example'], groups: ['support'] });
+  assert.equal(reach({}).endpoint, false);
+  assert.equal(reach({ endpoint: true }).endpoint, true);
+  const text = inventoryText(inventory(reg, state, hasOf({}), settings({ homeTenants: ['T0HARBOR'], operatorControls: true, configuredOperators: ['owen@harbor.example'], endpoint: true }), NOW));
+  assert.match(text, /workspace T0HARBOR \(home\) — allow-list: U0SAM; admins: U0OWEN/);
+  assert.match(text, /operators — owen@harbor\.example \(config\), UOWEN \(added in chat by UDANA on 2026-03-02\)/);
+  assert.match(text, /accepts — agents \*, bluefin\/caldora; people mira@harbor\.example; groups support/);
+  assert.match(text, /people's MCP endpoint — on/);
+  assert.match(inventoryText(inventory(reg, state, hasOf({}), settings(), NOW)), /operators — everyone in the home workspace \(nobody named\)/);
+});
+
+test('Scenario: A model set in chat — the chat-set model, marked set in chat with who and when; otherwise the installation\'s or the CLI\'s default', () => {
+  const state = stateWith({ projectSettings: { shop: { model: { value: 'opus', by: 'U0OWEN', at: '2026-03-01T09:00:00.000Z' }, effort: { value: 'high', by: 'U0MIRA', at: '2026-03-01T10:00:00.000Z' } }, booking: { cliModel: 'claude-sonnet-5-5' } } });
+  const on = inventory(twoProjects, state, hasOf({}), settings({ operatorControls: true, claudeModel: 'claude-sonnet-5-5' }), NOW);
+  assert.deepEqual(on.projects[0]!.settings, { model: { value: 'opus', source: 'chat', by: 'U0OWEN', at: '2026-03-01T09:00:00.000Z' }, effort: { value: 'high', source: 'chat', by: 'U0MIRA', at: '2026-03-01T10:00:00.000Z' } });
+  assert.deepEqual(on.projects[1]!.settings, { model: { value: 'claude-sonnet-5-5', source: 'installation' }, effort: { value: 'medium', source: 'default' } });
+  assert.match(inventoryText(on), /model {5}opus, set in chat by U0OWEN on 2026-03-01\n {2}effort {4}high, set in chat by U0MIRA on 2026-03-01/);
+  // Without OPERATOR_CONTROLS the chat-set values are not read (tasks.ts sessionModel): the installation's is in force.
+  const off = inventory(twoProjects, state, hasOf({}), settings({ claudeModel: 'claude-sonnet-5-5' }), NOW);
+  assert.deepEqual(off.projects[0]!.settings.model, { value: 'claude-sonnet-5-5', source: 'installation' });
+  // Nothing named anywhere: the CLI's default, by the name a session reported when there is one.
+  const bare = inventory(twoProjects, state, hasOf({}), settings(), NOW);
+  assert.deepEqual(bare.projects[1]!.settings, { model: { value: 'claude-sonnet-5-5', source: 'default' }, effort: { value: 'medium', source: 'default' } });
+  assert.deepEqual(inventory(twoProjects, stateWith(), hasOf({}), settings(), NOW).projects[0]!.settings, { model: { source: 'default' }, effort: { source: 'default' } });
+});
+
+test('Scenario: A grant whose time has passed — no active grant; an active one with its capability, end and who gave it; routines with on/off', () => {
+  const expired = grant({ until: new Date(T0 - 1).toISOString() });
+  const none = inventory(twoProjects, stateWith({ grants: { 'shop:workflows': expired } }), hasOf({}), settings(), NOW);
+  assert.deepEqual(none.projects[0]!.grants, []);
+  assert.equal(none.totals.activeGrants, 0);
+  assert.match(inventoryText(none), /grants {4}none/);
+  const live = inventory(twoProjects, stateWith({ grants: { 'shop:workflows': grant(), 'booking:actions': grant({ slug: 'booking', capability: 'actions', until: '2026-03-02T14:05:00.000Z' }) } }), hasOf({}), settings(), NOW);
+  assert.deepEqual(live.projects[0]!.grants, [{ capability: 'workflows', at: '2026-03-02T14:00:00.000Z', until: '2026-03-02T14:30:00.000Z', by: 'U_DANA' }]);
+  assert.deepEqual(live.projects[1]!.grants, [], 'ended at 14:05, the document is of 14:10');
+  assert.equal(live.totals.activeGrants, 1);
+  assert.match(inventoryText(live), /grants {4}workflows until 2026-03-02 14:30 UTC, granted by U_DANA/);
+  const routine = (id: string, enabled: boolean, kind?: 'task') => ({ id, slug: 'shop', channel: 'C_SHOP', cron: '0 9 * * 1-5', tz: 'Europe/Zurich', spec: 'weekdays 9:00', prompt: 'what changed', enabled, createdBy: 'U0OWEN', createdAt: '2026-03-01T09:00:00.000Z', ...(kind ? { kind } : {}) });
+  const withRoutines = inventory(twoProjects, stateWith({ routines: { r1: routine('r1', true), r2: routine('r2', false, 'task') } }), hasOf({}), settings(), NOW);
+  assert.deepEqual(withRoutines.projects[0]!.routines, [
+    { id: 'r1', kind: 'report', schedule: 'weekdays 9:00', tz: 'Europe/Zurich', on: true },
+    { id: 'r2', kind: 'task', schedule: 'weekdays 9:00', tz: 'Europe/Zurich', on: false },
+  ]);
+  assert.deepEqual(withRoutines.projects[1]!.routines, []);
+  assert.ok(!JSON.stringify(withRoutines).includes('what changed'), "a routine's prompt is not part of the inventory");
+  assert.match(inventoryText(withRoutines), /routines {2}r1 report "weekdays 9:00" \(Europe\/Zurich\) — on\n {12}r2 task "weekdays 9:00" \(Europe\/Zurich\) — off/);
+});
+
+test('Scenario: A reader of the first version — schema 1 and every field the specification names', () => {
+  const doc = inventory(twoProjects, stateWith(), hasOf({}), settings({ installation: 'harbor' }), NOW);
+  const parsed = JSON.parse(JSON.stringify(doc)) as Record<string, unknown>;
+  assert.equal(parsed.schema, 1);
+  assert.equal(parsed.installation, 'harbor');
+  assert.equal(parsed.at, '2026-03-02T14:10:00.000Z');
+  assert.deepEqual(Object.keys(parsed.totals as object), ['projects', 'mcpEntries', 'unsetReferences', 'activeGrants']);
+  const p = (parsed.projects as Record<string, unknown>[])[0]!;
+  for (const k of ['slug', 'repos', 'gitFlow', 'sandbox', 'cli', 'mcp', 'served', 'reach', 'settings', 'grants', 'routines']) assert.ok(k in p, k);
+  for (const k of ['workspaces', 'operators', 'accept', 'endpoint']) assert.ok(k in (p.reach as object), k);
+  assert.equal(inventory(twoProjects, stateWith(), hasOf({}), settings(), NOW).installation, undefined, 'no INSTALLATION_ID: no name');
+  // One project named: the same fields, the totals over it alone.
+  const one = onlyProject(doc, 'booking')!;
+  assert.deepEqual(one.projects.map((x) => x.slug), ['booking']);
+  assert.deepEqual(one.totals, { projects: 1, mcpEntries: 0, unsetReferences: 0, activeGrants: 0 });
+  assert.equal(onlyProject(doc, 'shpo'), undefined);
+});
+
+// Task 1.7: the table is pinned byte for byte; re-snapshot on purpose with UPDATE_SNAPSHOTS=1.
+test('the text table — a golden text, ending with the line that says what the inventory does not cover', () => {
+  const reg: ProjectsRegistry = {
+    projects: [
+      project('shop', {
+        repos: ['Harbor/shop', 'Harbor/shop-theme'],
+        cliVersion: '2.1.314',
+        mcp: [
+          { name: 'gw', url: 'https://gateway.example/gw/shop/mcp', headers: { Authorization: 'Bearer ${GATEWAY_KEY_SHOP}', 'X-Org': 'harbor' } },
+          { name: 'grafana', command: 'npx', args: ['-y', 'mcp-grafana'], env: { GRAFANA_TOKEN: '${GRAFANA_TOKEN}' } },
+        ],
+        messaging: { send: true, accept: ['bluefin/caldora', 'user:mira@harbor.example'] },
+        sources: { youtrack: { url: 'https://yt.example', projects: ['SH'] } },
+      }),
+      project('booking', {
+        gitFlow: 'direct',
+        sandbox: { dind: true },
+        mcp: [{ name: 'tracker', url: 'https://gateway.example/gw/booking/mcp', auth: 'gateway-m2m', oauth: { tokenUrl: 'https://login.harbor.example/oauth2/token', scope: 'gateway/booking' } }],
+      }),
+    ],
+    workspaces: { T0HARBOR: ['shop', 'booking'], T0BLUEFIN: ['booking'] }, // a shared project has no messaging (loadProjects drops it)
+  };
+  const state = stateWith({
+    teamAccess: { T0BLUEFIN: { mode: 'allowlist', users: ['U0MIRA', 'U0SAM'], admins: ['U0NORA'] } },
+    operators: [entry('UOWEN')],
+    projectSettings: { shop: { model: { value: 'opus', by: 'UOWEN', at: '2026-03-01T09:00:00.000Z' } } },
+    grants: { 'shop:workflows': grant() },
+    routines: { r1: { id: 'r1', slug: 'booking', channel: 'C_BOOKING', cron: '0 9 * * 1-5', tz: 'Europe/Zurich', spec: 'weekdays 9:00', prompt: 'what changed', enabled: true, createdBy: 'UOWEN', createdAt: '2026-03-01T09:00:00.000Z' } },
+  });
+  const doc = inventory(reg, state, hasOf({ GATEWAY_KEY_SHOP: 'x', GATEWAY_OAUTH_ID: 'x', GATEWAY_OAUTH_SECRET: 'x' }), settings({ installation: 'harbor', homeTenants: ['T0HARBOR'], operatorControls: true, claudeModel: 'claude-sonnet-5-5', endpoint: true }), NOW);
+  const text = inventoryText(doc);
+  const golden = new URL('./fixtures/inventory/table.txt', import.meta.url);
+  if (process.env.UPDATE_SNAPSHOTS === '1') writeFileSync(golden, `${text}\n`);
+  assert.equal(`${text}\n`, readFileSync(golden, 'utf8'), 'the table changed — re-snapshot on purpose with UPDATE_SNAPSHOTS=1');
+  assert.equal(text.split('\n').at(-1), NOT_COVERED);
+});

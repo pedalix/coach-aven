@@ -14,7 +14,8 @@
 //                 static answers (initialize, tools/list) stay on the worker, so a session opens
 //                 even while the daemon is away.
 // A project that declares its own MCP server under either name keeps it; the bot registers nothing
-// under that name, so the two never compete.
+// under that name, so the two never compete. Which names a project gets is `servedServers`, the one
+// rule the inventory (inventory.ts) lists them by.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -75,6 +76,19 @@ export function declares(project: ProjectConfig, name: string): boolean {
   return (project.mcp ?? []).some((s) => s.name === name);
 }
 
+/**
+ * Pure: the bot's own servers a new conversation of this project registers, by name — `host` unless the project
+ * declares a server of that name, `sources` for a project with a `sources` block unless it declares one. The one
+ * place this is decided: the router builds these routes, the inventory lists them (OpenSpec agent-inventory D3),
+ * so the two cannot drift. What `host` carries (messaging, brain_history) depends on the caller and is the router's.
+ */
+export function servedServers(project: ProjectConfig): string[] {
+  return [
+    ...(!declares(project, HOST_SERVER_NAME) ? [HOST_SERVER_NAME] : []),
+    ...(project.sources !== undefined && !declares(project, SOURCES_SERVER_NAME) ? [SOURCES_SERVER_NAME] : []),
+  ];
+}
+
 export function createHostRouter(d: HostRouterDeps): HostRouter {
   const replicaPath = d.replicaPath ?? ((slug: string) => join(replicaDir(slug), REPLICA_FILE));
   const sources = d.sources ?? sourcesWorker(d.tz ?? sourcesTimezone());
@@ -83,9 +97,10 @@ export function createHostRouter(d: HostRouterDeps): HostRouter {
   return {
     routesFor(caller, project) {
       const routes: HostServerRoute[] = [];
+      const served = servedServers(project);
       const shadow = parseShadowKey(caller.conversationKey) !== undefined;
       const m = project.messaging !== undefined ? d.messaging?.() : undefined;
-      if (!declares(project, HOST_SERVER_NAME)) {
+      if (served.includes(HOST_SERVER_NAME)) {
         const tools = [
           ...(m ? messagingTools(caller, m, { send: project.messaging!.send === true, shadow }) : []),
           // Not in a shadow conversation: its asker is another domain's agent, and the history is this project's.
@@ -93,7 +108,7 @@ export function createHostRouter(d: HostRouterDeps): HostRouter {
         ];
         if (tools.length) routes.push({ name: HOST_SERVER_NAME, timeoutMs: HOST_TIMEOUT_MS, handle: mcpServer(HOST_SERVER_NAME, tools) });
       }
-      if (project.sources !== undefined && !declares(project, SOURCES_SERVER_NAME)) {
+      if (project.sources !== undefined && served.includes(SOURCES_SERVER_NAME)) {
         const db = replicaPath(project.slug);
         const daemon = project.sources.daemon;
         routes.push({

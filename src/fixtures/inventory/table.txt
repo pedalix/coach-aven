@@ -1,0 +1,40 @@
+Inventory of harbor at 2026-03-02 14:10 UTC — 2 projects, 3 MCP entries, 1 unset reference, 1 active grant
+
+shop
+  repos     Harbor/shop, Harbor/shop-theme · git flow pr
+  sandbox   plain container · the installation's image
+  cli       2.1.314 (the project's pin)
+  mcp       gw — remote https://gateway.example/gw/shop/mcp
+              header Authorization: GATEWAY_KEY_SHOP (set)
+              header X-Org: literal value (not shown)
+            grafana — local command npx
+              env GRAFANA_TOKEN: GRAFANA_TOKEN (UNSET)
+  served    host — brain_history; messaging, may send
+            sources — youtrack; the bot's replica
+  reach     workspace T0HARBOR (home) — open
+            operators — UOWEN (added in chat by UDANA on 2026-03-02)
+            accepts — agents bluefin/caldora; people mira@harbor.example
+            people's MCP endpoint — on
+  model     opus, set in chat by UOWEN on 2026-03-01
+  effort    medium, the CLI's default
+  grants    workflows until 2026-03-02 14:30 UTC, granted by U_DANA
+  routines  none
+
+booking
+  repos     Harbor/booking · git flow direct
+  sandbox   docker-in-docker · the installation's image
+  mcp       tracker — gateway route https://gateway.example/gw/booking/mcp
+              token from https://login.harbor.example/oauth2/token · scope gateway/booking
+              client pair GATEWAY_OAUTH_ID + GATEWAY_OAUTH_SECRET (set, the installation's)
+  served    host — brain_history
+  reach     workspace T0HARBOR (home) — open
+            workspace T0BLUEFIN — allow-list: U0MIRA, U0SAM; admins: U0NORA
+            operators — UOWEN (added in chat by UDANA on 2026-03-02)
+            accepts — no agent and no person
+            people's MCP endpoint — on
+  model     claude-sonnet-5-5, the installation's setting
+  effort    medium, the CLI's default
+  grants    none
+  routines  r1 report "weekdays 9:00" (Europe/Zurich) — on
+
+Not covered: what an agent installed or signed in to inside its sandbox, and which tools a remote entry or a gateway route offers — this is what each agent is configured with, not what it has done.

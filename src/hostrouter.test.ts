@@ -4,7 +4,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createHostRouter, daemonRoute, declares, sourcesRoute, sourcesWorker, type SourcesCall } from './hostrouter.js';
+import { createHostRouter, daemonRoute, declares, servedServers, sourcesRoute, sourcesWorker, type SourcesCall } from './hostrouter.js';
 import type { ProjectConfig } from './projects.js';
 import type { HostCaller, JsonRpc } from './hosttools.js';
 
@@ -28,6 +28,18 @@ test('routesFor — host for every project (brain_history; messaging adds its to
   assert.deepEqual(on.routesFor(caller('plain'), project('plain', { mcp: [{ name: 'host', command: 'own' }], messaging: { send: true } })).map((r) => r.name), [], 'a declared `host` wins too');
   assert.equal(declares(own, 'sources'), true);
   assert.equal(declares(bluefin, 'sources'), false);
+});
+
+// OpenSpec agent-inventory D3 (task 1.4): the registration decision is one pure function the router and the inventory share.
+test('servedServers — the one rule: `host` unless declared, `sources` only with a block and unless declared; the router registers exactly these names', () => {
+  const ownHost = project('caldora', { mcp: [{ name: 'host', command: 'own-host' }], messaging: { send: true }, sources: { youtrack: { url: 'https://yt', projects: ['CD'] } } });
+  assert.deepEqual(servedServers(plain), ['host']);
+  assert.deepEqual(servedServers(bluefin), ['host', 'sources']);
+  assert.deepEqual(servedServers(own), ['host'], 'a declared `sources` entry is the project\'s own');
+  assert.deepEqual(servedServers(ownHost), ['sources'], 'a project that declares its own `host` entry gets no `host` from the bot, messaging or not');
+  assert.deepEqual(servedServers(project('shop', { mcp: [{ name: 'sources', url: 'https://daemon.example/mcp' }] })), ['host'], 'a `sources` entry without a block changes nothing');
+  const router = createHostRouter({ replicaPath: () => missing, sources: noSources, messaging: () => fakeMessaging });
+  for (const p of [plain, bluefin, own, ownHost]) assert.deepEqual(router.routesFor(caller(p.slug), p).map((r) => r.name), servedServers(p), p.slug);
 });
 
 test('sourcesRoute — a missing replica answers a tools/call as a tool error; a failing call becomes a JSON-RPC error; notifications pass', async () => {

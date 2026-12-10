@@ -210,6 +210,186 @@ store through the gateway (`orch sources serve`, docs/sources.md → *Remote acc
 replica mount — the sandbox may live on another host. Everything else about the project (pullers,
 builds, the prompt paragraph) stays as for a mounted project.
 
+## Inventory (`orch inventory`)
+
+What each project's agent can reach and who can reach it, read from the installation directory's files and the
+environment — whether or not a bot runs (OpenSpec `agent-inventory`; the document `src/inventory.ts`, the command
+`src/inventorycli.ts`). It writes nothing, opens no connection and prints no secret value.
+
+- `orch inventory` — the table: per project, in the registry's order, its repositories and git flow, the sandbox
+  options, the CLI pin, every MCP entry (its kind, where it points, which credential references it takes and whether
+  each is set), the tools the bot serves it (`host`, `sources`), who can reach it (the workspaces that see it and who
+  may drive there, the operators, what `messaging.accept` admits, the people's MCP endpoint), the model and the effort
+  a new conversation starts with and where each comes from, the active grants and the routines. The header counts
+  projects, MCP entries, unset references and active grants; the last line says what the inventory does not cover.
+- `orch inventory <slug>` — that project alone. A slug the registry does not list prints nothing, names the projects
+  that exist on standard error and exits with status 2.
+- `--json` — the same as one document: `schema` (1), `installation` (`INSTALLATION_ID`, when set), `at`, `totals` and
+  `projects`. A program reads the fields it knows: later releases add fields within version 1 and change the meaning of
+  none without a new schema number.
+- A registry that does not load prints the message the bot would stop its start with, on standard error, and exits 1.
+
+Run it where the bot's `.env` is in effect — the installation directory, or inside the bot's container — so the
+references are checked against the environment the bot has. What the words mean:
+
+- **set / UNSET** — a `${NAME}` reference in a header or `env` value, and whether the environment gives `NAME` a
+  non-empty value. The bot puts an empty string in place of an unset reference (`src/mcp.ts`), so that tool fails at
+  its first call and nothing else says why; every unset reference is counted in the header.
+- **literal value** — a header or `env` value with no `${…}` reference: written into the config as it is, and not
+  shown. A credential belongs in `.env`, behind a reference.
+- **client pair** — a gateway route's token is minted with `GATEWAY_OAUTH_<SLUG>_ID` + `_SECRET`, else the
+  installation's `GATEWAY_OAUTH_ID` + `_SECRET` ([above](#credentials-one-pair-per-installation)). UNSET when neither
+  pair is complete, or when only one half of the project's pair is set (a half pair never falls back); counted as one
+  unset reference.
+- URLs are shown without user info, query string or fragment; a local command shows its program, not its arguments.
+- What it does not show: what an agent installed or signed in to inside its sandbox, and which tools a remote entry or
+  a gateway route really offers. It is what each agent is configured with.
+
+The ids and e-mail addresses it prints are the installation's own configuration: keep the output, the JSON form above
+all, out of public places. For example, an installation `harbor` with this `projects.config.json`
+
+```json
+{
+  "projects": [
+    {
+      "slug": "shop",
+      "repos": ["Harbor/shop", "Harbor/shop-theme"],
+      "cliVersion": "2.1.314",
+      "mcp": [
+        { "name": "gw", "url": "https://gateway.example/gw/shop/mcp", "headers": { "Authorization": "Bearer ${GATEWAY_KEY_SHOP}" } },
+        { "name": "grafana", "command": "npx", "args": ["-y", "mcp-grafana"], "env": { "GRAFANA_URL": "https://grafana.harbor.example", "GRAFANA_TOKEN": "${GRAFANA_TOKEN}" } }
+      ],
+      "messaging": { "send": true }
+    },
+    {
+      "slug": "booking",
+      "repos": ["Harbor/booking"],
+      "gitFlow": "direct",
+      "mcp": [
+        {
+          "name": "tracker",
+          "url": "https://gateway.example/gw/booking/mcp",
+          "auth": "gateway-m2m",
+          "oauth": { "tokenUrl": "https://login.harbor.example/oauth2/token", "scope": "gateway/booking" }
+        }
+      ],
+      "messaging": { "accept": ["shop", "user:mira@harbor.example"] }
+    }
+  ]
+}
+```
+
+and these lines in its `.env` (`GRAFANA_TOKEN` and the gateway client pair are missing)
+
+```sh
+INSTALLATION_ID=harbor
+SLACK_APP_TOKEN=xapp-…
+SLACK_HOME_TEAM_ID=T0HARBOR
+CLAUDE_MODEL=claude-opus-5-5
+GATEWAY_KEY_SHOP=…
+```
+
+answers
+
+```sh
+orch inventory
+```
+
+with
+
+```text
+Inventory of harbor at 2026-12-10 09:00 UTC — 2 projects, 3 MCP entries, 2 unset references, 0 active grants
+
+shop
+  repos     Harbor/shop, Harbor/shop-theme · git flow pr
+  sandbox   plain container · the installation's image
+  cli       2.1.314 (the project's pin)
+  mcp       gw — remote https://gateway.example/gw/shop/mcp
+              header Authorization: GATEWAY_KEY_SHOP (set)
+            grafana — local command npx
+              env GRAFANA_URL: literal value (not shown)
+              env GRAFANA_TOKEN: GRAFANA_TOKEN (UNSET)
+  served    host — brain_history; messaging, may send
+  reach     workspace T0HARBOR (home) — open
+            operators — everyone in the home workspace (nobody named)
+            accepts — no agent and no person
+            people's MCP endpoint — off
+  model     claude-opus-5-5, the installation's setting
+  effort    medium, the CLI's default
+  grants    none
+  routines  none
+
+booking
+  repos     Harbor/booking · git flow direct
+  sandbox   plain container · the installation's image
+  mcp       tracker — gateway route https://gateway.example/gw/booking/mcp
+              token from https://login.harbor.example/oauth2/token · scope gateway/booking
+              client pair UNSET — neither GATEWAY_OAUTH_BOOKING_ID + GATEWAY_OAUTH_BOOKING_SECRET nor GATEWAY_OAUTH_ID + GATEWAY_OAUTH_SECRET
+  served    host — brain_history; messaging, receive-only
+  reach     workspace T0HARBOR (home) — open
+            operators — everyone in the home workspace (nobody named)
+            accepts — agents shop; people mira@harbor.example
+            people's MCP endpoint — off
+  model     claude-opus-5-5, the installation's setting
+  effort    medium, the CLI's default
+  grants    none
+  routines  none
+
+Not covered: what an agent installed or signed in to inside its sandbox, and which tools a remote entry or a gateway route offers — this is what each agent is configured with, not what it has done.
+```
+
+and
+
+```sh
+orch inventory booking --json
+```
+
+with (the totals count `booking` alone)
+
+```json
+{
+  "schema": 1,
+  "installation": "harbor",
+  "at": "2026-12-10T09:00:00.000Z",
+  "totals": { "projects": 1, "mcpEntries": 1, "unsetReferences": 1, "activeGrants": 0 },
+  "projects": [
+    {
+      "slug": "booking",
+      "repos": ["Harbor/booking"],
+      "gitFlow": "direct",
+      "sandbox": { "privileged": false, "dind": false, "mounts": [] },
+      "mcp": [
+        {
+          "name": "tracker",
+          "kind": "gateway",
+          "url": "https://gateway.example/gw/booking/mcp",
+          "token": { "url": "https://login.harbor.example/oauth2/token", "scope": "gateway/booking", "client": { "set": false } }
+        }
+      ],
+      "served": [{ "server": "host", "brain": true, "messaging": "receive-only" }],
+      "reach": {
+        "workspaces": [{ "tenant": "T0HARBOR", "home": true, "drive": { "mode": "open", "users": [], "admins": [] } }],
+        "operators": { "named": [], "chat": [], "everyone": true },
+        "accept": { "agents": ["shop"], "people": ["mira@harbor.example"], "groups": [] },
+        "endpoint": false
+      },
+      "settings": { "model": { "value": "claude-opus-5-5", "source": "installation" }, "effort": { "value": "medium", "source": "default" } },
+      "grants": [],
+      "routines": []
+    }
+  ]
+}
+```
+
+In the document an MCP entry's `headers` and `env` are lists of `{ key, refs: [{ name, set }] }`, or
+`{ key, refs: [], literal: true }`; a gateway route's `token.client` is `{ set, pair: "project" | "installation" }` or
+`{ set: false, half?: true }`. A workspace's `tenant` is `null` when the settings do not name the home workspace's id
+(`SLACK_HOME_TEAM_ID`, `TEAMS_TENANT_ID`, `WEB_ORG`): a static-token Slack installation learns its own only by asking
+Slack, which the inventory does not do. `settings.model.source` and `settings.effort.source` are `chat` (an operator
+set it, with `by` and `at`; read only with `OPERATOR_CONTROLS=1`), `installation` (`CLAUDE_MODEL`) or `default` (the
+CLI's own, named in `value` when known). `served` lists `host` and, with a `sources` block, `sources`; an entry with
+`declared: true` means the project declares its own MCP entry of that name, and that one serves instead.
+
 ## Repo mirrors
 
 Some repos a project needs live outside the App's installations (the HSX studio in the old
