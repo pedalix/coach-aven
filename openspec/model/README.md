@@ -229,7 +229,9 @@ Last run, on 2026-12-10, with Quint 0.35.0:
   - *A project's memory* (`memory-<slug>`) is one more tool of its node to the model: plugged,
     opened by a rule and called as any tool, with no story of its own. That it reads the host's copy
     and returns no logged answers is `shared-tools`' requirement. That it belongs to its project's
-    organisation, which no tool of the model does, is the specification's.
+    organisation, which no tool of the model does, is the specification's: `reaches` and `available`
+    in `src/rules.ts` carry it as clauses marked *not in the model*, and `check-kernel.mjs` takes
+    each out in turn.
   - *A person's own client* at a project's path is one more session of the project to the model,
     with an owner and asks in the owner's name. That nobody watches, writes into or approves for it,
     the path, the functions it lists, the session's id and which sign-in counts for its person are

@@ -1,5 +1,6 @@
-// A node's tools (shared-tools 1.1, 2.2; chat-write-path 5.3's pure half): the registry's `tools` list and a
-// project's `tools` field with every refusal the spec names, the credential resolved on the bot's machine
+// A node's tools (shared-tools 1.1, 2.2, 7.1; chat-write-path 5.3's pure half): the registry's `tools` list and a
+// project's `tools` field with every refusal the spec names, a project's memory as one more tool of the node that
+// stays in its organisation, the credential resolved on the bot's machine
 // only — `${NAME}` from the environment, `${secret:NAME}` from that tool's own secrets, an `oauth` tool's
 // token in memory — and a result that never carries a credential back.
 import { test } from 'node:test';
@@ -14,7 +15,10 @@ import {
   REDACTED,
   callNodeTool,
   createNodeToolTokens,
+  inOrganisation,
   listNodeTool,
+  MEMORY_PREFIX,
+  nodeToolsOf,
   parseNodeTools,
   parsePluggedTools,
   redact,
@@ -119,6 +123,81 @@ test('a project\'s `tools` field: a list of `<name>` or `<node>/<name>`, nothing
     assert.throws(() => parsePluggedTools(raw, caldora(), [NOTES]), /project "caldora" tools/, JSON.stringify(raw));
   }
   assert.deepEqual(parsePluggedTools([], caldora(), [NOTES]), []);
+});
+
+// ── A project's memory is a tool of its node (7.1) ───────────────────────────────────────────────
+
+// `laptop` holds Bluefin's `caldora`, Harbor's `harborsite` and the operator's own `ops` (no organisation).
+const LAPTOP = {
+  tools: [NOTES],
+  projects: [
+    { slug: 'caldora', organisation: 'bluefin' },
+    { slug: 'harborsite', organisation: 'harbor' },
+    { slug: 'ops' },
+  ],
+};
+const view = (slug: string, organisation?: string, mcp: string[] = []): ProjectToolsView => ({ slug, ...(organisation ? { organisation } : {}), mcp });
+
+test('Scenario: A name the bot keeps — a `tools` list that defines `memory-notes` fails the load naming it, and says that names beginning with `memory-` are the bot\'s', () => {
+  for (const name of ['memory-notes', 'Memory-Notes']) {
+    assert.throws(
+      () => parseNodeTools([NOTES, { name, url: 'https://notes.example/mcp' }]),
+      (e: Error) => e.message.includes(`tool "${name}"`) && e.message.includes('names beginning with "memory-" are the bot\'s'),
+      name,
+    );
+  }
+  assert.deepEqual(parseNodeTools([{ name: 'memories', url: NOTES.url }, { name: 'notes-memory-', url: NOTES.url }]).map((t) => t.name), ['memories', 'notes-memory-'], 'only the prefix is kept');
+});
+
+test('nodeToolsOf: the defined tools, then `memory-<slug>` for each project — in-process, never risky, each with its project\'s organisation', () => {
+  assert.deepEqual(nodeToolsOf({ tools: [NOTES, ORDERS], projects: LAPTOP.projects }), [
+    { kind: 'defined', name: 'notes', risky: false, tool: NOTES },
+    { kind: 'defined', name: 'orders', risky: true, tool: ORDERS },
+    { kind: 'memory', name: 'memory-caldora', risky: false, slug: 'caldora', organisation: 'bluefin' },
+    { kind: 'memory', name: 'memory-harborsite', risky: false, slug: 'harborsite', organisation: 'harbor' },
+    { kind: 'memory', name: 'memory-ops', risky: false, slug: 'ops' },
+  ]);
+  assert.deepEqual(nodeToolsOf({ projects: [{ slug: 'shop' }] }), [{ kind: 'memory', name: 'memory-shop', risky: false, slug: 'shop' }], 'a registry without a `tools` field: the memories alone');
+  assert.deepEqual(nodeToolsOf({ projects: [{ slug: 'two words' }, { slug: 'a.b' }] }), [], 'a slug outside a tool\'s alphabet gets no memory tool');
+  assert.ok(nodeToolsOf(LAPTOP).every((t) => (t.kind === 'memory') === t.name.startsWith(MEMORY_PREFIX)), 'the prefix is the memory\'s alone');
+});
+
+test('a project that plugs its neighbour\'s memory loads: `ops` plugs `memory-caldora`, served as `memory-caldora`, as any tool of the node', () => {
+  const own = nodeToolsOf(LAPTOP);
+  assert.deepEqual(parsePluggedTools(['memory-caldora'], view('ops'), own), [{ name: 'memory-caldora' }]);
+  assert.deepEqual(parsePluggedTools(['notes', 'memory-harborsite'], view('ops'), own), [{ name: 'notes' }, { name: 'memory-harborsite' }], 'a project of none plugs any organisation\'s memory');
+  assert.deepEqual(parsePluggedTools(['memory-ops'], view('caldora', 'bluefin'), own), [{ name: 'memory-ops' }], 'a local project\'s memory belongs to the node, as a defined tool');
+  assert.deepEqual(parsePluggedTools(['memory-caldora'], view('shop', 'bluefin'), own), [{ name: 'memory-caldora' }], 'within one organisation');
+  assert.deepEqual(parsePluggedTools(['server/memory-shop'], view('caldora', 'bluefin'), own), [{ name: 'memory-shop', node: 'server' }], 'another node\'s memory, as another node\'s tool: its holder decides');
+  // The load's other refusals hold for a memory as for any tool.
+  assert.throws(() => parsePluggedTools(['memory-nowhere'], view('ops'), own), /project "ops" tools: "memory-nowhere" is not one of this node's tools \(the registry's "tools" list, or "memory-<slug>" of one of its projects\)/);
+  assert.throws(() => parsePluggedTools(['memory-caldora'], view('ops'), [NOTES]), /"memory-caldora" is not one of this node's tools/, 'the defined tools alone, as the loader passes them before 7.1, know no memory');
+  assert.throws(() => parsePluggedTools(['memory-caldora', 'memory-caldora'], view('ops'), own), /"memory-caldora" is plugged in twice/);
+  assert.throws(() => parsePluggedTools(['memory-caldora', 'server/memory-caldora'], view('caldora', 'bluefin'), own), /"memory-caldora" and "server\/memory-caldora" would both be served as "memory-caldora"/);
+  assert.throws(() => parsePluggedTools(['memory-caldora'], view('ops', undefined, ['memory-caldora']), own), /the name of one of its "mcp" entries/);
+});
+
+// The scenario's other parts are not this file's: the call in Bluefin's name is refused by the check (`reaches`,
+// src/rules.ts), the answer to Bluefin's question is built by 3.1, `propose_change`'s list by chat-write-path. Here: the
+// load's refusal, and the node's tools as seen in Bluefin's name, which those will be built from.
+test('Harbor\'s memory beside a Bluefin project, the load\'s part — a `tools` field of `caldora` that names `memory-harborsite` fails the load, and the node\'s tools seen in Bluefin\'s name hold no `memory-harborsite`', () => {
+  const own = nodeToolsOf(LAPTOP);
+  assert.deepEqual(own.filter((t) => inOrganisation(t, 'bluefin')).map((t) => t.name), ['notes', 'memory-caldora', 'memory-ops']);
+  assert.deepEqual(own.filter((t) => inOrganisation(t, 'harbor')).map((t) => t.name), ['notes', 'memory-harborsite', 'memory-ops']);
+  assert.deepEqual(own.filter((t) => inOrganisation(t, undefined)).map((t) => t.name), own.map((t) => t.name), 'the node itself, and a local project, see every one');
+  assert.throws(
+    () => parsePluggedTools(['memory-harborsite'], view('caldora', 'bluefin'), own),
+    (e: Error) =>
+      e.message.includes('project "caldora" tools: "memory-harborsite"') &&
+      e.message.includes('a project of the organisation "harbor"') &&
+      e.message.includes('a project\'s memory stays in its organisation'),
+  );
+  assert.throws(() => parsePluggedTools(['memory-caldora'], view('harborsite', 'harbor'), own), /"memory-caldora" is the memory of a project of the organisation "bluefin"/);
+});
+
+test('a registry without a `tools` field and with no project plugging a memory parses as before', () => {
+  assert.deepEqual(parseNodeTools(undefined), []);
+  for (const p of LAPTOP.projects) assert.deepEqual(parsePluggedTools(undefined, view(p.slug, p.organisation), nodeToolsOf({ projects: LAPTOP.projects })), []);
 });
 
 // ── The credential stays with its holder ─────────────────────────────────────────────────────────

@@ -5,7 +5,7 @@
 - [x] 1.1 `src/changes.ts`: the `ConfigEdit` type, its text form (`plug tool:<name> [into project:<slug>]`,
       `unplug tool:<name> [from project:<slug>]`, `undo [project:<slug>]`, a definition as JSON), parse and print.
       `src/changes.test.ts`: every form round-trips, and a malformed one names what is wrong
-- [ ] 1.2 `fits` for `plug`, `unplug` and `undo` over a registry, the history and a catalogue answer:
+- [x] 1.2 `fits` for `plug`, `unplug` and `undo` over a registry, the history and a catalogue answer:
       - a node's own tool, a project's `memory-<slug>` included, is available to any project (of that memory's
         organisation or of none);
       - `<node>/<tool>` only for a project of an organisation, with an answer that lists it;

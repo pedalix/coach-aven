@@ -185,9 +185,22 @@ export const provenGroups = (b: string, o: string, n: string, p: string, f: Fact
 // inForce
 export const inForce = (r: Rule, f: Facts): boolean => r.since <= f.now && (r.until === undefined || f.now < r.until);
 
+/**
+ * Not in the model (shared-tools D19): a project's memory is the tool `memory-<slug>` of its node and belongs to its
+ * project's organisation, though it is no part of that context: `inside` reads `thingOrg`, so a rule on a context
+ * opens none. '' for every other thing.
+ */
+export const MEMORY_TOOL = 'memory-';
+export const memoryOrg = (x: Thing, f: Facts): string =>
+  x.kind === 'tool' && x.name.startsWith(MEMORY_TOOL)
+    ? f.projectOrg({ kind: 'project', name: x.name.slice(MEMORY_TOOL.length), node: nodeOf(x, f) }) : '';
+/** Its organisation's word reaches a memory, and so does a session of this node that speaks in no organisation's name; another organisation's never. */
+const reachesMemory = (o: string, a: Ask, f: Facts): boolean =>
+  memoryOrg(a.on, f) === '' || memoryOrg(a.on, f) === o || (o === '' && a.from === f.node);
+
 // reaches: an organisation's word counts only for its own things, and only in an ask made in its name
 export const reaches = (o: string, a: Ask, f: Facts): boolean =>
-  (thingOrg(a.on, f) === '' || thingOrg(a.on, f) === o) && (a.from === f.node || (a.org ?? '') === o);
+  (thingOrg(a.on, f) === '' || thingOrg(a.on, f) === o) && reachesMemory(o, a, f) && (a.from === f.node || (a.org ?? '') === o);
 
 /** The session an ask comes from, as a thing. */
 const asking = (a: Ask): Thing | undefined =>
@@ -279,7 +292,9 @@ export const plugged = (p: Thing, f: Facts): ReadonlySet<string> => (p.kind === 
 
 // available: a tool of the project's own node, or one a `call` rule opens to it, on a node that accepts it
 export function available(p: Thing, t: Thing, rules: readonly Rule[], f: Facts): boolean {
-  return p.kind === 'project' && (nodeOf(t, f) === nodeOf(p, f) || (
+  // not in the model: a memory is plugged into a project of its own organisation or of none (shared-tools D19)
+  const sameOrg = memoryOrg(t, f) === '' || thingOrg(p, f) === '' || memoryOrg(t, f) === thingOrg(p, f);
+  return p.kind === 'project' && sameOrg && (nodeOf(t, f) === nodeOf(p, f) || (
     accepts(nodeOf(t, f), thingOrg(p, f), nodeOf(p, f), f) &&
     rules.some((r) => within(t, r.on, f) && r.may === 'call' && inForce(r, f) && opensTo(r.who, thingOrg(p, f), nodeOf(p, f), f))));
 }

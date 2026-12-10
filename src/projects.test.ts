@@ -610,6 +610,29 @@ test('a project names at most one organisation: a name loads and lets it plug an
   });
 });
 
+// shared-tools 7.1: a project's memory is a tool of its node, plugged by name as any other.
+test('a project that plugs its neighbour\'s memory loads, kept as written; the memory of another organisation\'s project fails the load', () => {
+  withConfigDir((_dir, cfg) => {
+    // *The neighbour's memory*: `beta`, of no organisation, plugs the memory of Bluefin's `alpha`; no `tools` list is needed
+    writeFileSync(cfg, JSON.stringify({ projects: [{ ...BASE.projects[0], organisation: 'bluefin' }, { ...BASE.projects[1], tools: ['memory-alpha'] }] }));
+    const reg = loadProjects(cfg, { RULES: '1' });
+    assert.deepEqual(reg.projects[1]!.tools, ['memory-alpha']);
+    assert.equal(reg.tools, undefined);
+    // its own organisation's, and its own
+    writeFileSync(cfg, JSON.stringify({ projects: [{ ...BASE.projects[0], organisation: 'bluefin', tools: ['memory-beta', 'memory-alpha'] }, { ...BASE.projects[1], organisation: 'bluefin' }] }));
+    assert.deepEqual(loadProjects(cfg, { RULES: '1' }).projects[0]!.tools, ['memory-beta', 'memory-alpha']);
+    // *Harbor's memory beside a Bluefin project*: the load's part
+    writeFileSync(cfg, JSON.stringify({ projects: [{ ...BASE.projects[0], organisation: 'bluefin', tools: ['memory-beta'] }, { ...BASE.projects[1], organisation: 'harbor' }] }));
+    assert.throws(() => loadProjects(cfg, { RULES: '1' }), (e: Error) => e.message.startsWith(`${cfg}: project "alpha" tools: "memory-beta" is the memory of a project of the organisation "harbor"`), 'another organisation');
+    // a memory of no project of this node is no tool of it
+    writeFileSync(cfg, JSON.stringify({ projects: [{ ...BASE.projects[0], tools: ['memory-gamma'] }, BASE.projects[1]] }));
+    assert.throws(() => loadProjects(cfg, { RULES: '1' }), (e: Error) => e.message.startsWith(`${cfg}: project "alpha" tools: "memory-gamma"`), 'no such project');
+    // and, as every `tools` field, it loads only with the rules on
+    writeFileSync(cfg, JSON.stringify({ projects: [BASE.projects[0], { ...BASE.projects[1], tools: ['memory-alpha'] }] }));
+    assert.throws(() => loadProjects(cfg, {}), /project "beta" "tools" loads only with RULES=1/);
+  });
+});
+
 test('Not joined yet: a project of an organisation the node has not joined loads and is named once for the boot log', () => {
   withConfigDir((_dir, cfg) => {
     writeFileSync(cfg, JSON.stringify({ projects: [{ ...BASE.projects[0], organisation: 'bluefin' }, { ...BASE.projects[1], organisation: 'harbor' }] }));

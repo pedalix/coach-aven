@@ -23,6 +23,12 @@
 // call it is the rules' (src/rules.ts), decided per call. The bot serves each plugged tool as an MCP server
 // named after it (D3), so a name the session already has — an `mcp` entry, `host`, `sources`, another
 // plugged tool — is refused at load.
+//
+// A project's memory is one more tool of the node (D19): `memory-<slug>` for each project, read in-process from
+// the host's copy (brain/memorytool.ts), with no credential and never risky. It is joined to the defined tools
+// wherever the node's own tools are looked up (`nodeToolsOf`), so plugging, rules, calls and the record treat it
+// as any tool of the node. What sets it apart is its organisation: it belongs to its project's, not to the node
+// at large, so a project of another organisation cannot plug it in (`inOrganisation`).
 import { createTokenCache, INSTALLATION_OAUTH_ENV, oauthMint, resolveOAuthCredentials, validateGatewayOAuth, type GatewayOAuth, type GatewayProjectView } from './gwtoken.js';
 import { callTool, errorClass, headerValues, listTools, redact, REDACTED, toolError, type McpTool, type ToolResult } from './mcpprobe.js';
 import { SOURCES_SERVER_NAME } from './sources/mcp.js';
@@ -35,6 +41,8 @@ export const TOOL_NAME = /^[A-Za-z0-9_-]+$/;
 const NODE_NAME = /^[a-z0-9][a-z0-9-]*$/;
 /** The servers the bot serves under its own names (hostrouter.ts' `host`, sources/mcp.ts' `sources`). */
 export const BOT_SERVERS: readonly string[] = ['host', SOURCES_SERVER_NAME];
+/** A project's memory is the tool `memory-<slug>` (D19): the registry's `tools` list may not name one so. */
+export const MEMORY_PREFIX = 'memory-';
 
 /** One of the node's tools, as the registry's `tools` list defines it. It belongs to the node, not to a project. */
 export interface NodeTool {
@@ -47,6 +55,15 @@ export interface NodeTool {
   /** Every call waits for an approval (`session-authority`); the holder's word, carried in its catalogue (D11). */
   risky: boolean;
 }
+
+/**
+ * One of the node's own tools as every lookup sees it (`nodeToolsOf`): one the registry's `tools` list defines, or
+ * a project's memory, marked by `kind`. A defined tool belongs to the node; a memory to its project's organisation
+ * (none: to the node, as a defined tool does).
+ */
+export type OwnTool =
+  | { kind: 'defined'; name: string; risky: boolean; tool: NodeTool }
+  | { kind: 'memory'; name: string; risky: false; slug: string; organisation?: string };
 
 /** A tool a project plugs in: one of this node's (`node` absent) or another node's. */
 export interface PluggedTool {
@@ -96,6 +113,11 @@ export function parseNodeTools(raw: unknown): NodeTool[] {
     const o = entry as Record<string, unknown>;
     if (typeof o.name !== 'string' || !TOOL_NAME.test(o.name)) throw new Error(`tools[${i}]: "name" must be letters, digits, - and _, got ${JSON.stringify(o.name)}`);
     const label = `tool "${o.name}"`;
+    // Without regard to case, as the list's names are unique: `Memory-caldora` beside the bot's `memory-caldora`
+    // would be one name twice.
+    if (o.name.toLowerCase().startsWith(MEMORY_PREFIX)) {
+      throw new Error(`${label}: names beginning with "${MEMORY_PREFIX}" are the bot's — it serves each project's memory as "${MEMORY_PREFIX}<slug>"`);
+    }
     if (o.command !== undefined) {
       throw new Error(`${label} has a "command": a command runs only in a sandbox, as a project's "mcp" entry; a tool is an MCP server the bot reaches over HTTP, at its "url"`);
     }
@@ -116,11 +138,36 @@ export function parseNodeTools(raw: unknown): NodeTool[] {
 }
 
 /**
+ * The node's own tools, wherever they are looked up — the load's check of a project's `tools` field (as
+ * `parsePluggedTools`' `own`), the routes, the answer to a member node, the picture: the registry's defined tools
+ * (parsed), then `memory-<slug>` for each project, never risky, with its project's organisation. A slug outside a
+ * tool's alphabet gets none: the name is the MCP server's the agent sees (and memjournal.ts keeps no copy for it).
+ */
+export function nodeToolsOf(reg: { tools?: readonly NodeTool[]; projects: readonly { slug: string; organisation?: string }[] }): OwnTool[] {
+  return [
+    ...(reg.tools ?? []).map((t): OwnTool => ({ kind: 'defined', name: t.name, risky: t.risky, tool: t })),
+    ...reg.projects
+      .filter((p) => TOOL_NAME.test(p.slug))
+      .map((p): OwnTool => ({ kind: 'memory', name: MEMORY_PREFIX + p.slug, risky: false, slug: p.slug, ...(p.organisation ? { organisation: p.organisation } : {}) })),
+  ];
+}
+
+/**
+ * Whether one of the node's tools may be plugged in or named in an organisation's name: an ask's, or that of the
+ * project whose `tools` field, session or list it is (none: the node itself, or a local project). A project's memory
+ * stays in its organisation — never across two (`A project's memory stays in its organisation`); a tool with no
+ * organisation (every defined one, a local project's memory) belongs to the node and is never held back by it.
+ */
+export const inOrganisation = (t: { name: string; organisation?: string }, org: string | undefined): boolean => !t.organisation || !org || t.organisation === org;
+
+/**
  * A project's `tools` field (absent: none): `<name>` for one of `own`, `<node>/<name>` for another node's.
  * Throws naming the project and the entry. Whether the other node opens the tool is not checked here: a holder
- * that is away must not break a load (D7), and every call is decided by the holder anyway.
+ * that is away must not break a load (D7), and every call is decided by the holder anyway. `own` is the registry's
+ * defined tools, or `nodeToolsOf`, which adds the projects' memories: one carries its organisation, and a project of
+ * another organisation is refused it.
  */
-export function parsePluggedTools(raw: unknown, project: ProjectToolsView, own: readonly { name: string }[]): PluggedTool[] {
+export function parsePluggedTools(raw: unknown, project: ProjectToolsView, own: readonly { name: string; organisation?: string }[]): PluggedTool[] {
   if (raw === undefined) return [];
   const label = `project "${project.slug}" tools`;
   if (!Array.isArray(raw) || raw.some((t) => typeof t !== 'string')) {
@@ -132,7 +179,14 @@ export function parsePluggedTools(raw: unknown, project: ProjectToolsView, own: 
     const node = m?.[1];
     const name = m?.[2] ?? '';
     if (!m || !TOOL_NAME.test(name) || (node !== undefined && !NODE_NAME.test(node))) throw new Error(`${label}: "${entry}" is not "<name>" or "<node>/<name>"`);
-    if (node === undefined && !own.some((t) => t.name === name)) throw new Error(`${label}: "${name}" is not one of this node's tools (the registry's "tools" list)`);
+    const mine = node === undefined ? own.find((t) => t.name === name) : undefined;
+    if (node === undefined && !mine) throw new Error(`${label}: "${name}" is not one of this node's tools (the registry's "tools" list, or "${MEMORY_PREFIX}<slug>" of one of its projects)`);
+    if (mine && !inOrganisation(mine, project.organisation)) {
+      throw new Error(
+        `${label}: "${name}" is the memory of a project of the organisation "${mine.organisation}", and a project's memory stays in its organisation: ` +
+          `only a project of "${mine.organisation}", or of none, plugs it in`,
+      );
+    }
     if (node !== undefined && !project.organisation) {
       throw new Error(`${label}: "${entry}" is another node's tool, and only a project of an organisation reaches another node's tool (its "organisation" field)`);
     }

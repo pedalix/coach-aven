@@ -17,7 +17,7 @@ import {
 import { log } from './log.js';
 import { bitbucketRepos, repoProblems } from './repohost.js';
 import { validateComposerAuth, type ComposerAuthConfig } from './composerauth.js';
-import { parseNodeTools, parsePluggedTools, toolTokensInSandboxes, type NodeTool } from './nodetools.js';
+import { nodeToolsOf, parseNodeTools, parsePluggedTools, toolTokensInSandboxes, type NodeTool } from './nodetools.js';
 import { orgNameError } from './org/entry.js';
 
 // Registry of the projects the bot serves. ONE bot, MANY channels: each Slack channel
@@ -404,7 +404,9 @@ function loadTools(reg: ProjectsRegistry, path: string, env: Record<string, stri
   try {
     const own = parseNodeTools(reg.tools);
     if (reg.tools !== undefined) reg.tools = own;
-    for (const p of plugging) parsePluggedTools(p.tools, { slug: p.slug, organisation: p.organisation, mcp: (p.mcp ?? []).map((s) => s.name) }, own);
+    // the node's own tools are the defined ones and each project's memory, `memory-<slug>` (shared-tools D19)
+    const all = nodeToolsOf({ tools: own, projects: reg.projects });
+    for (const p of plugging) parsePluggedTools(p.tools, { slug: p.slug, organisation: p.organisation, mcp: (p.mcp ?? []).map((s) => s.name) }, all);
   } catch (e) {
     throw new Error(`${path}: ${e instanceof Error ? e.message : String(e)}`);
   }

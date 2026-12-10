@@ -744,6 +744,65 @@ describe('writing a rule (task 1.3): what the spec adds', () => {
 
 // ── 1.4 before a session asks ────────────────────────────────────────────────────────────────────
 
+describe("a project's memory stays in its organisation (shared-tools D19): what the spec adds", () => {
+  // `laptop` holds Bluefin's `caldora`, Harbor's `harborsite` and `ops`, a project of no organisation; `server` is a
+  // member node of Bluefin where Owen is signed in. The model has no thing a tool belongs to: these are the clauses
+  // of `reaches` and `available` marked "not in the model".
+  const ORG: Record<string, string> = { caldora: 'bluefin', harborsite: 'harbor' };
+  const AT: Record<string, string> = { c1: 'caldora', o1: 'ops', x1: 'tools' };
+  const f = home({
+    node: 'laptop', nodes: ['laptop', 'server'],
+    sessionProject: (s) => AT[s.name] ?? '',
+    owner: () => 'slack:U0SAM',
+    projectOrg: (p) => ORG[p.name] ?? '',
+    holds: (o) => o === 'bluefin' || o === 'harbor',
+    validSignIns: (b, o, n) => (b === 'laptop' && o === 'bluefin' && n === 'server' ? [{ person: 'owen@bluefin.example', groups: ['staff'] }] : []),
+    plugged: () => new Set(),
+    peer: () => false,
+  });
+  const memory = (slug: string): Thing => ({ kind: 'tool', name: `memory-${slug}` });
+  const owen = (on: Thing): Ask => ({ id: 'a1', from: 'server', org: 'bluefin', person: 'owen@bluefin.example', act: 'call', on });
+  const session = (id: string, on: Thing, from = 'laptop'): Ask =>
+    ({ id: 'a2', from, act: 'call', on, session: { id, project: AT[id] }, ...(from === 'laptop' ? {} : { org: '' }) });
+
+  test("Scenario: Harbor's memory beside a Bluefin project (the check's part) — a call of `memory-harborsite` in Bluefin's name is refused, `memory-caldora`'s is not", () => {
+    const rules = [written('bluefin:group:staff call node', 'cli')];
+    assert.equal(allowed(owen(memory('harborsite')), rules, f).ok, false);
+    assert.equal(allowed(owen(memory('caldora')), rules, f).ok, true);
+    // a tool that is nobody's memory is the node's, as before
+    assert.equal(allowed(owen({ kind: 'tool', name: 'notes' }), rules, f).ok, true);
+  });
+  test("a session of Bluefin's project is not let into Harbor's memory, whatever rule is written for it", () => {
+    const rules = [written('project:caldora call tool:memory-harborsite', 'cli'), written('project:caldora call node', 'cli')];
+    assert.equal(allowed(session('c1', memory('harborsite')), rules, f).ok, false);
+    assert.equal(allowed(session('c1', memory('caldora')), rules, f).ok, true);
+  });
+  test("Scenario: The neighbour's memory (the check's part) — `ops`, a project of no organisation, reads caldora's memory once a rule says so", () => {
+    assert.equal(allowed(session('o1', memory('caldora')), [], f).ok, false);
+    assert.equal(allowed(session('o1', memory('caldora')), [written('project:ops call tool:memory-caldora', 'cli')], f).ok, true);
+  });
+  test('a session of another node that speaks in no organisation\'s name does not reach an organisation\'s memory', () => {
+    // `server` as a paired installation of today: its asks are made in no organisation
+    const paired = { ...f, peer: (n: string) => n === 'server' };
+    const r: Rule = { who: { from: { kind: 'project', name: 'tools', node: 'server' } }, may: 'call', on: memory('caldora'), since: 0, by: 'cli' };
+    assert.equal(allowed(session('x1', memory('caldora'), 'server'), [r], paired).ok, false);
+    // the same rule on the memory of a project of no organisation is an ordinary rule on a tool
+    assert.equal(allowed(session('x1', memory('ops'), 'server'), [{ ...r, on: memory('ops') }], paired).ok, true);
+  });
+  test('a rule on a context opens no memory: a memory is no part of its project\'s context', () => {
+    assert.equal(allowed(owen(memory('caldora')), [written('bluefin:group:staff call context:bluefin', 'cli')], f).ok, false);
+  });
+  test('plugging: a memory fits a project of its own organisation or of none, never another organisation\'s', () => {
+    const plug = (project: string, slug: string): Ask =>
+      ({ id: 'a3', from: 'laptop', person: 'cli', act: 'change', on: { kind: 'project', name: project }, edit: { addTool: memory(slug) } });
+    assert.equal(fits(plug('caldora', 'harborsite'), [], f), false);
+    assert.equal(fits(plug('harborsite', 'caldora'), [], f), false);
+    assert.equal(fits(plug('ops', 'caldora'), [], f), true);
+    assert.equal(fits(plug('caldora', 'ops'), [], f), true);
+    assert.equal(fits(plug('caldora', 'caldora'), [], f), true);
+  });
+});
+
 describe('before a session asks (task 1.4): the model\'s stories', () => {
   test('notPluggedInTest', () => {
     const w = init();

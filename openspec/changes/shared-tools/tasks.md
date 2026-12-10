@@ -165,7 +165,7 @@
 
 ## 7. A project's memory
 
-- [ ] 7.1 `src/nodetools.ts`: the tools `memory-<slug>` for the registry's projects, joined to the node's own
+- [x] 7.1 `src/nodetools.ts`: the tools `memory-<slug>` for the registry's projects, joined to the node's own
       tools wherever those are looked up (the load's check of a project's `tools` field, the routes, the
       answer to a member node, the picture, which lists a memory tool only where a project plugs it in or a
       `call` rule names it, so a registry without a `tools` field and with no such rule shows the picture it
@@ -173,7 +173,7 @@
       answer to a member node and `propose_change`'s list; the `tools` list refuses a name beginning with
       `memory-`. Done when `src/nodetools.test.ts` has *A name the bot keeps* and *Harbor's memory beside a
       Bluefin project*, and a project that plugs its neighbour's memory loads [provides: tools.memory]
-- [ ] 7.2 `src/brain/memorytool.ts`: `records` and `record` over `readIndex` (`src/brain/store.ts`) and the
+- [x] 7.2 `src/brain/memorytool.ts`: `records` and `record` over `readIndex` (`src/brain/store.ts`) and the
       mirrored files, read with `readSnapshotFile` from `memoryRepoDir(slug)` (`src/memjournal.ts`), a missing
       record as a tool error, a result over the link's limit as `too large`; a record's index line as
       `index.json` holds it, its `provenance` included (counts and dates, derived by `company-brain`), and no line
