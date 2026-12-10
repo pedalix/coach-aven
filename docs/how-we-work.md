@@ -190,7 +190,8 @@ background leaves a receipt: what it checked, what it changed, how to undo it.
   minted per turn, a gateway policy in one place, audit by identity, nothing in the sandbox that
   should not be there (not true yet: [`security.md`](security.md#accepted-risks)). Its visible
   half is the operator's: what an agent may do is seen and changed in one place — settings on a
-  project and on a thread, requests approved in an ops channel — not typed as commands. Done when
+  project and on a thread, requests approved in an ops channel — not typed as commands (the
+  blocks and their order: [`control-plane.md`](control-plane.md)). Done when
   the gateway kit is public and canaried on a client-shaped installation, and a risky action is
   a named call a person approved.
 

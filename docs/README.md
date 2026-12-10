@@ -7,6 +7,8 @@ or a person lives in an installation's private ops repo (`infra/<slug>/`).
 
 - [Why CoachAven](why.md): who it is for, what it does differently, what it is not.
 - [How it is built and run](how-we-work.md): invariants, specs first, canary then tag, who does what.
+- [Control plane: where it is going](control-plane.md): organisation → people and nodes → operations; `aven login` and
+  `aven start`; the blocks, their order and the decisions, each with its status. Direction, not what runs today.
 - [Glossary](glossary.md): installation, project, sandbox, turn, surface, routine, credit and the rest, in a sentence each.
 - [Commands and buttons](commands.md): everything people can do with the agent (generated from the Home tab).
 - [Troubleshooting](troubleshooting.md): by symptom — the bot does not start, does not answer, the first turn fails.
