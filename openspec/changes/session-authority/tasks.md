@@ -55,7 +55,9 @@
 
 - [ ] 4.1 `RULES` in `src/config.ts` (the field itself: whichever change reads it first adds it),
       `docs/runtime-config.md`, and the `rules` ledger row's stage 3 in `docs/rollout.md` (only on a release where
-      the gates call the check, operators named first; watch: the record's size). At boot with `RULES=1`, stop with
+      the gates call the check, operators named first; watch: the record's size; a scratch node that serves nobody
+      may run `RULES=1` ahead of the stages, to build and smoke-test the scenarios, and an installation that serves
+      people follows them). At boot with `RULES=1`, stop with
       one sentence where everyone is the node's operator. Tests: unset, `/aven rules` is a question and neither
       `rules.jsonl` nor `record/` is created; set with nobody named, the boot stops and creates neither; set under
       the local sign-in link, it starts
@@ -138,10 +140,10 @@ one on production, and they ship as their own pull request.
 
 ## 8. With the other blocks
 
-- [ ] 8.1 `Facts.heard` and `Facts.groups` from the verifier, for a person who signed in from the chat and for the
+- [ ] 8.1 `Facts.validSignIns` and `Facts.peer` from the verifier, for a person who signed in from the chat and for the
       machine's own chat person too; an ask in no organisation's name keeps today's pinned peers. Tests: `otherOrganisationTest` and `notAMemberTest` on real
       proofs [needs: who.verify (organisation-membership 2.5)]
-- [ ] 8.2 `Facts.contextOf`, `Facts.holds` and the `context:<org>` thing from the node's contexts; the derived
+- [ ] 8.2 `Facts.projectOrg`, `Facts.holds` and the `context:<org>` thing from the node's contexts; the derived
       see rule of each organisation held; at each read of the contexts, a `revoke` line (`by: leave`) for every
       written rule that names an organisation the node does not hold or that is older than its present stay there.
       Tests: `contextsStayApartTest`, `ruleNeedsItsOrganisationTest`, `leaveTakesItsRulesTest` and

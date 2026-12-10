@@ -11,9 +11,9 @@ machines, its repositories, its credentials. They are spread over laptops, serve
 environments. CoachAven makes one network of agents out of them without moving any of it. A person
 signs in on any machine with their own account, starts it, and that machine is a node of the
 organisation. Its agents use the tools that other nodes open to them. Its operators see every
-agent in one picture and change what it may do from the chat. No key leaves the machine that holds
-it, no model sits in the middle, and there is no cloud to join: the only shared piece is a relay
-that cannot read what it carries.
+agent in one picture and, from the chat, change what it may do and add projects, on any node that
+lets them. No key leaves the machine that holds it, no model sits in the middle, and there is no
+cloud to join: the only shared piece is a relay that cannot read what it carries.
 
 ## How it holds together
 
@@ -121,7 +121,25 @@ All seven blocks are specified. None is built.
 ## How we get there
 
 Seven blocks, each its own OpenSpec change, each built only when the maintainer says so and a
-consumer is named: picture → organisation → rules → node → shared tools → changes from the chat →
-shared sessions ([`architecture.md`](architecture.md#blocks)). They share one formal model, so
-they can be built in parallel: every task says which task of another block it waits for, and most
-wait for none.
+consumer is named ([`architecture.md`](architecture.md#blocks)). The build follows six scenarios,
+in this order:
+
+1. **The picture.** `orch inventory` shows what each project's agent has and who can reach it
+   (block 1).
+2. **A tool or a project from the chat, on one node.** "Add this tool to that project", "add this
+   project": the bot proposes, somebody who may make the change applies it, and the change is
+   recorded and can be undone, an added project until it has a sandbox (blocks 3 and 6, and the
+   one-node half of 5).
+3. **Another project's memory.** A project reads its neighbour's memory as the tool
+   `memory-<slug>`, when a rule lets it (block 5).
+4. **A new machine.** `aven login <organisation>`, `aven start`: the node joins the organisation,
+   and people and nodes are known by the organisation's provider (blocks 2 and 4).
+5. **A tool on another node.** A project plugs `<node>/<tool>`, and the node that holds it decides
+   each call. A person's own coding agent uses the same tools beside the node, at a project's path
+   (block 5).
+6. **A project on another node.** From a session here, add a project there and plug tools into it;
+   the node that has it decides (block 6 over the link).
+
+Shared sessions (block 7) come after these. The blocks share one formal model, so they can be
+built in parallel: every task says which task of another block it waits for, and most wait for
+none.

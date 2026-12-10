@@ -98,7 +98,8 @@ and, from another node, with the proof that came with it.
 
 The session's conversation SHALL get one line for each act that writes or takes back rules on the session, naming
 them, who acted and, from another node, that node; and one line when somebody starts watching it. A rule on what
-holds the session SHALL show in `rules` and not in the conversation.
+holds the session SHALL show in `rules` and not in the conversation. A session with no conversation, as a person's
+own client's, SHALL get no line; `rules` shows its rules.
 
 #### Scenario: A node's operator lets herself in
 
@@ -117,6 +118,12 @@ holds the session SHALL show in `rules` and not in the conversation.
 
 - **WHEN** Mira opens a watching thread on Owen's session
 - **THEN** Owen's thread shows one line saying that Mira of Bluefin, on `server`, is watching
+
+#### Scenario: A session with no conversation
+
+- **WHEN** Owen, `laptop`'s operator, runs `/aven allow session:mcp:nora@bluefin.example:caldora call tool:notes
+  for 1h`
+- **THEN** no line is posted anywhere, and `/aven rules session:mcp:nora@bluefin.example:caldora` shows the rule
 
 ### Requirement: A turn written from elsewhere shows its speaker
 
@@ -240,7 +247,8 @@ node restarts, a watcher SHALL be told so and SHALL go on from what is kept sinc
 
 A coding-agent session a person runs on their own machine SHALL be a session of the node they run there, opened in
 its web chat (the one `aven start` runs when it names no driver) and shared by rules like any other. A coding agent
-the node did not start SHALL be no session of the node, and no rule or watch SHALL name it.
+the node did not start SHALL be no session of the node. Its connection to a project's path of the people's endpoint
+is one (`agent-mcp-endpoint`) with no conversation: nobody SHALL watch, write into or approve for it.
 
 #### Scenario: Owen shares from his laptop
 
@@ -250,8 +258,15 @@ the node did not start SHALL be no session of the node, and no rule or watch SHA
 
 #### Scenario: A coding agent the node did not start
 
-- **WHEN** Owen runs `claude` himself in a terminal on `laptop`
+- **WHEN** Owen runs `claude` himself in a terminal on `laptop`, with no `.mcp.json` that names the node
 - **THEN** no session of the node exists for it, and no rule or watch can name it
+
+#### Scenario: His coding agent at a project's path
+
+- **WHEN** Owen's `claude` connects to `/mcp/caldora` on `laptop`, and Owen types
+  `/watch session:mcp:owen@bluefin.example:caldora` in `laptop`'s web chat
+- **THEN** the connection is that session, a `call` rule can name it, and the watch is refused: the session has no
+  conversation
 
 ### Requirement: Nothing changes until somebody shares or watches
 

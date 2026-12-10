@@ -36,8 +36,9 @@ and a place in the watcher's own chat to show it.
   node answers with what changed or, near the deadline, with nothing. Every ask is checked again, so a `revoke` or
   a leave ends watching at the next ask. The hub sees sizes and times only.
 - **On a person's own machine.** The node they run there is where their sessions live: `aven start` gives them
-  the web chat, and its sessions are shared like any other. A coding agent the node did not start stays out of
-  reach: the bot cannot see it, and the node mounts nothing of the machine.
+  the web chat, and its sessions are shared like any other. A coding agent the node did not start cannot be
+  watched, written into or approved for: the node runs no conversation for it and mounts nothing of the machine;
+  its connection to a project's path is a session for `call` (`shared-tools`).
 
 ## Capabilities
 
