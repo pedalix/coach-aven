@@ -35,17 +35,17 @@
 
 ## 3. The loaded-config record
 
-- [ ] 3.1 `configFingerprint(registryPath)` in `src/inventory.ts`: SHA-256 over the registry file and
+- [x] 3.1 `configFingerprint(registryPath)` in `src/inventory.ts`: SHA-256 over the registry file and
       `projects.d/*.md` in path order — tests: an edited prompt file changes it, a file for an unknown slug
       changes it, the same bytes under another directory give the same value
-- [ ] 3.2 `configLoaded` in `src/state.ts` with a setter; written at start (`src/chat/root.ts`) and after a
+- [x] 3.2 `configLoaded` in `src/state.ts` with a setter; written at start (`src/chat/root.ts`) and after a
       successful reload with the reloading person (`src/chat/core/operate.ts`) — tests: a failed reload keeps
       the earlier record; the reload's reply text and the registry swap are what they were
       (`src/chat/core/operate.test.ts`)
-- [ ] 3.3 The document's `config` part: the disk fingerprint, the recorded one, `in-force` / `pending` /
+- [x] 3.3 The document's `config` part: the disk fingerprint, the recorded one, `in-force` / `pending` /
       `unknown`, the time of the recorded load — tests for each state, `unknown` when the state has no record
       [provides: inventory.loaded-config]
-- [ ] 3.4 A test that a start and a reload with this change write nothing to the state but the record, and
+- [x] 3.4 A test that a start and a reload with this change write nothing to the state but the record, and
       that the recorded Slack call snapshots are unchanged (`npm test` without `UPDATE_SNAPSHOTS`)
 
 ## 4. The fleet view

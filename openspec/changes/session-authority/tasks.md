@@ -41,15 +41,15 @@
 
 ## 3. A session's owner and a turn's speaker (bucket 2, no flag)
 
-- [ ] 3.1 `ChatRecord.owner` in `src/state.ts`, set in `src/turn.ts` when a person's message creates the
+- [x] 3.1 `ChatRecord.owner` in `src/state.ts`, set in `src/turn.ts` when a person's message creates the
       `ChatRecord`, never for `cron:`, `a2a:` or poller keys (nobody's sessions, whose turns have no speaker), kept
       by `restartSession`. Tests in `src/state.test.ts` and the turn engine's tests: a thread, a DM, `/aven
       <question>`, a routine, a restart of the session
-- [ ] 3.2 The speaker: `TurnOpts.asker` kept in the engine's `current` map, in `inflight.speaker` and in
+- [x] 3.2 The speaker: `TurnOpts.asker` kept in the engine's `current` map, in `inflight.speaker` and in
       `QueuedTurn.speaker` (`src/queuejournal.ts`); `resumeQueuedTurns` and restart recovery pass on the speaker of
       the turn they continue. Tests: a replayed queued turn keeps its speaker; a line written by an older release
       replays without one [provides: rules.session]
-- [ ] 3.3 `docs/security.md`, retention table: the owner on the thread binding, the speaker in `queue.jsonl`
+- [x] 3.3 `docs/security.md`, retention table: the owner on the thread binding, the speaker in `queue.jsonl`
 
 ## 4. The journal, the flag and the commands (`RULES=1`)
 

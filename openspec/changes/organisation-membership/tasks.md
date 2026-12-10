@@ -107,7 +107,7 @@
       after a stop completes; a later join pins a new time → tests in `src/org/node.test.ts` and story test
       `leaveNeedsTheOperatorTest` (the rules' side of leaving is `session-authority`'s, with
       `leaveTakesItsRulesTest`)
-- [ ] 6.4 `src/projects.ts`: the `organisation` field (one valid name, a list refused); a project of an organisation
+- [x] 6.4 `src/projects.ts`: the `organisation` field (one valid name, a list refused); a project of an organisation
       not joined named once in the boot log; a configuration without the field loads exactly as today →
       `src/projects.test.ts` [provides: who.context]
 - [ ] 6.5 `docs/runtime-config.md`: `orgs.json` and `signins/` (the node's own state: not in the ops overlay, not
