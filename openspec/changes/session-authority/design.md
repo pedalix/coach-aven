@@ -88,11 +88,11 @@ calls the functions that decide today, so it cannot drift from them:
 
 | Source | Derived rules |
 |---|---|
-| the node's operators (`isOperatorNow`) | none: they own everything on the node but sessions, and write a session's rules by the check's second clause |
+| the node's operators (`isOperatorNow`, and the home drive gate in front of it) | none: they own everything on the node but sessions, and write a session's rules by the check's second clause. An operator the home allow-list leaves out is none, as the router asks the actor gate before the operator one |
 | an organisation the node holds (`who.context`) | `<org>:group:<its operators group> see context:<org>` |
 | `workspaces`, `teamProjects` | `<s>:[<T>/]* see project:<p>` for each project `p` tenant `T` serves |
 | `teamAccess` (`effectiveAccess`) | open: `<s>:[<T>/]* open project:<p>` and `… write project:<p>`; allow-list: the same per listed user and admin |
-| `messaging.accept` of `p` | `<inst>/<agent>` → `project:<inst>/<agent> open project:<p>`; `<agent>` → `project:<agent> open …`; `*` → `project:<q> open …` per project `q` of `p`'s domain; `user:<e>` → `mcp:<e> open …`; `group:<g>` → `mcp:group:<g> open …` |
+| `messaging.accept` of `p` | `<inst>/<agent>` → `project:<inst>/<agent> open project:<p>`; `<agent>` → `project:<agent> open …`; `*` → `project:<q> open …` per project `q` all of whose sessions' conversation keys (each chat workspace serving it, its shadow conversations) carry `p`'s domain, as `domainOfKey` reads them; `user:<e>` → `mcp:<e> open …`; `group:<g>` → `mcp:group:<g> open …` |
 | tools plugged into `p` today (`mcp` entries; `host`, `sources` as `routesFor` registers them) | `project:<p> call tool:<name>`; a `tools` field (`shared-tools`) derives none |
 | live grants (`activeGrants`) | `project:<p> call tool:github.<capability> until <end>` |
 
@@ -285,6 +285,10 @@ it reads the contexts; the model's nodes always name their operators.
   production with no `rules differ` line, then the switch; every existing test and Slack call snapshot unchanged.
 - **[Names] An organisation named like a surface or a kind cannot be named in a rule.** → Block 2 refuses such
   names (assumed of `who.entry`).
+- **[Viewer-level operator verbs] With the home workspace on an allow-list, an operator it leaves out runs `usage`
+  and `grant` (and with `OPERATOR_CONTROLS` `operators`, `model`, `effort`) today; the table, which has one operator
+  level, refuses them.** → Accepted as a narrowing at step 2: it takes rights away and gives none. The equivalence
+  test lists these asks one by one (`RESTRICTED.known`), so nothing else can hide behind it.
 
 ## Migration Plan
 
