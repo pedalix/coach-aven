@@ -36,9 +36,9 @@
 
 ## 3. One OIDC round trip
 
-- [ ] 3.1 Move `src/chat/web/oidc.ts` to `src/oidc.ts`; the web chat imports it from there and
+- [x] 3.1 Move `src/chat/web/oidc.ts` to `src/oidc.ts`; the web chat imports it from there and
       `src/chat/imports.test.ts` names the new path → the web chat's tests pass unchanged
-- [ ] 3.2 `src/oidc.ts`: a public client without a secret, a nonce, redirect and scopes given by the caller, the ID
+- [x] 3.2 `src/oidc.ts`: a public client without a secret, a nonce, redirect and scopes given by the caller, the ID
       token and the refresh token returned, and a refresh call → `src/oidc.test.ts` against a fake provider; the
       web chat's calls and its recorded behaviour unchanged
 
@@ -63,18 +63,18 @@
 
 ## 5. The sign-in
 
-- [ ] 5.1 `src/org/node.ts`: begin (PKCE verifier, state, salt, nonce, `prompt=login` and `max_age=0`, the address
+- [x] 5.1 `src/org/node.ts`: begin (PKCE verifier, state, salt, nonce, `prompt=login` and `max_age=0`, the address
       with `offline_access` only where discovery lists it) and complete (the exchange, then `verifyProof` with the
       node's own key) → `src/org/node.test.ts` with a fake provider; a token with another nonce, and one whose
       `auth_time` is an hour old or missing, leave nothing behind and say why
-- [ ] 5.2 The loopback listener on the documented fixed port, open only while a sign-in waits, ten minutes, one use →
+- [x] 5.2 The loopback listener on the documented fixed port, open only while a sign-in waits, ten minutes, one use →
       tests: a second request and a late one are refused
-- [ ] 5.3 Sign-in files `signins/<org>/<digest>.json` in the installation directory (the digest over the command
+- [x] 5.3 Sign-in files `signins/<org>/<digest>.json` in the installation directory (the digest over the command
       line and the proven e-mail, or over a chat identity): directory 0700, file 0600, temporary file and rename;
       logs carry a fingerprint, never a token → tests: the modes; two people at the command line keep two files; a
       marker token absent from every log line; `deploy.sh runtime-files` names neither `signins/` nor `orgs.json`,
       and `infra/deploy/ops.example/.gitignore` names both
-- [ ] 5.4 Renewal at half the lifetime, for as long as the provider answers, keeping the first and the newest token,
+- [x] 5.4 Renewal at half the lifetime, for as long as the provider answers, keeping the first and the newest token,
       with no clock of its own; a renewed token kept only with the first's `auth_time`; a refused refresh ends
       renewing; an unreachable provider retried with a growing delay; for a command-line sign-in, `alertOps` when
       an hour is left and at the lapse (a log line where no alert channel is set), and `signInsOf(org)` with each
@@ -85,7 +85,7 @@
       nothing kept and one sentence that names no address; no e-mail, no address) and `signOut(org, for)`, which
       deletes the file and its refresh token → tests in `src/org/node.test.ts`: Mira completing Sam's address
       leaves nothing; a difference of case matches [provides: who.sign-in]
-- [ ] 5.6 `proofFor(org, person?)`: the proof an envelope carries, of the person it names when they are signed in
+- [x] 5.6 `proofFor(org, person?)`: the proof an envelope carries, of the person it names when they are signed in
       on this node, otherwise of any sign-in in force there → tests: Sam's ask carries Sam's proof; a routine's ask
       carries some proof and names nobody; after Sam's `signOut` his asks carry none of his
 - [ ] 5.7 `docs/security.md`: `orgs.json` and the sign-in files in the *Retention* table; among the accepted risks,
@@ -99,11 +99,11 @@
       after either; with `RULES` off the bot counts none and says so once → tests in `src/org/node.test.ts`: no
       file means no context, and then nothing new is read, offered or drawn; a bad file fails the load and names
       it; `join` refuses while `RULES` is off, before a browser opens; rules off later, then on again
-- [ ] 6.2 `join(source, redirect)`, with no bot running: a directory or a file, the entry's six fields and its id
+- [x] 6.2 `join(source, redirect)`, with no bot running: a directory or a file, the entry's six fields and its id
       shown with where it came from, a held organisation refused with its pinned issuer named, then the sign-in
       file and the pin with its time, in that order; no rule written → story tests `pinnedOnceTest`, `rejoinTest`,
       `directLoginTest` and `lyingHubTest`'s first step (a newcomer is shown, and pins, what the directory says)
-- [ ] 6.3 `leave(org)`, with no bot running, for the node's own operator only: the sign-ins, then the pin; a rerun
+- [x] 6.3 `leave(org)`, with no bot running, for the node's own operator only: the sign-ins, then the pin; a rerun
       after a stop completes; a later join pins a new time → tests in `src/org/node.test.ts` and story test
       `leaveNeedsTheOperatorTest` (the rules' side of leaving is `session-authority`'s, with
       `leaveTakesItsRulesTest`)
