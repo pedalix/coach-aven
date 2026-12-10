@@ -256,6 +256,10 @@ export interface Config {
   // OPERATOR_CONTROLS=1: named operators, a project's model and effort from chat, the operator's Home section
   // (OpenSpec operator-controls). Off → the earlier operator rule, no new verbs, the same Home and Session card.
   operatorControls: boolean;
+  // RULES=1: the written rules and their journal (rules.jsonl), the `allow`/`revoke`/`rules` commands, the check of
+  // every call the bot serves a session, approvals and the record (OpenSpec session-authority, D11). Off → none of
+  // it exists and nothing new is read or written; the boot stops where everyone is the node's operator (ruletable.ts).
+  rules: boolean;
   // Pin for the sandbox Claude Code CLI (x.y.z). Warm sandboxes converge to it in place at
   // chat prep / nightly housekeeping; the image build bakes the same pin. Unset → sandboxes
   // keep whatever their image shipped (and the daily drift check nags). See cliversion.ts.
@@ -517,6 +521,7 @@ export function loadConfig(): Config {
     repoSkills: repoSkillsEnv(process.env.REPO_SKILLS),
     outboundFiles: outboundFilesEnv(process.env.OUTBOUND_FILES),
     operatorControls: operatorControlsEnv(process.env.OPERATOR_CONTROLS),
+    rules: rulesEnv(process.env.RULES),
     claudeCliVersion: cliVersionEnv(),
     github: githubAuth(),
     ...(bitbucketAuth(process.env) ? { bitbucket: bitbucketAuth(process.env) } : {}),
@@ -585,5 +590,7 @@ export function autoStopMinutesEnv(raw: string | undefined): number {
 export const repoSkillsEnv = (v: string | undefined): boolean => (v ?? '').trim() === '1';
 /** OPERATOR_CONTROLS: exactly `1` → on (operator-controls); unset or anything else → off. */
 export const operatorControlsEnv = (v: string | undefined): boolean => (v ?? '').trim() === '1';
+/** RULES: exactly `1` → on (session-authority: the journal, the commands, the per-call check, approvals, the record); unset or anything else → off. */
+export const rulesEnv = (v: string | undefined): boolean => (v ?? '').trim() === '1';
 /** OUTBOUND_FILES: exactly `1` → on (outbound-files: the agent's outbox is posted into the thread); unset or anything else → off. */
 export const outboundFilesEnv = (v: string | undefined): boolean => (v ?? '').trim() === '1';

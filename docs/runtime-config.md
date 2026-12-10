@@ -782,6 +782,64 @@ chat's Home page takes the same view as `/home` (`homeView` in `src/chat/core/in
 | --- | --- | --- |
 | `OPERATOR_CONTROLS` | unset (off) | `1` turns on the operators list and a project's model and effort from chat |
 
+
+## Rules (`RULES`)
+
+Off by default. OpenSpec `session-authority`; the kernel is `src/rules.ts`, the table and its journal
+`src/ruletable.ts`, the record `src/record.ts` (all pure or file-local, tested). With `RULES` unset nothing below is
+read, written or created, and every gate answers as it does today.
+
+**The table.** Every answer of the node — who may see, open, write into, change or call what — comes from one table of
+rules, `<who> <verb> <what>`. Most of it is **derived**: computed at each check from what already decides today,
+never stored, so it cannot drift from its source — a grant's rule ends with the grant, a reload's change counts at
+the next ask:
+
+| Source | Rules |
+| --- | --- |
+| a surface's home workspace, `workspaces` (`teamProjects`) | `<surface>:* see project:<p>`, `<surface>:<tenant>/* see …` for another workspace; none on a surface whose home is unresolved (it serves nobody) |
+| `teamAccess` (open, or an allow-list) | `… open` and `… write project:<p>` for `*` or for each listed user and admin |
+| `messaging.accept` | `project:<agent> open project:<p>`, `project:<inst>/<agent> open …` for another node's; `*` for every project whose sessions all ask from `<p>`'s own domain — the tenant their conversation keys carry, as the messaging service reads it (a project two workspaces share asks nobody); `mcp:<e-mail>`, `mcp:group:<g>` |
+| the project's MCP entries, the bot's host server, its `sources` block | `project:<p> call tool:<name>` |
+| a live `/aven grant` | `project:<p> call tool:github.<capability> until <end>` |
+| an organisation the node holds | `<org>:group:<operators> see context:<org>` |
+
+The node's operators (`OPERATOR_CONTROLS` above, the driver's own setting) need no rule: they own every thing on the
+node except a session, which is its owner's. An operator is also someone the home workspace lets drive: as the router
+asks the drive gate first today, an operator the home allow-list (`/aven users restrict`) leaves out is none. The one
+place this narrows today's answers: the operator verbs open to viewers (`usage`, `grant`, and with
+`OPERATOR_CONTROLS` `operators`, `model`, `effort`) answer such a person today and are refused by the table. A derived
+`write` counts only in the session's own conversation. `src/ruletable.equivalence.test.ts` asks every person,
+project and verb of prod- and home-shaped fixtures — and of a home on an allow-list, two surfaces whose `workspaces`
+block lists the web organisation, an unresolved home — of today's functions and of the table, with the flag on and
+off, in a grant and after it, and requires the same answers but those listed ask by ask.
+
+**The journal.** `rules.jsonl` in the installation directory holds the **written** rules and the revokes, one JSON line
+each, appended and never rewritten; it is replayed at every start. The table is the derived rules minus the revoked
+ones, plus the written rules still in force. A revoke of a derived rule outlives a reload (its source still gives it); a
+rule whose end passed while the bot was down simply no longer counts. A torn last line is skipped and the next append
+starts on a new line; a line of an unknown operation is skipped.
+
+**The record.** `record/<YYYY-MM>.jsonl`: one line per ask the node decided — when, which ask, by which way (`chat`,
+`cli`, `session`, `link`), the node, the person, session, speaker and approver, the verb and the thing, `done` or
+`refused`, and the rule (or `owner`/`operator`) that allowed it. Never a message's text, a tool's input or its answer.
+Best-effort, like the usage log: a write that fails is logged and the ask goes on.
+
+**Named operators first.** Rules need someone to write them, so a node where everyone is the operator — Slack's home
+workspace without `OPERATOR_CONTROLS=1` and a named operator — does not start with `RULES=1`; the boot stops with:
+
+> RULES=1 needs named operators, and everyone in the home workspace of slack is one here: start without RULES, set
+> OPERATOR_CONTROLS=1 and name one with `/aven operators add @person`, then set RULES=1 again
+
+A driver that names its operators (`TEAMS_OPERATORS`, `WEB_OPERATORS`, the web chat's local sign-in link) starts.
+
+**Status.** Built: the table, the journal, the record line and the boot check (`rulesAtBoot`). The `allow`/`revoke`/
+`rules` commands, the per-call check and approvals come with the change's later tasks; until the composition root
+calls `rulesAtBoot`, `RULES=1` changes nothing.
+
+| Env | Default | Meaning |
+| --- | --- | --- |
+| `RULES` | unset (off) | exactly `1` turns on the journal (`rules.jsonl`), the record (`record/`) and the boot check above |
+
 ## Repo skills (`REPO_SKILLS`)
 
 A multi-repo project's sessions start in the project folder, where no repo's `.claude/skills` is visible. With

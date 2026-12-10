@@ -56,6 +56,10 @@ export const shadowDir = (env?: Env): string => installPath('shadow', env);
 export const mirrorsCacheDir = (env?: Env): string => installPath('mirrors', env);
 /** `secrets/<tool>/<NAME>`: a tool's credentials put on the machine by a person (OpenSpec `chat-write-path` D12, secrets.ts). */
 export const secretsDir = (env?: Env): string => installPath('secrets', env);
+/** `rules.jsonl`: the written rules and the revokes, one line each, with `RULES=1` only (OpenSpec `session-authority` D4, ruletable.ts). */
+export const rulesPath = (env?: Env): string => installPath('rules.jsonl', env);
+/** `record/<YYYY-MM>.jsonl`: one line per ask the node decided, with `RULES=1` only (OpenSpec `session-authority` D10, record.ts). */
+export const recordDir = (env?: Env): string => installPath('record', env);
 /** The projects config default: `projects.config.json` in the installation directory (`PROJECTS_CONFIG_PATH` wins). */
 export const projectsConfigDefault = (env?: Env): string => installPath('projects.config.json', env);
 /** `data/` in the installation directory unless `AVEN_DATA_DIR` (absolute, or relative to the installation directory) says otherwise. */
