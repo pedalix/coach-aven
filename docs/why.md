@@ -11,9 +11,10 @@ It is open source (Apache-2.0) and self-hosted: one Node process you run, sandbo
 host you own, your Slack or Teams app, your GitHub App, your own Claude Code credit. One
 person maintains it and runs it for real installations.
 
-This page is the story: who it is for, what problem it solves, how it is built and why that shape,
-and what it is not. The mechanism behind every claim is in the rest of `docs/` (index:
-[`docs/README.md`](README.md)); the behaviour of record is in `openspec/specs/`.
+This page is the story of what runs today: who it is for, what problem it solves, how it is built
+and why that shape, and what it is not. Where it is going is [`vision.md`](vision.md). The
+mechanism behind every claim is in the rest of `docs/` (index: [`docs/README.md`](README.md)); the
+behaviour of record is in `openspec/specs/`.
 
 ## Who it is for
 
@@ -202,6 +203,16 @@ Halden is a five-person product company. One project, one channel, one agent.
   subscription token to try it (`claude setup-token`; every project shares its rate limits), or an
   Anthropic API key for a team or clients (billed per key at list prices, which `/aven usage`
   reports, and limited by the key's own workspace).
+
+## Where it is going
+
+Today one installation is one island: its own files, its own list of people, its own tools, and
+an operator who keeps the picture of several installations in their head. The direction is an
+organisation's network of agents — sign in from any machine with your own account, start it, and
+the machine is a node whose agents use the tools the organisation's other nodes offer, while
+every key stays where it is and the operators see and change everything from the chat. The
+picture, what it is like and what does not move: [`vision.md`](vision.md). The target in parts
+and the order of building it: [`architecture.md`](architecture.md).
 
 ## Status
 

@@ -141,7 +141,7 @@ once, under the table.
   say not to paste the JSON form into a public place, and nothing in this change sends it anywhere.
 - **The fleet view sees only installations with an overlay in the checkout and SSH to their box.** A node on
   someone else's machine is invisible to it. → Accepted for this change: the document is the contract, and
-  the link between installations (block 3 of `docs/control-plane.md`) replaces the transport, not the
+  the link between installations (block 4 of `docs/architecture.md`) replaces the transport, not the
   document.
 - **A probe mints a token outside the bot's cache.** One extra client-credentials request per gateway route
   and run. → Only with `--probe`; the docs say it is a look, not something to schedule every minute.

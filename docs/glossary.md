@@ -33,6 +33,10 @@ The words these docs use, each in a sentence or two.
 - **DinD and Sail.** Docker inside the sandbox, so that a Laravel Sail stack can run there. The plain sandbox image has none.
 - **Quickstart.** The trial installation in `quickstart/`: the web chat and unprivileged local sandboxes, driven by
   one command, `quickstart/coach-aven up` ([`quickstart.md`](quickstart.md)).
+- **Organisation, node, session owner** (the target, [`architecture.md`](architecture.md); not built). An organisation
+  is the people its identity provider confirms and the machines they signed in from. A node is one such machine: an
+  installation that joined an organisation. A session's owner is the person who opened it; the session acts with that
+  person's rights.
 - **CoachAven and `aven`.** The product is CoachAven everywhere people read it, the agent's own voice included. Two
   names keep the short form on purpose, because renaming them would break what installations already have: the
   `/aven` command (an installed Slack slash command) and the `aven-` channel prefix (`SLACK_CHANNEL_PREFIX`).

@@ -11,6 +11,8 @@ context: |
   2 (default-preserving with a test proving today's prod shape) or 3 (flag off by default, canary
   first). The host runs deterministic code only — no model calls in the bot process; models run in
   sandboxes. Pure logic lives in its own module with a *.test.ts beside it.
+  Direction: docs/vision.md and docs/architecture.md (the target, seven blocks, decisions with their status).
+  A proposal that belongs to one of those blocks says which, and does not decide what the page marks open.
 
 # Quote any rule that contains ": " (as the long specs rule below is): unquoted, YAML reads it as a mapping and
 # OpenSpec silently drops the WHOLE rules block. Check with `openspec instructions proposal --change <name>` that

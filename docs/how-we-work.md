@@ -2,36 +2,34 @@
 
 The working rules of this project in one place. Most are enforced by a test, a script, a CI job
 or a file you can open, and the page that holds the mechanism is linked; the rest are decisions
-you can read in `openspec/`. [`why.md`](why.md) is the story; this is the method.
+you can read in `openspec/`. [`why.md`](why.md) is the story of what runs,
+[`vision.md`](vision.md) is where it is going, [`architecture.md`](architecture.md) is the target
+in parts; this is the method.
 
 ## Invariants
 
-Decided once, before any product was picked, and not renegotiated per feature.
+Decided once and not renegotiated per feature. They hold today and they hold in the target.
 
 - **The unit is the project.** Data, tools, prompts, memory, usage and billing are per project.
   People belong to many projects; who may drive is decided per workspace, and a workspace sees
   the projects its `workspaces` entry lists.
-- **No model in the control plane.** The orchestrator and the sources daemon run deterministic
-  code. Thinking happens in sandboxes, on the installation's own model credit. The bench (`src/lab/`)
-  and the CLI probe may call a model on the operator's machine; production never does.
-- **The orchestrator's own credentials never enter a sandbox.** Tokens are minted on the host per
-  project, before every turn for GitHub (an hour) and at most daily for the gateway (a day); only
-  the token enters a sandbox, never the App key or the client secret. The Claude credential and the
-  MCP credentials a project declares are files inside its sandbox, so treat them as readable by
-  the model. Every turn and every ingested message, ticket, transcript and activity record is
-  scrubbed of secret-shaped strings first (`src/scrub.ts`).
-- **The bot is a service identity.** The person asking is never the caller: the bot's tools see
-  the project and the conversation, the person is recorded where they act (a rating, a Send, the
-  envelope journal when it is on), and a turn's cost and the gateway's audit line join on the
-  conversation. What the bot may reach is decided by the installation, its tokens, its gates and
-  its gateway policy. What it does inside that reach is instruction (the git flow, the read-only
-  review): Claude Code runs in the sandbox with its permission prompts off, so the reach is the
-  guard.
-- **Project definitions are files, not clicks.** What describes a project, its repositories,
-  prompt, tools and sources, is a file in a repository, and what can be derived is rendered: the
-  system prompt from three layers, project facts from scanners. What people flip at runtime, an
-  auto-review, a watched pull request, a routine, who may drive, lives in `state.json`, which the
-  bot owns.
+- **Control, not thinking: no model in the control plane.** The orchestrator and the sources
+  daemon run deterministic code. Thinking happens in sandboxes, on the installation's own model
+  credit. The bench (`src/lab/`) and the CLI probe may call a model on the operator's machine;
+  production never does.
+- **A credential stays where it is used.** The orchestrator's own credentials never enter a
+  sandbox: tokens are minted on the host per project, before every turn for GitHub (an hour) and
+  at most daily for the gateway (a day); only the token enters a sandbox, never the App key or the
+  client secret. The Claude credential and the MCP credentials a project declares are files inside
+  its sandbox, so treat them as readable by the model. Every turn and every ingested message,
+  ticket, transcript and activity record is scrubbed of secret-shaped strings first
+  (`src/scrub.ts`).
+- **The reach is the guard, and the owner of a resource sets it.** What an agent may reach is
+  decided outside its sandbox: by the installation, its tokens, its gates and its gateway policy.
+  What it does inside that reach is instruction (the git flow, the read-only review): Claude Code
+  runs in the sandbox with its permission prompts off.
+- **No closed cloud.** You run it. Between installations there is only a relay that cannot read
+  what it carries and vouches for nobody ([`hub.md`](hub.md)); anyone can run their own.
 - **Public mechanism, private specifics.** This repository documents and tests mechanisms under
   fictional names. Anything that names a host, a tenant, a customer or a person lives in an
   installation's private ops repo. CI enforces it (`scripts/public-guard.sh`, gitleaks).
@@ -41,6 +39,30 @@ Decided once, before any product was picked, and not renegotiated per feature.
 - **Learn in shadow before deciding live.** A feature that learns from people derives and shows
   first. It earns the right to hold a decision before it earns the right to make one, and it audits
   its own confident calls ([`attribution.md`](attribution.md)).
+
+### Rules of today that the target replaces
+
+These are how the code works now. Each stands until the block of
+[`architecture.md`](architecture.md#blocks) that replaces it is specified and merged; none is
+worked around in the meantime.
+
+- **The bot is a service identity.** The person asking is never the caller: the bot's tools see
+  the project and the conversation, the person is recorded where they act (a rating, a Send, the
+  envelope journal when it is on), and a turn's cost and the gateway's audit line join on the
+  conversation. *Replaced by session authority (block 3):* a session has an owner and acts with
+  the owner's rights inside the project's ceiling; more only by an explicit, time-boxed grant to
+  that session.
+- **Project definitions are files, not clicks.** What describes a project, its repositories,
+  prompt, tools and sources, is a file in a repository, and what can be derived is rendered: the
+  system prompt from three layers, project facts from scanners. What people flip at runtime, an
+  auto-review, a watched pull request, a routine, who may drive, lives in `state.json`, which the
+  bot owns. *Replaced by the write path (block 6):* a definition is changed by an operation a
+  person approved and lives in the node's own store, with the history and the backup a repository
+  gives today.
+- **Installations trust each other pair by pair.** Each pins the other's keys by hand
+  ([`hub.md`](hub.md#joining-a-hub)). *Replaced by the organisation (blocks 2 and 4):* a person
+  signs in on a machine with their own account at the organisation's identity provider, and that
+  makes it a node of the organisation.
 
 ## Specs first
 
@@ -119,6 +141,9 @@ gateway to copy and adapt (`infra/gateway/`) and a template for a new ops repo
 | the rollout ledger: what is in flight and why | the plan: what this installation decided, and when |
 | runbooks for operations every installation has | notes on this installation's quirks |
 
+This is how an installation is defined today. The target — sign in, start, and change everything
+else from the chat — is in [`vision.md`](vision.md).
+
 ## Who does what
 
 | Role | Responsible for |
@@ -167,12 +192,17 @@ trusted. An automatic operation (a review, a fix, one day a merge) starts in sha
 live once its precision has been measured on that installation, and whatever runs in the
 background leaves a receipt: what it checked, what it changed, how to undo it.
 
-- **Reach.** The operations a team runs on its own installation, reachable from where the team
-  already works. Our own surfaces are Slack and the web chat (Teams where a tenant lives there);
-  another one only when a consumer cannot be served otherwise. MCP and A2A make the same
-  operations answer from Claude, another MCP client or another installation's agent. Done when a
-  client installation is stood up from the templates without anyone having to rediscover a step,
-  and one of its agents answers a question asked from a client this project did not build.
+The directions say why. What is built for them next — seven blocks, their order and the decisions
+taken so far — is in [`architecture.md`](architecture.md#blocks).
+
+- **Reach.** An organisation's agents, reachable from where its people already work and from any
+  machine one of them signs in on. Our own surfaces are Slack and the web chat (Teams where a
+  tenant lives there); another one only when a consumer cannot be served otherwise. MCP and A2A
+  make the same operations answer from Claude, another MCP client or another installation's
+  agent. A machine becomes a node by a sign-in and a start, and its agents use the tools the
+  organisation's other nodes offer. Done when a client installation is stood up without anyone
+  having to rediscover a step, a second machine joins an organisation by signing in, and one of
+  its agents answers a question asked from a client this project did not build.
 - **Context.** The agent reads what the team reads, with exact readouts instead of guesses,
   wherever the data is allowed to live. Done when a tenant's store runs on the tenant's own
   infrastructure with the bot only forwarding calls.
@@ -186,14 +216,14 @@ background leaves a receipt: what it checked, what it changed, how to undo it.
   person reads — before it is a diff. Attribution learns from people, audits itself and stays in
   shadow until it has earned a decision. Done when the loop decides live for one tenant with
   measured precision, and one project's changes are approved as specs.
-- **Trust.** Keys, data and decisions where a client's security reviewer expects them: tokens
-  minted per turn, a gateway policy in one place, audit by identity, nothing in the sandbox that
-  should not be there (not true yet: [`security.md`](security.md#accepted-risks)). Its visible
-  half is the operator's: what an agent may do is seen and changed in one place — settings on a
-  project and on a thread, requests approved in an ops channel — not typed as commands (the
-  blocks and their order: [`control-plane.md`](control-plane.md)). Done when
-  the gateway kit is public and canaried on a client-shaped installation, and a risky action is
-  a named call a person approved.
+- **Trust.** Keys, data and decisions where a client's security reviewer expects them: the
+  organisation's own identity provider says who is who, a credential stays on the machine that
+  uses it, a session acts with its owner's rights and gets more only by a named grant for a time,
+  the owner of a resource checks every call, and nothing is in the sandbox that should not be
+  there (not true yet: [`security.md`](security.md#accepted-risks)). Its visible half is the
+  operator's: what each agent can reach is seen in one picture and changed from the chat, not in
+  a repository. Done when the gateway kit is public and canaried on a client-shaped installation,
+  and a risky action is a named call a person approved.
 
 Proactive work is the work that lowers the cost of the first consumer: the install path, the
 documentation, a demo, the probe of a new CLI version. It never presumes which feature that
