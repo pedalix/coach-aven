@@ -25,8 +25,8 @@
 - [ ] 2.1 `src/inventorycli.ts` + registration in `src/cli.ts`: `orch inventory [slug] [--json]`; unknown slug →
       the existing slugs on standard error, status 2; a registry that does not load → the registry's message,
       non-zero — a test drives the action with a temporary installation directory
-- [ ] 2.2 A test that the command leaves every file of the installation directory byte-identical and opens no
-      network connection (the config loads with fetch stubbed to throw)
+- [ ] 2.2 A test that the command leaves every file of the installation directory byte-identical and, without
+      `--probe`, opens no network connection (the config loads with fetch stubbed to throw)
 - [ ] 2.3 `docs/commands.md` (the command, both forms, an invented two-project example) and
       `docs/runtime-config.md` (what "unset" and "literal" mean) — the documented command runs as written in a
       scratch installation directory
@@ -59,17 +59,34 @@
       including a run while the lock file exists
 - [ ] 4.4 `infra/README.md` and `docs/commands.md`: `npm run fleet`, what each column means, that it only reads
 
-## 5. Rollout
+## 5. The probe
 
-- [ ] 5.1 `docs/rollout.md`: the ledger row — bucket 2, no flag, the tests that prove a start and a reload are
+- [ ] 5.1 `src/mcpprobe.ts`: `initialize` → `notifications/initialized` → `tools/list` over streamable HTTP with
+      `fetch` injected and a time limit; returns tool names or a reason built from the status, the time-out or
+      the error class — `src/mcpprobe.test.ts` with a fake fetch: a JSON answer, an event-stream answer, 401
+      with a challenge, a time-out, a body that echoes the authorization header (not in the reason)
+- [ ] 5.2 `--probe` in `orch inventory`: every entry with a URL asked at once, headers resolved as
+      `buildMcpServers` does, a gateway route's token from `oauthMint` with the project's or the installation's
+      pair and kept in memory only; local-command entries marked not probed; tools, the vantage point, the time
+      and failed probes in the document and the totals; status 0 with failures — tests with a fake fetch and a
+      fake mint, and the marker test of 1.3 extended to probed output
+- [ ] 5.3 `--probe` passed through `deploy.sh <slug> inventory` and `npm run fleet`, with the two extra columns —
+      `src/fleet.test.ts` for a line with a failed probe; a test that without the flag no probe is requested
+- [ ] 5.4 `docs/commands.md` and `infra/gateway/README.md`: the probe beside `check.mjs` — what it shows, that it
+      asks from the bot's host, and that a listed tool does not prove the upstream's credential
+
+## 6. Rollout
+
+- [ ] 6.1 `docs/rollout.md`: the ledger row — bucket 2, no flag, the tests that prove a start and a reload are
       otherwise unchanged
-- [ ] 5.2 `npm run typecheck` and `npm test` pass; `openspec validate agent-inventory --strict` passes
-- [ ] 5.3 Canary installation: `orch inventory` there compared by hand with its registry and `.env` names;
-      `npm run fleet` shows it with counts and the other installations as "release has no inventory" —
-      findings fixed before the next stage is shipped
+- [ ] 6.2 `npm run typecheck` and `npm test` pass; `openspec validate agent-inventory --strict` passes
+- [ ] 6.3 Canary installation: `orch inventory` there compared by hand with its registry and `.env` names;
+      `orch inventory --probe` compared with `check.mjs` on one gateway route; `npm run fleet` shows the canary
+      with counts and the other installations as "release has no inventory" — findings fixed before the next
+      stage is shipped
 
 ## Workflow follow-up
 
 - Archive the change into `openspec/specs/inventory/` after the merge.
-- Follow-ups named in the proposal, each its own change when asked for: listing the tools an MCP server
-  offers with the bot's credentials; the inventory in the operator's part of the Home.
+- Follow-ups, each its own change when asked for: the inventory in the operator's part of the Home; a write
+  path (who may change a project's tools from chat, and how a gateway's config follows).

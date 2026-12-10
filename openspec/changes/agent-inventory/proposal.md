@@ -31,17 +31,22 @@ from another installation — has to show first.
   routines.
 - **The bot records the config it loaded**: a fingerprint and a time at start and at every successful reload.
   The inventory compares it with the files on disk and says when a reload is pending.
+- **The tools each remote entry really offers, on request**: `orch inventory --probe` asks every MCP entry
+  that has a URL — a gateway route included — as the bot would, and lists the tool names that credential is
+  offered. What a gateway's rules hide is absent from the list, so this is the agent's effective tool set
+  without reading the gateway's own config. No tool is called.
 - **A fleet view**: `npm run fleet [slug…] [--json]` in the checkout that holds the overlays asks every staged
   installation for its inventory, in parallel, and prints one table: version, projects, MCP entries, unset
   references, active grants, pending reload, and whether the ops checkout matches the installation. An
-  installation that does not answer is listed as such.
+  installation that does not answer is listed as such. With `--probe` each line also counts the tools offered
+  and the entries that did not answer.
 - `deploy.sh <slug> inventory`: the one step the fleet view runs per installation.
 
 Out of scope: changing anything (no writes to config or state beyond the loaded-config record); a chat surface
-(the Home, `/aven access` and the web chat keep what they show); asking an MCP server which tools it offers
-(a live call with the bot's credentials — a follow-up); what a sandbox holds beyond its declared config (tools
-an agent installed, logins it made); a database or a central store; installations the checkout has no overlay
-for.
+(the Home, `/aven access` and the web chat keep what they show); changing a gateway's routes, rules or
+credentials, or reading its config; calling a tool; the tools of a local-command entry, which exists only inside
+a sandbox; what a sandbox holds beyond its declared config (tools an agent installed, logins it made); a
+database or a central store; installations the checkout has no overlay for.
 
 ## Capabilities
 
@@ -60,6 +65,8 @@ None. `ship` keeps `where` as it is; the fleet view is a separate command over t
 - `src/inventory.ts` (new, pure, tested): the inventory document from a registry, the state and the presence of
   environment names; the config fingerprint; the text table.
 - `src/inventorycli.ts` (new) and `src/cli.ts`: the `inventory` command.
+- `src/mcpprobe.ts` (new, tested with a fake `fetch`): the MCP handshake and tool listing over HTTP that
+  `infra/gateway/check.mjs` does by hand; the gateway token comes from the existing mint (`src/gwtoken.ts`).
 - `src/state.ts`: one record, the loaded config (fingerprint, time, who reloaded). `src/chat/root.ts` and
   `src/chat/core/operate.ts`: write it at start and after a successful reload.
 - `infra/deploy/deploy.sh`: the `inventory` command. `src/fleet.ts` (new, pure, tested) and `src/shipcli.ts`:
@@ -68,4 +75,5 @@ None. `ship` keeps `where` as it is; the fleet view is a separate command over t
 - No Slack, Teams or web surface changes, so the Home tab and the other cheat-sheets stay as they are.
 - Rollout bucket: **2 — default-preserving.** No flag: the commands are new and read-only, and the bot's one
   new act is writing the loaded-config record, which nothing reads but the inventory. A test proves that a
-  start and a reload behave as today apart from that record.
+  start and a reload behave as today apart from that record. The probe is the only part that uses the network,
+  and only when asked for.

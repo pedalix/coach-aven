@@ -21,6 +21,11 @@ See `proposal.md` for the motivation. Read on `main` (`026c1b6`), 2026-12-10:
   on the box with `dssh` (directly for `DEPLOY_HOST=localhost`). The image's entry point is the CLI
   (`Dockerfile`), so `docker compose exec -T bot …` reaches every `orch` command with the bot's environment.
 - **A CLI that reads the installation without the bot** exists: `orch routines list` (`src/routinescli.ts`).
+- **What a gateway decides is not in the bot's files.** A gateway route's allow-list, its targets and the
+  upstream credentials live in the gateway's own config on the gateway's host (`infra/gateway/README.md`); the
+  bot knows a route's URL and how to get a token for it. A tool no rule allows is neither listed nor callable
+  there, so asking the route as the bot shows exactly what the agent gets. `infra/gateway/check.mjs` does that
+  by hand for one route and one credential.
 
 ## Goals / Non-Goals
 
@@ -36,7 +41,9 @@ See `proposal.md` for the motivation. Read on `main` (`026c1b6`), 2026-12-10:
 - Any write path. This change gives the view that a write path would need; it decides nothing about one.
 - A chat surface. The document is shaped so the Home's operator part can take it later.
 - A store, a service or a listener. The fleet view is a command on the operator's machine.
-- Calling MCP servers to list their tools, or looking inside sandboxes.
+- Managing a gateway: its routes, rules, targets and credentials stay where they are and are not read. The
+  probe sees a gateway only through what it answers.
+- Calling a tool, or looking inside sandboxes.
 
 ## Decisions
 
@@ -102,6 +109,23 @@ check the project-editing skill does by hand before every edit.
 **D10. No flag.** Bucket 2: two new commands, one script, one state field nothing else reads. A flag would add
 a ledger stage for behaviour nobody can observe without typing the new command.
 
+**D11. The probe asks the route, not the gateway's config.** `src/mcpprobe.ts` does the handshake
+`check.mjs` does — `initialize`, `notifications/initialized`, `tools/list` over streamable HTTP, a JSON answer
+or an event stream — with `fetch` injected, a time limit per entry and all entries at once. Headers are
+resolved as `buildMcpServers` resolves them; a gateway route's token comes from `oauthMint` with the pair
+`resolveOAuthCredentials` picks, held in memory for the one request. Only tool names are kept: descriptions,
+schemas and a server's instructions are an upstream's text and can be long. *Rejected:* parsing the gateway's
+config for its rules — it lives on another host in a format that moves between gateway releases, and the rules
+are expressions whose effect depends on the caller; the answer to "what does this agent get" is what the route
+says. *Rejected:* probing from inside the project's sandbox — the truest vantage point, but it needs a running
+container per project and wakes every sandbox of the fleet for a read-out.
+
+**D12. The probe says what it does not prove.** It runs on the bot's host, and an entry's URL has to be
+reachable from the sandbox, not from there: a failure reads "no answer from the bot's host", never "broken".
+A listed tool proves the route and the bot's credential, not the upstream's own credential — a server may list
+its tools to anyone and refuse the call (`check.mjs` says the same). The text form carries both sentences
+once, under the table.
+
 ## Risks / Trade-offs
 
 - **The inventory can be read as "what the agent can do", and it is "what the agent is configured with".** A
@@ -115,6 +139,10 @@ a ledger stage for behaviour nobody can observe without typing the new command.
   a failure line, which is the truth.
 - **Ids and e-mail addresses in terminal output and in `--json` files.** → The operator's own data; the docs
   say not to paste the JSON form into a public place, and nothing in this change sends it anywhere.
+- **A probe mints a token outside the bot's cache.** One extra client-credentials request per gateway route
+  and run. → Only with `--probe`; the docs say it is a look, not something to schedule every minute.
+- **A probe's failure reason could carry what a server echoed.** → The reason is built from the HTTP status,
+  the time-out or the mint's own error class, never from a response body; the no-secret test covers it.
 - **Schema drift between releases in one fleet.** → The document carries `schema`; the fleet view renders the
   fields it knows and prints the schema number beside an installation whose number is higher than its own.
 

@@ -117,8 +117,8 @@ who gave it, and the project's routines with whether each is on. An expired gran
 ### Requirement: The inventory runs without the bot and changes nothing
 
 `orch inventory` SHALL read the installation directory's files and the process environment, and SHALL work
-whether or not a bot process is running. It SHALL NOT write any file, contact a sandbox, a chat platform, an
-MCP server or a token endpoint, or mint a token.
+whether or not a bot process is running. It SHALL NOT write any file. Without `--probe` it SHALL NOT contact a
+sandbox, a chat platform, an MCP server or a token endpoint, or mint a token.
 
 #### Scenario: The bot is stopped
 
@@ -129,6 +129,54 @@ MCP server or a token endpoint, or mint a token.
 
 - **WHEN** `orch inventory` has run
 - **THEN** no file of the installation directory has changed
+
+### Requirement: A probe lists the tools each remote entry offers
+
+With `--probe`, for every MCP entry that has a URL, `orch inventory` SHALL ask the server as the bot would for a
+new conversation — the same headers, and for a gateway route a token minted with the client pair that project
+uses — and list the names of the tools the server offers that credential. It SHALL NOT call any tool.
+
+#### Scenario: A gateway route that allows two tools
+
+- **WHEN** `shop`'s gateway route allows `search_issues` and `get_issue_details` of a server that has ten tools
+- **THEN** the probed entry lists those two names and no others
+
+#### Scenario: No probe asked for
+
+- **WHEN** `orch inventory` runs without `--probe`
+- **THEN** no entry lists tools, and each remote entry is marked not probed
+
+### Requirement: A probe that fails is shown on its entry
+
+When a probed server does not answer within the time limit, answers with an HTTP error, or the gateway token
+cannot be minted, the inventory SHALL show that entry with the reason and no tools, probe the other entries
+all the same, count the failure in the totals, and still exit with status 0.
+
+#### Scenario: A route that refuses the credential
+
+- **WHEN** `booking`'s route answers 401 and `shop`'s answers with its tools
+- **THEN** `booking`'s entry says the server refused the credential, `shop`'s lists its tools, and the totals
+  count one failed probe
+
+### Requirement: A probe says where it asked from and what it skipped
+
+Probed results SHALL be marked as seen from the machine the command ran on, with the time. An entry that is a
+local command SHALL be marked not probed, with the reason that it exists only inside a sandbox.
+
+#### Scenario: A local-command entry
+
+- **WHEN** a project declares an entry with a `command` and no URL
+- **THEN** the entry is marked not probed and names the reason
+
+### Requirement: A probe leaves no credential behind
+
+A token minted for a probe SHALL be used for that probe only: it SHALL NOT be written to a file, to the state
+or to a sandbox, and neither it nor any header value SHALL appear in the output or in a failure's reason.
+
+#### Scenario: A server that echoes the request in its error
+
+- **WHEN** a server answers 403 with a body that repeats the authorization header it received
+- **THEN** the entry's reason gives the status and nothing of the body
 
 ### Requirement: A registry that does not load is reported
 
@@ -236,6 +284,17 @@ installation or of the checkout, and SHALL NOT take the ship lock.
 
 - **WHEN** a `ship` holds its lock and `npm run fleet` starts
 - **THEN** the fleet view runs and prints its table
+
+### Requirement: The fleet view can ask for a probe
+
+`npm run fleet --probe` SHALL ask each installation for its inventory with the probe, where that installation
+runs, and add to each line the number of tools offered and the number of entries whose probe failed. Without
+`--probe` no installation SHALL be asked to contact an MCP server.
+
+#### Scenario: One installation with a failing route
+
+- **WHEN** `npm run fleet --probe` runs and one installation has an entry that does not answer
+- **THEN** that installation's line counts one failed probe and the tools of its other entries
 
 ### Requirement: The fleet view has a JSON form
 
