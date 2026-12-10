@@ -34,11 +34,11 @@ tests, and group 6 plugs the real ones in.
 
 ## 2. Listings at the hub
 
-- [ ] 2.1 Add the `listings(org, name, box, since)` table to `hub/src/store.ts` as its third
+- [x] 2.1 Add the `listings(org, name, box, since)` table to `hub/src/store.ts` as its third
   migration (`MIGRATIONS[3]`, `SCHEMA_VERSION` 3), with at most 16 listings per name and 1000 names
   per organisation id (oldest kept), removed with the name; verify in `hub/test/hub.test.ts`
   (limits, removal, a store at version 2 gains the table and keeps its names).
-- [ ] 2.2 Handle the client frame `listing` in `hub/src/hub.ts` (the whole set, under the `allow`
+- [x] 2.2 Handle the client frame `listing` in `hub/src/hub.ts` (the whole set, under the `allow`
   throttle) and send `listed` to every connected node listed under an id on each change; verify in
   `hub/test/hub.test.ts`: a second node, a stranger who learns nothing, two ids at one provider
   kept apart, a withdrawal, and an old client's frames unchanged.
@@ -47,12 +47,12 @@ tests, and group 6 plugs the real ones in.
 
 ## 3. The envelope's new fields
 
-- [ ] 3.1 Add the frames `listing` and `listed` and the payload fields `org`, `box`, `proof` and
+- [x] 3.1 Add the frames `listing` and `listed` and the payload fields `org`, `box`, `proof` and
   `ask {deadline, person, session, act, on, edit, input, speaker, approver}` to
   `src/messaging/protocol.ts`, with the methods
   `do` and `done`; verify in `src/messaging/protocol.test.ts` that an envelope without `org` seals
   byte for byte as today and that today's parser drops `do`.
-- [ ] 3.2 Carry a thing of another node in `src/messaging/protocol.ts`, in block 3's text form
+- [x] 3.2 Carry a thing of another node in `src/messaging/protocol.ts`, in block 3's text form
   (`<kind>:<node>/<name>`); verify in `src/messaging/protocol.test.ts`, including that `<name>@<host>` stays
   refused.
 

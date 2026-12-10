@@ -1,35 +1,35 @@
 ## 1. The entry
 
-- [ ] 1.1 `src/org/entry.ts`: the entry type and `parseOrgEntry` (exactly the six fields, the two defaults, the
+- [x] 1.1 `src/org/entry.ts`: the entry type and `parseOrgEntry` (exactly the six fields, the two defaults, the
       ten words of the rules' text form refused as names, one sentence that names a missing, unknown or bad field),
       with no `node:` import so that the hub can use it → `src/org/entry.test.ts` over the requirements' scenarios,
       and a case in `src/messaging/imports.test.ts` that `entry.ts` imports nothing from `node:`
-- [ ] 1.2 `orgId(entry)` beside it: the hash of the whole entry, defaults filled in, unpadded base64url, through the
+- [x] 1.2 `orgId(entry)` beside it: the hash of the whole entry, defaults filled in, unpadded base64url, through the
       global `crypto.subtle`, which Node and the Worker both have → tests: a fixed vector; changing any one of the
       six fields changes the id; a default left out and the same default written give one id; an entry from a
       directory and the same entry from a file give one [provides: who.entry]
 
 ## 2. The proof and its verification (pure)
 
-- [ ] 2.1 `src/org/proof.ts`: `commitment(orgId, signingKey, salt)` and the proof's shape
+- [x] 2.1 `src/org/proof.ts`: `commitment(orgId, signingKey, salt)` and the proof's shape
       `{v, org, salt, first, newest?}` with its parser → `src/org/proof.test.ts`: a fixed vector; changing any one
       input changes the nonce
-- [ ] 2.2 `verifyProof(proof, {entry, keys, presenterKey, now})`: the exact issuer, the audience and `azp`, one
+- [x] 2.2 `verifyProof(proof, {entry, keys, presenterKey, now})`: the exact issuer, the audience and `azp`, one
       subject and one `auth_time` in both tokens, the first token's `auth_time` at most five minutes before its
       `iat`, RS256 and ES256 through `node:crypto`, `none` and HMAC refused, the nonce recomputed, the age from the
       newest `iat`, five minutes of skew → tests with keys made in the test, one per refusal (a token without
       `auth_time`, an old `auth_time`, the token of a later sign-in behind an earlier first token), and story tests
       `forgeryTest`, `removalWaitsTest`, `phishedSignInTest` (another node presents the proof) and `lyingHubTest`
       (a proof of another provider refused where the real one is pinned)
-- [ ] 2.3 The person and the groups: the verified e-mail lower-cased, `email_verified: false` and a missing e-mail
+- [x] 2.3 The person and the groups: the verified e-mail lower-cased, `email_verified: false` and a missing e-mail
       refused, the entry's groups claim as an array, an overage refused with its sentence, a missing claim as no
       groups → tests with claims shaped like Cognito's, Entra's and Okta's, fictional values only
-- [ ] 2.4 What a verified proof says: its node a member node until the proof ends; its person a member, in the
+- [x] 2.4 What a verified proof says: its node a member node until the proof ends; its person a member, in the
       proof's groups and whatever those are, for the ask that carried it and no longer; nothing in an organisation
       without a pin; two contexts with one issuer kept apart → story tests `newMachineTest` (its first two steps),
       `chatSignInTest` (a person on the node itself) and `shareNeedsHerSignInTest`; an ask without a proof finds
       no person, though one was verified a moment before
-- [ ] 2.5 `src/org/keys.ts`: discovery under the pinned issuer with the exact-issuer check, keys by id read again
+- [x] 2.5 `src/org/keys.ts`: discovery under the pinned issuer with the exact-issuer check, keys by id read again
       hourly and at most once per five minutes on an unknown id, the last keys for up to a day while the provider
       cannot be reached, `fetch` and the clock injected → `src/org/keys.test.ts`: a rotation, twenty made-up key ids
       in a minute causing one read, a discovery document for another issuer, an outage [provides: who.verify]
@@ -44,10 +44,10 @@
 
 ## 4. The hub
 
-- [ ] 4.1 `hub/src/config.ts`: the optional `orgs` key, each value through `parseOrgEntry`, a bad entry making
+- [x] 4.1 `hub/src/config.ts`: the optional `orgs` key, each value through `parseOrgEntry`, a bad entry making
       the configuration invalid → `hub/test/hub.test.ts`: every existing configuration in the tests parses as
       before; a bad entry fails `/health`
-- [ ] 4.2 `hub/src/index.ts`: `GET /orgs/<name>` answered by the Worker from the configuration without waking the
+- [x] 4.2 `hub/src/index.ts`: `GET /orgs/<name>` answered by the Worker from the configuration without waking the
       object, 404 with one body otherwise and for `/orgs/` → tests for a known name, an unknown one, and an
       installation that holds the same name [provides: who.directory]
 - [ ] 4.3 `/signin`, passed to the object: the installation named by the state, `{t: "signin", state, code | error}`

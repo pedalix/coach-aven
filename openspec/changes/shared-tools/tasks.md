@@ -2,26 +2,26 @@
 
 ## 1. A node's tools and a project's plugged tools (pure)
 
-- [ ] 1.1 `src/nodetools.ts`: parse the registry's top-level `tools` list (name, `url`, `headers` or `oauth`,
+- [x] 1.1 `src/nodetools.ts`: parse the registry's top-level `tools` list (name, `url`, `headers` or `oauth`,
       `risky`) and a project's `tools` field (`<name>` or `<node>/<name>`), with the refusals of the spec: a
       `command`, a name twice, an unknown own name, a collision with an `mcp` entry, `host`, `sources` or another
       plugged tool, another node's tool in a project with no organisation (the project's organisation is the
       caller's argument: 3.3 reads it from the project, and until then every project has none). Done when
       `src/nodetools.test.ts` covers each refusal and the scenarios *A tool on the server* and *One name from two
       nodes*
-- [ ] 1.2 `src/projects.ts`: load both fields through 1.1, only with `RULES=1` (otherwise fail naming the field
+- [x] 1.2 `src/projects.ts`: load both fields through 1.1, only with `RULES=1` (otherwise fail naming the field
       and the flag), at boot and at `/aven reload`. Done when `src/projects.test.ts` has *Without the rules*, and
       the prod-shaped and home-shaped fixtures load unchanged, and has *A token a sandbox would also hold* [needs: rules.table (session-authority 4.2)] [provides: tools.defined]
 
 ## 2. The node's own tools, served by the bot
 
-- [ ] 2.1 `src/mcpprobe.ts` (from `agent-inventory`; create it here if that change has not landed): add
+- [x] 2.1 `src/mcpprobe.ts` (from `agent-inventory`; create it here if that change has not landed): add
       `tools/call` beside `tools/list`, with `fetch` injected and a time limit per call, and an option that refuses
       to connect when the address's host name resolves to a loopback, link-local or private address (the address
       it connects to is checked, not only the name). Done when `src/mcpprobe.test.ts` covers a JSON answer, an
       event-stream answer, HTTP 401 and 502, the time limit, and a host name that resolves to 127.0.0.1 or
       10.0.0.5: refused with the option, nothing sent, and called without it
-- [ ] 2.2 `src/nodetools.ts`: resolve a tool's headers from the bot's environment and an `oauth` tool's token
+- [x] 2.2 `src/nodetools.ts`: resolve a tool's headers from the bot's environment and an `oauth` tool's token
       through `src/gwtoken.ts` with the installation's pair, kept in memory; redact every resolved value in a
       result to `[redacted]`; set 2.1's connect-time check for each tool whose definition an ask wrote
       (`config-writes` says which; none until then), and answer its refusal as a tool error naming the address.

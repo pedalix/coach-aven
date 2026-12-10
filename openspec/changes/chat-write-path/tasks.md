@@ -37,7 +37,7 @@
 
 ## 2. The store and the history
 
-- [ ] 2.1 `src/projects.ts`: split `loadProjects` into `parseRegistry(json, path, env)` and the file read; boot and
+- [x] 2.1 `src/projects.ts`: split `loadProjects` into `parseRegistry(json, path, env)` and the file read; boot and
       `reload` behave as before. `src/projects.test.ts` passes unchanged, plus one test that a candidate failing a
       check is refused with the loader's message
 - [ ] 2.2 Refuse an edit while the fingerprint of the files on disk differs from the configuration in force.
@@ -135,7 +135,7 @@
 
 ## 5. Credentials on the machine
 
-- [ ] 5.1 `src/secrets.ts`: `secretValue(tool, name)`, the file `secrets/<tool>/<NAME>` read at each call;
+- [x] 5.1 `src/secrets.ts`: `secretValue(tool, name)`, the file `secrets/<tool>/<NAME>` read at each call;
       `setSecret` and `unsetSecret` with 0700 directories, 0600 files and names `[A-Z0-9_]+`.
       `src/secrets.test.ts`: modes, a rejected name, two tools with one name keeping two values, an unset taking
       effect at once [provides: change.secrets]

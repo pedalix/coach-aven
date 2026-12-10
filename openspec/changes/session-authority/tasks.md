@@ -1,21 +1,21 @@
 ## 1. The rule and the check (pure)
 
-- [ ] 1.1 `src/rules.ts`: `Verb`, `Thing`, `Who`, `Rule`, `Ask` and the text form, `parseRule` and `formatRule`
+- [x] 1.1 `src/rules.ts`: `Verb`, `Thing`, `Who`, `Rule`, `Ask` and the text form, `parseRule` and `formatRule`
       (design D1). Tests in `src/rules.test.ts`: every rule in the spec's scenarios round-trips; `slack:*`,
       `slack:T0HARB/*`, `mcp:group:support`, `project:server/shop`, a session key holding `:` and `/`
       (`a2a:home/owen-ops:…`); an unknown verb and an organisation spelled like a reserved word are refused
-- [ ] 1.2 `allowed(ask, rules, facts)`, its second clause included (one of the node's operators, or the command
+- [x] 1.2 `allowed(ask, rules, facts)`, its second clause included (one of the node's operators, or the command
       line, asking there to `change` a session), and a derived `write` for chat people counted only in the
       session's own conversation. Tests named after the model's stories, with its cast as fixture facts: `projectRuleTest`, `noRuleNoCallTest`,
       `grantEndsTest`, `contextsStayApartTest`, `localIsLocalTest`, `shareIsPersonalTest`,
       `nodesRuleIsForOtherNodesTest`, `notAMemberTest`, `operatorWritesTheRuleTest`, and the check's part of
       `grantTest`, `otherOrganisationTest`, `wholeNodeRuleTest` [provides: rules.check]
-- [ ] 1.3 `fits(ask, rules, facts)` for `allow` and `revoke`: about the thing asked, later than now, a who naming
+- [x] 1.3 `fits(ask, rules, facts)` for `allow` and `revoke`: about the thing asked, later than now, a who naming
       only an organisation the node holds, the longest grant (4 h, 30 min by default) for a rule naming one session
       unless that session is nobody's and on this node (`timeBoxed`), a revoke that names a rule in the table.
       Tests: `noSelfGrantTest`, `ruleAboutAnotherThingTest`, `ruleNeedsItsOrganisationTest`, `grantTooLongTest`,
       `grantRevokedTest`, `endlessRuleOnlyForOwnRoutineTest`, a routine's rule without an end, a revoke of no rule
-- [ ] 1.4 `beforeAsking(…)`: the speaker may write, no speaker only in a session nobody owns; the tool is plugged
+- [x] 1.4 `beforeAsking(…)`: the speaker may write, no speaker only in a session nobody owns; the tool is plugged
       in; a risky call was approved. Tests: `notPluggedInTest`, `unshareTest`, `watchIsNotWriteTest`,
       `operatorJoinsTest`, `operatorJoinsNoRightsTest`, `operatorNeedsTheRuleTest`, `pluggedIsNotAllowedTest`,
       `ownerRightsOnlyTest`, `routineTest`, `routineIsNobodyTest`, `noSpeakerOnlyInARoutineTest`,
@@ -24,11 +24,11 @@
 
 ## 2. The derived table, beside the gates (bucket 2, no flag)
 
-- [ ] 2.1 `src/ruletable.ts` `derive(registry, state)` per design D2, calling `teamProjects`, `effectiveAccess`, the
+- [x] 2.1 `src/ruletable.ts` `derive(registry, state)` per design D2, calling `teamProjects`, `effectiveAccess`, the
       accept parsers, the host routes' registration decision (exported once, as `agent-inventory` task 1.4 does:
       whichever change lands first moves it) and `activeGrants`; the node's operators from `isOperatorNow`. Tests in
       `src/ruletable.test.ts`, one per source row
-- [ ] 2.2 `src/ruletable.equivalence.test.ts`: prod-shaped and home-shaped registries and states (client workspaces
+- [x] 2.2 `src/ruletable.equivalence.test.ts`: prod-shaped and home-shaped registries and states (client workspaces
       with allow-lists, accept lists with agents, `*` and people, a live grant), `OPERATOR_CONTROLS` on and off; for
       every person × project × verb, today's function and `allowed` over `derive` agree
 - [ ] 2.3 The check beside each gate (design D2, step 1): at the operator, viewer and drive levels
@@ -61,7 +61,7 @@
       one sentence where everyone is the node's operator. Tests: unset, `/aven rules` is a question and neither
       `rules.jsonl` nor `record/` is created; set with nobody named, the boot stops and creates neither; set under
       the local sign-in link, it starts
-- [ ] 4.2 `rules.jsonl` (`rulesPath` in `src/paths.ts`): append, fold and replay at start; the table is the derived
+- [x] 4.2 `rules.jsonl` (`rulesPath` in `src/paths.ts`): append, fold and replay at start; the table is the derived
       rules minus the revoked ones plus the written ones in force. Tests: a restart, a torn line, an unknown
       operation, an end while the bot is down, a revoked derived rule that survives a reload
       [provides: rules.table]
@@ -115,7 +115,7 @@
 
 ## 6. The record (`RULES=1`)
 
-- [ ] 6.1 `src/record.ts`: a pure line builder and a monthly appender (`recordDir` in `src/paths.ts`); every ask
+- [x] 6.1 `src/record.ts`: a pure line builder and a monthly appender (`recordDir` in `src/paths.ts`); every ask
       decided in the chat, on the command line and at the per-call seam writes one line, a chat message included.
       Tests: a done line, a refused line, a reply in one's own thread, and a marker put in a message and in a tool
       answer appears in no line [provides: rules.record]
