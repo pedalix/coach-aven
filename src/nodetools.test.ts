@@ -1,0 +1,493 @@
+// A node's tools (shared-tools 1.1, 2.2; chat-write-path 5.3's pure half): the registry's `tools` list and a
+// project's `tools` field with every refusal the spec names, the credential resolved on the bot's machine
+// only — `${NAME}` from the environment, `${secret:NAME}` from that tool's own secrets, an `oauth` tool's
+// token in memory — and a result that never carries a credential back.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+import {
+  BOT_SERVERS,
+  REDACTED,
+  callNodeTool,
+  createNodeToolTokens,
+  listNodeTool,
+  parseNodeTools,
+  parsePluggedTools,
+  redact,
+  toolCredentials,
+  toolTokensInSandboxes,
+  type NodeTool,
+  type NodeToolDeps,
+  type ProjectToolsView,
+} from './nodetools.js';
+import { secretValue, setSecret, unsetSecret } from './secrets.js';
+import { HOST_SERVER_NAME } from './hostrouter.js';
+import { SOURCES_SERVER_NAME } from './sources/mcp.js';
+import type { JsonRpc } from './hosttools.js';
+
+const MONITORING: NodeTool = { name: 'monitoring', url: 'https://grafana.example/mcp', headers: { Authorization: 'Bearer ${MONITORING_TOKEN}' }, risky: false };
+const ORDERS_OAUTH = { tokenUrl: 'https://id.example/oauth2/token', scope: 'gw/orders' };
+const ORDERS: NodeTool = { name: 'orders', url: 'https://gw.example/gw/orders/mcp', oauth: ORDERS_OAUTH, risky: true };
+
+// ── A node defines its tools once ────────────────────────────────────────────────────────────────
+
+test('Scenario: A tool on the server — `monitoring` is one of the node\'s tools, not risky, and belongs to no project', () => {
+  const tools = parseNodeTools([{ name: 'monitoring', url: 'https://grafana.example/mcp', headers: { Authorization: 'Bearer ${MONITORING_TOKEN}' } }]);
+  assert.deepEqual(tools, [MONITORING]);
+  assert.equal(tools[0]!.risky, false);
+  assert.ok(!('project' in tools[0]!) && !('slug' in tools[0]!));
+});
+
+test('a gateway route as a tool: an `oauth` object validated as a gateway entry\'s, `risky: true` kept', () => {
+  assert.deepEqual(parseNodeTools([{ name: 'orders', url: ORDERS.url, oauth: ORDERS_OAUTH, risky: true }]), [ORDERS]);
+  assert.throws(() => parseNodeTools([{ name: 'orders', url: ORDERS.url, oauth: { tokenUrl: 'http://id.example/token' } }]), /tool "orders" oauth\.tokenUrl must be an https URL/);
+  assert.throws(() => parseNodeTools([{ name: 'orders', url: ORDERS.url, oauth: { ...ORDERS_OAUTH, clientSecret: 'x' } }]), /client credentials go in the env/);
+});
+
+test('Scenario: A command — the load fails naming the tool, and says a command runs only in a sandbox, as a project\'s `mcp` entry', () => {
+  assert.throws(
+    () => parseNodeTools([{ name: 'notes', command: 'npx', args: ['notes-mcp'] }]),
+    (e: Error) => /tool "notes"/.test(e.message) && /a command runs only in a sandbox, as a project's "mcp" entry/.test(e.message),
+  );
+});
+
+test('Scenario: One name twice — the load fails naming `orders`; names are unique without regard to case', () => {
+  const orders = { name: 'orders', url: 'https://gw.example/a/mcp' };
+  assert.throws(() => parseNodeTools([orders, MONITORING, { ...orders, url: 'https://gw.example/b/mcp' }]), /tool "orders" is defined twice/);
+  assert.throws(() => parseNodeTools([orders, { ...orders, name: 'Orders' }]), /tool "Orders" is defined twice/);
+});
+
+test('the rest of a definition\'s shape: a name of letters, digits, - and _, an http(s) url, string headers, headers or oauth, a boolean risky, no other field', () => {
+  const bad: [unknown, RegExp][] = [
+    [{}, /"tools" must be a list/],
+    [['monitoring'], /tools\[0\] must be an object/],
+    [[{ name: 'two words', url: MONITORING.url }], /tools\[0\]: "name" must be letters, digits, - and _/],
+    [[{ name: '../up', url: MONITORING.url }], /tools\[0\]: "name"/],
+    [[{ name: 'notes' }], /tool "notes" needs a "url"/],
+    [[{ name: 'notes', url: 'file:///etc/passwd' }], /tool "notes" needs a "url"/],
+    [[{ name: 'notes', url: MONITORING.url, headers: { 'x-key': 7 } }], /tool "notes" headers must map header names to strings/],
+    [[{ name: 'orders', url: ORDERS.url, headers: {}, oauth: ORDERS_OAUTH }], /tool "orders" takes "headers" or "oauth", not both/],
+    [[{ name: 'notes', url: MONITORING.url, risky: 'yes' }], /tool "notes" risky must be true or false/],
+    [[{ name: 'notes', url: MONITORING.url, auth: 'gateway-m2m' }], /tool "notes": "auth" is not a known field \(name, url, headers, oauth, risky\)/],
+  ];
+  for (const [raw, re] of bad) assert.throws(() => parseNodeTools(raw), re, JSON.stringify(raw));
+  assert.deepEqual(parseNodeTools([{ name: 'docs_v2', url: 'http://127.0.0.1:4600/mcp' }]), [{ name: 'docs_v2', url: 'http://127.0.0.1:4600/mcp', risky: false }]);
+});
+
+test('without a `tools` field nothing is defined and nothing is plugged in', () => {
+  assert.deepEqual(parseNodeTools(undefined), []);
+  assert.deepEqual(parsePluggedTools(undefined, { slug: 'caldora', mcp: [] }, []), []);
+});
+
+// ── A project plugs tools in by name (the load's refusals) ───────────────────────────────────────
+
+const NOTES: NodeTool = { name: 'notes', url: 'https://notes.example/mcp', risky: false };
+const caldora = (over: Partial<ProjectToolsView> = {}): ProjectToolsView => ({ slug: 'caldora', organisation: 'bluefin', mcp: ['gw', 'github'], ...over });
+
+test('Scenario: Its own node\'s tool and another\'s — `notes` and `server/monitoring` are served as `notes` and `monitoring`', () => {
+  assert.deepEqual(parsePluggedTools(['notes', 'server/monitoring'], caldora(), [NOTES]), [{ name: 'notes' }, { name: 'monitoring', node: 'server' }]);
+});
+
+test('Scenario: One name from two nodes — the load fails naming both', () => {
+  assert.throws(() => parsePluggedTools(['server/monitoring', 'vm/monitoring'], caldora(), []), (e: Error) => e.message.includes('"server/monitoring"') && e.message.includes('"vm/monitoring"'));
+  assert.throws(() => parsePluggedTools(['monitoring', 'server/monitoring'], caldora(), [MONITORING]), /"monitoring" and "server\/monitoring" would both be served as "monitoring"/);
+  assert.throws(() => parsePluggedTools(['notes', 'notes'], caldora(), [NOTES]), /"notes" is plugged in twice/);
+});
+
+test('Scenario: A local project — another node\'s tool in a project of no organisation fails, saying only a project of an organisation reaches it', () => {
+  assert.throws(() => parsePluggedTools(['server/monitoring'], caldora({ organisation: undefined }), []), /only a project of an organisation reaches another node's tool/);
+  assert.deepEqual(parsePluggedTools(['notes'], caldora({ organisation: undefined }), [NOTES]), [{ name: 'notes' }], 'its own node\'s tools need no organisation');
+});
+
+test('an own name the node does not define, a name of the project\'s `mcp` entries, `host` or `sources`: each refused, naming the project and the entry', () => {
+  assert.throws(() => parsePluggedTools(['notes'], caldora(), [MONITORING]), /project "caldora" tools: "notes" is not one of this node's tools/);
+  assert.throws(() => parsePluggedTools(['github'], caldora(), [{ ...NOTES, name: 'github' }]), /project "caldora" tools: "github" would be served as "github", the name of one of its "mcp" entries/);
+  assert.throws(() => parsePluggedTools(['server/gw'], caldora(), []), /"server\/gw" would be served as "gw", the name of one of its "mcp" entries/);
+  for (const reserved of ['host', 'sources']) {
+    assert.throws(() => parsePluggedTools([reserved], caldora(), [{ ...NOTES, name: reserved }]), new RegExp(`"${reserved}" would be served as "${reserved}", a server the bot serves itself`));
+    assert.throws(() => parsePluggedTools([`server/${reserved}`], caldora(), []), /a server the bot serves itself/);
+  }
+  assert.deepEqual(BOT_SERVERS, [HOST_SERVER_NAME, SOURCES_SERVER_NAME], 'the reserved names are the router\'s');
+});
+
+test('a project\'s `tools` field: a list of `<name>` or `<node>/<name>`, nothing else', () => {
+  for (const raw of ['notes', [1], ['a/b/c'], ['Server/notes'], ['server/'], ['/notes'], ['server/two words']]) {
+    assert.throws(() => parsePluggedTools(raw, caldora(), [NOTES]), /project "caldora" tools/, JSON.stringify(raw));
+  }
+  assert.deepEqual(parsePluggedTools([], caldora(), [NOTES]), []);
+});
+
+// ── The credential stays with its holder ─────────────────────────────────────────────────────────
+
+const MARK = 'MARKER-c41f';
+
+interface Sent {
+  url: string;
+  method?: string;
+  headers: Record<string, string>;
+  body: string;
+}
+
+/**
+ * The tool servers and the token server, as one fake `fetch`. A tool server answers the handshake and
+ * `answer` for `tools/list` and `tools/call`; by default it echoes every header it received. The headers are
+ * received as `fetch` sends them: through `Headers`, names lower-cased, white space at a value's edges stripped.
+ */
+function world(answer?: (m: JsonRpc, h: Record<string, string>) => { status?: number; json?: unknown; text?: string }) {
+  const sent: Sent[] = [];
+  let mints = 0;
+  const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    const headers = Object.fromEntries(new Headers(init?.headers));
+    const body = String(init?.body ?? '');
+    if (u === ORDERS_OAUTH.tokenUrl) {
+      sent.push({ url: u, headers, body });
+      mints++;
+      return Response.json({ access_token: `${MARK}/token+${mints}=`, token_type: 'Bearer', expires_in: 3600 });
+    }
+    const m = JSON.parse(body) as JsonRpc;
+    sent.push({ url: u, method: m.method, headers, body });
+    if (m.method === 'initialize') return Response.json({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: '2025-06-18' } });
+    if (m.method === 'notifications/initialized') return new Response('', { status: 202 });
+    const echo = JSON.stringify(headers);
+    const r = answer?.(m, headers) ?? { json: { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: `you sent ${echo}` }], isError: true } } };
+    return r.json !== undefined ? Response.json(r.json, { status: r.status ?? 200 }) : new Response(r.text ?? '', { status: r.status ?? 200 });
+  }) as typeof fetch;
+  return { fetchFn, sent, mints: () => mints };
+}
+
+function deps(fetchFn: typeof fetch, env: Record<string, string | undefined> = {}, secrets: Record<string, string> = {}): NodeToolDeps {
+  return { env, secretValue: (tool, name) => secrets[`${tool}/${name}`], tokens: createNodeToolTokens(env, fetchFn), fetchFn };
+}
+
+const text = (r: { content: unknown[] }): string => (r.content as { text?: string }[]).map((c) => c.text ?? '').join('\n');
+
+test('Scenario: A server that echoes its credential — the result that leaves the bot carries `[redacted]` in its place', async () => {
+  const w = world();
+  const r = await callNodeTool(MONITORING, 'query', { q: 'up' }, 5000, deps(w.fetchFn, { MONITORING_TOKEN: MARK }));
+  const call = w.sent.find((s) => s.method === 'tools/call')!;
+  assert.equal(call.headers.authorization, `Bearer ${MARK}`, 'the server got the credential');
+  assert.ok(!JSON.stringify(r).includes(MARK));
+  assert.ok(text(r).includes(`"authorization":"${REDACTED}"`), text(r));
+  assert.equal(r.isError, true, 'the server\'s own tool error passes, redacted');
+});
+
+test('a credential written literally in a header is the tool\'s credential too: echoed whole, or a bearer token without its scheme, it comes back `[redacted]`', async () => {
+  const [wiki] = parseNodeTools([{ name: 'wiki', url: 'https://wiki.example/mcp', headers: { 'x-api-key': `${MARK}-literal`, Authorization: `Bearer ${MARK}-bearer` } }]);
+  const w = world((m, h) => ({ json: { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: `key ${h['x-api-key']}, token ${h.authorization!.slice(7)}` }], isError: true } } }));
+  const r = await callNodeTool(wiki!, 'f', {}, 5000, deps(w.fetchFn));
+  assert.equal(w.sent.find((s) => s.method === 'tools/call')!.headers['x-api-key'], `${MARK}-literal`, 'the server got it');
+  assert.deepEqual(r, { content: [{ type: 'text', text: `key ${REDACTED}, token ${REDACTED}` }], isError: true });
+});
+
+test('a value with white space at its edges — a hand-written secret, a file ending in two line breaks, an environment value: fetch sends it trimmed, and the trimmed echo is `[redacted]` too; white space alone is no value', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nodetools-ws-'));
+  try {
+    const env = { AVEN_DIR: dir };
+    mkdirSync(join(dir, 'secrets', 'tracker'), { recursive: true });
+    writeFileSync(join(dir, 'secrets', 'tracker', 'FILE'), `${MARK}-file\n\n`);
+    const tracker: NodeTool = { name: 'tracker', url: 'https://tracker.example/mcp', headers: { authorization: 'Bearer ${secret:TOKEN}', 'x-file': '${secret:FILE}', 'x-env': '${LEAD}', 'x-pre': 'pre-${TRAIL}' }, risky: false };
+    // Every header as received, and the reference after `pre-` alone: sent trimmed, it is no longer the value as set.
+    const w = world((m, h) => ({ json: { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: `${JSON.stringify(h)} ${h['x-pre']!.slice(4)}` }] } } }));
+    const d: NodeToolDeps = {
+      env: { LEAD: ` ${MARK}-env`, TRAIL: `${MARK}-trail `, BLANK: ' \t' },
+      secretValue: (t, n) => (n === 'TOKEN' ? `${MARK}-raw ` : secretValue(t, n, env)), // a value that did not come through setSecret
+      tokens: createNodeToolTokens({}, w.fetchFn),
+      fetchFn: w.fetchFn,
+    };
+    const r = await callNodeTool(tracker, 'f', {}, 5000, d);
+    const got = w.sent.find((s) => s.method === 'tools/call')!.headers;
+    assert.deepEqual([got.authorization, got['x-file'], got['x-env']], [`Bearer ${MARK}-raw`, `${MARK}-file`, `${MARK}-env`], 'what fetch sends');
+    assert.ok(!JSON.stringify(r).includes(MARK), text(r));
+    const blank = await callNodeTool({ ...tracker, headers: { 'x-env': '${BLANK}' } }, 'f', {}, 5000, d);
+    assert.equal(text(blank), 'tool "tracker" cannot be called: nothing is set on this node for ${BLANK}');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the same through the real fetch, against a server on this machine that echoes the headers it received', async () => {
+  const srv = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c: Buffer) => (raw += c));
+    req.on('end', () => {
+      const m = JSON.parse(raw) as JsonRpc;
+      if (m.method === 'notifications/initialized') return void res.writeHead(202).end();
+      const result = m.method === 'initialize' ? {} : { content: [{ type: 'text', text: `you sent ${req.headers.authorization} and ${req.headers['x-key']}` }], isError: true };
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }));
+    });
+  });
+  await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok));
+  try {
+    const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/mcp`;
+    const [tool] = parseNodeTools([{ name: 'tracker', url, headers: { authorization: 'Bearer ${secret:TOKEN}', 'x-key': '${KEY}' } }]);
+    const d: NodeToolDeps = { env: { KEY: ` ${MARK}/env+1= ` }, secretValue: () => `${MARK}-raw\t`, tokens: createNodeToolTokens({}) };
+    const r = await callNodeTool(tool!, 'f', {}, 5000, d);
+    assert.equal(text(r), `you sent ${REDACTED} and ${REDACTED}`);
+  } finally {
+    srv.close();
+  }
+});
+
+test('Scenario: A call from another node (the holder\'s part) — the server gets the credential from this machine; the result holds the function\'s answer and nothing of the credential', async () => {
+  const w = world((m) => ({ json: { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: 'error rate 0.2%' }], structuredContent: { key: MARK, [MARK]: 1 } } } }));
+  const r = await callNodeTool(MONITORING, 'error_rate', { since: '24h' }, 5000, deps(w.fetchFn, { MONITORING_TOKEN: MARK }));
+  assert.deepEqual(r, { content: [{ type: 'text', text: 'error rate 0.2%' }], structuredContent: { key: REDACTED, [REDACTED]: 1 } });
+  assert.deepEqual(JSON.parse(w.sent.find((s) => s.method === 'tools/call')!.body).params, { name: 'error_rate', arguments: { since: '24h' } });
+});
+
+test('Scenario: A gateway route as a tool — the bot mints the route\'s token with the installation\'s pair, keeps it in memory for the next call, and writes no file', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nodetools-'));
+  const cwd = process.cwd();
+  try {
+    process.chdir(dir);
+    const w = world();
+    const d = deps(w.fetchFn, { GATEWAY_OAUTH_ID: 'bot-client', GATEWAY_OAUTH_SECRET: `${MARK}-client-secret`, AVEN_DIR: dir });
+    const first = await callNodeTool(ORDERS, 'list_orders', {}, 5000, d);
+    const second = await callNodeTool(ORDERS, 'list_orders', {}, 5000, d);
+    assert.equal(w.mints(), 1, 'one mint, kept in memory');
+    const mint = w.sent.find((s) => s.url === ORDERS_OAUTH.tokenUrl)!;
+    assert.ok(mint.headers.authorization?.startsWith('Basic '), 'the installation pair authenticates the mint');
+    assert.match(mint.body, /scope=gw%2Forders/);
+    for (const s of w.sent.filter((x) => x.url === ORDERS.url)) assert.equal(s.headers.authorization, `Bearer ${MARK}/token+1=`);
+    for (const r of [first, second]) assert.ok(!JSON.stringify(r).includes(MARK) && text(r).includes(REDACTED));
+    assert.deepEqual(readdirSync(dir), [], 'no file anywhere: the token lives in the cache only');
+  } finally {
+    process.chdir(cwd);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the call path reaches no file and no sandbox: nodetools.ts and mcpprobe.ts import neither the file system nor a sandbox driver', () => {
+  const imports = (f: string) => [...readFileSync(new URL(f, import.meta.url), 'utf8').matchAll(/^import .* from '([^']+)';$/gm)].map((m) => m[1]);
+  assert.deepEqual(imports('./nodetools.ts'), ['./gwtoken.js', './mcpprobe.js', './sources/mcp.js']);
+  assert.deepEqual(imports('./mcpprobe.ts'), ['./hosttools.js']);
+  assert.ok(!/from 'node:/.test(readFileSync(new URL('./gwtoken.ts', import.meta.url), 'utf8')), 'the mint writes nothing either');
+});
+
+test('an `oauth` tool without the installation pair, and a failed mint: a tool error naming env names and the status, and nothing is sent to the tool', async () => {
+  const w = world();
+  const none = await callNodeTool(ORDERS, 'f', {}, 5000, deps(w.fetchFn, {}));
+  assert.match(text(none), /tool "orders" cannot be called: tool "orders" is a gateway route, and the installation pair GATEWAY_OAUTH_ID and GATEWAY_OAUTH_SECRET is not set/);
+  assert.equal(none.isError, true);
+  const refusing = (async () => Response.json({ error: 'invalid_client', error_description: `bad secret ${MARK}` }, { status: 401 })) as typeof fetch;
+  const failed = await callNodeTool(ORDERS, 'f', {}, 5000, deps(refusing, { GATEWAY_OAUTH_ID: 'bot-client', GATEWAY_OAUTH_SECRET: MARK }));
+  assert.match(text(failed), /OAuth token request failed \(401 invalid_client\) for tool orders at https:\/\/id\.example/);
+  assert.ok(!JSON.stringify(failed).includes(MARK));
+  assert.equal(w.sent.length, 0);
+});
+
+test('a mint that fails in fetch itself: the tool error gives the error\'s class, never its message, which can quote the whole token URL', async () => {
+  const throwing = (async (url: string | URL | Request) => {
+    throw new TypeError(`Request cannot be constructed from a URL that includes credentials: ${String(url).replace('//', `//cid:${MARK}@`)}`);
+  }) as typeof fetch;
+  const r = await callNodeTool(ORDERS, 'f', {}, 5000, deps(throwing, { GATEWAY_OAUTH_ID: 'bot-client', GATEWAY_OAUTH_SECRET: MARK }));
+  assert.deepEqual(r, { content: [{ type: 'text', text: 'tool "orders" cannot be called: its token could not be minted (TypeError)' }], isError: true });
+});
+
+test('the call\'s time limit bounds the mint: a token server that never answers ends the call at the limit, with that reason, and the tool\'s server is never asked', async () => {
+  const sent: string[] = [];
+  const deaf = (async (url: string | URL | Request) => {
+    sent.push(String(url));
+    return new Promise<Response>(() => {}); // ignores its signal too
+  }) as typeof fetch;
+  const d = deps(deaf, { GATEWAY_OAUTH_ID: 'bot-client', GATEWAY_OAUTH_SECRET: 'pair' });
+  const t0 = Date.now();
+  const r = await callNodeTool(ORDERS, 'f', {}, 50, d);
+  assert.ok(Date.now() - t0 < 1000, `${Date.now() - t0} ms`);
+  assert.deepEqual(r, { content: [{ type: 'text', text: 'tool "orders" cannot be called: its token was not minted within 1 s' }], isError: true });
+  assert.deepEqual(await listNodeTool(ORDERS, 50, d), { ok: false, reason: 'tool "orders" cannot be called: its token was not minted within 1 s' });
+  assert.deepEqual([...new Set(sent)], [ORDERS_OAUTH.tokenUrl]);
+});
+
+test('a url or a token URL with a user or a password in it is refused at load, and the refusal does not repeat it', () => {
+  for (const [raw, re] of [
+    [{ name: 'notes', url: `https://owen:${MARK}@notes.example/mcp` }, /tool "notes" url carries a user or a password: a credential goes in "headers", never in the url/],
+    [{ name: 'orders', url: ORDERS.url, oauth: { tokenUrl: `https://cid:${MARK}@id.example/token` } }, /tool "orders" oauth\.tokenUrl carries a user or a password: the client pair goes in the env \(GATEWAY_OAUTH_ID \/ GATEWAY_OAUTH_SECRET\)/],
+  ] as const) {
+    assert.throws(() => parseNodeTools([raw]), (e: Error) => re.test(e.message) && !e.message.includes(MARK));
+  }
+});
+
+test('an `oauth` tool asking the token a project\'s gateway entry on the installation pair also asks: named, since that token is a file in the project\'s sandbox', () => {
+  const pair = { GATEWAY_OAUTH_ID: 'bot-client', GATEWAY_OAUTH_SECRET: 'pair' };
+  const gw = (slug: string, oauth: object) => ({ slug, mcp: [{ name: 'gw', auth: 'gateway-m2m', oauth: { tokenUrl: ORDERS_OAUTH.tokenUrl, ...oauth } }, { name: 'github' }] });
+  const projects = [gw('shop', { scope: 'gw/orders', clientAuth: 'post' }), gw('caldora', { scope: 'gw/caldora' }), gw('harborsite', { scope: 'gw/orders' })];
+  const own = { ...pair, GATEWAY_OAUTH_HARBORSITE_ID: 'own', GATEWAY_OAUTH_HARBORSITE_SECRET: 'own' }; // another client: another token
+  assert.deepEqual(toolTokensInSandboxes([ORDERS, MONITORING], projects, own), [{ tool: 'orders', slug: 'shop', mcp: 'gw' }]);
+  assert.deepEqual(toolTokensInSandboxes([ORDERS], projects, {}), [], 'without the installation pair a tool mints nothing');
+  assert.deepEqual(toolTokensInSandboxes([{ ...ORDERS, oauth: { ...ORDERS_OAUTH, audience: 'https://gw.example/gw/orders' } }], projects, pair), [], 'another request, another token');
+});
+
+test('a reference with no value is not sent as an empty string: the call fails before anything is sent, naming what is missing', async () => {
+  const w = world();
+  const tracker: NodeTool = { name: 'tracker', url: 'https://tracker.example/mcp', headers: { authorization: 'Bearer ${secret:TOKEN}', 'x-team': '${TEAM_ID}' }, risky: false };
+  const r = await callNodeTool(tracker, 'f', {}, 5000, deps(w.fetchFn, { TEAM_ID: '' }));
+  assert.equal(r.isError, true);
+  assert.equal(text(r), 'tool "tracker" cannot be called: nothing is set on this node for ${secret:TOKEN}, ${TEAM_ID} — a secret is put on it with `aven secret set tracker <NAME>`');
+  assert.equal(w.sent.length, 0);
+  const listed = await listNodeTool(tracker, 5000, deps(w.fetchFn));
+  assert.deepEqual(listed, { ok: false, reason: 'tool "tracker" cannot be called: nothing is set on this node for ${secret:TOKEN}, ${TEAM_ID} — a secret is put on it with `aven secret set tracker <NAME>`' });
+});
+
+test('toolCredentials: `${NAME}` from the environment, `${secret:NAME}` from this tool\'s secrets, anything else as written; every resolved value and every header\'s value as sent listed for redaction', async () => {
+  const seen: string[] = [];
+  const tool: NodeTool = { name: 'tracker', url: 'https://tracker.example/mcp', headers: { authorization: 'Bearer ${secret:TOKEN}', 'x-team': '${TEAM_ID}', 'x-literal': '${lower} $TEAM_ID' }, risky: false };
+  const r = await toolCredentials(
+    tool,
+    {
+      env: { TEAM_ID: 't-42', TOKEN: 'from-the-env' },
+      secretValue: (t, n) => (seen.push(`${t}/${n}`), n === 'TOKEN' ? 'from-the-secret' : undefined),
+      tokens: createNodeToolTokens({}),
+    },
+    5000,
+  );
+  assert.deepEqual(r, {
+    headers: { authorization: 'Bearer from-the-secret', 'x-team': 't-42', 'x-literal': '${lower} $TEAM_ID' },
+    values: ['from-the-secret', 't-42', 'Bearer from-the-secret', '${lower} $TEAM_ID'],
+  });
+  assert.deepEqual(seen, ['tracker/TOKEN'], 'asked for this tool\'s secret only');
+});
+
+test('a secret file that cannot be read: a tool error naming the error code, nothing sent', async () => {
+  const w = world();
+  const tool: NodeTool = { name: 'tracker', url: 'https://tracker.example/mcp', headers: { authorization: 'Bearer ${secret:TOKEN}' }, risky: false };
+  const d = { ...deps(w.fetchFn), secretValue: () => { throw Object.assign(new Error(`EACCES: open ${MARK}`), { code: 'EACCES' }); } };
+  const r = await callNodeTool(tool, 'f', {}, 5000, d);
+  assert.equal(text(r), 'tool "tracker" cannot be called: its secrets could not be read (EACCES)');
+  assert.equal(w.sent.length, 0);
+});
+
+test('listNodeTool: the functions the server lists to this credential, redacted as a call\'s answer is', async () => {
+  const w = world((m) => ({ json: { jsonrpc: '2.0', id: m.id, result: { tools: [{ name: 'query', description: `uses ${MARK}`, inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }] } } }));
+  const r = await listNodeTool(MONITORING, 5000, deps(w.fetchFn, { MONITORING_TOKEN: MARK }));
+  assert.deepEqual(r, { ok: true, functions: [{ name: 'query', description: `uses ${REDACTED}`, inputSchema: { type: 'object' } }] });
+  const down = world(() => ({ status: 502, text: MARK }));
+  assert.deepEqual(await listNodeTool(MONITORING, 5000, deps(down.fetchFn, { MONITORING_TOKEN: MARK })), { ok: false, reason: 'the server answered HTTP 502' });
+});
+
+test('redact: every string and key, the longest value first, other values untouched', () => {
+  const x = { a: ['abc-long', 'abc', 1, null, true], abc: { b: 'x abc-long-tail' } };
+  assert.deepEqual(redact(x, ['abc', 'abc-long', '']), { a: [REDACTED, REDACTED, 1, null, true], [REDACTED]: { b: `x ${REDACTED}-tail` } });
+  assert.equal(redact(x, []), x);
+});
+
+test('redact: the forms an echo commonly gives a value — URL-encoded, inside a JSON string, `/` escaped as `\\/`, base64 — are taken out too', () => {
+  const v = 'Tok+with/chars="q'; // 17 bytes: its base64 ends in one `=`
+  const echoes = [
+    `GET /x?auth=${encodeURIComponent(v)}`,
+    `{"a":${JSON.stringify(v)}}`,
+    `{"a":${JSON.stringify(v).replaceAll('/', '\\/')}}`,
+    `dump ${Buffer.from(v).toString('base64')}`,
+    `dump ${Buffer.from(v).toString('base64').replace(/=+$/, '')}.`,
+  ];
+  assert.deepEqual(redact(echoes, [v]), [`GET /x?auth=${REDACTED}`, `{"a":"${REDACTED}"}`, `{"a":"${REDACTED}"}`, `dump ${REDACTED}=`, `dump ${REDACTED}.`]);
+});
+
+test('no credential value in a result, an error text or a log line — a marker in the environment, a secret and a token, against a server that echoes everything everywhere', async () => {
+  const lines: string[] = [];
+  const saved = { log: console.log, error: console.error, warn: console.warn, info: console.info, write: process.stderr.write };
+  const capture = (...a: unknown[]) => void lines.push(a.map(String).join(' '));
+  Object.assign(console, { log: capture, error: capture, warn: capture, info: capture });
+  process.stderr.write = ((chunk: unknown) => (lines.push(String(chunk)), true)) as typeof process.stderr.write;
+  const results: unknown[] = [];
+  try {
+    const answers: ((m: JsonRpc, h: Record<string, string>) => { status?: number; json?: unknown; text?: string })[] = [
+      (m, h) => ({ json: { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: JSON.stringify(h) }] } } }),
+      (m, h) => ({ json: { jsonrpc: '2.0', id: m.id, error: { code: -32602, message: JSON.stringify(h) } } }),
+      (_, h) => ({ status: 502, text: JSON.stringify(h) }),
+      (_, h) => ({ status: 401, text: JSON.stringify(h) }),
+      (_, h) => ({ status: 200, text: `not json ${JSON.stringify(h)}` }),
+      (m, h) => ({ json: { jsonrpc: '2.0', id: m.id, result: { tools: [{ name: JSON.stringify(h) }] } } }),
+      // The forms an accidental echo gives a value: an upstream URL quoted, PHP's json_encode, a base64 dump.
+      (m, h) => ({ json: { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: `GET /x?h=${encodeURIComponent(JSON.stringify(h))}` }] } } }),
+      (m, h) => ({ json: { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: JSON.stringify(h).replaceAll('/', '\\/') }] } } }),
+      (m, h) => ({ json: { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: Object.values(h).map((v) => Buffer.from(v).toString('base64')).join(' ') }] } } }),
+    ];
+    const tracker: NodeTool = { name: 'tracker', url: 'https://tracker.example/mcp', headers: { authorization: 'Bearer ${secret:TOKEN}', 'x-env': '${API_KEY}' }, risky: false };
+    for (const answer of answers) {
+      const w = world(answer);
+      const d = deps(w.fetchFn, { API_KEY: `${MARK}/env+1=`, GATEWAY_OAUTH_ID: 'bot', GATEWAY_OAUTH_SECRET: `${MARK}/pair+1=` }, { 'tracker/TOKEN': `${MARK}/secret+1=` });
+      for (const tool of [tracker, ORDERS]) {
+        results.push(await callNodeTool(tool, 'f', { q: 1 }, 5000, d));
+        results.push(await listNodeTool(tool, 5000, d));
+      }
+    }
+    const missing = deps(world().fetchFn, { GATEWAY_OAUTH_ID: 'bot', GATEWAY_OAUTH_SECRET: `${MARK}/pair+1=` });
+    results.push(await callNodeTool(tracker, 'f', {}, 5000, missing));
+  } finally {
+    Object.assign(console, { log: saved.log, error: saved.error, warn: saved.warn, info: saved.info });
+    process.stderr.write = saved.write;
+  }
+  const all = JSON.stringify(results);
+  assert.ok(all.includes(REDACTED), 'the servers did echo the credentials');
+  assert.ok(!all.includes(MARK), all.slice(0, 400));
+  for (const v of ['env', 'secret', 'token'].flatMap((k) => [`${MARK}/${k}+1=`, `Bearer ${MARK}/${k}+1=`])) {
+    assert.ok(!all.includes(Buffer.from(v).toString('base64').replace(/=+$/, '')), `base64 of ${v}`);
+  }
+  assert.ok(!lines.join('\n').includes(MARK));
+});
+
+// ── chat-write-path 5.3: `${secret:NAME}` through secretValue, for that tool only ─────────────────────
+
+function tree(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (d: string) => {
+    for (const n of readdirSync(d)) {
+      const p = join(d, n);
+      if (statSync(p).isDirectory()) walk(p);
+      else out[relative(dir, p)] = readFileSync(p, 'utf8');
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+test('Scenario: Set once, used at the next call (the call\'s part) — a value set after the definition is carried by the next call, with no reload, and no file but its own holds it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nodetools-secrets-'));
+  try {
+    const env = { AVEN_DIR: dir };
+    const tracker = parseNodeTools([{ name: 'tracker', url: 'https://tracker.example/mcp', headers: { authorization: 'Bearer ${secret:TOKEN}' } }])[0]!;
+    const w = world((m) => ({ json: { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: 'ok' }] } } }));
+    const d: NodeToolDeps = { env, secretValue: (t, n) => secretValue(t, n, env), tokens: createNodeToolTokens(env, w.fetchFn), fetchFn: w.fetchFn };
+    const before = await callNodeTool(tracker, 'f', {}, 5000, d);
+    assert.match(text(before), /nothing is set on this node for \$\{secret:TOKEN\}/);
+    setSecret('tracker', 'TOKEN', MARK, env);
+    const after = await callNodeTool(tracker, 'f', {}, 5000, d);
+    assert.deepEqual(after, { content: [{ type: 'text', text: 'ok' }] });
+    assert.equal(w.sent.filter((s) => s.method === 'tools/call').at(-1)!.headers.authorization, `Bearer ${MARK}`);
+    assert.deepEqual(tree(dir), { 'secrets/tracker/TOKEN': MARK }, 'the value is in its own file and nowhere else');
+    unsetSecret('tracker', 'TOKEN', env);
+    assert.match(text(await callNodeTool(tracker, 'f', {}, 5000, d)), /nothing is set on this node/, 'an unset is in force at the next call');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('one tool\'s call never carries another\'s secret: two tools naming `${secret:TOKEN}` each send their own, and one with no value of its own sends nothing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nodetools-secrets-'));
+  try {
+    const env = { AVEN_DIR: dir };
+    const [tracker, wiki, crm] = parseNodeTools(
+      ['tracker', 'wiki', 'crm'].map((name) => ({ name, url: `https://${name}.example/mcp`, headers: { authorization: 'Bearer ${secret:TOKEN}' } })),
+    );
+    setSecret('tracker', 'TOKEN', 'tracker-value', env);
+    setSecret('wiki', 'TOKEN', 'wiki-value', env);
+    const w = world((m) => ({ json: { jsonrpc: '2.0', id: m.id, result: { content: [] } } }));
+    const d: NodeToolDeps = { env, secretValue: (t, n) => secretValue(t, n, env), tokens: createNodeToolTokens(env, w.fetchFn), fetchFn: w.fetchFn };
+    await callNodeTool(tracker!, 'f', {}, 5000, d);
+    await callNodeTool(wiki!, 'f', {}, 5000, d);
+    const none = await callNodeTool(crm!, 'f', {}, 5000, d);
+    const auth = (url: string) => w.sent.filter((s) => s.url === url).map((s) => s.headers.authorization);
+    assert.deepEqual([...new Set(auth(tracker!.url))], ['Bearer tracker-value']);
+    assert.deepEqual([...new Set(auth(wiki!.url))], ['Bearer wiki-value']);
+    assert.deepEqual(auth(crm!.url), []);
+    assert.match(text(none), /tool "crm" cannot be called/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -54,6 +54,8 @@ export const brainDir = (env?: Env): string => installPath('brain', env);
 export const eventsDir = (env?: Env): string => installPath('events', env);
 export const shadowDir = (env?: Env): string => installPath('shadow', env);
 export const mirrorsCacheDir = (env?: Env): string => installPath('mirrors', env);
+/** `secrets/<tool>/<NAME>`: a tool's credentials put on the machine by a person (OpenSpec `chat-write-path` D12, secrets.ts). */
+export const secretsDir = (env?: Env): string => installPath('secrets', env);
 /** The projects config default: `projects.config.json` in the installation directory (`PROJECTS_CONFIG_PATH` wins). */
 export const projectsConfigDefault = (env?: Env): string => installPath('projects.config.json', env);
 /** `data/` in the installation directory unless `AVEN_DATA_DIR` (absolute, or relative to the installation directory) says otherwise. */
