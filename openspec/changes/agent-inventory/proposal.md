@@ -21,8 +21,8 @@ installation, then the others through the fleet view.
 This is the read side only. It is also the view that any later way of changing these things — from chat, or
 from another installation — has to show first.
 
-This is block 1 of `docs/control-plane.md` (picture → organisation → node → shared tools → inside → shared
-sessions): it reads
+This is block 1 of `docs/architecture.md` (picture → organisation → rules → node → shared tools → changes from
+the chat → shared sessions): it reads
 one node, depends on none of the later blocks, and is the read-out each of them renders or carries. The prior art that page names was read on 2026-12-10 at `happier-dev/happier`
 `925f6a19`, `slopus/happy` `20ec693`, `slopus/happy-agent` `8d78c58` and `slopus/happy-supervisor` `eb5559c`.
 

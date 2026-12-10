@@ -5,10 +5,13 @@ or a person lives in an installation's private ops repo (`infra/<slug>/`).
 
 ## Start here
 
-- [Why CoachAven](why.md): who it is for, what it does differently, what it is not.
+- [Why CoachAven](why.md): what runs today — who it is for, what it does differently, what it is not.
 - [How it is built and run](how-we-work.md): invariants, specs first, canary then tag, who does what.
-- [Control plane: where it is going](control-plane.md): organisation → people and nodes → operations; `aven login` and
-  `aven start`; the blocks, their order and the decisions, each with its status. Direction, not what runs today.
+- [Vision](vision.md): where it is going — an organisation's network of agents: sign in from any machine, start it,
+  use the organisation's tools; what does not move, and what is true of it today.
+- [Target architecture](architecture.md): the target on one page — who, what, rule, ask; one table of rules and one
+  check on each node; what the design knowingly does not prevent; the seven blocks and the decisions, each with its
+  status. The formal model of it is in [`openspec/model/`](../openspec/model/README.md).
 - [Glossary](glossary.md): installation, project, sandbox, turn, surface, routine, credit and the rest, in a sentence each.
 - [Commands and buttons](commands.md): everything people can do with the agent (generated from the Home tab).
 - [Troubleshooting](troubleshooting.md): by symptom — the bot does not start, does not answer, the first turn fails.
