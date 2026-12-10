@@ -25,7 +25,7 @@ import { allowLocalFiles } from '../../attachments.js';
 import { log } from '../../log.js';
 import { History } from './history.js';
 import { webDriver } from './driver.js';
-import { createOidc } from './oidc.js';
+import { createOidc } from '../../oidc.js';
 import { isOperatorOf, type Oidc } from './auth.js';
 import { projectOfConv, roomConv } from './keys.js';
 import { createWebServer, LOCAL_USER, webNameOf } from './server.js';

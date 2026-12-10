@@ -34,7 +34,7 @@ import { renderHomeView } from './webviews.js';
 import { Html, h } from './webformat.js';
 import { deniedPage, homePage, layout, linkLoginPage, loginPage, messageBody, messageHtml, privatePage, roomPage, signedOutPage, signingOutPage, threadCardHtml, threadPage, type Shell, type Viewer } from './pages.js';
 import { LOGIN_COOKIE, LOGIN_MAX_AGE_MS, SESSION_COOKIE, SESSION_MAX_AGE_MS, checkCsrf, cookieHeader, csrfToken, isAllowed, open, openSession, parseCookies, seal, sealSession, type Oidc, type Session } from './auth.js';
-import { pkce } from './oidc.js';
+import { pkce } from '../../oidc.js';
 import { signButtons, verifyButton } from './buttons.js';
 import type { WebChatDriver, WebCtx } from './driver.js';
 

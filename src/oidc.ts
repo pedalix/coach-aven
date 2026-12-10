@@ -4,7 +4,7 @@
 // The ONLY module that imports openid-client (src/chat/imports.test.ts).
 
 import * as oc from 'openid-client';
-import type { Identity, Oidc } from './auth.js';
+import type { Identity, Oidc } from './chat/web/auth.js';
 
 export interface OidcSettings {
   issuer: string;

@@ -58,7 +58,7 @@ test('operators by subject or e-mail', () => {
 });
 
 test('the identity from the ID token: a display name from name, given+family, the pool\'s username, or the e-mail — never the bare subject', async () => {
-  const { identityOf } = await import('./oidc.js');
+  const { identityOf } = await import('../../oidc.js');
   assert.deepEqual(identityOf({ sub: 's1', email: 'ann@corp.example', 'cognito:groups': ['staff'] }, 'cognito:groups'), { sub: 's1', groups: ['staff'], email: 'ann@corp.example', name: 'ann@corp.example' });
   assert.equal(identityOf({ sub: 's1', given_name: 'Ann', family_name: 'Lee', email: 'a@x.example' }, 'groups').name, 'Ann Lee');
   // An address the provider marks unverified is not the person's (the allow-list and the operators match on it);
