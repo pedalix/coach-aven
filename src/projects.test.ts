@@ -445,7 +445,7 @@ test('bitbucket-repos: composerAuth with an unknown ref fails the load naming pr
 });
 
 // ── the loader split (OpenSpec chat-write-path D5) and the `tools` fields (OpenSpec shared-tools) ──────────────────
-import { parseRegistry } from './projects.js';
+import { parseRegistry, unjoined } from './projects.js';
 import { readFileSync } from 'node:fs';
 
 // The prod- and home-shaped registries (src/fixtures/projects/<shape>/), and what the loader gave for each BEFORE it
@@ -579,7 +579,7 @@ test('A project plugs tools in by name: the load refuses each case of the spec, 
       [{ tools: [...TOOLS, { name: 'calendar', url: 'https://calendar.example/mcp' }], projects: [{ ...BASE.projects[0], mcp: [calendar], tools: ['calendar'] }] }, /project "alpha" tools: "calendar" would be served as "calendar", the name of one of its "mcp" entries/],
       [{ tools: [{ name: 'host', url: 'https://host.example/mcp' }], projects: [{ ...BASE.projects[0], tools: ['host'] }] }, /"host" would be served as "host", a server the bot serves itself/],
       [{ tools: [{ name: 'sources', url: 'https://sources.example/mcp' }], projects: [{ ...BASE.projects[0], tools: ['sources'] }] }, /"sources" would be served as "sources", a server the bot serves itself/],
-      // *A local project*: no project has an `organisation` yet, so another node's tool is refused everywhere
+      // *A local project*: a project of no organisation reaches this node's tools alone
       [{ projects: [{ ...BASE.projects[0], tools: ['server/monitoring'] }] }, /project "alpha" tools: "server\/monitoring" is another node's tool, and only a project of an organisation reaches another node's tool/],
       [{ projects: [{ ...BASE.projects[0], tools: ['server/monitoring', 'vm/monitoring'] }] }, /only a project of an organisation reaches another node's tool/],
     ];
@@ -587,6 +587,39 @@ test('A project plugs tools in by name: the load refuses each case of the spec, 
       writeFileSync(cfg, JSON.stringify(reg));
       assert.throws(() => loadProjects(cfg, { RULES: '1' }), (e: Error) => re.test(e.message) && e.message.startsWith(`${cfg}: `), JSON.stringify(reg));
     }
+  });
+});
+
+// organisation-membership 6.4 and shared-tools 3.3's first clause: the `organisation` field.
+test('a project names at most one organisation: a name loads and lets it plug another node\'s tool, a list or a malformed name fails the load naming the project and the field', () => {
+  withConfigDir((_dir, cfg) => {
+    // *A project of the organisation*, and a project of Bluefin that plugs `server/monitoring`
+    writeFileSync(cfg, JSON.stringify({ projects: [{ ...BASE.projects[0], organisation: 'bluefin', tools: ['server/monitoring'] }, BASE.projects[1]] }));
+    const reg = loadProjects(cfg, { RULES: '1' });
+    assert.equal(reg.projects[0]!.organisation, 'bluefin');
+    assert.deepEqual(reg.projects[0]!.tools, ['server/monitoring']);
+    assert.equal('organisation' in reg.projects[1]!, false); // a project without the field stays local
+    // the field alone needs no flag: it gives nobody anything by itself
+    writeFileSync(cfg, JSON.stringify({ projects: [{ ...BASE.projects[0], organisation: 'bluefin' }] }));
+    assert.equal(loadProjects(cfg, {}).projects[0]!.organisation, 'bluefin');
+    // *A list is refused*, and what is no organisation's name
+    for (const bad of [['bluefin', 'harbor'], ['bluefin'], '', 'Bluefin', 'blue fin', 7, null]) {
+      writeFileSync(cfg, JSON.stringify({ projects: [{ ...BASE.projects[0], organisation: bad }] }));
+      assert.throws(() => loadProjects(cfg, {}), (e: Error) => e.message.startsWith(`${cfg}: project "alpha" "organisation" must be one organisation's name: `), JSON.stringify(bad));
+    }
+  });
+});
+
+test('Not joined yet: a project of an organisation the node has not joined loads and is named once for the boot log', () => {
+  withConfigDir((_dir, cfg) => {
+    writeFileSync(cfg, JSON.stringify({ projects: [{ ...BASE.projects[0], organisation: 'bluefin' }, { ...BASE.projects[1], organisation: 'harbor' }] }));
+    const reg = loadProjects(cfg, {});
+    const lines = unjoined(reg, ['harbor']);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0]!, /project "alpha" is of the organisation "bluefin", which this node has not joined \(aven login bluefin\)/);
+    assert.deepEqual(unjoined(reg, ['bluefin', 'harbor']), []);
+    writeFileSync(cfg, JSON.stringify(BASE));
+    assert.deepEqual(unjoined(loadProjects(cfg, {}), []), []); // no project names one: nothing to say
   });
 });
 

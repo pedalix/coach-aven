@@ -18,6 +18,7 @@ import { log } from './log.js';
 import { bitbucketRepos, repoProblems } from './repohost.js';
 import { validateComposerAuth, type ComposerAuthConfig } from './composerauth.js';
 import { parseNodeTools, parsePluggedTools, toolTokensInSandboxes, type NodeTool } from './nodetools.js';
+import { orgNameError } from './org/entry.js';
 
 // Registry of the projects the bot serves. ONE bot, MANY channels: each Slack channel
 // is bound to a project, and each project gets its OWN isolated sandbox (proj-<slug>).
@@ -124,6 +125,11 @@ export interface ProjectConfig {
   // parsePluggedTools and kept as written — the form a change edits, records and compares (config-writes D6).
   // Plugging one in writes no rule (D4): the rules decide each call. Loads only with RULES=1.
   tools?: string[];
+  // The ONE organisation whose context holds this project (OpenSpec organisation-membership), by the name the
+  // node joined it under (`aven login <organisation>`). Absent: a local project, which is every project today.
+  // The field gives nobody anything by itself: what the organisation's people and nodes may do here is the
+  // rules' decision. A name the node has not joined loads, and `unjoined` names it for the boot log.
+  organisation?: string;
 }
 
 // A workspaces entry: the short form is just the slug list; the object form adds
@@ -145,6 +151,16 @@ export interface ProjectsRegistry {
   // The node's tools (OpenSpec shared-tools D2): MCP servers the bot itself calls over HTTP, with a credential
   // that stays on this machine (nodetools.ts). They belong to the node, not to a project. Loads only with RULES=1.
   tools?: NodeTool[];
+}
+
+/**
+ * The projects of an organisation this node has not joined, one sentence each, for the boot log (and a reload's):
+ * such a project loads, and until the node joins nothing of that organisation is believed here.
+ */
+export function unjoined(reg: ProjectsRegistry, held: readonly string[]): string[] {
+  return reg.projects
+    .filter((p) => p.organisation !== undefined && !held.includes(p.organisation))
+    .map((p) => `project "${p.slug}" is of the organisation "${p.organisation}", which this node has not joined (aven login ${p.organisation}): nobody is in that context here until it does`);
 }
 
 /** The privilege warnings for a loaded registry, from the process settings (logged at boot and at /aven reload). */
@@ -238,6 +254,11 @@ export function parseRegistry(json: string, path: string, env: Record<string, st
       throw new Error(
         `${path}: project "${p.slug}" gitFlow must be one of ${GIT_FLOWS.map((f) => `"${f}"`).join(', ')}, got ${JSON.stringify(p.gitFlow)}`,
       );
+    }
+    // One organisation's name, never a list: a project is held by one context (organisation-membership).
+    if (p.organisation !== undefined) {
+      const bad = orgNameError(p.organisation);
+      if (bad) throw new Error(`${path}: project "${p.slug}" "organisation" must be one organisation's name: ${bad}`);
     }
     if (p.webRoom !== undefined && typeof p.webRoom !== 'boolean') {
       throw new Error(`${path}: project "${p.slug}" webRoom must be true or false, got ${JSON.stringify(p.webRoom)}`);
@@ -371,8 +392,8 @@ export function parseRegistry(json: string, path: string, env: Record<string, st
 // (shared-tools D13): whether a session may call a plugged tool is the rules' per-call decision, so without them a
 // `tools` field fails the load rather than load undecided. RULES is read as config.ts' `rulesEnv` reads it, not
 // imported: importing config.ts loads .env. Absent fields stay absent — a registry without one loads as before,
-// with the flag or without. A project's organisation is not in the registry yet (organisation-membership adds
-// the field), so none is passed: a `<node>/<name>` entry is refused as for a project of no organisation.
+// with the flag or without. Another node's tool (`<node>/<name>`) loads only in a project of an organisation
+// (its `organisation` field): a local project reaches this node's tools alone.
 function loadTools(reg: ProjectsRegistry, path: string, env: Record<string, string | undefined>): void {
   const plugging = reg.projects.filter((p) => p.tools !== undefined);
   if (reg.tools === undefined && !plugging.length) return;
@@ -383,7 +404,7 @@ function loadTools(reg: ProjectsRegistry, path: string, env: Record<string, stri
   try {
     const own = parseNodeTools(reg.tools);
     if (reg.tools !== undefined) reg.tools = own;
-    for (const p of plugging) parsePluggedTools(p.tools, { slug: p.slug, mcp: (p.mcp ?? []).map((s) => s.name) }, own);
+    for (const p of plugging) parsePluggedTools(p.tools, { slug: p.slug, organisation: p.organisation, mcp: (p.mcp ?? []).map((s) => s.name) }, own);
   } catch (e) {
     throw new Error(`${path}: ${e instanceof Error ? e.message : String(e)}`);
   }
