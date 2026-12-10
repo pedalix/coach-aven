@@ -61,7 +61,7 @@
 - [ ] 3.1 `src/config.ts`: `CONFIG_WRITES`, effective only with `RULES=1` and the configuration inside the
       installation directory; one boot warning otherwise. `src/config.test.ts`: unset is off; set without `RULES`
       or with an outside path warns once and stays off
-- [ ] 3.2 `changeConfig(asks, via)` in `src/changes.ts`: `allowed` on each ask, `fits` on each against the state the
+- [ ] 3.2 `changeConfig(asks, via)` in `src/changeconfig.ts` (`src/changes.ts` stays pure): `allowed` on each ask, `fits` on each against the state the
       earlier ones leave, the store, then a record line per ask. Tests: a refusal writes nothing and is recorded;
       a new tool and its plug give one write, two history lines and two record lines; a person who may change
       the project but not the node gets both refused [needs: rules.check (session-authority 1.2)] [needs: rules.record (session-authority 6.1)]
