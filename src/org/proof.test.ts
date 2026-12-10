@@ -59,18 +59,18 @@ const b64u = (x: unknown): string => Buffer.from(JSON.stringify(x)).toString('ba
 // ── 2.1 the commitment and the proof's shape ─────────────────────────────────────────────────────
 
 const ORG = 'xs1hTFgYFASt0qZtQzZD9d3mPKL8fXgYmhZd3goqiXQ';
-const KEY = 'L7dUvM9Sx0Wq4cR2bJ8nF3hT6yK1pA5eG0iZ9oX2wQs';
+const SIGNER = 'L7dUvM9Sx0Wq4cR2bJ8nF3hT6yK1pA5eG0iZ9oX2wQs'; // a made-up signing key of a node (public half)
 const SALT = 'q8W2eR4tY6uI0oP1aS3dF5gH7jK9lZ2xC4vB6nM8qWe';
 
 test('commitment: a fixed vector — unpadded base64url SHA-256 of the context line, the organisation\'s id, the node\'s key and the salt', () => {
-  const nonce = commitment(ORG, KEY, SALT);
-  assert.equal(nonce, createHash('sha256').update(`coach-aven-signin/1\n${ORG}\n${KEY}\n${SALT}`).digest('base64url'));
+  const nonce = commitment(ORG, SIGNER, SALT);
+  assert.equal(nonce, createHash('sha256').update(`coach-aven-signin/1\n${ORG}\n${SIGNER}\n${SALT}`).digest('base64url'));
   assert.equal(nonce, 's7qVYvMQh8V3x9-7Ba__spwTmSVk8CEYM-SuV9mNclk');
 });
 
 test('commitment: changing any one input changes the nonce', () => {
   const flip = (s: string): string => (s[0] === 'A' ? 'B' : 'A') + s.slice(1);
-  const nonces = new Set([commitment(ORG, KEY, SALT), commitment(flip(ORG), KEY, SALT), commitment(ORG, flip(KEY), SALT), commitment(ORG, KEY, flip(SALT))]);
+  const nonces = new Set([commitment(ORG, SIGNER, SALT), commitment(flip(ORG), SIGNER, SALT), commitment(ORG, flip(SIGNER), SALT), commitment(ORG, SIGNER, flip(SALT))]);
   assert.equal(nonces.size, 4);
 });
 
