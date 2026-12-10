@@ -52,10 +52,11 @@ const BLOCKS = [
     ["tools.defined", "a node's tools and a project's plugged tools, loaded"],
     ["tools.catalogue", "what member nodes open, asked and kept"],
     ["tools.call", "the call of another node's tool, on both sides, with its record"],
+    ["tools.memory", "a project's memory as a tool of its node"],
   ]],
   ["chat-write-path", [
     ["change.store", "the checked write of the configuration, and its history"],
-    ["change.edits", "plug, unplug, undo and a new tool, one function for every way in"],
+    ["change.edits", "plug, unplug, undo, add and a new tool, one function for every way in"],
     ["change.chat", "the chat's verbs and the proposal that waits for Apply"],
     ["change.secrets", "a tool's secrets on its node"],
   ]],

@@ -193,8 +193,9 @@ trusted. An automatic operation (a review, a fix, one day a merge) starts in sha
 live once its precision has been measured on that installation, and whatever runs in the
 background leaves a receipt: what it checked, what it changed, how to undo it.
 
-The directions say why. What is built for them next — seven blocks, their order and the decisions
-taken so far — is in [`architecture.md`](architecture.md#blocks).
+The directions say why. What is built for them next — seven blocks and the decisions taken so far
+— is in [`architecture.md`](architecture.md#blocks); the order of the build, six scenarios, is in
+[`vision.md`](vision.md#how-we-get-there).
 
 - **Reach.** An organisation's agents, reachable from where its people already work and from any
   machine one of them signs in on. Our own surfaces are Slack and the web chat (Teams where a

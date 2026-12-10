@@ -8,7 +8,7 @@ any node verifies such a proof. The hub's directory helps a newcomer find a prov
 
 ### Requirement: An organisation's entry names its provider
 
-An organisation's entry SHALL have the fields `name` (`[a-z0-9-]{1,32}`), `issuer` (an `https` URL without query or
+An organisation's entry SHALL have the fields `name` (`[a-z0-9-]{1,32}`), `issuer` (an `https://` URL without user, query or
 fragment), `clientId`, `operators` (one group value), and optionally `groupsClaim` (default `groups`) and
 `signInHours` (a whole number from 1 to 24, default 12), and no other. An entry with a missing field, an unknown
 field or a bad value SHALL be refused with one sentence that names the field.
@@ -416,8 +416,8 @@ refused, with a sentence that says so.
 
 ### Requirement: The provider's keys come from the pinned issuer
 
-A node SHALL read the provider's discovery document and signing keys only under the pinned entry's issuer, and
-SHALL refuse a discovery document whose `issuer` is not exactly the entry's. It SHALL keep the keys by key id, read
+A node SHALL read the provider's discovery document under the pinned entry's issuer and its signing keys only
+on that issuer's origin, following no redirect, and SHALL refuse a discovery document whose `issuer` is not exactly the entry's. It SHALL keep the keys by key id, read
 them again at least hourly, and on an unknown key id at most once per five minutes.
 
 #### Scenario: The provider rotates its keys

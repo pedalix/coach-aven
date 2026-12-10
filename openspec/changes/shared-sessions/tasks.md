@@ -62,7 +62,8 @@
 - [ ] 4.1 One line per act on the session's rules (`allow`, `revoke`, the takeback after a leave), posted through the
       session's driver at `conv`: the rules, who acted, the node (design D9). Tests in `src/sharing.test.ts`:
       `operatorWritesTheRuleTest` shows the line; `operatorEntersTest` names Mira and `server`; a leave gives one
-      line per session; a rule on the project gives none [needs: rules.commands (session-authority 4.6)]
+      line per session; a rule on the project gives none; a rule on a session with no conversation posts no line
+      (*A session with no conversation*) [needs: rules.commands (session-authority 4.6)]
 - [ ] 4.2 One line the first time a person watches a session in its epoch. Tests: a second ask by the same watcher
       adds nothing; a new epoch announces again
 
@@ -70,7 +71,9 @@
 
 - [ ] 5.1 `/aven watch <session>` and `/aven watch off [<session>]` in `src/chat/core/commands.ts` (`/watch` on
       Teams and the web), `session:<node>/<id>` for another node. Tests in `src/chat/core/watch.test.ts`: allowed
-      opens a thread, refused opens none, with `RULES` unset it is a question to the agent [needs: ask.remote (node-login 7.2)]
+      opens a thread, refused opens none, with `RULES` unset it is a question to the agent; a `watch` of a session
+      with no conversation (an `mcp:<e-mail>:<slug>` id) refused, saying the session has no conversation, even for
+      the node's operator (*His coding agent at a project's path*) [needs: ask.remote (node-login 7.2)]
 - [ ] 5.2 `src/watching.ts`: the watching threads in memory (at most ten per person), the loop over `events` here
       or `watch` asks there, each message posted once and edited in place (design D7). Tests with a fake driver
       and a fake link: a message that changes is edited, not posted again; a restart of the session's node goes on
@@ -80,7 +83,8 @@
 - [ ] 5.4 Replies and buttons in a watching thread: `src/chat/core/messages.ts` sends a reply as a `write` ask and
       refuses a file; `src/chat/core/interactions.ts` sends a question's or an approval's button as a `write` or an
       `approve` ask, and ✖ Stop ends it. Tests in `src/chat/core/watch.test.ts`: `watchIsNotWriteTest` from the
-      thread, a file refused, a writer pressing Approve [provides: share.stream]
+      thread, a file refused, a writer pressing Approve; a write or an approve of a session with no conversation
+      refused alike [provides: share.stream]
 - [ ] 5.5 Where the thread opens: `openDirect` on Slack and Teams; on the web the private conversation the command
       was typed in, refused in a room. Tests: the Slack twin records one direct conversation and one thread; the
       web refuses in a room

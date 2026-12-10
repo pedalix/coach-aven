@@ -59,9 +59,13 @@ tests, and group 6 plugs the real ones in.
 ## 4. Listed nodes, member nodes and introductions
 
 - [ ] 4.1 Keep listed nodes beside the pins in `src/messaging/peers.ts`: their listing's keys open
-  envelopes, and the allow list orders pins, member nodes, then listed nodes in the order they were
-  listed, sent at most once a minute; verify in `src/messaging/peers.test.ts` (order, `allowMax`,
-  coalescing).
+  envelopes, and a listed node's envelope is heard only for an ask made in one of its organisations,
+  so its agent message made in no organisation is dropped and starts no turn; the allow list orders
+  pins, member nodes, then listed nodes in the order they were listed. It is sent at once after
+  authentication and after a reload that changes the pins, as today, and at most once a minute only
+  when the set of listed or member nodes changed; verify in `src/messaging/peers.test.ts` (order,
+  `allowMax`, coalescing of a change of listed or member nodes, a change of pins never held back)
+  and in `src/messaging/hubclient.test.ts` (*Outside the organisation's asks*).
 - [ ] 4.2 Write the table of nodes in a new pure `src/messaging/nodes.ts`: per name the signing key
   of its first proof (another key under the name is dropped and reported once; a pin in
   `hub.peers.json` replaces it), the box key, and per organisation until when its last proof holds;
@@ -73,7 +77,7 @@ tests, and group 6 plugs the real ones in.
 - [ ] 4.3 List the node after authentication, on change, and when told that its organisations
   changed, and read `listed`, in `src/messaging/hubclient.ts`; verify in
   `src/messaging/hubclient.test.ts` that an installation without an organisation sends today's
-  frames byte for byte.
+  frames byte for byte, and sends a reload's allow list at once, as today.
 - [ ] 4.4 Introduce the node on presence, and keep the table of nodes in `state.json`
   (`src/state.ts`); verify in `src/messaging/hubclient.test.ts` that two nodes become member nodes
   to each other, that a restart keeps the table, and that a renewed sign-in sends nothing.
@@ -89,8 +93,11 @@ tests, and group 6 plugs the real ones in.
   first to a node of the table whose proof ended, exactly one proof (of the person's sign-in, else
   of any in force), an organisation only across nodes, `--org` when several, 256 KiB, `no answer`
   at the deadline and at once for a `do` to a node shown offline, no use of an answer from a node
-  that is no member node; verify in `src/messaging/link.test.ts`, with *A pair that fell silent*
-  and *The other node is offline*.
+  that is no member node. It seals every envelope to a member node, a `do` and the question of D14
+  (`agents`) alike: the organisation it is made in, the member node's box key from the table of
+  nodes, one proof; `shared-tools` sends its question through it. Verify in
+  `src/messaging/link.test.ts`, with *A pair that fell silent*, *The other node is offline*, and a
+  question to a member node that carries `org`, `box` and one proof.
 - [ ] 5.3 Carry `do` and `done` through `src/messaging/runtime.ts` and `hubclient.ts`, with seen ids
   in `state.json` across a restart; verify in `src/messaging/runtime.test.ts` (delivered twice
   around a restart, acted on once). [provides: ask.link]
@@ -123,6 +130,15 @@ tests, and group 6 plugs the real ones in.
 - [ ] 6.6 Document `aven login`, `start`, `status` and `logout` in `docs/hub.md` ("Joining a hub")
   and add "Going on: join an organisation" to `docs/quickstart.md`, with `RULES=1` as its first
   step for as long as that flag exists; verify with `src/doclinks.test.ts`.
+- [ ] 6.7 Give a compose installation, one that runs from the published image, its `aven` verbs:
+  they run in the bot's container with the installation's files, `docker compose exec bot aven
+  <verb> …` (`login`, `logout`, `status`, and the other blocks' `inventory` and `secret set`);
+  `aven start` is the compose service itself. `quickstart/compose/compose.yaml` publishes the
+  sign-in's fixed port (`organisation-membership` D5) on `127.0.0.1` only, its listener bound in the
+  container as the web chat's is, so the host's browser reaches it; `quickstart/coach-aven aven
+  <verb> …` runs the verb that way; "Going on: join an organisation" (6.6) says so. Verify in
+  `src/quickstart.test.ts`: the port published on loopback alone, and `./coach-aven aven status`
+  running `docker compose exec bot aven status` against the stub `docker`.
 
 ## 7. Asks from afar and the picture
 

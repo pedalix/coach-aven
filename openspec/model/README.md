@@ -216,8 +216,24 @@ Last run, on 2026-12-10, with Quint 0.35.0:
   - What a node learned of another node's tools is never out of date here. The question it puts to
     learn it, and which rules `rules` shows to whom, are not modelled.
 - **Static.** Sessions exist from the start; opening one is an ask whose effect is not modelled.
-  Configuration is one set of tools per project. A node that leaves drops its sign-ins at once; in
-  the specification an ask it sent before may still be served until its deadline.
+  Configuration is one set of tools per project, and the projects are fixed. A node that leaves
+  drops its sign-ins at once; in the specification an ask it sent before may still be served until
+  its deadline.
+- **Three additions of the plan are not modelled as such** (`shared-tools` and `chat-write-path`,
+  each design's *Model*):
+  - *Adding a project* (`config-writes`) and its undo: the model's edits are the three on a
+    project's tools. Who may add one is the model's `change` on the
+    node, which `wholeNodeRuleTest` exercises for projects already there; that an add from another
+    node lands only in the organisation the ask is made in is `reaches` applied to the edit, and no
+    story exercises it.
+  - *A project's memory* (`memory-<slug>`) is one more tool of its node to the model: plugged,
+    opened by a rule and called as any tool, with no story of its own. That it reads the host's copy
+    and returns no logged answers is `shared-tools`' requirement. That it belongs to its project's
+    organisation, which no tool of the model does, is the specification's.
+  - *A person's own client* at a project's path is one more session of the project to the model,
+    with an owner and asks in the owner's name. That nobody watches, writes into or approves for it,
+    the path, the functions it lists, the session's id and which sign-in counts for its person are
+    the specifications', not the model's.
 - **Not in CI.** Running it is a step of changing the design, not of every build.
 
 ## The tasks across the blocks
@@ -235,7 +251,7 @@ node openspec/model/check-tasks.mjs --write   # after renumbering tasks: rewrite
 It prints two tables. The first, per block, is in
 [`docs/architecture.md`](../../docs/architecture.md#building-them-in-parallel). The second is this
 one: the task in the third column completes the interface, and the tasks in the fourth wait for
-it. On 2026-12-10: 204 tasks; 157 need no other block, and the other 47 carry 61 needs between them.
+it. On 2026-12-10: 223 tasks; 166 need no other block, and the other 57 carry 80 needs between them.
 
 | Interface | What it is | Completed by | Needed by |
 |---|---|---|---|
@@ -243,25 +259,26 @@ it. On 2026-12-10: 204 tasks; 157 need no other block, and the other 47 carry 61
 | `inventory.loaded-config` | the fingerprint of the configuration in force, and who loaded it | `agent-inventory` 3.3 | `chat-write-path` 2.2, 2.3 |
 | `who.entry` | an organisation's entry, its validation and its id | `organisation-membership` 1.2 | `node-login` 6.4 |
 | `who.directory` | the hub's directory of entries | `organisation-membership` 4.2 | `node-login` 6.4 |
-| `who.context` | a node's contexts, and a project's organisation | `organisation-membership` 6.4 | `session-authority` 8.2; `node-login` 6.1, 6.4; `shared-tools` 1.1; `chat-write-path` 6.2 |
-| `who.sign-in` | a sign-in on the node, from the command line or the chat, and its renewal | `organisation-membership` 5.5 | `node-login` 6.4 |
+| `who.context` | a node's contexts, and a project's organisation | `organisation-membership` 6.4 | `session-authority` 8.2; `node-login` 6.1, 6.4; `shared-tools` 3.3; `chat-write-path` 1.5, 1.6, 6.2, 6.4 |
+| `who.sign-in` | a sign-in on the node, from the command line or the chat, and its renewal | `organisation-membership` 5.5 | `node-login` 6.4; `shared-tools` 6.4 |
 | `who.verify` | the verifier of a proof, with the pinned provider's keys | `organisation-membership` 2.5 | `session-authority` 8.1; `node-login` 6.2; `shared-sessions` 2.4 |
 | `rules.check` | the check, a pure function | `session-authority` 1.2 | `node-login` 6.3, 8.1; `shared-tools` 4.3; `chat-write-path` 3.2, 3.3; `shared-sessions` 2.3 |
-| `rules.session` | a session's owner and a turn's speaker, kept | `session-authority` 3.2 | `node-login` 8.1; `chat-write-path` 4.5, 4.6; `shared-sessions` 2.2 |
-| `rules.table` | the table: the derived rules and the journal of the written ones | `session-authority` 4.2 | `node-login` 8.1, 8.2; `shared-tools` 1.2, 3.1; `shared-sessions` 2.3 |
-| `rules.commands` | `allow`, `revoke`, `rules`, and the command line's request to the running bot | `session-authority` 4.6 | `node-login` 1.3, 7.1; `chat-write-path` 3.4, 4.1; `shared-sessions` 4.1, 5.6 |
-| `rules.calls` | the check of each call the bot serves, and the approval of a risky one | `session-authority` 5.3 | `shared-tools` 2.4, 4.1; `shared-sessions` 2.4, 3.4 |
-| `rules.record` | the record of every ask | `session-authority` 6.1 | `node-login` 6.3; `shared-tools` 4.4; `chat-write-path` 3.2; `shared-sessions` 3.2 |
+| `rules.session` | a session's owner and a turn's speaker, kept | `session-authority` 3.2 | `node-login` 8.1; `shared-tools` 6.2; `chat-write-path` 4.5, 4.6, 4.9; `shared-sessions` 2.2 |
+| `rules.table` | the table: the derived rules and the journal of the written ones | `session-authority` 4.2 | `node-login` 8.1, 8.2; `shared-tools` 1.2, 3.1, 6.1; `shared-sessions` 2.3 |
+| `rules.commands` | `allow`, `revoke`, `rules`, and the command line's request to the running bot | `session-authority` 4.6 | `node-login` 1.3, 7.1; `chat-write-path` 3.4, 3.6, 4.1, 4.8; `shared-sessions` 4.1, 5.6 |
+| `rules.calls` | the check of each call the bot serves, and the approval of a risky one | `session-authority` 5.3 | `shared-tools` 2.4, 4.1, 6.4; `shared-sessions` 2.4, 3.4 |
+| `rules.record` | the record of every ask | `session-authority` 6.1 | `node-login` 6.3; `shared-tools` 4.4, 6.2, 7.3; `chat-write-path` 3.2; `shared-sessions` 3.2 |
 | `ask.cli` | `aven login`, `logout`, `start`, `status` | `node-login` 1.5 | `organisation-membership` 8.3 |
-| `ask.peers` | listings, the table of nodes, introductions | `node-login` 4.4 | `organisation-membership` 8.3; `shared-tools` 3.3 |
-| `ask.link` | one envelope per ask, and the receiver's order of checks | `node-login` 5.3 | `shared-tools` 4.1; `chat-write-path` 6.1, 6.2; `shared-sessions` 3.1, 3.2 |
-| `ask.remote` | a command about a thing of another node, and the picture across an organisation | `node-login` 7.2 | `shared-tools` 5.2; `chat-write-path` 6.3; `shared-sessions` 5.1 |
+| `ask.peers` | listings, the table of nodes, introductions | `node-login` 4.4 | `organisation-membership` 8.3; `shared-tools` 3.3; `chat-write-path` 4.9 |
+| `ask.link` | one envelope per ask, and the receiver's order of checks | `node-login` 5.3 | `shared-tools` 3.3, 4.1, 6.4, 7.3; `chat-write-path` 6.1, 6.2, 6.4; `shared-sessions` 3.1, 3.2 |
+| `ask.remote` | a command about a thing of another node, and the picture across an organisation | `node-login` 7.2 | `shared-tools` 5.2; `chat-write-path` 6.3, 6.5; `shared-sessions` 5.1 |
 | `ask.question` | what a node opens to a member node, answered from the rules | `node-login` 8.2 | `shared-tools` 3.2 |
 | `tools.defined` | a node's tools and a project's plugged tools, loaded | `shared-tools` 1.2 | `chat-write-path` 1.2 |
 | `tools.catalogue` | what member nodes open, asked and kept | `shared-tools` 3.4 | `chat-write-path` 6.1 |
 | `tools.call` | the call of another node's tool, on both sides, with its record | `shared-tools` 4.4 | `chat-write-path` 5.3 |
+| `tools.memory` | a project's memory as a tool of its node | `shared-tools` 7.1 | `chat-write-path` 1.2 |
 | `change.store` | the checked write of the configuration, and its history | `chat-write-path` 2.4 | nothing yet |
-| `change.edits` | plug, unplug, undo and a new tool, one function for every way in | `chat-write-path` 3.4 | nothing yet |
+| `change.edits` | plug, unplug, undo, add and a new tool, one function for every way in | `chat-write-path` 3.6 | nothing yet |
 | `change.chat` | the chat's verbs and the proposal that waits for Apply | `chat-write-path` 4.5 | nothing yet |
 | `change.secrets` | a tool's secrets on its node | `chat-write-path` 5.1 | nothing yet |
 | `share.rules` | who may watch, write and approve a session, on its card | `shared-sessions` 5.6 | nothing yet |

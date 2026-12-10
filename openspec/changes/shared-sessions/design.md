@@ -42,7 +42,8 @@ that machine; this change checks nothing of its own about it.
 - A second way to write a rule, rights per turn, or a session's history before the node last started.
 - Separating the sessions of one sandbox (R3). A writer's turn reaches the sandbox as any turn of the session does.
 - A session another node's person or agent opens: it answers through task messages (`node`).
-- A coding agent the node did not start. A terminal client (D10).
+- Watching, writing into or approving for a coding agent the node did not start; its connection to a project's
+  path is a session with no conversation (`shared-tools` D15). A terminal client of the node's own (D10).
 
 ## Decisions
 
@@ -122,15 +123,19 @@ conversation for each act that writes or takes back rules on the session (an `al
 after a leave),
 naming the rules, who acted and from which node; and one line the first time a person starts watching it in the
 conversation's epoch. A rule on what holds the session is not announced there; `rules` shows it. This is what
-makes a node's operator letting herself in visible to the owner. *Rejected:* a private note to the owner (the
+makes a node's operator letting herself in visible to the owner. A session with no conversation, as a person's own
+client's (`shared-tools` D15), gets no line; `rules` shows its rules. *Rejected:* a private note to the owner (the
 others in a thread would not know); announcing every watch ask (60 lines an hour).
 
 **D10. A session on a person's own machine is opened in its web chat.** `aven start` runs the web chat when it
-names no driver; its sessions are the node's, shared by rules like any other. *Rejected:* a terminal client
-(`aven watch`, `aven open`): no story of `docs/vision.md` needs it, the web chat on the same machine already shows
-and drives the session, and it asks who the command line is, which `rules` (the node's operators) and `node` (the
-person signed in there) answer differently. Wrapping a host `claude` as Happy does: the process would act outside
-every rule, the bot cannot see it, and it would need the person's tree mounted into the sandbox.
+names no driver; its sessions are the node's, shared by rules like any other. A coding agent the person starts in a
+terminal is no session of the node; its connection to a project's path of the people's endpoint is one with no
+conversation (`shared-tools` D15), so a `watch`, `write` or `approve` of it is refused: there is nothing to show
+or write into. *Rejected:* a terminal client (`aven watch`, `aven open`): no story of `docs/vision.md` needs it, the
+web chat on the same machine already shows and drives the session, and it asks who the command line is, which
+`rules` (the node's operators) and `node` (the person signed in there) answer differently. Wrapping a host
+`claude` as Happy does: the process would act outside every rule, the bot cannot see it, and it would need the
+person's tree mounted into the sandbox.
 
 **D11. No flag of its own.** Nothing here runs without a person's act: a rule on a session, a `watch`, a write
 from a watching thread. All of it rests on `RULES=1`: without it there is no `watch` command, no

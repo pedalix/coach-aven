@@ -51,8 +51,11 @@ See proposal.md for why. What exists today:
 ## Decisions
 
 **D1. `aven` is a second `bin` name for `src/cli.ts`.** The new verbs are commander commands
-beside the old ones; the image puts `aven` on the `PATH`. *Rejected:* a second program (two
-release trains, the configuration read twice); renaming `orch` (breaks runbooks and `deploy.sh`).
+beside the old ones; the image puts `aven` on the `PATH`. An installation run from the image under
+compose types them as `docker compose exec bot aven <verb>`, in the bot's container with its files,
+and the quickstart's compose file publishes the sign-in's port on the host's loopback.
+*Rejected:* a second program (two release trains, the configuration read twice); renaming `orch`
+(breaks runbooks and `deploy.sh`).
 
 **D2. `aven start [driver]` runs the web chat when no driver is named,** as the quickstart's
 compose file does: a new machine has no Slack or Teams app. *Rejected:* a setting that names the
@@ -91,8 +94,9 @@ running bot (the first draft: a fresh machine has no bot yet).
 **D5. Listings are filed under the organisation's id.** Block 2 defines it: a hash of the whole
 entry the node pinned. The envelope's `org` is the same id. Two organisations at one provider are
 not listed together, and a newcomer that a lying directory gave another entry (R1), in any field,
-is never listed with the real nodes. New client frame `listing {orgs}` (the
-whole set, like `allow`; empty withdraws all); new hub frame `listed {org, nodes: [{name, sign,
+is never listed with the real nodes. New client frame `listing {orgs, box}` (the
+whole set, like `allow`, with the node's box key, which `auth` does not carry; empty withdraws all and still
+names the box); new hub frame `listed {org, nodes: [{name, sign,
 box, since}]}`, sent to every connected node listed under that id on each change. Store:
 `listings(org, name, box, since)`; the signing key comes from `names`. At most 16 listings per name
 and 1000 names per id, the oldest kept. *Rejected:* the provider alone (two organisations at one
@@ -101,7 +105,8 @@ be listed with the real nodes).
 
 **D6. A listed node joins the allow list.** Routing and presence at the hub stay as they are. The
 allow list puts pinned peers first, then member nodes, then listed nodes in the order they were listed, so a
-flood of new listings crowds out only the newest; it is sent at most once a minute. A listed node
+flood of new listings crowds out only the newest. After authentication and after a reload that changes the pins
+it is sent at once, as today; a change of listed or member nodes alone sends it at most once a minute. A listed node
 is heard only for asks in its organisation (D9, step 4). *Rejected:* a hub rule that nodes listed
 under one id reach each other: a second routing rule, and the hub's code deciding who is heard.
 
@@ -234,6 +239,10 @@ model's `available` reads the holder's rules directly; D14 is how a node learns 
 - [Listing flood on an open hub: many names listed under one id] → lists grow; at 1000 a newer
   listing is refused, so a newcomer may not be listed. Oldest kept; closed registration or an own
   hub ends it. Accepted for an open hub.
+- [Listing fan-out] → every change sends the whole list (up to 1000 entries) to each connected node listed
+  under the id, and the listing budget (10 in 10 minutes) is per connection, so a claimed name that lists and
+  withdraws itself under a public id, reconnecting, drives that traffic about ten times a connection.
+  Accepted for an open hub, beside the flood; closed registration or an own hub ends it.
 - [Ask flood from a listed node] → bounded by the hub's pair quota (200 envelopes, 10 MB); each
   costs a signature check, since proofs are verified after the cheap checks.
 - [Clocks] → deadlines are minutes and proofs end on the clock; the hub's 30 s skew warning

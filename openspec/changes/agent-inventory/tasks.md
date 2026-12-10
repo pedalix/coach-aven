@@ -28,8 +28,9 @@
       non-zero — a test drives the action with a temporary installation directory
 - [ ] 2.2 A test that the command leaves every file of the installation directory byte-identical and, without
       `--probe`, opens no network connection (the config loads with fetch stubbed to throw)
-- [ ] 2.3 `docs/commands.md` (the command, both forms, an invented two-project example) and
-      `docs/runtime-config.md` (what "unset" and "literal" mean) — the documented command runs as written in a
+- [ ] 2.3 `docs/runtime-config.md`, a section *Inventory*: the command, both forms, an invented two-project
+      example, and what "unset" and "literal" mean (`docs/commands.md` is generated from the Home tab's
+      cheat-sheet and holds chat commands only) — the documented command runs as written in a
       scratch installation directory
 
 ## 3. The loaded-config record
