@@ -2,7 +2,7 @@
 
 ## 1. The edits, pure
 
-- [ ] 1.1 `src/changes.ts`: the `ConfigEdit` type, its text form (`plug tool:<name> [into project:<slug>]`,
+- [x] 1.1 `src/changes.ts`: the `ConfigEdit` type, its text form (`plug tool:<name> [into project:<slug>]`,
       `unplug tool:<name> [from project:<slug>]`, `undo [project:<slug>]`, a definition as JSON), parse and print.
       `src/changes.test.ts`: every form round-trips, and a malformed one names what is wrong
 - [ ] 1.2 `fits` for `plug`, `unplug` and `undo` over a registry, the history and a catalogue answer:
@@ -12,10 +12,10 @@
       - neither is already plugged;
       - `undo` needs the project's last line, and the project's `tools` must equal its `after`.
       Tests over a fixture registry, one per refusal [needs: tools.defined (shared-tools 1.2), tools.memory (shared-tools 7.1)]
-- [ ] 1.3 `fits` for `define` (design D4): `https`, no literal loopback, link-local or private host,
+- [x] 1.3 `fits` for `define` (design D4): `https`, no literal loopback, link-local or private host,
       `${secret:NAME}` only (`${NAME}` refused), nothing `scrubText` flags, no `oauth`, refused from another node.
       Tests: one per refusal, and the scenario "The bot's own settings"
-- [ ] 1.4 `apply` for each edit, and `undo` from a history line. Tests: undo of an undo redoes; a definition stays
+- [x] 1.4 `apply` for each edit, and `undo` from a history line. Tests: undo of an undo redoes; a definition stays
       after the project's undo
 - [ ] 1.5 `add` (design D15): the edit on `node`, its text form (`add project:[<node>/]<slug> [in context:<org>]
       repo:<repo> [repo:<repo> …] [plug tool:<name> [plug tool:<name> …]]`, one `plug` per tool), parse and print;
