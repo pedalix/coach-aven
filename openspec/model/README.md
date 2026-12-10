@@ -20,8 +20,8 @@ contradiction shows up here, in minutes, instead of in the code.
 
 Three nouns and one verb. Everything else in the target is said with them.
 
-- **who**: a person, confirmed by the sign-in of their own organisation; or sessions, named by
-  where they run.
+- **who**: a person, as the node knows them or as their organisation's sign-in confirms them; or
+  sessions, named by where they run.
 - **what**: a thing on a node: a tool, a session, a project, an organisation's context, the node.
 - **rule**: who may do what to a thing, until when. Kept by the node that has the thing.
 - **ask**: every action is an ask to the node that has the thing. That node checks its rules and

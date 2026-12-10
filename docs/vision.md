@@ -93,8 +93,8 @@ Each of these, and the attack on each, is a story in the formal model
    identity provider. CoachAven keeps no passwords and no registry of people.
 4. **A key stays where it is.** A credential lives on the machine that uses it. Other nodes call
    the tool; they never receive the key.
-5. **The node that has the thing decides, when it is asked.** Not the caller, not the hub. Nothing
-   on a node is open to anybody until its owner writes a rule.
+5. **The node that has the thing decides, when it is asked.** Not the caller, not the hub. Without
+   a rule on that node the answer is no.
 6. **A session acts as its owner**, whoever speaks in it. It also has what the rules give every
    session of its project, as today. More for one session comes only by a rule with an end,
    written by somebody entitled to write it.

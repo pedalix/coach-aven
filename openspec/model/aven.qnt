@@ -4,7 +4,8 @@
  *
  * THE KERNEL: three nouns and one verb.
  *
- *   who    a person, confirmed by the sign-in of their own organisation; or sessions, named by where they run
+ *   who    a person, as the node knows them or as their organisation's sign-in confirms them;
+ *          or sessions, named by where they run
  *   what   a thing on a node: a tool, a session, a project, an organisation's context, the node itself
  *   rule   who may do what to a thing, until when; kept by the node that has the thing
  *   ask    every action is an ask to the node that has the thing: that node checks its rules and answers

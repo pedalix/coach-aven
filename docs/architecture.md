@@ -20,9 +20,9 @@ identity provider. The *maintainer* is neither: whoever decides what CoachAven b
 Three sentences complete it. A thing's **owner** needs no rule and writes its rules: a session
 belongs to the person who opened it, everything else on a node to the node's operators. A rule on
 a container covers what is in it: a node holds everything on it, a context its projects, a project
-its sessions. The **hub**
-carries asks between nodes and tells a newcomer which provider stands behind an organisation's
-name; it can change none of the three nouns.
+its sessions. The **hub** carries asks between nodes and tells a newcomer which provider stands
+behind an organisation's name: it is believed about that once, issues no identity and manages no
+right.
 
 ```
               Bluefin's identity provider      says who is who, and who its operators are
