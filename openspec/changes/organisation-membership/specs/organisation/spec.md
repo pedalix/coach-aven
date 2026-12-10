@@ -326,7 +326,9 @@ organisation's name. A refresh token SHALL never leave the node.
 #### Scenario: Logs
 
 - **WHEN** a sign-in succeeds, is renewed or fails
-- **THEN** the log line names the organisation, the person's e-mail and a fingerprint, and no token
+- **THEN** no line names a token; the line of a sign-in, of a renewal and of a failed renewal names the
+  organisation, the person's e-mail and a fingerprint, and the line of a failed new sign-in names the organisation
+  and why, since it proved nobody
 
 ### Requirement: A node renews its sign-ins before they end
 

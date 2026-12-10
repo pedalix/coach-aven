@@ -282,7 +282,10 @@ index (`brain/<slug>/index.json`): `records` lists them (name, kind, status, tic
 `record` returns one with its index line. It is in-process, has no credential and is never risky. It belongs to its
 project's organisation, not to the node at large, so `reaches` keeps one organisation's memory from another's, and
 no list given to another organisation names it; it is still no part of the context, so a rule on a context opens
-none (D5). Everything else
+none (D5). A session of the same node whose project is of no organisation speaks in no organisation's name: a rule
+may let it in, as a project of none may plug the memory; from another node only the memory's own organisation's
+word reaches it. The model has no thing a tool belongs to, so the check carries this as clauses of its own, each
+with a test that fails without it. Everything else
 is what this change already says of a node's tool: a project plugs it in by name, nothing is open until a `call`
 rule covers the asker, another node plugs `<node>/memory-<slug>` and the holder decides each call, both nodes
 record, the picture shows it, and a person's own client lists it at the project's path. The name stays inside the
