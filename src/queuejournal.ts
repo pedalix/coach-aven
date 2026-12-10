@@ -32,6 +32,9 @@ export interface QueuedTurn {
   // Informational on replay (its callbacks are not serializable; they are rebuilt from the task
   // record — TurnDeps.shadow).
   origin?: { slug: string; taskId: string };
+  // Who spoke (OpenSpec session-authority D5): the platform's user id the turn's TurnOpts.asker gave; a replay
+  // passes it on as its own. None: a turn nobody wrote, or a line written by an older release.
+  speaker?: string;
 }
 
 type JournalOp = ({ op: 'add' } & QueuedTurn) | { op: 'done'; turnId: string };

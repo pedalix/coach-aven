@@ -16,7 +16,16 @@
 // add fields within version 1 — the loaded-config record (`config`), probed tools on an MCP entry, a node's shared
 // tools — and never change the meaning of a field that is here without a new schema number; a reader ignores what
 // it does not know.
+//
+// THE LOADED CONFIG (D5, D6). The bot records the fingerprint of the registry and prompt files it loaded, at start
+// and at every successful reload (`configLoaded` in state.json: chat/root.ts, chat/core/operate.ts); the command
+// fingerprints the files on disk now; `config` compares the two — in force, a reload pending, or unknown when the
+// state holds no record, which is never read as in force. `configFingerprint` is the one function that reads files
+// here: the bot, the command and the fleet view's checkout comparison (D9) all hash the same way.
 
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { effectiveAccess, type TeamAccess } from './access.js';
 import { defaultEffortFor } from './cliversion.js';
 import { activeGrants } from './grants.js';
@@ -27,7 +36,7 @@ import { sharingTenants, type GitFlow, type McpServerSpec, type ProjectConfig, t
 import { resolveSandboxOptions, type Mount } from './sandboxopts.js';
 import { SOURCES_SERVER_NAME } from './sources/mcp.js';
 import { SOURCE_KINDS } from './sources/types.js';
-import type { Store } from './state.js';
+import type { ConfigLoaded, Store } from './state.js';
 
 export const INVENTORY_SCHEMA = 1;
 
@@ -35,7 +44,7 @@ export const INVENTORY_SCHEMA = 1;
 export type Has = (name: string) => boolean;
 
 /** What the inventory reads of state.json. `Store` satisfies it; nothing here writes. */
-export type InventoryState = Pick<Store, 'getTeamAccess' | 'installerOf' | 'listOperators' | 'getProjectSettings' | 'listGrants' | 'listRoutines'>;
+export type InventoryState = Pick<Store, 'getTeamAccess' | 'installerOf' | 'listOperators' | 'getProjectSettings' | 'listGrants' | 'listRoutines' | 'getConfigLoaded'>;
 
 /** The installation's settings the inventory shows or decides with — names and switches, no credential. */
 export interface InventorySettings {
@@ -55,8 +64,20 @@ export interface InventoryDocument {
   schema: typeof INVENTORY_SCHEMA;
   installation?: string; // the installation's name, when it has one
   at: string; // ISO, when the document was produced
+  config?: ConfigPart; // the files on disk against the bot's last load; `orch inventory` always gives it
   totals: InventoryTotals; // over the projects of this document
   projects: ProjectInventory[]; // in the registry's order
+}
+
+/**
+ * The registry and prompt files on disk against the load the bot recorded (D6): `in-force` — the same files;
+ * `pending` — they changed after that load, a reload would apply them; `unknown` — no load recorded (a bot that has
+ * not started on a release that records one): never good news.
+ */
+export interface ConfigPart {
+  status: 'in-force' | 'pending' | 'unknown';
+  diskFingerprint: string; // configFingerprint of the files on disk now
+  loaded?: ConfigLoaded; // the bot's record: the fingerprint it loaded, when, and for a reload who asked
 }
 
 export interface InventoryTotals {
@@ -288,10 +309,54 @@ export function totalsOf(projects: ProjectInventory[]): InventoryTotals {
   };
 }
 
-/** The inventory document of an installation, at `now`. */
-export function inventory(reg: ProjectsRegistry, state: InventoryState, has: Has, settings: InventorySettings, now: Date = new Date()): InventoryDocument {
+/**
+ * The fingerprint of a project registry as the bot loads it (D5): SHA-256 over the registry file and every
+ * `projects.d/*.md` beside it — a prompt file of a slug the registry does not list too — each as
+ * `<relative path>\0<bytes>`, in path order. Relative paths, so the same files in another directory (the ops
+ * checkout's `infra/<slug>/`) give the same value. A file that is not there adds nothing: what is wrong with a
+ * registry is the load's to say. A file is what the loader reads as one (projects.ts: existsSync, readFileSync):
+ * a link is followed — a symlinked prompt counts, with its target's bytes — and a `projects.d` that is not a
+ * directory holds no prompt.
+ */
+export function configFingerprint(registryPath: string): string {
+  const dir = dirname(registryPath);
+  const prompts = join(dir, 'projects.d');
+  const stat = (p: string) => statSync(p, { throwIfNoEntry: false }); // undefined for a missing path or a dangling link
+  const files = [
+    basename(registryPath),
+    ...(stat(prompts)?.isDirectory() ? readdirSync(prompts).filter((n) => n.endsWith('.md') && stat(join(prompts, n))?.isFile()).map((n) => `projects.d/${n}`) : []),
+  ].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)); // code-unit order: the same on every machine, whatever its locale
+  const hash = createHash('sha256');
+  for (const rel of files) {
+    const path = join(dir, rel);
+    if (!existsSync(path)) continue;
+    hash.update(`${rel}\0`);
+    hash.update(readFileSync(path));
+  }
+  return hash.digest('hex');
+}
+
+/** The config part (D6): the files on disk against the recorded load — never `in-force` without a record. */
+export function configPart(diskFingerprint: string, loaded: ConfigLoaded | undefined): ConfigPart {
+  const status = !loaded ? 'unknown' : loaded.fingerprint === diskFingerprint ? 'in-force' : 'pending';
+  return { status, diskFingerprint, ...(loaded ? { loaded: { ...loaded } } : {}) };
+}
+
+/**
+ * The inventory document of an installation, at `now`. `diskFingerprint`: configFingerprint of the registry the
+ * document is built from, which the command reads; without it (a registry that is not on disk) the document has no
+ * config part.
+ */
+export function inventory(reg: ProjectsRegistry, state: InventoryState, has: Has, settings: InventorySettings, now: Date = new Date(), diskFingerprint?: string): InventoryDocument {
   const projects = reg.projects.map((p) => projectInventory(reg, p, state, has, settings, now.getTime()));
-  return { schema: INVENTORY_SCHEMA, ...(settings.installation ? { installation: settings.installation } : {}), at: now.toISOString(), totals: totalsOf(projects), projects };
+  return {
+    schema: INVENTORY_SCHEMA,
+    ...(settings.installation ? { installation: settings.installation } : {}),
+    at: now.toISOString(),
+    ...(diskFingerprint !== undefined ? { config: configPart(diskFingerprint, state.getConfigLoaded()) } : {}),
+    totals: totalsOf(projects),
+    projects,
+  };
 }
 
 /** The document of one project, its totals over that project alone; undefined when the document has no such slug. */
@@ -372,7 +437,16 @@ function inForceText(v: InForce): string {
   return `${value}the CLI's default`;
 }
 
-/** The text table over a document: a header with the totals, a block per project, and the NOT_COVERED line. */
+/** The line before NOT_COVERED: the config part's state, and when the recorded load happened. */
+export function configLine(c: ConfigPart): string {
+  if (!c.loaded) return 'Config: unknown — state.json holds no recorded load (the bot records one at each start and reload since the release with `orch inventory`)';
+  const when = `${c.loaded.by ? `a reload by ${c.loaded.by}` : 'its start'}, ${minute(c.loaded.at)}`;
+  return c.status === 'in-force'
+    ? `Config: in force — the files on disk are those the bot loaded at ${when}`
+    : `Config: RELOAD PENDING — the registry or a prompt file changed after the bot loaded it at ${when}; /aven reload applies it to new conversations`;
+}
+
+/** The text table over a document: a header with the totals, a block per project, the config's state, and the NOT_COVERED line. */
 export function inventoryText(doc: InventoryDocument): string {
   const t = doc.totals;
   const out = [
@@ -393,6 +467,6 @@ export function inventoryText(doc: InventoryDocument): string {
     row('grants', p.grants.length ? p.grants.map((g) => `${g.capability} until ${minute(g.until)}, granted by ${g.by}`) : ['none']);
     row('routines', p.routines.length ? p.routines.map((r) => `${r.id} ${r.kind} "${r.schedule}" (${r.tz}) — ${r.on ? 'on' : 'off'}`) : ['none']);
   }
-  out.push('', NOT_COVERED);
+  out.push('', ...(doc.config ? [configLine(doc.config)] : []), NOT_COVERED);
   return out.join('\n');
 }

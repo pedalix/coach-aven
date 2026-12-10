@@ -1,19 +1,25 @@
 // The operator's controls without any chat platform (OpenSpec operator-controls): what the Home and the Session
-// card carry for whom, and that a press does what the command does — after checking the operator rule again.
+// card carry for whom, and that a press does what the command does — after checking the operator rule again. At the
+// end: the config a start and a reload record (OpenSpec agent-inventory).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Store } from '../../state.js';
 import type { Config } from '../../config.js';
 import type { TurnEngine } from '../../turn.js';
+import { createChannels } from '../../channels.js';
 import type { ChatAction, ChatDriver } from '../driver.js';
 import type { HomeView, PrivateView } from '../views.js';
+import { createCommands } from './commands.js';
 import { createActorGate } from './gates.js';
 import { createInteractions } from './interactions.js';
 import { createOperate } from './operate.js';
+import { runChat, type SurfacePlugin } from '../root.js';
+import { configFingerprint } from '../../inventory.js';
+import { loadProjects } from '../../projects.js';
 
 function setup(o: { flag?: boolean; projectConv?: boolean } = {}) {
   const store = new Store(join(mkdtempSync(join(tmpdir(), 'aven-operate-')), 'state.json'));
@@ -184,4 +190,181 @@ test('a control naming a project outside the presser\'s workspace, or a value th
   assert.deepEqual(t.store.listGrants(), []);
   assert.match(t.replies()[0], /No project `elsewhere` here/);
   assert.equal(t.replies().length, 1);
+});
+
+// ── the loaded-config record (OpenSpec agent-inventory D5, tasks 3.2, 3.4) ──────────────────────────────────────
+// Over a real registry on disk: what a start (the composition root) and a reload record, and that they write nothing
+// else to the state — the reply, the registry swap and every other record as they were.
+
+const SHOP = { slug: 'shop', repos: ['Harbor/shop'], slackChannel: 'C0SHOP' };
+const BOOKING = { slug: 'booking', repos: ['Harbor/booking'] };
+
+function installation() {
+  const dir = mkdtempSync(join(tmpdir(), 'aven-loaded-'));
+  const path = join(dir, 'projects.config.json');
+  writeFileSync(path, JSON.stringify({ projects: [SHOP] }));
+  mkdirSync(join(dir, 'projects.d'));
+  writeFileSync(join(dir, 'projects.d', 'shop.md'), 'You work on the Harbor shop.\n');
+  const statePath = join(dir, 'state.json');
+  // Every kind of record a running installation holds (none that retention or a load would drop): a start and a reload
+  // must leave each byte of them as it is.
+  const now = new Date().toISOString();
+  const seed = {
+    projects: { shop: { slug: 'shop', repo: 'Harbor/shop', sandboxName: 'proj-shop' } },
+    chats: { 'thread:1733832000.0001': { threadTs: 'thread:1733832000.0001', slug: 'shop', owner: 'slack:U0OWEN', sessionId: 's', updatedAt: now } },
+    teamAccess: { T0BLUEFIN: { mode: 'allowlist', users: ['U0MIRA'], admins: [] } },
+    routines: { r1: { id: 'r1', slug: 'shop', channel: 'C0SHOP', cron: '0 9 * * 1-5', tz: 'Europe/Zurich', spec: 'weekdays 9:00', prompt: 'what changed', enabled: true, createdBy: 'U0OWEN', createdAt: now } },
+    grants: { 'shop:workflows': { slug: 'shop', capability: 'workflows', at: now, until: now, by: 'U0OWEN', channel: 'C0SHOP' } },
+    operators: [{ user: 'U0OWEN', by: 'U0OWEN', at: now }],
+    projectSettings: { shop: { model: { value: 'opus', by: 'U0OWEN', at: now } } },
+    reviewedPrs: { 'Harbor/shop#7': now },
+  };
+  writeFileSync(statePath, JSON.stringify(seed));
+  const cfg = { projectsConfigPath: path, operatorControls: true, chatSurfaces: [], sandbox: { namePrefix: 'proj-', workDir: '/w', autoStopMinutes: 1 }, sandboxDriver: 'ssh-docker', messaging: { installation: 'local' } } as unknown as Config;
+  /** state.json as it is on disk, without the loaded-config record. */
+  const rest = () => {
+    const { configLoaded: _, ...others } = JSON.parse(readFileSync(statePath, 'utf8')) as Record<string, unknown>;
+    return others;
+  };
+  return { dir, path, statePath, seed, cfg, rest };
+}
+
+const quietSurface: SurfacePlugin = {
+  name: 'slack',
+  async prepare() {
+    return {
+      name: 'slack',
+      homeTenantId: () => 'T0HARBOR',
+      driverFor: () => ({}) as never,
+      hasHome: false, // no recovery, no pollers: what the start itself writes
+      async wire() {
+        return { start: async () => {}, stop: async () => {}, closing: 'the test transport' };
+      },
+    };
+  },
+};
+
+test('Scenario: A start — the record carries the registry\'s fingerprint and the start\'s time, and no person; nothing else in the state changes', async () => {
+  const t = installation();
+  const store = new Store(t.statePath);
+  const before = Date.now();
+  await runChat(t.cfg, 'slack', { store, plugins: { slack: quietSurface } });
+  const rec = new Store(t.statePath).getConfigLoaded();
+  assert.deepEqual(Object.keys(rec ?? {}), ['fingerprint', 'at'], 'no person');
+  assert.equal(rec?.fingerprint, configFingerprint(t.path));
+  assert.ok(Date.parse(rec!.at) >= before && Date.parse(rec!.at) <= Date.now());
+  assert.deepEqual(t.rest(), t.seed, 'every other record as it was');
+});
+
+test('a reload records the config it loaded and who asked; the reply text and the registry swap are what they were, and nothing else in the state changes', () => {
+  const t = installation();
+  const store = new Store(t.statePath);
+  const reg = { current: loadProjects(t.path) };
+  const operate = createOperate({ cfg: t.cfg, store, reg, pollers: { endGrant: async () => {} } as never, homeTeamId: 'T0HARBOR' });
+  writeFileSync(t.path, JSON.stringify({ projects: [SHOP, BOOKING] }));
+  const before = Date.now();
+  const reply = operate.reload('T0HARBOR', 'U0OWEN');
+  assert.equal(reply, ':arrows_counterclockwise: Config reloaded — 2 project(s) (added: booking). New prompts/MCP apply to new sessions; running conversations keep their current setup.');
+  assert.deepEqual(reg.current, loadProjects(t.path), 'the registry in force is the new one');
+  const rec = new Store(t.statePath).getConfigLoaded();
+  assert.deepEqual({ ...rec, at: undefined }, { fingerprint: configFingerprint(t.path), at: undefined, by: 'U0OWEN' });
+  assert.ok(Date.parse(rec!.at) >= before && Date.parse(rec!.at) <= Date.now());
+  assert.deepEqual(t.rest(), t.seed, 'every other record as it was');
+});
+
+// The person a reload records is the one who typed `/aven reload` or pressed the Home's reload button: the two callers
+// of Operate.reload (commands.ts, interactions.ts) hand it on.
+test('a reload a person asks for — `/aven reload` typed, the Home\'s reload pressed — records that person', async () => {
+  const t = installation();
+  const store = new Store(t.statePath);
+  store.setOperators([{ user: 'U0OWEN', by: 'U0OWEN', at: new Date().toISOString() }, { user: 'U0MIRA', by: 'U0OWEN', at: new Date().toISOString() }]);
+  const reg = { current: loadProjects(t.path) };
+  const operate = createOperate({ cfg: t.cfg, store, reg, pollers: { endGrant: async () => {} } as never, homeTeamId: 'T0HARBOR' });
+  const said: string[] = [];
+  const d = new Proxy({}, { get: (_t, op: string) => async (...args: unknown[]) => void (op === 'reply' && said.push((args[1] as { text: string }).text)) }) as unknown as ChatDriver;
+  const commands = createCommands({ cfg: t.cfg, store, reg, engine: {} as TurnEngine, channels: createChannels(reg, () => 'T0HARBOR'), pollers: {} as never, homeTeamId: 'T0HARBOR', operate });
+  await commands.run({ text: 'reload', conv: 'C0SHOP', actor: { tenant: 'T0HARBOR', user: 'U0OWEN' }, ctx: undefined }, d);
+  assert.match(said[0] ?? '', /^:arrows_counterclockwise: Config reloaded — 1 project\(s\)\./, 'the command reloaded');
+  assert.equal(store.getConfigLoaded()?.by, 'U0OWEN', '/aven reload');
+  const core = createInteractions({ cfg: t.cfg, store, reg, engine: {} as TurnEngine, homeTeamId: 'T0HARBOR', servedTenant: (x) => x === 'T0HARBOR', actor: createActorGate(store, 'T0HARBOR'), prefixFor: () => 'aven-', operate });
+  await core.actions.op_reload(press('op_reload', 'home', { tenant: 'T0HARBOR', user: 'U0MIRA', home: true }), d);
+  assert.equal(store.getConfigLoaded()?.by, 'U0MIRA', "the Home's reload button");
+});
+
+// The record is best-effort (operate.ts recordLoad): the load alone decides whether a start or a reload works, as it
+// did before the record.
+test('a reload whose record cannot be written answers, swaps and re-evaluates as before; so does a start', async () => {
+  const t = installation();
+  const store = new Store(t.statePath);
+  store.setConfigLoaded = () => {
+    throw new Error('EROFS: read-only file system');
+  };
+  const reg = { current: loadProjects(t.path) };
+  let reevaluated = 0;
+  const operate = createOperate({ cfg: t.cfg, store, reg, pollers: { endGrant: async () => {} } as never, homeTeamId: 'T0HARBOR', onReload: () => (reevaluated++, ['1 open task re-checked']) });
+  writeFileSync(t.path, JSON.stringify({ projects: [SHOP, BOOKING] }));
+  assert.equal(
+    operate.reload('T0HARBOR', 'U0OWEN'),
+    ':arrows_counterclockwise: Config reloaded — 2 project(s) (added: booking). New prompts/MCP apply to new sessions; running conversations keep their current setup.\nAgent messaging: 1 open task re-checked.',
+  );
+  assert.deepEqual(reg.current, loadProjects(t.path));
+  assert.equal(reevaluated, 1, "the reload's re-evaluation ran");
+  await runChat(t.cfg, 'slack', { store, plugins: { slack: quietSurface } }); // resolves: the start went on
+  assert.deepEqual(JSON.parse(readFileSync(t.statePath, 'utf8')), t.seed, 'nothing written');
+});
+
+test('a projects.d that is a file: the start and the reload work as today and record the registry\'s fingerprint', async () => {
+  const t = installation();
+  rmSync(join(t.dir, 'projects.d'), { recursive: true });
+  writeFileSync(join(t.dir, 'projects.d'), 'not a directory\n');
+  const store = new Store(t.statePath);
+  await runChat(t.cfg, 'slack', { store, plugins: { slack: quietSurface } });
+  assert.equal(store.getConfigLoaded()?.fingerprint, configFingerprint(t.path));
+  const operate = createOperate({ cfg: t.cfg, store, reg: { current: loadProjects(t.path) }, pollers: { endGrant: async () => {} } as never, homeTeamId: 'T0HARBOR' });
+  assert.match(operate.reload('T0HARBOR', 'U0OWEN'), /^:arrows_counterclockwise: Config reloaded — 1 project\(s\)\./);
+  assert.deepEqual({ ...store.getConfigLoaded(), at: undefined }, { fingerprint: configFingerprint(t.path), at: undefined, by: 'U0OWEN' });
+});
+
+// A prompt file of a slug the registry does not list is never read by the load, but is part of the fingerprint: one
+// that cannot be read stops neither, and the record goes — unknown, not the earlier load's value read as this one's.
+test(
+  'a prompt file the fingerprint cannot read: the start and the reload work as today, and the record is removed until a load can be fingerprinted again',
+  { skip: process.getuid?.() === 0 && 'root reads a file whatever its mode' },
+  async () => {
+    const t = installation();
+    const locked = join(t.dir, 'projects.d', 'caldora.md');
+    writeFileSync(locked, 'Not a project here.\n');
+    chmodSync(locked, 0o000);
+    assert.throws(() => configFingerprint(t.path), /EACCES/);
+    const store = new Store(t.statePath);
+    store.setConfigLoaded({ fingerprint: 'a'.repeat(64), at: '2026-12-09T09:00:00.000Z' }); // an earlier start's
+    await runChat(t.cfg, 'slack', { store, plugins: { slack: quietSurface } });
+    assert.equal(new Store(t.statePath).getConfigLoaded(), undefined, 'the start: no record');
+    const reg = { current: loadProjects(t.path) };
+    const operate = createOperate({ cfg: t.cfg, store, reg, pollers: { endGrant: async () => {} } as never, homeTeamId: 'T0HARBOR' });
+    writeFileSync(t.path, JSON.stringify({ projects: [SHOP, BOOKING] }));
+    assert.match(operate.reload('T0HARBOR', 'U0OWEN'), /^:arrows_counterclockwise: Config reloaded — 2 project\(s\) \(added: booking\)\./);
+    assert.deepEqual(reg.current.projects.map((p) => p.slug), ['shop', 'booking']);
+    assert.equal(new Store(t.statePath).getConfigLoaded(), undefined, 'the reload: no record');
+    chmodSync(locked, 0o644);
+    operate.reload('T0HARBOR', 'U0OWEN');
+    assert.equal(new Store(t.statePath).getConfigLoaded()?.fingerprint, configFingerprint(t.path));
+    assert.deepEqual(t.rest(), t.seed, 'nothing else written');
+  },
+);
+
+test('Scenario: A reload that fails — the record still carries the fingerprint and time of the last successful load, and the previous registry stays', () => {
+  const t = installation();
+  const store = new Store(t.statePath);
+  const reg = { current: loadProjects(t.path) };
+  const operate = createOperate({ cfg: t.cfg, store, reg, pollers: { endGrant: async () => {} } as never, homeTeamId: 'T0HARBOR' });
+  operate.reload('T0HARBOR', 'U0OWEN');
+  const good = store.getConfigLoaded();
+  const current = reg.current;
+  writeFileSync(t.path, JSON.stringify({ projects: [{ slug: 'shop', repos: [] }] }));
+  const reply = operate.reload('T0HARBOR', 'U0MIRA');
+  assert.match(reply, /each project needs a "slug" and at least one repo[\s\S]*_The previous config stays active\._$/);
+  assert.equal(reg.current, current);
+  assert.deepEqual(new Store(t.statePath).getConfigLoaded(), good);
+  assert.deepEqual(t.rest(), t.seed);
 });

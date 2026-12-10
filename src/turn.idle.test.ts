@@ -1,9 +1,10 @@
 // The turn engine's side of the idle stop (OpenSpec sandbox-idle-stop, design D4/D7): what holds a
 // project's sandbox, what lingers, and what a stop does to the live sessions — over the real engine
-// with a scripted session factory and a no-op chat driver (no Slack, no sandbox).
+// with a scripted session factory and a no-op chat driver (no Slack, no sandbox). At the end, over the
+// same harness: a session's owner and a turn's speaker (OpenSpec session-authority, tasks 3.1, 3.2).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { Config } from './config.js';
@@ -16,14 +17,21 @@ import type { ProjectConfig, RegistryRef } from './projects.js';
 import { endStoppedSession, type ChatSession, type openChat } from './tasks.js';
 import { ClaudeSession, type SessionIdleState } from './claudeSession.js';
 import type { SandboxHandle } from './driver.js';
-import type { ChatDriver, ConvTarget } from './chat/driver.js';
+import type { ChatAction, ChatDriver, ChatMessage, ConvTarget } from './chat/driver.js';
 import type { MessageView } from './chat/views.js';
-import { createTurnEngine } from './turn.js';
+import type { ChatDriverName } from './chat/drivers.js';
+import { createTurnEngine, personOfKey, turnSpeaker, type TurnOpts } from './turn.js';
+import { keyFor } from './chat/surfaces.js';
+import { createChannels } from './channels.js';
+import { createActorGate } from './chat/core/gates.js';
+import { createInteractions } from './chat/core/interactions.js';
+import { createMessages } from './chat/core/messages.js';
 import { createIdleSweep, SandboxActivity, STALE_HOLD_MARGIN_MS } from './idlestop.js';
 
 const ALPHA = { slug: 'alpha', repos: ['Org/alpha'] } as ProjectConfig;
 const BETA = { slug: 'beta', repos: ['Org/beta'] } as ProjectConfig;
-const reg = { current: { projects: [ALPHA, BETA] } } as unknown as RegistryRef;
+const SHOP = { slug: 'shop', repos: ['Harbor/shop'], slackChannel: 'C0SHOP' } as ProjectConfig;
+const reg = { current: { projects: [ALPHA, BETA, SHOP] } } as unknown as RegistryRef;
 const cfg = { sandbox: { namePrefix: 'proj-', workDir: '/w', autoStopMinutes: 30 } } as unknown as Config;
 const flush = async (n = 5) => {
   for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r));
@@ -43,14 +51,17 @@ interface FakeSession {
   asks: number;
 }
 
-function harness(o: { ask?: (s: FakeSession, ctx: { onQuestion?: (q: never[]) => Promise<unknown> }) => Promise<string>; adopt?: () => Promise<{ ok: boolean; status: string; text: string }>; seed?: (store: Store) => void; clock?: () => number; open?: typeof openChat } = {}) {
+// `surface`: the installation's default chat surface (session-authority D5: it names the owners); `emitOpen`: the session
+// reports its process as the real one does (tasks.ts onOpen).
+function harness(o: { ask?: (s: FakeSession, ctx: { onQuestion?: (q: never[]) => Promise<unknown> }) => Promise<string>; adopt?: () => Promise<{ ok: boolean; status: string; text: string }>; seed?: (store: Store) => void; clock?: () => number; open?: typeof openChat; surface?: ChatDriverName; emitOpen?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'aven-idle-'));
   const store = new Store(join(dir, 'state.json'));
   o.seed?.(store);
   const sessions: FakeSession[] = [];
-  const scripted = (async (_cfg: unknown, _store: unknown, opts: { slug: string }) => {
+  const scripted = (async (_cfg: unknown, _store: unknown, opts: { slug: string; onOpen?: (info: { sessionKey: string; cmdId: string; ledger: boolean }) => void }) => {
     const s: FakeSession = { slug: opts.slug, state: { background: 0, injected: 0, selfTurn: false }, ended: [], asks: 0 };
     sessions.push(s);
+    if (o.emitOpen) opts.onOpen?.({ sessionKey: 'claude-sess-1-1', cmdId: '41', ledger: false });
     const chat: ChatSession = {
       ask: async (_p, _step, _signal, onQuestion) => {
         s.asks++;
@@ -76,15 +87,17 @@ function harness(o: { ask?: (s: FakeSession, ctx: { onQuestion?: (q: never[]) =>
     };
     return chat;
   }) as unknown as typeof openChat;
+  const journal = new QueueJournal(join(dir, 'queue.jsonl'));
   const engine = createTurnEngine(cfg, store, reg, {
     openChat: o.open ?? scripted,
-    journal: new QueueJournal(join(dir, 'queue.jsonl')),
+    journal,
     usageLog: new UsageLog(join(dir, 'usage')),
     feedbackLog: new FeedbackLog(join(dir, 'feedback')),
     drafts: new DraftStore(join(dir, 'drafts')),
     ...(o.clock ? { clock: o.clock } : {}),
+    ...(o.surface ? { surface: o.surface } : {}),
   });
-  return { engine, store, sessions };
+  return { engine, store, sessions, journal, queueFile: join(dir, 'queue.jsonl') };
 }
 
 function chatDriver(o: { markGate?: Promise<void>; posts?: { to: ConvTarget; view: MessageView }[] } = {}): ChatDriver {
@@ -380,3 +393,243 @@ for (const first of ['the stop\'s handler', 'the log stream\'s end'] as const) {
     ]);
   });
 }
+
+// ── a session's owner and a turn's speaker (OpenSpec session-authority D5, tasks 3.1, 3.2) ────────────────────────
+// Over the same harness, the installation's default surface Slack. Every ask the agent gets records, for each turn
+// running at that moment, who the engine says speaks it (`turnOn`) and who its record's in-flight marker says.
+
+const ROOT = '1733832000.000100';
+const THREAD = `thread:${ROOT}`;
+
+function speakers(o: Parameters<typeof harness>[0] = {}) {
+  const byTurn = new Map<string, { key: string; current?: string; inflight?: string }>();
+  const h = harness({
+    surface: 'slack',
+    ...o,
+    ask: async () => {
+      for (const key of h.engine.activeKeys()) {
+        const t = h.engine.turnOn(key);
+        if (t) byTurn.set(t.turnId, { key, current: t.speaker, inflight: h.store.getChat(key)?.inflight?.speaker });
+      }
+      return 'Done.';
+    },
+  });
+  const turn = (key: string, project: ProjectConfig, opts?: TurnOpts, thread?: string) =>
+    h.engine.liveTurn(chatDriver(), 'C0SHOP', undefined, thread, key, project, 'what changed in checkout?', undefined, opts);
+  return { ...h, turn, turns: () => [...byTurn.values()] };
+}
+
+test('Scenario: Owner and speaker — Owen mentions the bot in shop\'s channel, Mira replies in the thread: Owen owns the session, the first turn\'s speaker is Owen and the second\'s Mira', async () => {
+  const h = speakers();
+  await h.turn(THREAD, SHOP, { asker: 'U0OWEN' }, ROOT);
+  await h.turn(THREAD, SHOP, { asker: 'U0MIRA' }, ROOT);
+  assert.deepEqual(h.turns(), [
+    { key: THREAD, current: 'U0OWEN', inflight: 'U0OWEN' },
+    { key: THREAD, current: 'U0MIRA', inflight: 'U0MIRA' },
+  ]);
+  assert.equal(h.store.getChat(THREAD)?.owner, 'slack:U0OWEN');
+  assert.equal(h.store.getChat(THREAD)?.inflight, undefined, 'the marker, its speaker with it, is cleared when the turn settles');
+  assert.equal(h.engine.turnOn(THREAD), undefined);
+});
+
+// The same scenario as a person meets it: the chat core's message paths (chat/core/messages.ts) hand the engine who
+// wrote each message — a mention, a reply in its thread, a direct message.
+test('Scenario: Owner and speaker, through the chat core — Owen\'s mention opens the thread, Mira\'s reply in it is hers, Sam\'s direct message opens his own session', async () => {
+  const h = speakers();
+  const core = createMessages({ store: h.store, reg, engine: h.engine, channels: createChannels(reg, () => 'T0HOME'), homeTeamId: 'T0HOME', actor: createActorGate(h.store, 'T0HOME'), parkDmPick: () => 'p1' });
+  const d = { ...chatDriver(), conversationName: async () => undefined } as unknown as ChatDriver;
+  const msg = (user: string, o: Partial<ChatMessage> & { id: string }): ChatMessage =>
+    ({ conv: 'C0SHOP', text: 'what changed in checkout?', direct: false, hasFiles: false, files: async () => undefined, claim: () => true, actor: { tenant: 'T0HOME', user }, ...o });
+  await core.onMention(msg('U0OWEN', { id: ROOT }), d);
+  await core.onMessage(msg('U0MIRA', { id: '1733832000.000200', thread: ROOT }), d);
+  await core.onMessage(msg('U0SAM', { id: '1733832000.000300', conv: 'D0SAM', direct: true, text: 'shop what changed?' }), d);
+  assert.deepEqual(h.turns(), [
+    { key: THREAD, current: 'U0OWEN', inflight: 'U0OWEN' },
+    { key: THREAD, current: 'U0MIRA', inflight: 'U0MIRA' },
+    { key: 'dm:D0SAM:shop', current: 'U0SAM', inflight: 'U0SAM' },
+  ]);
+  assert.deepEqual([THREAD, 'dm:D0SAM:shop'].map((k) => h.store.getChat(k)?.owner), ['slack:U0OWEN', 'slack:U0SAM']);
+});
+
+// The turns a person starts with a button or a dialog (chat/core/interactions.ts): the project picker runs the parked
+// direct message as its writer's, 🔧 Fix it as its presser's, the report dialog as its submitter's.
+test('a button or a dialog speaks for whoever used it — the DM project picker, 🔧 Fix it, the report dialog — and a session it opens is theirs', async () => {
+  const INVESTIGATION = 'thread:1733832000.000900'; // a YouTrack investigation the poller opened: nobody's
+  const h = speakers({ seed: (store) => store.patchChat(INVESTIGATION, 'shop', { sessionId: 's9' }) });
+  const core = createInteractions({ cfg, store: h.store, reg, engine: h.engine, homeTeamId: 'T0HOME', servedTenant: () => true, actor: createActorGate(h.store, 'T0HOME'), prefixFor: () => 'aven-' });
+  const act = (id: string, value: string, user: string): ChatAction => ({ id, value, actor: { tenant: 'T0HOME', user }, canDialog: false, ctx: undefined });
+  const d = chatDriver();
+  const pid = core.parkDmPick({ channel: 'D0SAM', user: 'U0SAM', question: 'what changed in checkout?' });
+  await core.actions.dm_pick_project!(act('dm_pick_project', `${pid}:shop`, 'U0SAM'), d);
+  await core.actions.autofix_apply!(act('autofix_apply', JSON.stringify({ slug: 'shop', repo: 'Harbor/shop', number: 7, channel: 'C0SHOP' }), 'U0OWEN'), d);
+  const meta = JSON.stringify({ t: 'SH-4', key: INVESTIGATION, channel: 'C0SHOP', threadTs: '1733832000.000900' });
+  await core.submits.yt_prompt!({ id: 'yt_prompt', meta, values: { instructions: 'Summarise it for the customer.' }, actor: { tenant: 'T0HOME', user: 'U0MIRA' } }, d);
+  assert.deepEqual(h.turns(), [
+    { key: 'dm:D0SAM:shop', current: 'U0SAM', inflight: 'U0SAM' },
+    { key: 'autofix:Harbor/shop:7:shop', current: 'U0OWEN', inflight: 'U0OWEN' },
+    { key: INVESTIGATION, current: 'U0MIRA', inflight: 'U0MIRA' },
+  ]);
+  assert.deepEqual(['dm:D0SAM:shop', 'autofix:Harbor/shop:7:shop', INVESTIGATION].map((k) => h.store.getChat(k)?.owner), ['slack:U0SAM', 'slack:U0OWEN', undefined]);
+});
+
+test('a direct message: its person owns the session; another workspace and another surface are part of the owner\'s name', async () => {
+  const h = speakers();
+  const keys = ['dm:D0OWEN:shop', 'T0HARB:thread:1733832000.000200', 'web:thread:1733832000.000300'];
+  await h.turn(keys[0]!, SHOP, { asker: 'U0OWEN' });
+  await h.turn(keys[1]!, SHOP, { asker: 'U0MIRA' }, '1733832000.000200');
+  await h.turn(keys[2]!, SHOP, { asker: 'w-sam' }, '1733832000.000300');
+  assert.deepEqual(keys.map((k) => h.store.getChat(k)?.owner), ['slack:U0OWEN', 'slack:T0HARB/U0MIRA', 'web:w-sam']);
+  assert.deepEqual(h.turns().map((t) => t.current), ['U0OWEN', 'U0MIRA', 'w-sam']);
+});
+
+test('/aven <question>: the user its conversation\'s key names owns the session and speaks its turn — answered in a DM, or by the one-off fallback', async () => {
+  const h = speakers({ emitOpen: true });
+  await h.turn('cmd:U0OWEN:shop', SHOP); // commands.ts passes no options
+  assert.deepEqual(h.turns(), [{ key: 'cmd:U0OWEN:shop', current: 'U0OWEN', inflight: 'U0OWEN' }]);
+  assert.equal(h.store.getChat('cmd:U0OWEN:shop')?.owner, 'slack:U0OWEN');
+  // Without im:write the answer comes from runAsk, which takes no options: the record its session opens names the owner.
+  assert.equal(await h.engine.runAsk('cmd:U0MIRA:shop', SHOP, 'what changed?'), 'Done.');
+  assert.equal(h.store.getChat('cmd:U0MIRA:shop')?.owner, 'slack:U0MIRA');
+});
+
+test('Scenario: A routine — the routine r1 fires in shop\'s channel: cron:r1:shop and its run\'s thread have no owner and the turn no speaker; nor a poller\'s or another agent\'s session, whoever is named', async () => {
+  const h = speakers();
+  const routine = { routine: { id: 'r1', label: '📋 What changed' } };
+  const runs: [string, TurnOpts, string?][] = [
+    ['cron:r1:shop', routine],
+    ['thread:1733832000.000400', routine, '1733832000.000400'], // the run's own thread (routinerun.ts)
+    ['review:Harbor/shop:7:shop', { automatic: true }],
+    ['youtrack:SH-4:shop', { automatic: true }],
+    ['a2a:harbor/ops:t-1:shop', { origin: { slug: 'ops', taskId: 't-1' } }],
+    // A key nobody owns stays nobody's even where a person is named: the key decides, not the options.
+    ['cron:r2:shop', { asker: 'U0OWEN' }],
+    ['review:Harbor/shop:8:shop', { asker: 'U0OWEN', automatic: true }],
+  ];
+  for (const [key, opts, thread] of runs) await h.turn(key, SHOP, opts, thread);
+  assert.deepEqual(runs.map(([k]) => h.store.getChat(k)?.owner), runs.map(() => undefined));
+  assert.deepEqual(h.turns(), runs.map(([key]) => ({ key, current: undefined, inflight: undefined })));
+  assert.ok(!readFileSync(h.queueFile, 'utf8').includes('speaker'), 'no queued line names a speaker');
+});
+
+test('🔧 Fix it: the person who pressed it owns the PR\'s autofix conversation and speaks its turn; who presses next speaks, and does not become the owner', async () => {
+  // Only the button opens an `autofix:` conversation (interactions.ts autofix_apply): the autofix poller posts the
+  // button and runs no turn. The press is the person's, as a message is.
+  const h = speakers();
+  const KEY = 'autofix:Harbor/shop:7:shop';
+  await h.turn(KEY, SHOP, { asker: 'U0OWEN', automatic: true });
+  await h.turn(KEY, SHOP, { asker: 'U0MIRA', automatic: true });
+  assert.equal(h.store.getChat(KEY)?.owner, 'slack:U0OWEN');
+  assert.deepEqual(h.turns(), [
+    { key: KEY, current: 'U0OWEN', inflight: 'U0OWEN' },
+    { key: KEY, current: 'U0MIRA', inflight: 'U0MIRA' },
+  ]);
+  assert.equal(h.engine.turnOn(KEY), undefined);
+});
+
+test('an agent question another person answers: the turn goes on as its speaker\'s', async () => {
+  let after: { current?: string; inflight?: string } | undefined;
+  const posts: { to: ConvTarget; view: MessageView }[] = [];
+  const h = harness({
+    surface: 'slack',
+    ask: async (_s, ctx) => {
+      await ctx.onQuestion?.([{ question: 'Which branch?', header: 'Branch', options: [{ label: 'main', description: '' }], multiSelect: false }] as never[]);
+      after = { current: h.engine.turnOn(THREAD)?.speaker, inflight: h.store.getChat(THREAD)?.inflight?.speaker };
+      return 'Done.';
+    },
+  });
+  const turn = h.engine.liveTurn(chatDriver({ posts }), 'C0SHOP', undefined, ROOT, THREAD, SHOP, 'ship it', undefined, { asker: 'U0OWEN' });
+  for (let i = 0; i < 100 && !posts.some((p) => p.view.kind === 'question'); i++) await flush(1);
+  const { qid } = posts.find((p) => p.view.kind === 'question')!.view as Extract<MessageView, { kind: 'question' }>;
+  // Mira's click, as interactions.ts answer_q makes it: a pick, then the answer — whoever clicks is no input here.
+  const entry = h.engine.questions.get(qid)!;
+  entry.picks.set(0, new Set([0]));
+  h.engine.questions.finalize(entry, qid);
+  await turn;
+  assert.deepEqual(after, { current: 'U0OWEN', inflight: 'U0OWEN' });
+  assert.equal(h.store.getChat(THREAD)?.owner, 'slack:U0OWEN');
+});
+
+test('a restart of the session keeps its owner, and whoever speaks next does not become it', async () => {
+  const h = speakers();
+  await h.turn(THREAD, SHOP, { asker: 'U0OWEN' }, ROOT);
+  await h.engine.restartSession(THREAD, SHOP);
+  assert.equal(h.store.getChat(THREAD)?.sessionId, undefined, 'the session is gone');
+  assert.equal(h.store.getChat(THREAD)?.owner, 'slack:U0OWEN');
+  await h.turn(THREAD, SHOP, { asker: 'U0MIRA' }, ROOT);
+  assert.equal(h.store.getChat(THREAD)?.owner, 'slack:U0OWEN');
+  assert.deepEqual(h.turns().at(-1), { key: THREAD, current: 'U0MIRA', inflight: 'U0MIRA' });
+});
+
+test('Scenario: A queued turn after a restart — the replayed turn\'s speaker is Mira; a line written by an older release replays without one', async () => {
+  const OLD = 'thread:1733832000.000700';
+  const h = speakers({
+    seed: (store) => {
+      store.patchChat(THREAD, 'shop', { owner: 'slack:U0OWEN', sessionId: 's1' });
+      store.patchChat(OLD, 'shop', { sessionId: 's2' });
+    },
+  });
+  // Mira's message waited behind Owen's turn when the bot stopped; the other line is as today's release writes it.
+  h.journal.add({ turnId: 'tq-1', key: THREAD, slug: 'shop', channel: 'C0SHOP', statusTs: '1733832000.000501', threadTs: ROOT, msgTs: '1733832000.000500', question: 'and the refunds?', plain: true, speaker: 'U0MIRA' });
+  appendFileSync(h.queueFile, `${JSON.stringify({ op: 'add', turnId: 'tq-2', key: OLD, slug: 'shop', channel: 'C0SHOP', statusTs: '1733832000.000701', threadTs: '1733832000.000700', question: 'and the refunds?', plain: true })}\n`);
+  h.engine.resumeQueuedTurns(() => chatDriver(), new Map());
+  for (let i = 0; i < 100 && h.turns().length < 2; i++) await flush(1);
+  for (let i = 0; i < 100 && h.engine.activeKeys().length; i++) await flush(1);
+  const of = (key: string) => h.turns().filter((t) => t.key === key);
+  assert.deepEqual(of(THREAD), [{ key: THREAD, current: 'U0MIRA', inflight: 'U0MIRA' }]);
+  assert.deepEqual(of(OLD), [{ key: OLD, current: undefined, inflight: undefined }]);
+  assert.equal(h.store.getChat(THREAD)?.owner, 'slack:U0OWEN', "the replay is Mira's turn in Owen's session");
+  // The replay journals itself again, with its speaker: a second restart would give it back once more.
+  const lines = readFileSync(h.queueFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { op: string; key?: string; speaker?: string });
+  assert.deepEqual(Object.fromEntries(lines.filter((l) => l.op === 'add').map((l) => [l.key, l.speaker ?? null])), { [THREAD]: 'U0MIRA', [OLD]: null });
+});
+
+test('restart recovery continues the running turn with its speaker: the marker keeps Mira until the recovery settles, and the owner stays', async () => {
+  const adopted = gate();
+  const h = speakers({
+    adopt: async () => (await adopted.wait, { ok: true, status: 'ok', text: 'Recovered.' }),
+    seed: (store) =>
+      store.patchChat(THREAD, 'shop', {
+        owner: 'slack:U0OWEN',
+        sessionId: 's1',
+        sessionKey: 'claude-sess-1-1',
+        cmdId: '41',
+        inflight: { channel: 'C0SHOP', statusTs: '1733832000.000601', msgThreadTs: ROOT, startedAt: '2026-12-10T09:00:00.000Z', speaker: 'U0MIRA' },
+      }),
+  });
+  const recovering = h.engine.resumeInflightTurns(() => chatDriver());
+  await flush();
+  assert.equal(h.store.getChat(THREAD)?.inflight?.speaker, 'U0MIRA', "the recovered turn is still Mira's");
+  assert.equal(h.engine.turnOn(THREAD), undefined, 'a recovery is no live turn to the deliverer, as before');
+  adopted.open();
+  await recovering.get(THREAD);
+  assert.equal(h.store.getChat(THREAD)?.inflight, undefined);
+  assert.equal(h.store.getChat(THREAD)?.owner, 'slack:U0OWEN');
+});
+
+test('a conversation recorded by today\'s release gets no owner when a person speaks in it; without the default surface no owner is written, and the speaker is kept', async () => {
+  const h = speakers({ seed: (store) => store.patchChat(THREAD, 'shop', { sessionId: 's1' }) });
+  await h.turn(THREAD, SHOP, { asker: 'U0MIRA' }, ROOT);
+  assert.equal('owner' in h.store.getChat(THREAD)!, false);
+  assert.deepEqual(h.turns().map((t) => t.current), ['U0MIRA']);
+  const bare = speakers({ surface: undefined });
+  await bare.turn(THREAD, SHOP, { asker: 'U0OWEN' }, ROOT);
+  assert.equal('owner' in bare.store.getChat(THREAD)!, false, 'never a guessed surface');
+  assert.deepEqual(bare.turns().map((t) => t.current), ['U0OWEN']);
+});
+
+test('turnSpeaker, personOfKey — who speaks on which key, and the name the rules give a person', () => {
+  assert.equal(turnSpeaker(THREAD, 'U0OWEN'), 'U0OWEN');
+  assert.equal(turnSpeaker(THREAD, undefined), undefined, "a routine's or a poller's thread");
+  assert.equal(turnSpeaker('dm:D0OWEN:shop', 'U0OWEN'), 'U0OWEN');
+  assert.equal(turnSpeaker('cmd:U0OWEN:shop', undefined), 'U0OWEN');
+  assert.equal(turnSpeaker('T0HARB:cmd:U0MIRA:shop', undefined), 'U0MIRA');
+  assert.equal(turnSpeaker('teams:cmd:29:1a2b:shop', undefined), '29:1a2b', "a Teams user id holds a colon: the slug is the key's last segment");
+  assert.equal(turnSpeaker('autofix:Harbor/shop:7:shop', 'U0OWEN'), 'U0OWEN', 'the person who pressed 🔧 Fix it');
+  assert.equal(turnSpeaker('T0HARB:autofix:Harbor/shop:7:shop', undefined), undefined, 'a press that names nobody');
+  for (const k of ['cron:r1:shop', 'a2a:harbor/ops:t-1:shop', 'review:Harbor/shop:7:shop', 'youtrack:SH-4:shop']) assert.equal(turnSpeaker(k, 'U0OWEN'), undefined, k);
+  assert.equal(personOfKey('web:thread:1.2', 'w-sam', 'slack'), 'web:w-sam', "the key's surface wins");
+  assert.equal(personOfKey('thread:1.2', '29:1a2b', 'teams'), 'teams:29:1a2b');
+  // The name the rules give a chat person (ruletable.ts personOf: bare at home, the tenant before a `/` elsewhere).
+  assert.equal(personOfKey(keyFor(undefined, 'T0HOME', 'T0HOME', THREAD), 'U0MIRA', 'slack'), 'slack:U0MIRA');
+  assert.equal(personOfKey(keyFor(undefined, 'T0HARB', 'T0HOME', THREAD), 'U0MIRA', 'slack'), 'slack:T0HARB/U0MIRA');
+});

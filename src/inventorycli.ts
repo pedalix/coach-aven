@@ -11,7 +11,7 @@
 import type { Command } from 'commander';
 import { endpointEnv } from './messaging/config.js';
 import { operatorControlsEnv, webConfigFrom, type WebConfig } from './config.js';
-import { inventory, inventoryText, onlyProject, type InventorySettings } from './inventory.js';
+import { configFingerprint, inventory, inventoryText, onlyProject, type InventorySettings } from './inventory.js';
 import { projectsConfigDefault, settingPath, statePath } from './paths.js';
 import { loadProjects } from './projects.js';
 import { Store } from './state.js';
@@ -70,14 +70,18 @@ function quietly<T>(err: (s: string) => void, f: () => T): T {
   }
 }
 
-/** One run; the exit status: 0, 2 for a slug the registry does not list, 1 when the registry or the state does not load. */
+/** One run; the exit status: 0, 2 for a slug the registry does not list, 1 when the registry (or a file beside it) or the state does not load. */
 export function runInventory(args: { slug?: string; json?: boolean }, io: InventoryIo): number {
   const message = (e: unknown) => `${e instanceof Error ? e.message : String(e)}\n`;
   let path: string;
   let reg: ReturnType<typeof loadProjects>;
+  let fingerprint: string;
   try {
     path = settingPath(io.env.PROJECTS_CONFIG_PATH, io.env) ?? projectsConfigDefault(io.env);
     reg = quietly(io.err, () => loadProjects(path, io.env)); // its own message, the one the bot stops its start with
+    // The files the registry was just read from, to compare with the load the bot recorded (configLoaded in
+    // state.json); a file the loader skips but cannot be read either (a prompt of an unlisted slug) fails here.
+    fingerprint = configFingerprint(path);
   } catch (e) {
     io.err(message(e));
     return 1;
@@ -94,7 +98,7 @@ export function runInventory(args: { slug?: string; json?: boolean }, io: Invent
     return 1;
   }
   const has = (name: string) => (io.env[name] ?? '') !== '';
-  const doc = inventory(reg, store, has, inventorySettings(io.env), io.now?.() ?? new Date());
+  const doc = inventory(reg, store, has, inventorySettings(io.env), io.now?.() ?? new Date(), fingerprint);
   const shown = args.slug !== undefined ? onlyProject(doc, args.slug)! : doc;
   io.out(args.json ? `${JSON.stringify(shown, null, 2)}\n` : `${inventoryText(shown)}\n`);
   return 0;

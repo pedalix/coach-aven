@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { avenSessionValue } from './gwtoken.js';
 import type { ChatDriver, ConvTarget, DriverFor, MsgRef } from './chat/driver.js';
+import type { ChatDriverName } from './chat/drivers.js';
 import { driverForKey } from './chat/surfaces.js';
 import type { MessageView } from './chat/views.js';
 import type { Config } from './config.js';
@@ -91,8 +92,8 @@ export interface TurnEngine {
   restartSession(key: string, project: ProjectConfig): Promise<void>;
   // ── agent messaging (agent-messaging D10, D11): what the deliverer sees of a conversation ──
   // The turn running on a key: when it started, whether it is automatic (TurnOpts.automatic), and
-  // how many task messages were folded into it.
-  turnOn(key: string): { turnId: string; startedAt: number; automatic: boolean; injected: number } | undefined;
+  // how many task messages were folded into it; who spoke it, when somebody did (turnSpeaker).
+  turnOn(key: string): { turnId: string; startedAt: number; automatic: boolean; injected: number; speaker?: string } | undefined;
   noteInjection(key: string): void;
   liveSession(key: string): ChatSession | undefined;
   // A `runAsk` turn (a one-off /aven answer, a tidy) runs on the key: it has no place for answers.
@@ -144,7 +145,8 @@ export type TurnOutcome = 'ok' | 'error' | 'canceled';
 
 export interface TurnOpts {
   // The person whose message started the turn (the platform's user id) — company-brain's answer log names who
-  // asked. Informational: nothing else reads it, and a turn replayed after a restart has none.
+  // asked. It is also the turn's speaker (turnSpeaker, OpenSpec session-authority D5): kept with the turn while it
+  // waits in the queue and while it runs, and given back to a turn replayed after a restart.
   asker?: string;
   ytDraftFor?: string;
   autoPost?: (text: string) => Promise<{ url: string; group: string }>;
@@ -185,6 +187,31 @@ export type TurnOrigin = { slug: string; taskId: string };
 // A conversation only its one person sees: a direct message, a command's own conversation.
 export const isPrivateKey = (key: string): boolean => /^(dm|cmd):/.test(splitTeam(key).base);
 export const isShadowKey = (key: string): boolean => splitTeam(key).base.startsWith('a2a:');
+
+// ── a session's owner and a turn's speaker (OpenSpec session-authority D5) ──────────────────────────────────────────
+// A person opens a thread, a direct message, `/aven <question>`'s own conversation or, with 🔧 Fix it, a PR's
+// `autofix:` conversation (only that button makes one: the autofix poller posts the button, it runs no turn); every
+// other key — a routine's `cron:`, another agent's `a2a:`, a poller's `review:`/`youtrack:` — is nobody's, and so is
+// a thread a routine or a poller opened: their turns carry no asker. Bucket 2: kept, and read by nothing until the
+// rules are on.
+const PERSONAL = /^(thread|dm|cmd|autofix):/;
+
+/**
+ * Who speaks a turn: its asker (the platform's user id); on `/aven <question>`'s conversation `cmd:<user>:<slug>`
+ * without one (that command names none, and its fallback runs without options) the user its key names. None on a key
+ * nobody owns, whoever is named.
+ */
+export function turnSpeaker(key: string, asker: string | undefined): string | undefined {
+  const { base } = splitTeam(key);
+  if (!PERSONAL.test(base)) return undefined;
+  return asker ?? (base.startsWith('cmd:') ? base.slice('cmd:'.length, base.lastIndexOf(':')) || undefined : undefined);
+}
+
+/** A user of a conversation as the rules name a chat person (ruletable.ts personOf): `<surface>:[<tenant>/]<user>`, the surface the key's or the installation's default. */
+export function personOfKey(key: string, user: string, defaultSurface: ChatDriverName): string {
+  const { surface, tenantId } = splitTeam(key); // the key's tenant is already none at home
+  return `${surface ?? defaultSurface}:${tenantId ? `${tenantId}/` : ''}${user}`;
+}
 
 // What the "🧭 Show steps" click renders: every step line the turn streamed (growing while
 // it runs — the array is shared with doTurn), how long it took (so far), and whether it
@@ -227,6 +254,9 @@ export interface TurnDeps {
   };
   // The idle stop's monotonic clock for the holds (idlestop.ts monoNow); tests pass a fake one.
   clock?: () => number;
+  // The installation's default chat surface (the run mode; root.ts passes it): the surface a session's owner is
+  // named with when its key names none (personOfKey). Absent: no owner is written — never a guessed one.
+  surface?: ChatDriverName;
 }
 
 export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, deps: TurnDeps = {}): TurnEngine {
@@ -292,8 +322,12 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
   // The longest a turn's work runs: the watchdog kills at the hard cap, or at the soft deadline
   // when the hard cap is set below it (claudeSession.ts armDeadlines).
   const TURN_CAP_MS = Math.max(STREAM_MAX_MS, STREAM_HARD_MAX_MS);
-  // Agent messaging (D11): the turn running on each key, and every turn accepted per key.
-  const current = new Map<string, { turnId: string; startedAt: number; automatic: boolean; injected: number }>();
+  // Agent messaging (D11): the turn running on each key, and every turn accepted per key. With its speaker, when it
+  // has one (session-authority D5).
+  const current = new Map<string, { turnId: string; startedAt: number; automatic: boolean; injected: number; speaker?: string }>();
+  // A session's owner, named on the write that creates its record (the store keeps the first: Store.patchChat).
+  const ownerOf = (key: string, speaker: string | undefined): string | undefined =>
+    speaker && deps.surface ? personOfKey(key, speaker, deps.surface) : undefined;
   const turnsByKey = new Map<string, Set<string>>();
 
   // Global concurrency cap on agent turns (multi-tenancy slice 4, "capacity"): pollers ×
@@ -495,11 +529,13 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       });
   }
 
+  // `o.owner`: the session's owner, for a one-off ask whose record this open creates (runAsk); a live turn's record
+  // exists before its session opens (doTurn names the owner there).
   async function sessionFor(
     key: string,
     project: ProjectConfig,
     slackUrl?: string,
-    o: { outbox?: boolean } = {},
+    o: { outbox?: boolean; owner?: string } = {},
   ): Promise<ChatSession> {
     const existing = live.get(key);
     if (existing) {
@@ -538,7 +574,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       // still running), and persist the command coords the moment a session (re)opens so
       // even a crash mid-first-turn leaves a reattachable record.
       attach: prior?.sessionKey && prior?.cmdId ? { sessionKey: prior.sessionKey, cmdId: prior.cmdId } : undefined,
-      onOpen: (info) => store.patchChat(key, project.slug, { sessionKey: info.sessionKey, cmdId: info.cmdId, ...(info.ledger || prior?.ledger ? { ledger: info.ledger ? true : undefined } : {}) }),
+      onOpen: (info) => store.patchChat(key, project.slug, { sessionKey: info.sessionKey, cmdId: info.cmdId, ...(info.ledger || prior?.ledger ? { ledger: info.ledger ? true : undefined } : {}), ...(o.owner ? { owner: o.owner } : {}) }),
       // The message ledger (agent-messaging D13): a fresh session of a project with a `messaging`
       // configuration is spawned with it; a reattach follows the mode its process was spawned with.
       ledger: project.messaging !== undefined,
@@ -590,8 +626,10 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     const start = Date.now();
     let chat: ChatSession | undefined;
     let status: 'ok' | 'error' = 'error';
+    // A one-off ask takes no options: only `/aven <question>`'s conversation names its person, in its key.
+    const owner = ownerOf(key, turnSpeaker(key, undefined));
     try {
-      chat = await sessionFor(key, project);
+      chat = await sessionFor(key, project, undefined, owner ? { owner } : {});
       const answer = await chat.ask(question);
       persist(key, project.slug, chat);
       status = 'ok';
@@ -744,6 +782,8 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     // Journal the accepted turn so a restart can't silently swallow it while it waits in
     // the queue. Retired in doTurn once the `inflight` marker takes over. plain=false when
     // the turn carries things a replay can't reconstruct (attachment bearer, opts callbacks).
+    // Its speaker goes with it: a replay is the same person's turn (session-authority D5).
+    const speaker = turnSpeaker(key, opts?.asker);
     journal.add({
       turnId,
       key,
@@ -756,6 +796,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       // onAnswer alone keeps a turn replayable (a replay just skips the parent's headline update).
       plain: !attachments?.refs.length && (!opts || (!opts.ytDraftFor && !opts.autoPost)),
       ...(opts?.origin ? { origin: opts.origin } : {}),
+      ...(speaker ? { speaker } : {}),
     });
     if (opts?.onAccepted) {
       try {
@@ -909,9 +950,10 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     }
 
     const start = Date.now();
+    const speaker = turnSpeaker(key, opts?.asker); // who spoke this turn: kept below in `current` and `inflight` (D5)
     // What the deliverer sees of this turn (agent-messaging D11). Automatic: flagged by its caller,
     // or a turn that posts to YouTrack on its own.
-    current.set(key, { turnId, startedAt: start, automatic: opts?.automatic === true || !!opts?.ytDraftFor || !!opts?.autoPost, injected: 0 });
+    current.set(key, { turnId, startedAt: start, automatic: opts?.automatic === true || !!opts?.ytDraftFor || !!opts?.autoPost, injected: 0, ...(speaker ? { speaker } : {}) });
     if (opts?.onStart) {
       try {
         opts.onStart();
@@ -1004,8 +1046,12 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     // Ordering: inflight FIRST, then retire the journal entry — a crash in between leaves
     // both active, which resumeQueuedTurns dedupes by statusTs; the reverse order would
     // leave a gap where the turn is in neither and vanishes.
+    // This write creates a new conversation's record: a person's first message names its owner here, and the store
+    // keeps an existing record's owner, or its lack of one, whatever this says (session-authority D5).
+    const owner = ownerOf(key, speaker);
     store.patchChat(key, project.slug, {
-      inflight: { channel, statusTs: ts, msgThreadTs: threadTs, startedAt: new Date().toISOString(), turnId, ...(msgTs ? { msgTs } : {}) },
+      inflight: { channel, statusTs: ts, msgThreadTs: threadTs, startedAt: new Date().toISOString(), turnId, ...(msgTs ? { msgTs } : {}), ...(speaker ? { speaker } : {}) },
+      ...(owner ? { owner } : {}),
     });
     journal.done(turnId);
     // Best-effort permalink to this thread so the agent can link a PR back to the Slack
@@ -1293,6 +1339,9 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
         continue;
       }
       const status: MsgRef = { conv: inf.channel, id: inf.statusTs, ...(inf.msgThreadTs ? { thread: inf.msgThreadTs } : {}) };
+      // The recovered turn continues the one the marker names, speaker included (session-authority D5): the marker
+      // stays as it was, `inflight.speaker` with it, until the recovery settles and clears it. It does not enter
+      // `current`: what the deliverer sees of a recovery (turnOn) stays as it was.
       const recovery = (async () => {
         try {
           await driver
@@ -1452,8 +1501,9 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
                 .update(status, { kind: 'text', text: '🔄 The bot restarted before this turn could start — rerunning it below.' })
                 .catch(() => {});
               // Awaiting completion serializes this key's replays — the same order the
-              // queue would have run them in.
-              await liveTurn(driver, e.channel, e.msgTs, e.threadTs, e.key, project, e.question);
+              // queue would have run them in. The replay is its speaker's turn, as the queued one was (a line of
+              // an older release names none).
+              await liveTurn(driver, e.channel, e.msgTs, e.threadTs, e.key, project, e.question, undefined, e.speaker ? { asker: e.speaker } : undefined);
             } else {
               const why = project
                 ? "its attachments/context can't be replayed"

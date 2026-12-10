@@ -1,16 +1,17 @@
-// `orch inventory` against scratch installation directories (OpenSpec agent-inventory, tasks 2.1–2.3): the command as
+// `orch inventory` against scratch installation directories (OpenSpec agent-inventory, tasks 2.1–2.3, 3.3): the command as
 // the CLI registers it, in-process with its I/O captured, and through src/cli.ts in a child process as an operator
 // runs it — the installation's .env loaded at import, the status the shell sees, every file write, connection and
 // process start the child attempted (src/fixtures/inventory/trace-io.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Command } from 'commander';
+import { configFingerprint } from './inventory.js';
 import { inventorySettings, registerInventoryCommand } from './inventorycli.js';
 import { loadProjects } from './projects.js';
 import { PACKAGE_ROOT } from './paths.js';
@@ -209,6 +210,31 @@ test('Scenario: Nothing is written — through src/cli.ts with the .env loaded a
     'execFileSync ssh',
     'fetch https://login.harbor.example/oauth2/token',
   ]);
+});
+
+// Task 3.3 through the command: the files of the installation directory against the load the bot recorded in its
+// state.json — in force, then pending once a prompt file is edited; a prompt file that cannot be read fails the run.
+test('the config part through the command: in force against the recorded load, pending after a prompt edit, status 1 for a prompt file it cannot read', async () => {
+  const dir = installation({ 'projects.config.json': REGISTRY, 'projects.d/shop.md': 'You work on the Harbor shop.\n' });
+  const fingerprint = configFingerprint(join(dir, 'projects.config.json'));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ projects: {}, configLoaded: { fingerprint, at: '2026-12-10T08:00:00.000Z', by: 'U0OWEN' } }));
+  const doc = async () => {
+    const r = await orch(['inventory', '--json'], { AVEN_DIR: dir });
+    assert.equal(r.status, 0, r.stderr);
+    return (JSON.parse(r.stdout) as { config: { status: string; diskFingerprint: string; loaded: unknown } }).config;
+  };
+  assert.deepEqual(await doc(), { status: 'in-force', diskFingerprint: fingerprint, loaded: { fingerprint, at: '2026-12-10T08:00:00.000Z', by: 'U0OWEN' } });
+  const table = await orch(['inventory'], { AVEN_DIR: dir });
+  assert.match(table.stdout, /\nConfig: in force — the files on disk are those the bot loaded at a reload by U0OWEN, 2026-12-10 08:00 UTC\nNot covered:/);
+  writeFileSync(join(dir, 'projects.d/shop.md'), 'You work on the Harbor shop. Be brief.\n');
+  assert.equal((await doc()).status, 'pending');
+  if (process.getuid?.() === 0) return; // root reads a file whatever its mode
+  const locked = join(dir, 'projects.d/caldora.md'); // a slug the registry does not list: the load never reads it
+  writeFileSync(locked, 'Not a project here.\n');
+  chmodSync(locked, 0o000);
+  const r = await orch(['inventory'], { AVEN_DIR: dir });
+  assert.deepEqual({ stdout: r.stdout, status: r.status }, { stdout: '', status: 1 });
+  assert.match(r.stderr, /^EACCES: permission denied, open '.*caldora\.md'\n$/);
 });
 
 test('inventorySettings — names and switches from the environment, never a credential', () => {

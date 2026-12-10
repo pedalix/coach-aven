@@ -1,12 +1,12 @@
-// The inventory document and its table (OpenSpec agent-inventory, tasks 1.1–1.7). Pure: a registry built here, the
+// The inventory document and its table (OpenSpec agent-inventory, tasks 1.1–1.7, 3.1, 3.3). Pure: a registry built here, the
 // state as state.json holds it (a real Store over a temporary file), the environment as names that are set.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { bareUrl, inventory, inventoryText, NOT_COVERED, onlyProject, type InventorySettings } from './inventory.js';
-import type { ProjectConfig, ProjectsRegistry } from './projects.js';
+import { dirname, join } from 'node:path';
+import { bareUrl, configFingerprint, configPart, inventory, inventoryText, NOT_COVERED, onlyProject, type InventorySettings } from './inventory.js';
+import { loadProjects, type ProjectConfig, type ProjectsRegistry } from './projects.js';
 import { Store } from './state.js';
 import { DEFAULT_GRANT_MS, type GrantRecord } from './grants.js';
 import type { OperatorEntry } from './operators.js';
@@ -326,4 +326,87 @@ test('the text table — a golden text, ending with the line that says what the 
   if (process.env.UPDATE_SNAPSHOTS === '1') writeFileSync(golden, `${text}\n`);
   assert.equal(`${text}\n`, readFileSync(golden, 'utf8'), 'the table changed — re-snapshot on purpose with UPDATE_SNAPSHOTS=1');
   assert.equal(text.split('\n').at(-1), NOT_COVERED);
+});
+
+// ── the loaded-config record (tasks 3.1, 3.3) ─────────────────────────────────────────────────────────────────
+/** A directory holding exactly these files, and the registry's path in it. */
+function configDir(files: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), 'inventory-config-'));
+  for (const [name, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), body);
+  }
+  return join(dir, 'projects.config.json');
+}
+const REGISTRY = JSON.stringify(twoProjects);
+const FILES = { 'projects.config.json': REGISTRY, 'projects.d/shop.md': 'You work on the Harbor shop.\n', 'projects.d/booking.md': 'You run bookings.\n' };
+
+test('configFingerprint — an edited prompt file changes it, a prompt file for a slug the registry does not list changes it, the same bytes in another directory give the same value', () => {
+  const base = configFingerprint(configDir(FILES));
+  assert.match(base, /^[0-9a-f]{64}$/);
+  assert.equal(configFingerprint(configDir(FILES)), base, 'the same files elsewhere (the ops checkout): the same value');
+  assert.notEqual(configFingerprint(configDir({ ...FILES, 'projects.d/shop.md': 'You work on the Harbor shop. Be brief.\n' })), base, 'an edited prompt file');
+  assert.notEqual(configFingerprint(configDir({ ...FILES, 'projects.d/caldora.md': 'Not a project here.\n' })), base, 'a prompt for an unknown slug');
+  assert.notEqual(configFingerprint(configDir({ ...FILES, 'projects.config.json': JSON.stringify({ projects: [shop] }) })), base, 'the registry');
+  // What the load does not read is not part of it: another file beside the prompts, the .env, a nested directory.
+  assert.equal(configFingerprint(configDir({ ...FILES, 'projects.d/notes.txt': 'x', '.env': 'GATEWAY_KEY_SHOP=x\n', 'projects.d/old/shop.md': 'x' })), base);
+  // A path and its bytes are one entry each: moving a byte from a name into a file is another fingerprint.
+  assert.notEqual(configFingerprint(configDir({ 'projects.config.json': REGISTRY, 'projects.d/a.md': 'b' })), configFingerprint(configDir({ 'projects.config.json': REGISTRY, 'projects.d/ab.md': '' })));
+  // No registry and no prompt directory: a value all the same — what is wrong with them is the load's to say.
+  assert.match(configFingerprint(join(mkdtempSync(join(tmpdir(), 'inventory-config-')), 'projects.config.json')), /^[0-9a-f]{64}$/);
+});
+
+test('configFingerprint reads what the loader reads — a symlinked prompt with its target\'s bytes, nothing from a dangling link or from a projects.d that is a file', () => {
+  // The loader follows the link (projects.ts: existsSync, readFileSync): an edit to the target is a pending reload.
+  const elsewhere = join(mkdtempSync(join(tmpdir(), 'inventory-target-')), 'shop.md');
+  writeFileSync(elsewhere, FILES['projects.d/shop.md']);
+  const { 'projects.d/shop.md': _, ...rest } = FILES;
+  const linked = configDir(rest);
+  symlinkSync(elsewhere, join(dirname(linked), 'projects.d', 'shop.md'));
+  assert.equal(loadProjects(linked).projects.find((p) => p.slug === 'shop')?.systemPrompt, 'You work on the Harbor shop.');
+  const base = configFingerprint(linked);
+  assert.equal(base, configFingerprint(configDir(FILES)), 'the same bytes as a plain file');
+  writeFileSync(elsewhere, 'You work on the Harbor shop. Be brief.\n');
+  assert.equal(loadProjects(linked).projects.find((p) => p.slug === 'shop')?.systemPrompt, 'You work on the Harbor shop. Be brief.');
+  assert.notEqual(configFingerprint(linked), base, 'the edited target');
+  // A link to nowhere: the loader reads nothing there, and neither does the fingerprint.
+  symlinkSync(join(dirname(elsewhere), 'gone.md'), join(dirname(linked), 'projects.d', 'caldora.md'));
+  assert.equal(configFingerprint(linked), configFingerprint(configDir({ ...FILES, 'projects.d/shop.md': 'You work on the Harbor shop. Be brief.\n' })));
+  // A `projects.d` that is a file: the registry loads (no prompts), and the fingerprint is the registry's alone.
+  const flat = configDir({ 'projects.config.json': REGISTRY, 'projects.d': 'not a directory\n' });
+  assert.equal(loadProjects(flat).projects.length, 2);
+  assert.equal(configFingerprint(flat), configFingerprint(configDir({ 'projects.config.json': REGISTRY })));
+});
+
+test('Scenario: A prompt file edited after the last reload — the inventory reports a pending reload, and the text says when the recorded load happened', () => {
+  const path = configDir(FILES);
+  const loaded = { fingerprint: configFingerprint(path), at: '2026-03-02T09:00:00.000Z', by: 'U0OWEN' };
+  const state = stateWith({ configLoaded: loaded });
+  const inForce = inventory(twoProjects, state, hasOf({}), settings(), NOW, configFingerprint(path));
+  assert.deepEqual(inForce.config, { status: 'in-force', diskFingerprint: loaded.fingerprint, loaded });
+  assert.equal(inventoryText(inForce).split('\n').at(-2), 'Config: in force — the files on disk are those the bot loaded at a reload by U0OWEN, 2026-03-02 09:00 UTC');
+  writeFileSync(join(dirname(path), 'projects.d/shop.md'), 'You work on the Harbor shop. Be brief.\n');
+  const pending = inventory(twoProjects, state, hasOf({}), settings(), NOW, configFingerprint(path));
+  assert.equal(pending.config?.status, 'pending');
+  assert.notEqual(pending.config?.diskFingerprint, loaded.fingerprint);
+  assert.deepEqual(pending.config?.loaded, loaded, 'the recorded load, as recorded');
+  assert.equal(
+    inventoryText(pending).split('\n').at(-2),
+    'Config: RELOAD PENDING — the registry or a prompt file changed after the bot loaded it at a reload by U0OWEN, 2026-03-02 09:00 UTC; /aven reload applies it to new conversations',
+  );
+  // A start's record names no person.
+  const started = inventory(twoProjects, stateWith({ configLoaded: { fingerprint: loaded.fingerprint, at: '2026-03-02T08:00:00.000Z' } }), hasOf({}), settings(), NOW, loaded.fingerprint);
+  assert.match(inventoryText(started), /\nConfig: in force — the files on disk are those the bot loaded at its start, 2026-03-02 08:00 UTC\nNot covered:/);
+  assert.equal(inventoryText(started).split('\n').at(-1), NOT_COVERED, 'still the last line');
+});
+
+test('Scenario: An installation that never recorded a load — unknown, not in force; one project named keeps the installation\'s config part', () => {
+  const doc = inventory(twoProjects, stateWith(), hasOf({}), settings(), NOW, 'c'.repeat(64));
+  assert.deepEqual(doc.config, { status: 'unknown', diskFingerprint: 'c'.repeat(64) });
+  assert.match(inventoryText(doc), /\nConfig: unknown — state\.json holds no recorded load/);
+  assert.deepEqual(onlyProject(doc, 'booking')!.config, doc.config);
+  assert.deepEqual(configPart('c'.repeat(64), undefined), doc.config);
+  // A document built from a registry that is not on disk has no config part, and its table no config line.
+  assert.equal('config' in inventory(twoProjects, stateWith(), hasOf({}), settings(), NOW), false);
+  assert.ok(!inventoryText(inventory(twoProjects, stateWith(), hasOf({}), settings(), NOW)).includes('Config:'));
 });

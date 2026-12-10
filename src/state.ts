@@ -37,6 +37,11 @@ export interface ChatRecord {
   // Owning chat surface; absent = the installation's default driver. Stamped from the key like
   // teamId (OpenSpec multi-driver-installation): a record saved before surfaces exist has none.
   surface?: string;
+  // Whose session this is (OpenSpec session-authority D5): the person whose message opened it, as the rules name a
+  // chat person — `<surface>:[<tenant>/]<user>` (turn.ts personOfKey). Set only on the write that creates the record
+  // and never changed after (patchChat keeps it), so a restart of the session keeps it. None: nobody's session — a
+  // routine's, a poller's, another agent's task — or a record from before this field.
+  owner?: string;
   sessionId?: string; // Claude conversation id (for --resume)
   // The sandbox session command driving this thread's persistent claude process. Lets a
   // restarted bot REATTACH to it (it keeps running in the sandbox) instead of spawning a
@@ -59,6 +64,10 @@ export interface ChatRecord {
     // The person's message this turn answers (absent on a turn nobody wrote: a routine, a poller): the
     // recovery settles its `working` mark as the live turn does. A record from before this field has none.
     msgTs?: string;
+    // Who spoke this turn (OpenSpec session-authority D5): the platform's user id, as TurnOpts.asker gives it. Kept
+    // while the turn runs and while a restart's recovery continues it, cleared with the marker. None: a turn nobody
+    // wrote (a routine, a poller, another agent's task), or a record from before this field.
+    speaker?: string;
   };
   // The session was spawned with the message ledger (agent-messaging D13). A reattach follows this,
   // not the current configuration. Absent on every session of a project without `messaging`.
@@ -203,6 +212,16 @@ interface StateShape {
   // Agent messaging (OpenSpec agent-messaging; shapes in messaging/records.ts): tasks both ways, marks,
   // held messages, learned domains, daily caps and the transports' records. Absent until first used.
   messaging?: MessagingState;
+  // The project registry the bot loaded last (OpenSpec agent-inventory D5): written at start and after every
+  // successful reload, read only by the inventory (`orch inventory`), which compares it with the files on disk.
+  configLoaded?: ConfigLoaded;
+}
+
+/** A load of the project registry: the files' fingerprint (inventory.ts configFingerprint), when, and for a reload who asked (the platform's user id). */
+export interface ConfigLoaded {
+  fingerprint: string;
+  at: string; // ISO
+  by?: string; // a reload's person; none: the bot's start
 }
 
 // A person who logged in on the web surface, keyed by the user id the driver derived from the OIDC subject.
@@ -307,7 +326,8 @@ export class Store {
   // inflight (turn start/end) — so they must merge, not overwrite.
   patchChat(threadTs: string, slug: string, patch: Partial<ChatRecord>) {
     const chats = (this.data.chats ??= {});
-    const cur = chats[threadTs] ?? { threadTs, slug, updatedAt: '' };
+    const existing = chats[threadTs];
+    const cur = existing ?? { threadTs, slug, updatedAt: '' };
     // teamId comes from the key, never from the patch — see setChat.
     const { tenantId: teamId, surface } = splitTeam(threadTs);
     const next = { ...cur, ...patch, threadTs, slug, teamId, surface, updatedAt: new Date().toISOString() };
@@ -316,6 +336,13 @@ export class Store {
     }
     if (!teamId) delete next.teamId; // home stays field-less (uniform with bare keys)
     if (!surface) delete next.surface; // the default surface too
+    // The owner is named by the write that creates the record, and never changes after (session-authority D5): a
+    // record that exists keeps its owner — or its lack of one, a nobody's session's or an older release's — whatever
+    // a patch says.
+    if (existing) {
+      if (existing.owner === undefined) delete next.owner;
+      else next.owner = existing.owner;
+    }
     chats[threadTs] = next;
     this.save();
   }
@@ -336,6 +363,19 @@ export class Store {
     }
     if (n) this.save();
     return n;
+  }
+
+  // ── the registry the bot loaded (inventory.ts; OpenSpec agent-inventory D5) ──
+  getConfigLoaded(): ConfigLoaded | undefined {
+    return this.data.configLoaded;
+  }
+  // A whole record each time: a start's names no person, even after a reload that did. Undefined removes it: a load
+  // whose files could not be fingerprinted is unknown, never the earlier load's value read as its own.
+  setConfigLoaded(rec: ConfigLoaded | undefined): void {
+    if (rec) this.data.configLoaded = { ...rec };
+    else if (this.data.configLoaded) delete this.data.configLoaded;
+    else return;
+    this.save();
   }
 
   // ── Teams: the service URL seen on the last inbound activity ──

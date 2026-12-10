@@ -17,6 +17,7 @@ import { createTurnEngine, type TurnEngine } from '../turn.js';
 import { createChannels, type Channels, type ChannelsOptions } from '../channels.js';
 import { createPollers, ROUTINE_TZ, type Pollers } from '../pollers.js';
 import { createHostRouter } from '../hostrouter.js';
+import { loadedFingerprint, recordLoad } from './core/operate.js';
 import { messagingRuntime, type MessagingRuntime } from '../messaging/runtime.js';
 import { UsageLog } from '../metering.js';
 import { log } from '../log.js';
@@ -94,8 +95,13 @@ export interface RunChatOptions {
 
 export async function runChat(cfg: Config, defaultName: ChatDriverName, options: RunChatOptions = {}): Promise<void> {
   const names: ChatDriverName[] = [defaultName, ...cfg.chatSurfaces.filter((n) => n !== defaultName)];
+  // The config this start loads (OpenSpec agent-inventory D5), fingerprinted BEFORE the load: a file that changes in
+  // between reads as a pending reload in the inventory, never as in force. Best-effort (operate.ts recordLoad): the
+  // load alone decides whether the bot starts.
+  const fingerprint = loadedFingerprint(cfg.projectsConfigPath, 'start');
   const reg: RegistryRef = { current: loadProjects(cfg.projectsConfigPath) };
   const store = options.store ?? new Store();
+  recordLoad(store, fingerprint, 'start'); // a start: no person
   // Every surface prepared before any starts (D7): a missing setting fails the boot naming the surface.
   const surfaces = new Map<ChatDriverName, PreparedSurface>();
   for (const name of names) {
@@ -114,7 +120,8 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
   // the service is started once the engine exists. Nothing reaches it without a `messaging` block.
   const messaging = messagingRuntime({ cfg, store, reg, home: () => def.homeTenantId(), platform: defaultName });
   const hostRoutes = createHostRouter({ tz: ROUTINE_TZ, messaging: messaging.messaging });
-  const engine = createTurnEngine(cfg, store, reg, { hostRoutes, shadow: messaging.turnDeps });
+  // The default surface names a session's owner when its key names none (session-authority D5).
+  const engine = createTurnEngine(cfg, store, reg, { hostRoutes, shadow: messaging.turnDeps, surface: defaultName });
   // One channel directory per surface: each reads its own driver's binding of a project.
   const channelsOf = new Map<ChatDriverName, Channels>();
   for (const [name, s] of surfaces) channelsOf.set(name, createChannels(reg, () => s.homeTenantId(), { ...(s.channelsOptions ?? {}), binding: name }));

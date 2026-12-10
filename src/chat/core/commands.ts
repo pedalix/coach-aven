@@ -494,7 +494,7 @@ export function createCommands(deps: CommandDeps) {
         await say(':lock: Config reload is operator-only.');
         return;
       }
-      await say(operate.reload(tenant));
+      await say(operate.reload(tenant, cmd.actor.user)); // who asked is kept with the loaded configuration (agent-inventory)
       return;
     }
 

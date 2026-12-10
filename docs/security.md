@@ -36,13 +36,13 @@ Nothing goes to this project: an installation has **no telemetry**.
 
 | What | Where | Kept |
 |---|---|---|
-| Thread → session bindings | `state.json` | 45 days after a thread's last activity |
+| Thread → session bindings, each with its owner (who opened the conversation, as `<surface>:<user id>`; none for a routine's, a poller's or another agent's) and, while a turn runs, its speaker's user id | `state.json` | 45 days after a thread's last activity; the speaker until the turn settles |
 | Reviewed pull requests | `state.json` | 90 days |
 | Agent-messaging tasks and held messages | `state.json` | 30 days after a task ends or a message was held |
 | Usage and answer ratings | `usage/<month>.jsonl`, `feedback/<month>.jsonl` | until you delete them |
 | Web chat history and uploads | `<data dir>/web/<slug>/` (`AVEN_DATA_DIR`, default `data/`) | until you delete them (no policy yet) |
 | Chat event metadata | `events/` | only with `AVEN_EVENT_LOG=1` (raw bodies only with `=full`); until you delete them |
-| Queued turns, report drafts, agent-messaging journals | `queue.jsonl`, `drafts/<slug>/`, `shadow/` | until the turn runs / you delete them |
+| Queued turns (each with its speaker's user id), report drafts, agent-messaging journals | `queue.jsonl`, `drafts/<slug>/`, `shadow/` | until the turn runs / you delete them |
 | Session transcripts | inside the sandbox (`/root/.claude/projects/`) | until the container is recreated |
 | Project memory | `memory/<slug>/` (a git repository) | until you delete it |
 | Company brain | `brain/<slug>/` — an index and a lint report derived from project memory (no record text), the nightly tidy's counts, a use log (record names per turn, no text) and an answer log: for turns about an investigation, the question as the sandbox received it and the answer as posted, with the asker's user id (never for a direct message). Answers are not scrubbed, so the log can hold what an answer held | until you delete it; the index and lint are rebuilt at the next turn, the logs are not |

@@ -283,7 +283,8 @@ export function createInteractions(deps: InteractionDeps): Interactions {
         await d.update({ conv: pending.channel, id: a.msg.id }, { kind: 'text', text: `▶️ Running on *${slug}*…` }).catch(() => {});
       }
       const pickKey = keyFor(surface, tenant, homeTeamId, `dm:${pending.channel}:${slug}`);
-      await engine.liveTurn(d, pending.channel, undefined, undefined, pickKey, project, pending.question);
+      // The person who wrote the parked DM speaks this turn and owns the session it opens (session-authority D5).
+      await engine.liveTurn(d, pending.channel, undefined, undefined, pickKey, project, pending.question, undefined, { asker: pending.user });
     },
 
     // ⚙️ Session → this conversation's status card, privately, inside its thread. Read-only,
@@ -372,7 +373,7 @@ export function createInteractions(deps: InteractionDeps): Interactions {
       const key = keyFor(surface, tenant, homeTeamId, `autofix:${v.repo}:${v.number}:${v.slug}`);
       if (engine.hasKey(key)) return; // a fix is already running for this PR
       // automatic: it pushes commits on its own — an agent-messaging answer never folds into it (D11).
-      await engine.liveTurn(d, v.channel, undefined, undefined, key, project, autofixPrompt(v.repo, v.number), undefined, { automatic: true });
+      await engine.liveTurn(d, v.channel, undefined, undefined, key, project, autofixPrompt(v.repo, v.number), undefined, { automatic: true, asker: a.actor.user });
     },
 
     // Memory topic → that section file, privately (journal copy first, no sandbox wake).
@@ -478,6 +479,7 @@ export function createInteractions(deps: InteractionDeps): Interactions {
       const project = slug ? resolveBySlug(reg.current, slug) : undefined;
       if (!project) return;
       await engine.liveTurn(d, meta.channel, undefined, meta.threadTs, meta.key, project, prompt, undefined, {
+        asker: s.actor.user, // the person who submitted the dialog speaks the turn
         ytDraftFor: meta.t,
         autoPost: now
           ? async (text) => {
@@ -550,7 +552,7 @@ export function createInteractions(deps: InteractionDeps): Interactions {
       await d.reply(a, sessionPanel(key, project, a.actor, value, text), { replace: true }).catch(() => {});
     } else await d.reply(a, { kind: 'text', text }, { replace: false }).catch(() => {});
   };
-  actions.op_reload = (a, d) => operatorAction(a, d, true, async (op) => op.reload(a.actor.tenant));
+  actions.op_reload = (a, d) => operatorAction(a, d, true, async (op) => op.reload(a.actor.tenant, a.actor.user));
   actions.op_set = async (a, d) => {
     const c = parseOperatorChoice(a.value);
     if (!c) return;

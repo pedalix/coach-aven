@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Store } from './state.js';
@@ -101,6 +101,52 @@ test('patchChat — merges fields without clobbering, deletes on undefined', () 
   assert.equal(rec?.sessionKey, 'k');
   store.patchChat('thread:1', 'caldora', { sessionId: undefined });
   assert.equal(store.getChat('thread:1')?.sessionId, undefined); // undefined deletes
+});
+
+// OpenSpec session-authority D5 (task 3.1): the owner is named by the write that creates the record, never after.
+test('patchChat — the owner: named by the write that creates the record, kept by every later one (a restart of the session included); a record created without one never gets one', () => {
+  const { store, path } = freshStore();
+  store.patchChat('thread:1733832000.0001', 'caldora', { inflight: { channel: 'C1', statusTs: '2.1', startedAt: '2026-12-10T09:00:00.000Z', speaker: 'U0OWEN' }, owner: 'slack:U0OWEN' });
+  store.patchChat('thread:1733832000.0001', 'caldora', { inflight: undefined, owner: 'slack:U0MIRA' }); // a later turn names its own speaker
+  store.patchChat('thread:1733832000.0001', 'caldora', { sessionId: undefined, sessionKey: undefined, cmdId: undefined, ledger: undefined }); // restartSession
+  store.patchChat('thread:1733832000.0001', 'caldora', { owner: undefined });
+  assert.equal(store.getChat('thread:1733832000.0001')?.owner, 'slack:U0OWEN');
+  assert.equal(new Store(path).getChat('thread:1733832000.0001')?.owner, 'slack:U0OWEN', 'persisted');
+  // A routine's thread — or a record from an older release — is nobody's, whoever speaks in it later.
+  store.patchChat('thread:1733832000.0002', 'caldora', { inflight: { channel: 'C1', statusTs: '2.2', startedAt: '2026-12-10T09:00:00.000Z' } });
+  store.patchChat('thread:1733832000.0002', 'caldora', { owner: 'slack:U0MIRA' });
+  assert.equal('owner' in store.getChat('thread:1733832000.0002')!, false);
+});
+
+test('a state.json written by today\'s release loads unchanged: a conversation with no owner and a turn in flight with no speaker', () => {
+  const { path } = freshStore();
+  const chat = { threadTs: 'thread:1733832000.0003', slug: 'caldora', sessionId: 's', sessionKey: 'k', cmdId: '7', inflight: { channel: 'C1', statusTs: '2.3', msgThreadTs: '1733832000.0003', startedAt: '2026-12-10T09:00:00.000Z', turnId: 't1-1', msgTs: '1733832000.0003' }, updatedAt: '2026-12-10T09:00:00.000Z' };
+  writeFileSync(path, JSON.stringify({ projects: {}, chats: { [chat.threadTs]: chat } }));
+  const store = new Store(path);
+  assert.deepEqual(store.getChat(chat.threadTs), chat);
+  assert.equal(store.getConfigLoaded(), undefined, 'no loaded-config record either');
+  store.patchChat(chat.threadTs, 'caldora', { inflight: undefined });
+  const { updatedAt: _, inflight: __, ...rest } = chat;
+  const { updatedAt: ___, ...after } = store.getChat(chat.threadTs)!;
+  assert.deepEqual(after, rest, 'a later write adds no owner');
+});
+
+// OpenSpec agent-inventory D5 (task 3.2): the registry the bot loaded last.
+test('configLoaded — none until written; each write replaces the whole record, so a start after a reload names no person; persisted', () => {
+  const { store, path } = freshStore();
+  assert.equal(store.getConfigLoaded(), undefined);
+  store.setConfigLoaded({ fingerprint: 'a'.repeat(64), at: '2026-12-10T09:00:00.000Z', by: 'U0OWEN' });
+  assert.deepEqual(new Store(path).getConfigLoaded(), { fingerprint: 'a'.repeat(64), at: '2026-12-10T09:00:00.000Z', by: 'U0OWEN' });
+  store.setConfigLoaded({ fingerprint: 'b'.repeat(64), at: '2026-12-10T10:00:00.000Z' });
+  assert.deepEqual(new Store(path).getConfigLoaded(), { fingerprint: 'b'.repeat(64), at: '2026-12-10T10:00:00.000Z' });
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(path, 'utf8')) as object), ['projects', 'configLoaded']);
+  // A load that could not be fingerprinted (chat/core/operate.ts recordLoad): the record goes, and with none there is nothing to write.
+  store.setConfigLoaded(undefined);
+  assert.equal(new Store(path).getConfigLoaded(), undefined);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(path, 'utf8')) as object), ['projects']);
+  const fresh = freshStore();
+  fresh.store.setConfigLoaded(undefined);
+  assert.equal(existsSync(fresh.path), false, 'no state.json written');
 });
 
 test('youtrack investigations — record, link, finish, and legacy dedup union', () => {

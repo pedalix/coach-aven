@@ -221,12 +221,13 @@ environment — whether or not a bot runs (OpenSpec `agent-inventory`; the docum
   each is set), the tools the bot serves it (`host`, `sources`), who can reach it (the workspaces that see it and who
   may drive there, the operators, what `messaging.accept` admits, the people's MCP endpoint), the model and the effort
   a new conversation starts with and where each comes from, the active grants and the routines. The header counts
-  projects, MCP entries, unset references and active grants; the last line says what the inventory does not cover.
+  projects, MCP entries, unset references and active grants; the line before the last says whether the config on disk
+  is the one the bot loaded; the last line says what the inventory does not cover.
 - `orch inventory <slug>` — that project alone. A slug the registry does not list prints nothing, names the projects
   that exist on standard error and exits with status 2.
-- `--json` — the same as one document: `schema` (1), `installation` (`INSTALLATION_ID`, when set), `at`, `totals` and
-  `projects`. A program reads the fields it knows: later releases add fields within version 1 and change the meaning of
-  none without a new schema number.
+- `--json` — the same as one document: `schema` (1), `installation` (`INSTALLATION_ID`, when set), `at`, `config`,
+  `totals` and `projects`. A program reads the fields it knows: later releases add fields within version 1 and change
+  the meaning of none without a new schema number.
 - A registry that does not load prints the message the bot would stop its start with, on standard error, and exits 1.
 
 Run it where the bot's `.env` is in effect — the installation directory, or inside the bot's container — so the
@@ -242,6 +243,15 @@ references are checked against the environment the bot has. What the words mean:
   pair is complete, or when only one half of the project's pair is set (a half pair never falls back); counted as one
   unset reference.
 - URLs are shown without user info, query string or fragment; a local command shows its program, not its arguments.
+- **Config: in force / RELOAD PENDING / unknown** — the bot records what it loaded at every start and every successful
+  `/aven reload` (`configLoaded` in `state.json`: a SHA-256 over `projects.config.json` and every `projects.d/*.md`
+  beside it, the time, and for a reload who asked; a reload that fails keeps the earlier record). The inventory hashes
+  the files on disk the same way: the same value is *in force*, another is *pending* — a file changed after that load,
+  and `/aven reload` applies it to new conversations — and no record is *unknown*: a bot that has not started on a
+  release that records one, never read as in force. The line says when the recorded load happened. The record never
+  stops a start or a reload: when a prompt file cannot be read (one of a slug the registry does not list, which the
+  load skips), the start or reload goes on, logs a warning and removes the record — `orch inventory` exits 1 with
+  the file's error while it stays unreadable, and says *unknown* until the next start or reload after that.
 - What it does not show: what an agent installed or signed in to inside its sandbox, and which tools a remote entry or
   a gateway route really offers. It is what each agent is configured with.
 
@@ -335,6 +345,7 @@ booking
   grants    none
   routines  none
 
+Config: unknown — state.json holds no recorded load (the bot records one at each start and reload since the release with `orch inventory`)
 Not covered: what an agent installed or signed in to inside its sandbox, and which tools a remote entry or a gateway route offers — this is what each agent is configured with, not what it has done.
 ```
 
@@ -351,6 +362,7 @@ with (the totals count `booking` alone)
   "schema": 1,
   "installation": "harbor",
   "at": "2026-12-10T09:00:00.000Z",
+  "config": { "status": "unknown", "diskFingerprint": "dd485c5b40d1afa1b04e82ff226dd241bfbeb6e489e2e0c0bcf2d2b2d8a9ecf1" },
   "totals": { "projects": 1, "mcpEntries": 1, "unsetReferences": 1, "activeGrants": 0 },
   "projects": [
     {
@@ -388,7 +400,10 @@ In the document an MCP entry's `headers` and `env` are lists of `{ key, refs: [{
 Slack, which the inventory does not do. `settings.model.source` and `settings.effort.source` are `chat` (an operator
 set it, with `by` and `at`; read only with `OPERATOR_CONTROLS=1`), `installation` (`CLAUDE_MODEL`) or `default` (the
 CLI's own, named in `value` when known). `served` lists `host` and, with a `sources` block, `sources`; an entry with
-`declared: true` means the project declares its own MCP entry of that name, and that one serves instead.
+`declared: true` means the project declares its own MCP entry of that name, and that one serves instead. `config` is
+the whole installation's, also beside one project: `status` (`in-force`, `pending`, `unknown`), `diskFingerprint` (the
+files on disk now) and, once the bot recorded a load, `loaded`: `{ fingerprint, at, by? }`, `by` being the user id of
+whoever ran the reload (none after a start). The example's directory holds no `state.json`, hence `unknown`.
 
 ## Repo mirrors
 
@@ -781,7 +796,6 @@ chat's Home page takes the same view as `/home` (`homeView` in `src/chat/core/in
 | Env | Default | Meaning |
 | --- | --- | --- |
 | `OPERATOR_CONTROLS` | unset (off) | `1` turns on the operators list and a project's model and effort from chat |
-
 
 ## Rules (`RULES`)
 
