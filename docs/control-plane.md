@@ -22,25 +22,29 @@ that person cannot:
 
 **Organisation → people and nodes → operations.**
 
-- An **organisation** is the trust root: a key, the people in it (by the e-mail address their
-  identity provider confirms) with their roles, and its nodes (by their keys). It is the answer to
-  "sign in to what".
+- An **organisation** is the answer to "sign in to what". Its trust root is its own identity
+  provider: the people in it are whoever that provider confirms, with the groups it gives them, and
+  its nodes are the installations those people signed in from.
 - A **node** is one installation: the bot, its sandboxes and, where there is one, its gateway. The
   bot is the supervisor — no model, it starts and owns the sandboxes and serves the host's tools.
   A laptop and a server are the same kind of node.
-- One node of the organisation is its **home**: it holds the organisation's key and its list of
-  people and nodes. Admitting a person or a node is an operation there, approved by a person. This
-  is the control plane — a role of an installation, not a new service. It holds who is who, not
-  the other nodes' configurations.
-- A node pins the organisation's key once. After that it accepts what the organisation signs —
-  "this node is ours", "this person is ours, with this role" — instead of one pin per pair of
-  installations.
+- A person **signs in on a node with their own account** at the organisation's provider. That
+  sign-in, bound to the node's key, is the node's membership: another node of the organisation
+  checks it against the provider, instead of one pin per pair of installations. An account
+  disabled at the provider takes its nodes out.
+- An **operator** is a person in a group the organisation names at its provider. Operators see
+  every node of the organisation and manage rights. Each node checks the group itself and keeps
+  its own grants.
+- The **hub** is the directory and the relay: it knows which provider stands behind an
+  organisation's name, and it carries sealed messages between that organisation's nodes
+  ([`hub.md`](hub.md)). It vouches for nobody — a node verifies the provider's signed word itself.
+- The **control plane** is then not a server and not a database: it is any node of the organisation
+  where an operator is signed in, asking the others. It holds no copy of their configurations.
 - A node serves **named operations on itself**: read what its agents can reach; add or remove a
   project, a tool, a person's access; grant something for a time; show a session. The node checks
   who is asking, every time, and keeps the record. The operations are reached from the node's own
   chat, from the command line on its machine, and from another node of the organisation through
-  the hub, sealed end to end ([`hub.md`](hub.md)).
-- The hub stays a relay. It vouches for nobody; the organisation does.
+  the hub.
 
 ## What exists of it
 
@@ -48,7 +52,7 @@ that person cannot:
 |---|---|
 | A node's identity | A key pair, pinned by hand with every installation it talks to ([`hub.md`](hub.md#joining-a-hub)). |
 | A person's identity | Per surface and per installation: a Slack or Teams user of a workspace; on the web an OIDC sign-in, one organisation per web surface ([`web.md`](web.md)); for people's MCP clients an e-mail address and groups from the installation's identity provider. |
-| An organisation | Named once, as a later step of the hub ("organisation keys"), and the hub has the admission seam for it. Not specified, and nothing ties people and nodes to it. |
+| An organisation | In pieces. The web chat is already one organisation per surface behind one OIDC issuer; people's MCP clients are admitted by the e-mail address and groups of the installation's provider; the hub names "organisation keys" as a later step and has the admission seam. Nothing ties a node to an organisation, and the hub knows no organisation. |
 | Starting a node | Two forms: `quickstart/coach-aven up` on one machine, the deploy tooling on a server. |
 | Everything after the start | Files in an ops repository, an export, a reload. |
 
@@ -58,8 +62,8 @@ The target for bringing a node up — no command of that name exists yet:
 
 | Step | What happens |
 |---|---|
-| `aven login` | On the new machine a person signs in to their organisation: a code in the terminal, confirmed where they are already signed in. The node gets its keys and the organisation's signed word that it belongs. |
-| `aven start` | The bot and its sandboxes come up on this machine and the node appears in the organisation's picture. |
+| `aven login <organisation>` | The hub names the organisation's identity provider. The person signs in there with their own account: a code in the terminal, confirmed in a browser. The node's key is bound to that sign-in, and the node is in the organisation. |
+| `aven start` | The bot and its sandboxes come up on this machine, and the node appears in the picture the organisation's operators see. |
 | after that | Nothing on the node's disk is edited by hand. Projects, tools, people and sharing are operations, asked in the node's chat or from another node of the organisation by a person whose role allows it. |
 | `aven share` | A session's owner lets a named person watch it, write into it, or approve for it. |
 
@@ -71,7 +75,7 @@ is true only with the write path.
 | # | Block | What the operator gets | State |
 |---|---|---|---|
 | 1 | **Picture** | The inventory of a node: per project its tools, where each points, which credential it takes and whether it is set, the tools a server really offers the bot, who can reach the agent. One table across installations. Read-only. | Proposed: OpenSpec change `agent-inventory`. |
-| 2 | **Organisation** | People and nodes of one organisation, roles, admission and removal, the signed statements a node checks. | Not specified. |
+| 2 | **Organisation** | An organisation's name and provider at the hub, sign-in from a node, the membership a node checks, the operator group, leaving and removal. | Not specified. |
 | 3 | **Node** | `aven login` + `aven start`. The link between the organisation's nodes carries block 1's read-out, so the picture covers a node nobody can reach by SSH. | Not specified. |
 | 4 | **Inside** (the write path) | "Add this tool to that project" in the chat. The bot writes it where its installation gave it that role; a person approves; one tool definition renders the bot's entry and the gateway's route; every change is recorded and can be taken back. | Not specified. |
 | 5 | **Shared sessions** | `aven share`: watch, write, approve — per session, per person, revocable. | Not specified. |
@@ -93,8 +97,11 @@ overlay is invisible to it. Block 3 replaces that transport, not the document.
 |---|---|
 | No model in the control plane; a node asks, a person approves. | Settled (an invariant, [`how-we-work.md`](how-we-work.md)). |
 | The hub vouches for nobody and is not a certificate authority. | Settled (2026-10-26). |
-| The organisation is a key held by its home node, not a registry inside the hub and not a hosted service. *Rejected:* the hub as the registry — every organisation on a hub would have to trust that hub's operator with who its people are. | Proposed. |
-| People are known by the e-mail address the organisation's identity provider confirms. CoachAven keeps no passwords. | Proposed (the web chat and the people's MCP endpoint already work this way). |
+| An organisation's trust root is its identity provider. A person signs in from a node with their own account, and that adds the node to the organisation. CoachAven keeps no passwords. | Proposed by the operator (2026-12-10). |
+| The hub is the directory (organisation name → provider) and the relay. Nodes verify the provider's tokens themselves, so the hub still vouches for nobody. *Rejected:* an organisation key held by one "home" node — it rebuilds what the provider already does (accounts, groups, removal) and needs that node to be up. | Proposed. |
+| Who is an operator comes from a group at the provider, checked by each node. The hub keeps no list of rights. | Proposed. |
+| How an organisation's name is bound to its provider so that neither the hub's operator nor a first-comer can point it elsewhere (pinned by each node at first sign-in, a proof on the organisation's domain). | Open. |
+| An organisation without a provider of its own: one person, a small team. | Open. |
 | A node belongs to one organisation; a person can be in several. | Proposed. |
 | How a person who works in several organisations sees all of them in one picture. | Open. |
 | Each node keeps its own configuration and is the authority for it; no central database and no central copy of the configs. | Proposed. |
@@ -113,9 +120,10 @@ Not rewritten yet — these pages describe what runs today, and the model above 
   Trust and Reach directions.
 - [`why.md`](why.md): who it is for gains the operator of several nodes and the person who signs in
   from their own machine.
-- [`hub.md`](hub.md): pins per pair give way to the organisation's key.
-- [`security.md`](security.md): the data flow gains the organisation's statements and calls between
-  nodes.
+- [`hub.md`](hub.md): pins per pair give way to membership in an organisation; the hub gains the
+  directory.
+- [`security.md`](security.md): the data flow gains the provider's sign-in on a node and calls
+  between nodes.
 
 They change in one pull request per block, when that block's change is merged.
 
