@@ -443,3 +443,164 @@ test('bitbucket-repos: composerAuth with an unknown ref fails the load naming pr
     assert.equal(reg.projects[0]!.composerAuth!['repo.registry.example']!.password, '${REGISTRY_TOKEN}');
   });
 });
+
+// ── the loader split (OpenSpec chat-write-path D5) and the `tools` fields (OpenSpec shared-tools) ──────────────────
+import { parseRegistry } from './projects.js';
+import { readFileSync } from 'node:fs';
+
+// The prod- and home-shaped registries (src/fixtures/projects/<shape>/), and what the loader gave for each BEFORE it
+// was split and learnt `tools`: `<shape>.loaded.json`, recorded once with that code and never re-recorded with this
+// one. An `undefined` field is kept visible, so a key that appears holding nothing is a difference too.
+const SHAPED_ENV: Record<string, Record<string, string>> = {
+  'prod-shaped': { BITBUCKET_TOKEN: 'bb-token', GATEWAY_OAUTH_ID: 'cid-server', GATEWAY_OAUTH_SECRET: 'sec-server', REGISTRY_TOKEN: 'reg-token' },
+  'home-shaped': {},
+};
+const fixture = (rel: string) => new URL(`./fixtures/projects/${rel}`, import.meta.url).pathname;
+const asRecorded = (logs: string[][], registry: unknown) => JSON.stringify({ logs, registry }, (_k, v) => (v === undefined ? '<undefined>' : v), 2) + '\n';
+
+test('the prod- and home-shaped registries, which have no `tools` field, load byte for byte as before the split, with RULES=1 and without', (t) => {
+  const logs: string[][] = [];
+  let cfg = '';
+  t.mock.method(log, 'warn', (m: string) => logs.push(['warn', m.split(cfg).join('<config>')]));
+  t.mock.method(log, 'error', (m: string) => logs.push(['error', m.split(cfg).join('<config>')]));
+  for (const [shape, env] of Object.entries(SHAPED_ENV)) {
+    cfg = fixture(`${shape}/registry.json`); // not `projects.config.json`: git ignores that name everywhere
+    const recorded = readFileSync(fixture(`${shape}.loaded.json`), 'utf8');
+    for (const rules of [{}, { RULES: '1' }]) {
+      logs.length = 0;
+      const reg = loadProjects(cfg, { ...env, ...rules });
+      assert.equal(asRecorded(logs, reg), recorded, `${shape} ${JSON.stringify(rules)}`);
+      assert.equal('tools' in reg || reg.projects.some((p) => 'tools' in p), false);
+    }
+  }
+});
+
+test('parseRegistry: a candidate failing a check is refused with the loader\'s message, word for word', () => {
+  withConfigDir((_dir, cfg) => {
+    const env = { RULES: '1' };
+    const candidates: [object, RegExp][] = [
+      // config-writes' *A name the loader refuses*: a new tool's name holding a `/`
+      [{ tools: [{ name: 'server/notes', url: 'https://notes.example/mcp' }], projects: [{ ...BASE.projects[0], tools: ['notes'] }] }, /: tools\[0\]: "name" must be letters, digits, - and _, got "server\/notes"$/],
+      [{ projects: [BASE.projects[0], { slug: 'shop', repos: ['Bluefin/shop'], driver: 'daytona' }] }, /: project "shop" driver "daytona"/],
+      [{ projects: [{ slug: 'shop', repos: ['bitbucket.org/bluefin/shop-api'] }] }, /: projects "shop" list Bitbucket repos, and BITBUCKET_TOKEN is not set/],
+    ];
+    for (const [candidate, re] of candidates) {
+      const text = JSON.stringify(candidate, null, 2);
+      writeFileSync(cfg, text);
+      let loaderMessage = '';
+      assert.throws(() => loadProjects(cfg, env), (e: Error) => ((loaderMessage = e.message), e.message.startsWith(`${cfg}: `) && re.test(e.message)));
+      assert.throws(() => parseRegistry(text, cfg, env), { message: loaderMessage });
+    }
+  });
+});
+
+test('parseRegistry reads no file and no process.env: no file at the path, no prompt from projects.d/, only the env it is given', () => {
+  withConfigDir((dir, cfg) => {
+    mkdirSync(join(dir, 'projects.d'));
+    writeFileSync(join(dir, 'projects.d', 'alpha.md'), 'file prompt');
+    const reg = parseRegistry(JSON.stringify(BASE), cfg, {}); // nothing is written at cfg
+    assert.deepEqual(reg, BASE, 'the JSON prompt: projects.d/ is the loader\'s');
+    const saved = { RULES: process.env.RULES, BITBUCKET_TOKEN: process.env.BITBUCKET_TOKEN };
+    process.env.RULES = '1';
+    process.env.BITBUCKET_TOKEN = 'bb-token';
+    try {
+      assert.throws(() => parseRegistry(JSON.stringify({ projects: [{ ...BASE.projects[0], tools: [] }] }), cfg, {}), /RULES=1/);
+      assert.throws(() => parseRegistry(JSON.stringify(BB), cfg, {}), /BITBUCKET_TOKEN is not set/);
+    } finally {
+      for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+  });
+});
+
+// `server`'s tools: the spec's *A tool on the server*, and a gateway route.
+const TOOLS = [
+  { name: 'monitoring', url: 'https://grafana.example/mcp', headers: { Authorization: 'Bearer ${MONITORING_TOKEN}' } },
+  { name: 'orders', url: 'https://gw.example/gw/orders/mcp', oauth: { tokenUrl: 'https://id.example/oauth2/token', scope: 'gw/orders' }, risky: true },
+];
+
+test('Scenario: Without the rules — RULES unset and a `tools` field: the load fails, naming the field and RULES=1', () => {
+  withConfigDir((_dir, cfg) => {
+    const cases: [object, RegExp][] = [
+      [{ tools: TOOLS, projects: BASE.projects }, /the registry's "tools" list loads only with RULES=1/],
+      [{ tools: [], projects: BASE.projects }, /the registry's "tools" list loads only with RULES=1/],
+      [{ projects: [BASE.projects[0], { ...BASE.projects[1], tools: ['server/monitoring'] }] }, /project "beta" "tools" loads only with RULES=1/],
+    ];
+    for (const [reg, re] of cases) {
+      writeFileSync(cfg, JSON.stringify(reg));
+      for (const env of [{}, { RULES: '0' }, { RULES: 'yes' }]) {
+        assert.throws(() => loadProjects(cfg, env), (e: Error) => re.test(e.message) && e.message.startsWith(`${cfg}: `), `${JSON.stringify(reg)} ${JSON.stringify(env)}`);
+      }
+    }
+  });
+});
+
+test('with RULES=1 both fields load through nodetools: the node\'s tools, each project\'s plugged tools; a project without the field keeps none', () => {
+  withConfigDir((_dir, cfg) => {
+    writeFileSync(cfg, JSON.stringify({ tools: TOOLS, projects: [{ ...BASE.projects[0], tools: ['monitoring', 'orders'] }, BASE.projects[1]] }));
+    const reg = loadProjects(cfg, { RULES: '1' });
+    // Scenario: A tool on the server — `monitoring` is one of the node's tools, not risky, and belongs to no project.
+    assert.deepEqual(reg.tools, [{ ...TOOLS[0], risky: false }, TOOLS[1]]);
+    assert.deepEqual(reg.projects[0]!.tools, ['monitoring', 'orders'], 'checked, and kept as written');
+    assert.equal('tools' in reg.projects[1]!, false);
+    assert.equal(reg.projects[0]!.systemPrompt, 'json prompt', 'and the rest loads as before');
+    // A list of tools that no project plugs in, or a project's empty field: loaded as written.
+    writeFileSync(cfg, JSON.stringify({ tools: TOOLS, projects: [{ ...BASE.projects[0], tools: [] }] }));
+    assert.deepEqual(loadProjects(cfg, { RULES: ' 1 ' }).projects[0]!.tools, []);
+  });
+});
+
+test('boot and /aven reload read RULES from the process environment: loadProjects without an env', () => {
+  withConfigDir((_dir, cfg) => {
+    writeFileSync(cfg, JSON.stringify({ tools: TOOLS, projects: BASE.projects }));
+    const saved = process.env.RULES;
+    try {
+      delete process.env.RULES;
+      assert.throws(() => loadProjects(cfg), /RULES=1/);
+      process.env.RULES = '1';
+      assert.deepEqual(loadProjects(cfg).tools?.map((t) => t.name), ['monitoring', 'orders']);
+    } finally {
+      if (saved === undefined) delete process.env.RULES; else process.env.RULES = saved;
+    }
+  });
+});
+
+test('A project plugs tools in by name: the load refuses each case of the spec, naming the file, the project and the entry', () => {
+  withConfigDir((_dir, cfg) => {
+    const calendar = { name: 'calendar', command: 'calendar-mcp' };
+    const cases: [object, RegExp][] = [
+      // A node defines its tools once: *A command*, *One name twice*
+      [{ tools: [{ name: 'notes', command: 'notes-mcp' }], projects: BASE.projects }, /tool "notes" has a "command": a command runs only in a sandbox, as a project's "mcp" entry/],
+      [{ tools: [...TOOLS, { name: 'orders', url: 'https://gw.example/b/mcp' }], projects: BASE.projects }, /tool "orders" is defined twice/],
+      // an own name the node does not define
+      [{ tools: TOOLS, projects: [{ ...BASE.projects[0], tools: ['notes'] }] }, /project "alpha" tools: "notes" is not one of this node's tools/],
+      // two tools of one name — *One name from two nodes* is refused before, as another node's tool (below)
+      [{ tools: TOOLS, projects: [{ ...BASE.projects[0], tools: ['orders', 'orders'] }] }, /project "alpha" tools: "orders" is plugged in twice/],
+      // a name of the project's `mcp` entries, `host` or `sources`
+      [{ tools: [...TOOLS, { name: 'calendar', url: 'https://calendar.example/mcp' }], projects: [{ ...BASE.projects[0], mcp: [calendar], tools: ['calendar'] }] }, /project "alpha" tools: "calendar" would be served as "calendar", the name of one of its "mcp" entries/],
+      [{ tools: [{ name: 'host', url: 'https://host.example/mcp' }], projects: [{ ...BASE.projects[0], tools: ['host'] }] }, /"host" would be served as "host", a server the bot serves itself/],
+      [{ tools: [{ name: 'sources', url: 'https://sources.example/mcp' }], projects: [{ ...BASE.projects[0], tools: ['sources'] }] }, /"sources" would be served as "sources", a server the bot serves itself/],
+      // *A local project*: no project has an `organisation` yet, so another node's tool is refused everywhere
+      [{ projects: [{ ...BASE.projects[0], tools: ['server/monitoring'] }] }, /project "alpha" tools: "server\/monitoring" is another node's tool, and only a project of an organisation reaches another node's tool/],
+      [{ projects: [{ ...BASE.projects[0], tools: ['server/monitoring', 'vm/monitoring'] }] }, /only a project of an organisation reaches another node's tool/],
+    ];
+    for (const [reg, re] of cases) {
+      writeFileSync(cfg, JSON.stringify(reg));
+      assert.throws(() => loadProjects(cfg, { RULES: '1' }), (e: Error) => re.test(e.message) && e.message.startsWith(`${cfg}: `), JSON.stringify(reg));
+    }
+  });
+});
+
+test('a tool asking the token a project\'s gateway entry gets from the installation client fails the load, naming the tool, the project and the entry; another request loads', () => {
+  withConfigDir((_dir, cfg) => {
+    const pair = { RULES: '1', GATEWAY_OAUTH_ID: 'cid-server', GATEWAY_OAUTH_SECRET: 'sec-server' };
+    const shop = (scope: string) => ({ slug: 'shop', repos: ['Bluefin/shop'], mcp: [{ name: 'gw', url: 'https://gw.example/gw/shop/mcp', auth: 'gateway-m2m', oauth: { tokenUrl: TOOLS[1]!.oauth!.tokenUrl, scope } }] });
+    writeFileSync(cfg, JSON.stringify({ tools: TOOLS, projects: [shop('gw/orders')] }));
+    assert.throws(
+      () => loadProjects(cfg, pair),
+      (e: Error) => e.message.startsWith(`${cfg}: tool "orders" asks the token that project "shop" mcp "gw" gets from the installation gateway client (GATEWAY_OAUTH_ID)`) && !/cid-server|sec-server/.test(e.message),
+    );
+    assert.equal(loadProjects(cfg, { RULES: '1' }).tools?.length, 2, 'without the installation pair the tool mints nothing');
+    writeFileSync(cfg, JSON.stringify({ tools: TOOLS, projects: [shop('gw/shop')] }));
+    assert.equal(loadProjects(cfg, pair).tools?.length, 2, 'another request, another token');
+  });
+});

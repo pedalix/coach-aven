@@ -1,0 +1,188 @@
+{
+  "logs": [
+    [
+      "warn",
+      "<config>: project \"shop\" dispatch is retired — agent messaging replaces it; the block is ignored"
+    ],
+    [
+      "error",
+      "<config>: project \"clientsite\" is shared by 2 tenants — its messaging configuration is refused (a shared project's domain would be ambiguous)"
+    ]
+  ],
+  "registry": {
+    "projects": [
+      {
+        "slug": "caldora",
+        "repos": [
+          "Bluefin/caldora",
+          "Bluefin/caldora-theme"
+        ],
+        "driver": "ssh-docker",
+        "cliVersion": "2.1.300",
+        "youtrackProjects": [
+          "CAL",
+          "CALHD"
+        ],
+        "deliverTo": [
+          "slack"
+        ],
+        "sandbox": {
+          "dind": true,
+          "image": "registry.example/bluefin/laravel:1"
+        },
+        "env": {},
+        "mcp": [
+          {
+            "name": "monitoring",
+            "url": "https://engine.example/gw/caldora/mcp",
+            "auth": "gateway-m2m",
+            "oauth": {
+              "tokenUrl": "https://id.bluefin.example/oauth/token",
+              "audience": "https://engine.example/gw/caldora/mcp"
+            }
+          },
+          {
+            "name": "grafana",
+            "url": "https://observe.example/mcp",
+            "headers": {
+              "Authorization": "Bearer ${GRAFANA_TOKEN}"
+            }
+          }
+        ],
+        "messaging": {
+          "send": true,
+          "accept": [
+            "laptop/ops",
+            "*",
+            "user:mira@bluefin.example",
+            "group:support"
+          ],
+          "sendPerDay": 40
+        },
+        "systemPrompt": "Caldora: a hotel group's booking site and its theme.\n\n- `caldora` is the Laravel application; `caldora-theme` the front end it builds.\n- Deploys go through the pipeline, never by hand."
+      },
+      {
+        "slug": "shop",
+        "repos": [
+          "Bluefin/shop",
+          "bitbucket.org/bluefin/shop-api"
+        ],
+        "composerAuth": {
+          "repo.registry.example": {
+            "username": "token",
+            "password": "${REGISTRY_TOKEN}"
+          }
+        },
+        "sources": {
+          "slack": {
+            "workspaces": [
+              "T0BLUEFIN"
+            ],
+            "since": "2026-09-01",
+            "channels": [
+              "shop",
+              "C0SHOPOPS"
+            ]
+          },
+          "youtrack": {
+            "url": "https://tracker.example",
+            "projects": [
+              "SHOP"
+            ]
+          }
+        },
+        "mcp": [
+          {
+            "name": "orders",
+            "url": "https://engine.example/gw/shop/mcp",
+            "auth": "gateway-m2m",
+            "oauth": {
+              "tokenUrl": "https://id.bluefin.example/oauth2/token",
+              "scope": "gw-shop/bot",
+              "clientAuth": "post"
+            }
+          }
+        ],
+        "messaging": {
+          "send": true,
+          "accept": [
+            "caldora"
+          ]
+        },
+        "systemPrompt": "Shop: the storefront and its booking API."
+      },
+      {
+        "slug": "ops",
+        "repos": [
+          "Bluefin/ops"
+        ],
+        "gitFlow": "direct",
+        "messaging": {
+          "send": true
+        }
+      },
+      {
+        "slug": "harborsite",
+        "repos": [
+          "Harbor/site"
+        ],
+        "slackChannel": "C0HARBSITE",
+        "mcp": [
+          {
+            "name": "monitoring",
+            "url": "https://engine.example/gw/harborsite/mcp",
+            "auth": "gateway-m2m",
+            "oauth": {
+              "tokenUrl": "https://id.bluefin.example/oauth/token",
+              "audience": "https://engine.example/gw/harborsite/mcp"
+            }
+          }
+        ],
+        "messaging": {
+          "send": true,
+          "accept": [
+            "*"
+          ]
+        },
+        "scrubSecrets": true
+      },
+      {
+        "slug": "clientsite",
+        "repos": [
+          "Harbor/clientsite"
+        ],
+        "webRoom": false,
+        "sandbox": {
+          "privileged": false,
+          "dind": false,
+          "mounts": [
+            "/srv/clientsite/assets:/data/assets"
+          ]
+        },
+        "mcp": [
+          {
+            "name": "sources",
+            "url": "https://sources.example/mcp"
+          }
+        ]
+      }
+    ],
+    "workspaces": {
+      "T0BLUEFIN": [
+        "caldora",
+        "shop",
+        "ops"
+      ],
+      "T0HARB": {
+        "projects": [
+          "harborsite",
+          "clientsite"
+        ],
+        "channelPrefix": ""
+      },
+      "T0KELP": [
+        "clientsite"
+      ]
+    }
+  }
+}
