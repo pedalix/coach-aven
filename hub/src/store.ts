@@ -14,7 +14,14 @@
 //              the configuration, the name stays with the key that last used it
 //   allow    — each installation's allow list: whom it hears from (N3)
 //   claims   — new names claimed per IP address per day (the claim limit)
-export const SCHEMA_VERSION = 2;
+//   listings — the organisation ids each name is listed under (OpenSpec `node-login`, design D5), with its
+//              box key and since when: names, ids, public keys and times, and no proof, person, group or
+//              ask. The signing key is the name's, in `names`; a listing goes with its name, and a name bound
+//              afresh starts with none
+export const SCHEMA_VERSION = 3;
+/** At most this many listings per name, and names per organisation id: the oldest kept, a newer one refused. */
+export const LISTINGS_PER_NAME = 16;
+export const NAMES_PER_ORG = 1000;
 
 const MIGRATIONS: Record<number, string[]> = {
   1: [
@@ -49,6 +56,12 @@ const MIGRATIONS: Record<number, string[]> = {
     `CREATE INDEX IF NOT EXISTS allow_peer ON allow (peer)`,
     `CREATE TABLE IF NOT EXISTS claims (ip TEXT NOT NULL, day INTEGER NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (ip, day))`,
   ],
+  // Version 3 (`node-login`): listings. A version: `migrate()` runs nothing on a store at the current version,
+  // so a table added without one would never be created on a hub that exists. Nothing else changes.
+  3: [
+    `CREATE TABLE IF NOT EXISTS listings (org TEXT NOT NULL, name TEXT NOT NULL, box TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (org, name))`,
+    `CREATE INDEX IF NOT EXISTS listings_name ON listings (name)`,
+  ],
 };
 
 export type OutboxRow = {
@@ -71,6 +84,12 @@ export type Tombstone = {
   name: string;
   at: string;
   reason: string;
+};
+export type ListingRow = {
+  org: string;
+  name: string;
+  box: string;
+  since: number;
 };
 
 const HOUR_MS = 3_600_000;
@@ -164,16 +183,23 @@ export class HubStore {
   boundNames(): NameRow[] {
     return this.sql.exec<NameRow>(`SELECT * FROM names ORDER BY name`).toArray();
   }
-  /** Bind a free name to a key; a tombstone of an earlier holder is lifted. */
+  /**
+   * Bind a free name to a key; a tombstone of an earlier holder is lifted, and so are listings an earlier holder
+   * left: a free name has none of its own here, but an earlier hub release (the rollback) removes names without
+   * knowing the table, and a newcomer must not be listed under ids it never named.
+   */
   claim(name: string, key: string, now: number): void {
     this.sql.exec(`INSERT INTO names (name, key, claimed_at, last_seen) VALUES (?, ?, ?, ?)`, name, key, now, now);
     this.sql.exec(`DELETE FROM removed WHERE name = ?`, name);
+    this.sql.exec(`DELETE FROM listings WHERE name = ?`, name);
   }
   /**
-   * Bind a reserved name to the key that used it (a rotation moves the binding to the new key). The
-   * caller has released any other name this key held: one key, one name.
+   * Bind a reserved name to the key that used it (a rotation moves the binding to the new key, and the name keeps its
+   * listings: the same node). The caller has released any other name this key held: one key, one name. A name bound
+   * afresh starts with no listings, as in `claim`.
    */
   bind(name: string, key: string, now: number): void {
+    if (!this.nameRow(name)) this.sql.exec(`DELETE FROM listings WHERE name = ?`, name);
     this.sql.exec(
       `INSERT INTO names (name, key, claimed_at, last_seen) VALUES (?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET key = excluded.key, last_seen = excluded.last_seen`,
       name, key, now, now,
@@ -216,6 +242,7 @@ export class HubStore {
     this.sql.exec(`DELETE FROM seqs WHERE installation = ?`, name);
     this.sql.exec(`DELETE FROM expired WHERE sender = ?`, name);
     this.sql.exec(`DELETE FROM allow WHERE installation = ?`, name);
+    this.sql.exec(`DELETE FROM listings WHERE name = ?`, name);
   }
   /** A reserved name admitted again (its operator re-reserved it): the tombstone goes. */
   lift(name: string): void {
@@ -236,5 +263,47 @@ export class HubStore {
   setAllow(installation: string, peers: readonly string[]): void {
     this.sql.exec(`DELETE FROM allow WHERE installation = ?`, installation);
     for (const p of peers) this.sql.exec(`INSERT OR IGNORE INTO allow (installation, peer) VALUES (?, ?)`, installation, p);
+  }
+
+  // ── listings (`node-login`, D5) ──────────────────────────────────────────────────────────────
+  /** The ids `name` is listed under, oldest first. */
+  listingsOf(name: string): ListingRow[] {
+    return this.sql.exec<ListingRow>(`SELECT * FROM listings WHERE name = ? ORDER BY since, org`, name).toArray();
+  }
+  /** The nodes listed under `org` with the signing key of their name, in the order they were listed (ties by name). */
+  listedUnder(org: string): (ListingRow & { sign: string })[] {
+    return this.sql
+      .exec<ListingRow & { sign: string }>(`SELECT l.org, l.name, l.box, l.since, n.key AS sign FROM listings l JOIN names n ON n.name = l.name WHERE l.org = ? ORDER BY l.since, l.name`, org)
+      .toArray();
+  }
+  /**
+   * The whole set of ids `name` is listed under, with its box key: a listing it no longer names goes, a new one is
+   * filed from `now` while the name holds fewer than LISTINGS_PER_NAME and the id fewer than NAMES_PER_ORG — the
+   * oldest kept, so a newer listing is refused, never an older one dropped — and a changed box key is written.
+   * Returns the ids whose list changed, and the ids refused at a limit.
+   */
+  setListings(name: string, orgs: readonly string[], box: string, now: number): { changed: string[]; refused: string[] } {
+    const before = this.listingsOf(name);
+    const changed: string[] = [];
+    for (const l of before) {
+      if (!orgs.includes(l.org)) this.sql.exec(`DELETE FROM listings WHERE org = ? AND name = ?`, l.org, name);
+      else if (l.box !== box) this.sql.exec(`UPDATE listings SET box = ? WHERE org = ? AND name = ?`, box, l.org, name);
+      else continue;
+      changed.push(l.org);
+    }
+    let held = before.filter((l) => orgs.includes(l.org)).length;
+    const refused: string[] = [];
+    for (const org of orgs) {
+      if (before.some((l) => l.org === org)) continue;
+      // The name's own limit first, and without a query: a frame may name thousands of ids, all refused past it.
+      if (held >= LISTINGS_PER_NAME || this.sql.exec<{ c: number }>(`SELECT COUNT(*) AS c FROM listings WHERE org = ?`, org).one().c >= NAMES_PER_ORG) {
+        refused.push(org);
+        continue;
+      }
+      this.sql.exec(`INSERT INTO listings (org, name, box, since) VALUES (?, ?, ?, ?)`, org, name, box, now);
+      held++;
+      changed.push(org);
+    }
+    return { changed, refused };
   }
 }

@@ -642,6 +642,11 @@ export function createMessaging(d: MessagingDeps) {
         pendingCards.get(env.task)?.((Array.isArray(list) ? list : []).map(parseCard).filter((x): x is AgentCard => !!x));
         return ack();
       }
+      // `do` and `done` (an ask of another node and its outcome) are on the wire before anything here
+      // answers them: treated as an unknown method was — a warning, and the envelope acked.
+      default:
+        ev('ask.unexpected', { task: env.task, from: env.from, expected: 'a method this node answers' });
+        return ack();
     }
   }
 

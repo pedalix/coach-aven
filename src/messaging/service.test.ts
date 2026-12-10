@@ -434,6 +434,21 @@ test('a one-off /aven answer cannot start a task: answers would have nowhere to 
   assert.match((r as Any).error, /ask from a thread/);
 });
 
+test('a method nothing here answers yet: a peer’s `do` or `done` starts no turn, is acked, and a warning names the sender', async () => {
+  const h = harness([owenOps(), caldora()]);
+  for (const method of ['do', 'done'] as const) {
+    let acked = 0;
+    await h.svc.onDelivery({ kind: 'local', send: async () => ({ routed: true }), onDeliver: () => {}, ack: async () => { acked++; }, presence: () => ({ online: [], removed: [] }) }, {
+      seq: 7,
+      env: { v: 1, id: 'd'.repeat(24), from: 'server/shop', to: 'home/caldora', method, task: 'a'.repeat(24) },
+      payload: { domain: 'server', marks: {}, depth: 0 },
+    });
+    assert.equal(acked, 1, method);
+  }
+  assert.equal(h.events.filter((e) => e.startsWith('messaging ask.unexpected') && e.includes('from=server/shop') && e.includes('a method this node answers')).length, 2);
+  assert.equal(h.turns.length, 0);
+});
+
 test('answer from someone else: an `answer` for owen-ops’ task from another agent is dropped, the task unchanged, a warning names both', async () => {
   const h = harness([owenOps(), caldora(), { ...caldora(), slug: 'stockist' } as ProjectConfig], { scripts: { caldora: () => undefined } });
   const r = send(h, 'caldora', 'q');
