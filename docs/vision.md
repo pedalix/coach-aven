@@ -1,71 +1,103 @@
 # Vision
 
 **Where CoachAven is going** (written 2026-12-10). What runs today is in [`why.md`](why.md). The
-target in parts, the order of building it and the decisions are in
+target on one page, the blocks it is built from and the decisions are in
 [`architecture.md`](architecture.md).
 
 ## In one paragraph
 
-An organisation already has everything a coding agent needs — its people and their accounts, its
-machines, its repositories, its credentials — spread over laptops, servers and client
+An organisation already has everything a coding agent needs: its people and their accounts, its
+machines, its repositories, its credentials. They are spread over laptops, servers and client
 environments. CoachAven makes one network of agents out of them without moving any of it. A person
-signs in from any machine with their own account, starts it, and that machine is a node of the
-organisation. Its agents use the tools the organisation's other nodes offer. Its operators see
-every agent in one picture and change what it may do from the chat. No key leaves the machine that
-holds it, no model sits in the middle, and there is no cloud to join: the only shared piece is a
-relay that cannot read what it carries.
+signs in on any machine with their own account, starts it, and that machine is a node of the
+organisation. Its agents use the tools that other nodes open to them. Its operators see every
+agent in one picture and change what it may do from the chat. No key leaves the machine that holds
+it, no model sits in the middle, and there is no cloud to join: the only shared piece is a relay
+that cannot read what it carries.
+
+## How it holds together
+
+Four words carry all of it ([`architecture.md`](architecture.md) has the detail):
+
+- **who**: a person, as the node knows them or as their organisation's sign-in confirms them; or
+  sessions, named by where they run;
+- **what**: a thing on a node, such as a tool, a session or a project;
+- **rule**: who may do what to a thing, until when, kept by the node that has the thing;
+- **ask**: every action is an ask to the node that has the thing, which checks its rules and
+  answers.
+
+Giving a session one more capability for half an hour, letting a colleague into a session, opening
+a tool to the organisation: each is one rule, written by the thing's owner in one line.
 
 ## The picture
 
 ```
             the organisation's identity provider
-                 │  who is who, who is an operator
+                 │  who is who, who its operators are
    ┌─────────────┼──────────────────┐
    ▼             ▼                  ▼
  a laptop      a server        a client's VM        ← nodes: the same bot on each
- bot           bot             bot                    (no model; it starts the sandboxes
- sandboxes     sandboxes       sandboxes               and serves the machine's tools)
- its tools     its tools       its tools
-   └─────────────┴───── hub ────────┘                ← a relay: sealed, vouches for nobody
+ things        things          things                 (no model in it; it starts the sandboxes,
+ rules         rules           rules                   keeps the rules and answers the asks)
+   └─────────────┴───── hub ────────┘                ← a relay: sealed, decides nothing
 ```
 
 ## What it is like
 
 Names below are fictional.
 
-- **A new machine.** Owen gets a VM for a client project. `aven login bluefin` prints a code; he
-  confirms it in a browser with his Bluefin account. `aven start`. The VM is a node of Bluefin:
-  its agent answers in the chat with the tools the organisation offers, and nobody edited a file
-  on it.
-- **A missing tool.** A developer asks the `caldora` agent for last night's error rate. The
-  monitoring sits behind another node's gateway, and that node offers it to the organisation, so
-  the agent calls it there: the credential stays there and the call is checked there. When nobody
-  has the tool, "add it" in the chat is enough — the bot writes the definition, a person
-  approves, and signs in once on the machine where the credential will live.
-- **The operator.** Mira operates Bluefin's agents. One table shows every node and project: the
+- **A new machine.** Owen gets a VM for a client project. `aven login bluefin` shows which
+  provider stands behind that name and opens its sign-in; he signs in with his Bluefin account.
+  `aven start`. The VM is a node of Bluefin. The other nodes know it without anybody editing a
+  file on them, and Bluefin's operators see it in their picture. Its agent can be given any tool
+  the organisation's nodes open to it, and no credential moves.
+- **A missing tool.** A developer asks the `caldora` agent for last night's error rate, and the
+  agent has no monitoring. Another node has it, and its owner opened it to the organisation. Where
+  the installation lets the bot change its configuration, "add it" in the chat is enough: the bot
+  proposes plugging it in, somebody who may change the project applies the proposal, and the
+  agent's next session calls the tool on the node that holds it. The credential stays there and
+  every call is checked there. When no node has the tool, the same "add it" defines it on the
+  node the conversation runs on: a person puts its secret there, once, and its owner says who may
+  call it.
+- **The operator.** Mira operates Bluefin's agents. One picture shows every node and project: the
   tools each agent really has, the credentials that are not set, who can reach what. She changes
-  a right in the chat, and the node records who changed what, and when.
-- **Fewer rights than the operator.** A support colleague opens an investigation. The session has
-  their rights: it reads diagnostics. To correct an order, Mira gives that one session one
-  capability for thirty minutes. The session next to it does not get it, and at the end of the
-  half hour it is gone.
-- **Someone else's session.** A colleague's agent is stuck. They share the session: Owen watches
-  it, writes into it or approves for it, until they take that back.
+  a rule in the chat: on her own node at once, on another node as far as its own operators let
+  Bluefin's operators change things there. The node it belongs to records who changed what, and
+  when.
+- **Fewer rights than the operator.** A support colleague opens an investigation. The session
+  acts as its owner: it reads diagnostics. To correct an order, Mira allows that one session that
+  one tool for thirty minutes. The session next to it does not get it, and after half an hour it
+  is gone.
+- **Someone else's session.** A colleague's agent is stuck. They let Owen in: he watches it,
+  writes into it or approves for it, until they take that back.
+- **Two organisations, one laptop.** Sam works for Bluefin and for Harbor. His laptop holds both,
+  side by side. A Bluefin project sees nothing of Harbor's, and neither organisation's operators
+  see the other's.
+- **Nothing new.** An installation that joins no organisation and writes no rule answers on
+  Monday as it did on Friday. Its rules are read from the configuration it already has. What it
+  newly keeps is small: which configuration it loaded, who opened each session and who spoke in
+  it and, once rules are turned on, the record of what was asked.
+
+Each of these, and the attack on each, is a story in the formal model
+([`openspec/model/`](../openspec/model/README.md)).
 
 ## What does not move
 
 1. **Control, not thinking.** The control plane is deterministic code. Every piece of thinking
    happens in a sandbox, on the organisation's own model credit.
 2. **No closed cloud.** You run the nodes. The hub between them is a relay that cannot read what
-   it carries and vouches for nobody; run your own, or use a public one.
+   it carries, and a directory that tells a newcomer which provider stands behind an
+   organisation's name. It issues no identity and decides no right. Run your own, use a public
+   one, or connect an organisation directly without one.
 3. **The organisation's identity, not ours.** Who is who comes from the organisation's own
    identity provider. CoachAven keeps no passwords and no registry of people.
 4. **A key stays where it is.** A credential lives on the machine that uses it. Other nodes call
    the tool; they never receive the key.
-5. **The owner of a resource decides, at the call.** Not the caller, not the hub. A node offers
-   nothing to its organisation until its owner says so.
-6. **A session acts with its owner's rights.** More only by an explicit grant, to that session,
-   for a time, given by someone entitled to give it.
+5. **The node that has the thing decides, when it is asked.** Not the caller, not the hub. Nothing
+   on a node is open to anybody until its owner writes a rule.
+6. **A session acts as its owner**, whoever speaks in it. It also has what the rules give every
+   session of its project, as today. More for one session comes only by a rule with an end,
+   written by somebody entitled to write it.
 7. **A person approves what is risky, and authority is earned.** What runs on its own starts in
    shadow and leaves a receipt. The measure is the cost of a result someone trusted.
 8. **Public mechanism, private specifics.** This repository holds mechanisms under fictional
@@ -76,15 +108,20 @@ Names below are fictional.
 | The vision says | Today |
 |---|---|
 | Sign in, start, forget | Starting is one command on one machine. Joining other installations is four steps by hand, and everything after the start is files in a repository and a reload. |
-| One picture | Per installation, spread over files and commands. The first block is specified, not built. |
+| One picture | Per installation, spread over files and commands. |
+| One table of rules, one check | "Who may" is decided in several unrelated places: the operator list, who may drive in a channel, which agents may ask, the grants. |
 | The organisation's tools on every node | Each project declares its own tools. Agents of two installations can ask each other questions; they cannot call each other's tools. |
-| A session acts with its owner's rights | The bot is a service identity; a grant is per project. |
+| A session acts as its owner | A session has no recorded owner. The bot is one identity for everybody, and a grant is per project. |
 | The organisation's identity | The web chat and people's MCP clients use an OIDC provider per installation. Nothing ties a node to an organisation. |
 | A key stays where it is | True for the orchestrator's own credentials and for what sits behind a gateway. The credentials a project declares are files in its sandbox. |
 | No cloud in the middle | True: self-hosted, and the relay is sealed end to end. |
 
+All seven blocks are specified. None is built.
+
 ## How we get there
 
-Seven blocks, each its own OpenSpec change, each with a named consumer before it is built:
-picture → organisation → session authority → node → shared tools → inside → shared sessions
-([`architecture.md`](architecture.md#blocks)). The first is specified; the second is next.
+Seven blocks, each its own OpenSpec change, each built only when the maintainer says so and a
+consumer is named: picture → organisation → rules → node → shared tools → changes from the chat →
+shared sessions ([`architecture.md`](architecture.md#blocks)). They share one formal model, so
+they can be built in parallel: every task says which task of another block it waits for, and most
+wait for none.

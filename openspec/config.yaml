@@ -12,7 +12,10 @@ context: |
   first). The host runs deterministic code only — no model calls in the bot process; models run in
   sandboxes. Pure logic lives in its own module with a *.test.ts beside it.
   Direction: docs/vision.md and docs/architecture.md (the target, seven blocks, decisions with their status).
-  A proposal that belongs to one of those blocks says which, and does not decide what the page marks open.
+  The target is said with four words (who, what, rule, ask) and stated as a formal model in openspec/model/:
+  a change that belongs to the target uses those words and says which guards, invariants and stories of the
+  model its requirements realise. A proposal that belongs to one of the blocks says which, and does not
+  decide what the page marks open.
 
 # Quote any rule that contains ": " (as the long specs rule below is): unquoted, YAML reads it as a mapping and
 # OpenSpec silently drops the WHOLE rules block. Check with `openspec instructions proposal --change <name>` that

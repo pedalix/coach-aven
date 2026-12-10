@@ -9,8 +9,9 @@ or a person lives in an installation's private ops repo (`infra/<slug>/`).
 - [How it is built and run](how-we-work.md): invariants, specs first, canary then tag, who does what.
 - [Vision](vision.md): where it is going — an organisation's network of agents: sign in from any machine, start it,
   use the organisation's tools; what does not move, and what is true of it today.
-- [Target architecture](architecture.md): organisation, people, nodes, sessions, tools; who may do what and where it
-  is enforced; `aven login` and `aven start`; the seven blocks, their order and the decisions, each with its status.
+- [Target architecture](architecture.md): the target on one page — who, what, rule, ask; one table of rules and one
+  check on each node; what the design knowingly does not prevent; the seven blocks and the decisions, each with its
+  status. The formal model of it is in [`openspec/model/`](../openspec/model/README.md).
 - [Glossary](glossary.md): installation, project, sandbox, turn, surface, routine, credit and the rest, in a sentence each.
 - [Commands and buttons](commands.md): everything people can do with the agent (generated from the Home tab).
 - [Troubleshooting](troubleshooting.md): by symptom — the bot does not start, does not answer, the first turn fails.

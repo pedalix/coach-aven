@@ -209,10 +209,10 @@ Halden is a five-person product company. One project, one channel, one agent.
 Today one installation is one island: its own files, its own list of people, its own tools, and
 an operator who keeps the picture of several installations in their head. The direction is an
 organisation's network of agents — sign in from any machine with your own account, start it, and
-the machine is a node whose agents use the tools the organisation's other nodes offer, while
+the machine is a node whose agents use the tools the organisation's other nodes open to them, while
 every key stays where it is and the operators see and change everything from the chat. The
-picture, what it is like and what does not move: [`vision.md`](vision.md). The target in parts
-and the order of building it: [`architecture.md`](architecture.md).
+picture, what it is like and what does not move: [`vision.md`](vision.md). The target on one
+page and the blocks it is built from: [`architecture.md`](architecture.md).
 
 ## Status
 

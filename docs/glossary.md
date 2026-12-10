@@ -17,8 +17,8 @@ The words these docs use, each in a sentence or two.
   may edit and commit.
 - **Git flow.** `pr`: the agent works on a branch and opens a pull request. `direct`: it commits to the checkout.
 - **MCP server and gateway.** An MCP server is a tool endpoint the agent can call (Grafana, Sentry, a tracker). A gateway
-  is one policy-enforcing proxy in front of several of them, which hands the sandbox a short-lived token instead of the
-  upstream credentials.
+  is one proxy in front of several of them: it decides which caller reaches which, and hands the sandbox a short-lived
+  token instead of the upstream credentials.
 - **Sources and readouts** (extension). The project's mail, chat, calendar and ticket archives the bot pulls, scrubs and
   lets the agent search. A readout is a precomputed answer over them.
 - **Scrubbing.** Replacing secret-shaped strings with a `[REDACTED:…]` marker before what people type, and what sources
@@ -33,10 +33,38 @@ The words these docs use, each in a sentence or two.
 - **DinD and Sail.** Docker inside the sandbox, so that a Laravel Sail stack can run there. The plain sandbox image has none.
 - **Quickstart.** The trial installation in `quickstart/`: the web chat and unprivileged local sandboxes, driven by
   one command, `quickstart/coach-aven up` ([`quickstart.md`](quickstart.md)).
-- **Organisation, node, session owner** (the target, [`architecture.md`](architecture.md); not built). An organisation
-  is the people its identity provider confirms and the machines they signed in from. A node is one such machine: an
-  installation that joined an organisation. A session's owner is the person who opened it; the session acts with that
-  person's rights.
+- **Who, what, rule, ask** (the target, [`architecture.md`](architecture.md); not built). The four words the target is said
+  with. *Who*: a person, as the node knows them or as their organisation's sign-in confirms them; or sessions, named by where
+  they run. *What*: a thing on a node: a tool, a session, a project, an organisation's context, the node. *Rule*: who may do
+  what to a thing, until when, kept by the node that has the thing. *Ask*: every action is an ask to that node, which checks
+  its rules and answers.
+- **Organisation, node, context** (the target; not built). An organisation is the people its identity provider
+  confirms and the machines they signed in on. A node is one such machine: an installation. It may hold several
+  organisations side by side, each as a *context*: that organisation's part of the node, with the projects that name
+  it.
+- **Owner, speaker, operators, maintainer** (the target; not built). A session's *owner* is the person who opened it;
+  the session acts as its owner, whoever speaks in it. A session no person opened, a routine's, has no owner and acts
+  for nobody. The *speaker* is whoever wrote the turn at hand. A *node's operators* run that machine and own
+  everything on it that is not somebody's session. An *organisation's operators* are a group at its provider: on a
+  node they may do what its rules give that group, and nothing more. The *maintainer* decides what CoachAven builds,
+  and is nobody on a node.
+- **Derived and written rules, a grant** (the target; not built). A *derived* rule is read from what the installation
+  already has: its configuration, and the organisations it holds. A *written* rule was written with `allow` and is kept
+  in the node's journal. A *grant* is a rule with an end.
+- **Plugged, allowed, risky** (the target; not built). A tool is *plugged* into a project when the project's
+  definition names it, and *allowed* when a rule covers whoever asks. Its *holder* is the node that has its definition,
+  its credential and the rules on it. A *risky* tool waits, at each call, for a person who may approve for the
+  session. A *secret* is a credential's value, kept for one tool on its holder and put there by a person.
+- **Words the target keeps apart** (the target; not built). An organisation's *entry* is its name with its provider and what
+  a node needs to check a sign-in there; the hub's *directory* holds entries, and the hub's *list* holds the *listings* by
+  which the nodes of one organisation find each other. A *sign-in* stays on its node; what travels with an ask is its
+  *proof*. A person is a *member*, a machine a *member node*. The *link* is the sealed connection between two nodes, through
+  the hub, and nothing else. Before it asks, a node may put one *question* to a member node: what do you open to me; what it
+  keeps of the answers is its *catalogue*. A node's *journal* holds the rules people wrote, its *record* every ask and its
+  answer, and its configuration's *history* the changes the bot made to it. A change asked in the chat by somebody who may
+  not make it waits as a *proposal*, which is *applied*; only a risky call is *approved*.
 - **CoachAven and `aven`.** The product is CoachAven everywhere people read it, the agent's own voice included. Two
   names keep the short form on purpose, because renaming them would break what installations already have: the
-  `/aven` command (an installed Slack slash command) and the `aven-` channel prefix (`SLACK_CHANNEL_PREFIX`).
+  `/aven` command (an installed Slack slash command) and the `aven-` channel prefix (`SLACK_CHANNEL_PREFIX`). The
+  target adds a third: `aven`, the command line that is `orch` today, so that a person types `aven login` and
+  `aven start`.

@@ -17,6 +17,7 @@
       allow-list workspace and `OPERATOR_CONTROLS` off
 - [ ] 1.6 Chat-set model and effort with their source, active grants (an expired record is not listed),
       routines with on/off — tests reuse the fixtures of `src/operators.test.ts` and `src/grants.test.ts`
+      [provides: inventory.document]
 - [ ] 1.7 The text table as a pure function over the document, ending with the line that says what the
       inventory does not cover — a golden text in the test
 
@@ -42,6 +43,7 @@
       (`src/chat/core/operate.test.ts`)
 - [ ] 3.3 The document's `config` part: the disk fingerprint, the recorded one, `in-force` / `pending` /
       `unknown`, the time of the recorded load — tests for each state, `unknown` when the state has no record
+      [provides: inventory.loaded-config]
 - [ ] 3.4 A test that a start and a reload with this change write nothing to the state but the record, and
       that the recorded Slack call snapshots are unchanged (`npm test` without `UPDATE_SNAPSHOTS`)
 

@@ -4,7 +4,7 @@ The working rules of this project in one place. Most are enforced by a test, a s
 or a file you can open, and the page that holds the mechanism is linked; the rest are decisions
 you can read in `openspec/`. [`why.md`](why.md) is the story of what runs,
 [`vision.md`](vision.md) is where it is going, [`architecture.md`](architecture.md) is the target
-in parts; this is the method.
+on one page; this is the method.
 
 ## Invariants
 
@@ -43,22 +43,23 @@ Decided once and not renegotiated per feature. They hold today and they hold in 
 ### Rules of today that the target replaces
 
 These are how the code works now. Each stands until the block of
-[`architecture.md`](architecture.md#blocks) that replaces it is specified and merged; none is
+[`architecture.md`](architecture.md#blocks) that replaces it is built and shipped; none is
 worked around in the meantime.
 
 - **The bot is a service identity.** The person asking is never the caller: the bot's tools see
   the project and the conversation, the person is recorded where they act (a rating, a Send, the
   envelope journal when it is on), and a turn's cost and the gateway's audit line join on the
-  conversation. *Replaced by session authority (block 3):* a session has an owner and acts with
-  the owner's rights inside the project's ceiling; more only by an explicit, time-boxed grant to
-  that session.
+  conversation. *Replaced by the rules (block 3):* a session has an owner and acts as its owner,
+  among the tools plugged into its project; more only by a rule for that session, with an end.
+  The places that decide "who may" today (the operator list, who may drive, which agents may ask,
+  the grants) become one table of rules and one check.
 - **Project definitions are files, not clicks.** What describes a project, its repositories,
   prompt, tools and sources, is a file in a repository, and what can be derived is rendered: the
   system prompt from three layers, project facts from scanners. What people flip at runtime, an
   auto-review, a watched pull request, a routine, who may drive, lives in `state.json`, which the
-  bot owns. *Replaced by the write path (block 6):* a definition is changed by an operation a
-  person approved and lives in the node's own store, with the history and the backup a repository
-  gives today.
+  bot owns. *Replaced by changes from the chat (block 6):* a definition is changed by an ask
+  that somebody entitled to make the change made or applied, and lives in the node's own store,
+  with the history and the backup a repository gives today.
 - **Installations trust each other pair by pair.** Each pins the other's keys by hand
   ([`hub.md`](hub.md#joining-a-hub)). *Replaced by the organisation (blocks 2 and 4):* a person
   signs in on a machine with their own account at the organisation's identity provider, and that
@@ -200,7 +201,7 @@ taken so far — is in [`architecture.md`](architecture.md#blocks).
   tenant lives there); another one only when a consumer cannot be served otherwise. MCP and A2A
   make the same operations answer from Claude, another MCP client or another installation's
   agent. A machine becomes a node by a sign-in and a start, and its agents use the tools the
-  organisation's other nodes offer. Done when a client installation is stood up without anyone
+  organisation's other nodes open to them. Done when a client installation is stood up without anyone
   having to rediscover a step, a second machine joins an organisation by signing in, and one of
   its agents answers a question asked from a client this project did not build.
 - **Context.** The agent reads what the team reads, with exact readouts instead of guesses,
