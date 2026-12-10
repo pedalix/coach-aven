@@ -42,7 +42,7 @@ tests, and group 6 plugs the real ones in.
   throttle) and send `listed` to every connected node listed under an id on each change; verify in
   `hub/test/hub.test.ts`: a second node, a stranger who learns nothing, two ids at one provider
   kept apart, a withdrawal, and an old client's frames unchanged.
-- [ ] 2.3 Describe listings, the `listed` frame, the limits and what the hub keeps in `docs/hub.md`
+- [x] 2.3 Describe listings, the `listed` frame, the limits and what the hub keeps in `docs/hub.md`
   ("Who hears from whom", "Data at rest"); verify with `src/doclinks.test.ts`.
 
 ## 3. The envelope's new fields

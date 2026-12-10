@@ -119,6 +119,50 @@ and the schema version. A deploy drops every socket, and the bots reconnect.
   peers); the steps after them are pairing codes, then organisation keys, then well-known names (OpenSpec
   `hub-open-network`).
 
+## Organisations at the hub
+
+An organisation is a set of nodes and people behind one identity provider (OpenSpec `organisation-membership`,
+`node-login`). The hub helps an organisation's nodes find each other. It decides nothing about them: who is a
+member is proved between the nodes, with sign-in proofs the hub never sees.
+
+- **The directory.** `HUB_CONFIG` may carry `orgs`, the entries the hub's operator wrote:
+  ```json
+  { "registration": "open",
+    "orgs": { "bluefin": { "name": "bluefin",
+                           "issuer": "https://login.bluefin.example/realms/staff",
+                           "clientId": "aven-nodes",
+                           "operators": "aven-operators" } } }
+  ```
+  - An entry has six fields: `name` (the key it is filed under), `issuer`, `clientId`, `operators` (the group
+    of the organisation's operators), and the optional `groupsClaim` (default `groups`) and `signInHours`
+    (default 12; 1 to 24). An unknown field, a missing one or an entry filed under another name makes the whole
+    configuration invalid, like any other mistake in it.
+  - `GET /orgs/<name>` answers the entry as JSON, without authentication. Any other name, and `/orgs/` itself,
+    gets the 404 every unknown path gets: the directory lists nothing.
+  - **What a newcomer trusts it for.** A node that joins an organisation by name reads the entry here once,
+    shows it to its operator, and pins it. From then on it believes its pin, never the directory. An
+    organisation that does not want to trust the hub's operator for that one read hands its nodes the entry as
+    a file.
+  - **What nobody trusts it for.** An entry proves nobody a member. Two nodes are in one organisation when
+    they pinned the same six values, and each proves a sign-in at that provider to the other.
+  - Organisation names are a namespace of their own: an installation may hold the hub name `bluefin`
+    whatever `orgs` says.
+- **Listings.** A node lists itself under the id of each organisation it holds. The id is a hash of the
+  entry's six values, so the hub never learns which provider it names unless the entry is in its own
+  directory.
+  - The hub sends the list of an id (each node's name, public keys and since when) to the nodes listed
+    under that id, when it changes, and to nobody else. An installation that never lists itself never
+    hears of a listing.
+  - A listing routes nothing and proves nothing: who reaches whom stays with the allow lists, and a listed
+    node is believed a member only once its proof verifies.
+  - A node sends its whole set at once. The hub takes at most 10 sets per connection in 10 minutes, a budget
+    apart from the allow lists'; the next one closes the connection (`allow throttled`), and the bot sends
+    its current set once after it reconnects.
+  - Limits: 16 listings per name and 1000 names per id. The oldest are kept: a newer listing past a limit is
+    refused and logged (`hub.listing.capped`), never an older one dropped.
+  - A removed or released name's listings go with it, and the nodes listed beside it get the list without
+    it. A reserved name whose key rotates is sent again to the nodes listed beside it.
+
 ## Removing an installation
 
 To cut an installation off, reserve its name for nobody (`"northwind": null`) and deploy. On its first
@@ -194,6 +238,8 @@ None of it goes to the ops repo.
     times;
   - every name's binding (name, key, when bound and last seen), the allow lists, the tombstones, and the
     claim counts per address (an IPv4 address, an IPv6 /64) per day.
+  - the listings: an organisation's id, the node's name and box key, and since when. No entry, proof,
+    person or group: the directory's entries are configuration, not state.
 
   No agent names, methods or task ids.
 
