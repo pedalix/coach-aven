@@ -529,6 +529,8 @@ async function noOrgSession(fx: NoOrgFixture, over: Partial<ConstructorParameter
   conn.push({ t: 'presence', online: ['bluefin', 'northwind'] });
   // A list the hub sends no installation in no organisation: nothing follows from it.
   conn.push({ t: 'listed', org: 'A'.repeat(43), nodes: [{ name: 'bluefin', sign: fx.pins.bluefin.sign, box: fx.pins.bluefin.box, since: '2026-12-10T09:00:00.000Z' }] });
+  // A sign-in's answer from the hub's page, on a bot where no sign-in can wait: ignored, nothing sent back.
+  conn.push({ t: 'signin', state: `home.${'r'.repeat(43)}`, code: 'c0de' });
   await flush();
   c.refreshAllow(); // a reload that changed nothing
   peers = { bluefin: [fx.pins.bluefin] };
@@ -554,6 +556,31 @@ test("An installation with the link but in no organisation sends today's frames,
   link.attach({ keys: fx.home, peers: () => ({ bluefin: [fx.pins.bluefin] }), transport: { sendWire: async () => ({ rejected: 'unused' }), presence: () => ({ online: [] }) } });
   assert.deepEqual(await noOrgSession(fx, { link }), fx.frames);
   assert.deepEqual(store.linkListed(), [], 'nothing listed, nothing written');
+});
+
+test('A sign-in that came back through the hub\'s page: the frame is handed on as the answer it carries, once per frame, and nothing is sent back; a frame that is none is dropped', async () => {
+  const hub = fakeHub();
+  const got: unknown[] = [];
+  const { c, sink } = client(hub, { signin: (a) => void got.push(a) });
+  c.start();
+  await flush();
+  await hub.admit();
+  const sent = hub.last.raw.length;
+  const state = `home.${'r'.repeat(43)}`;
+  hub.last.push({ t: 'signin', state, code: 'c0de', iss: 'https://id.bluefin.example', extra: 'not carried' });
+  hub.last.push({ t: 'signin', state, error: 'access_denied' });
+  // Not for a node to judge: a state it never issued is the waiting sign-ins' to drop (src/org/node.ts `hubPage`).
+  hub.last.push({ t: 'signin', state: `bluefin.${'r'.repeat(43)}`, code: 'c0de' });
+  for (const none of [{ t: 'signin', state }, { t: 'signin', state: 'no-dot', code: 'c0de' }, { t: 'signin', code: 'c0de' }]) hub.last.push(none);
+  await flush();
+  assert.deepEqual(got, [
+    { state, code: 'c0de', iss: 'https://id.bluefin.example' },
+    { state, error: 'access_denied' },
+    { state: `bluefin.${'r'.repeat(43)}`, code: 'c0de' },
+  ]);
+  assert.equal(hub.last.raw.length, sent, 'no frame answers one');
+  assert.ok(!sink.lines.some((l) => l.includes('c0de')), 'no line carries the code');
+  c.stop();
 });
 
 // ── nodes of an organisation at one hub (OpenSpec `node-login`, tasks 4.3, 4.4, 6.1) ─────────────────────────────

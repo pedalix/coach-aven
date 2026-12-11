@@ -477,7 +477,46 @@ export type HubFrame =
   | { t: 'expired'; id: string }
   | { t: 'presence'; online: string[]; removed?: Removed[] }
   /** The nodes listed under one organisation id, in the order they were listed: only to the nodes listed there (D5). */
-  | { t: 'listed'; org: string; nodes: ListedNode[] };
+  | { t: 'listed'; org: string; nodes: ListedNode[] }
+  /**
+   * The answer of a sign-in that came back through the hub's page (OpenSpec `organisation-membership`, D5): the
+   * state, which names this installation, and the provider's code or its error; `iss` where the provider sent one
+   * (RFC 9207). Only on the connection of the installation the state names; the hub keeps and logs none of it.
+   */
+  | ({ t: 'signin' } & SignInAnswer);
+
+/** What a provider's authorization response carries back to the node that began the sign-in. */
+export interface SignInAnswer {
+  state: string;
+  code?: string;
+  error?: string;
+  iss?: string;
+}
+/**
+ * The state of a sign-in that returns through a hub's page: `<installation>.<random>` (D5). The random half is what
+ * the node drew for this sign-in (43 characters today); the page reads only the name before the first dot.
+ */
+export const SIGNIN_STATE_RE = /^([a-z0-9-]{1,32})\.([A-Za-z0-9_-]{16,128})$/;
+/** The installation a sign-in's state names, or undefined for a state no hub's page hands on. */
+export const signInNode = (state: unknown): string | undefined => (str(state) ? SIGNIN_STATE_RE.exec(state)?.[1] : undefined);
+/** The most a code, an error word and an issuer may be: a provider's are far shorter, and a frame must stay small. */
+export const SIGNIN_CODE_MAX = 4096;
+export const SIGNIN_WORD_MAX = 512;
+/**
+ * An authorization response as a hub's page hands it on, or undefined: a state that names an installation, and a
+ * code or an error (a response with neither says nothing). Used by the page (what it forwards) and by the node
+ * (what it takes from a frame): the same bounds on both sides.
+ */
+export function parseSignInAnswer(x: unknown): SignInAnswer | undefined {
+  if (!obj(x)) return undefined;
+  const a = x as Any;
+  if (signInNode(a.state) === undefined) return undefined;
+  const short = (v: unknown, max: number): v is string => str(v) && v.length > 0 && v.length <= max;
+  const code = short(a.code, SIGNIN_CODE_MAX) ? a.code : undefined;
+  const error = short(a.error, SIGNIN_WORD_MAX) ? a.error : undefined;
+  if (code === undefined && error === undefined) return undefined;
+  return { state: a.state, ...(error !== undefined ? { error } : { code: code! }), ...(short(a.iss, SIGNIN_WORD_MAX) ? { iss: a.iss } : {}) };
+}
 
 const listedNodes = (x: unknown): ListedNode[] | undefined =>
   Array.isArray(x) && x.every((n) => obj(n) && str((n as Any).name) && INSTALLATION_RE.test((n as Any).name) && str((n as Any).sign) && KEY_RE.test((n as Any).sign) && str((n as Any).box) && KEY_RE.test((n as Any).box) && str((n as Any).since))
@@ -538,6 +577,10 @@ export function parseHubFrame(x: unknown): HubFrame | undefined {
     case 'listed': {
       const nodes = listedNodes(a.nodes);
       return isOrgId(a.org) && nodes ? { t: 'listed', org: a.org, nodes } : undefined;
+    }
+    case 'signin': {
+      const answer = parseSignInAnswer(a);
+      return answer ? { t: 'signin', ...answer } : undefined;
     }
     default:
       return undefined;

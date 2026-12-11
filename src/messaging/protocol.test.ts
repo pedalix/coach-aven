@@ -25,6 +25,10 @@ import {
   parseAddress,
   parseClientFrame,
   parseHubFrame,
+  parseSignInAnswer,
+  SIGNIN_CODE_MAX,
+  SIGNIN_STATE_RE,
+  signInNode,
   parsePayload,
   parseSealed,
   parseTarget,
@@ -343,6 +347,33 @@ test('frames — `listing`: the whole set of organisation ids and the box key; `
   for (const bad of [{ org: 'bluefin' }, { nodes: [{ ...node, name: 'server@hub.example' }] }, { nodes: [{ ...node, sign: 'short' }] }, { nodes: [{ ...node, since: 1 }] }, { nodes: {} }]) {
     assert.equal(parseHubFrame({ t: 'listed', org: BLUEFIN, nodes: [node], ...bad }), undefined, JSON.stringify(bad));
   }
+});
+
+test('frames — `signin`: a state that names an installation with a code or an error, `iss` where the provider sent one; anything else is no frame', () => {
+  const state = `server.${'r'.repeat(43)}`;
+  assert.deepEqual(parseHubFrame({ t: 'signin', state, code: 'c0de' }), { t: 'signin', state, code: 'c0de' });
+  assert.deepEqual(parseHubFrame({ t: 'signin', state, code: 'c0de', iss: 'https://id.bluefin.example', extra: 1 }), { t: 'signin', state, code: 'c0de', iss: 'https://id.bluefin.example' }, 'only the known fields');
+  assert.deepEqual(parseHubFrame({ t: 'signin', state, error: 'access_denied' }), { t: 'signin', state, error: 'access_denied' });
+  assert.deepEqual(parseHubFrame({ t: 'signin', state, error: 'access_denied', code: 'c0de' }), { t: 'signin', state, error: 'access_denied' }, 'a refusal carries no code on');
+  for (const bad of [
+    { t: 'signin', state },
+    { t: 'signin', code: 'c0de' },
+    { t: 'signin', state: 'no-dot', code: 'c0de' },
+    { t: 'signin', state: `Server.${'r'.repeat(43)}`, code: 'c0de' },
+    { t: 'signin', state: 'server.short', code: 'c0de' },
+    { t: 'signin', state: `server.${'r'.repeat(43)}.more`, code: 'c0de' },
+    { t: 'signin', state, code: '' },
+    { t: 'signin', state, code: 7 },
+    { t: 'signin', state, code: 'x'.repeat(SIGNIN_CODE_MAX + 1) },
+    { t: 'signin', state: [state], code: 'c0de' },
+  ]) assert.equal(parseHubFrame(bad), undefined, JSON.stringify(bad).slice(0, 80));
+  assert.deepEqual(parseSignInAnswer({ state, code: 'x'.repeat(SIGNIN_CODE_MAX) })?.code?.length, SIGNIN_CODE_MAX, 'at the bound');
+  assert.deepEqual(parseSignInAnswer({ state, code: 'c0de', iss: 'x'.repeat(513) }), { state, code: 'c0de' }, 'an issuer past the bound is left out, and the exchange decides');
+  // The installation a state names: what the hub's page reads, and nothing else of the state.
+  assert.equal(signInNode(state), 'server');
+  assert.equal(signInNode(`vm-2.${'A'.repeat(16)}`), 'vm-2');
+  for (const none of ['server', `.${'r'.repeat(43)}`, `ser ver.${'r'.repeat(43)}`, `${'a'.repeat(33)}.${'r'.repeat(43)}`, undefined, 7, null]) assert.equal(signInNode(none), undefined, String(none));
+  assert.match(state, SIGNIN_STATE_RE);
 });
 
 test('What the hub sees: an ask between nodes shows it the two names, the envelope id and its size, as an agent message does', () => {

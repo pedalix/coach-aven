@@ -35,7 +35,7 @@
 // - **Connection.** Exponential backoff with jitter (1 s → 60 s), a `ping` every 30 s (the hub's runtime
 //   answers `pong` without waking the hub), and a connection silent for 90 s is dropped and redialled.
 import { emit, type EventSink } from './events.js';
-import { domainClaimOk, joinEnvelope, parseAddress, parseHubFrame, parseSealed, parseWireEnvelope, PROTOCOL_VERSION, sealedOf, wireHeaderOf, type Envelope, type HubFrame, type Payload, type Removed, type WireEnvelope } from './protocol.js';
+import { domainClaimOk, joinEnvelope, parseAddress, parseHubFrame, parseSealed, parseWireEnvelope, PROTOCOL_VERSION, sealedOf, wireHeaderOf, type Envelope, type HubFrame, type Payload, type Removed, type SignInAnswer, type WireEnvelope } from './protocol.js';
 import { fingerprint, open, seal, signChallenge, type KeyFile } from './seal.js';
 import { TASK_EXPIRY_MS } from './expiry.js';
 import type { Delivery, OutboxRecord, PeerTransport, RecordStore, SendOutcome } from './transport.js';
@@ -67,6 +67,12 @@ export interface HubClientOptions {
   random?: () => number;
   /** The link between nodes (`nodelink.ts`), with `RULES=1`: absent, or while the node holds no organisation, the client is exactly today's. */
   link?: LinkPort;
+  /**
+   * A sign-in's answer that came back through the hub's page (OpenSpec `organisation-membership`, D5): handed to
+   * whoever keeps this node's waiting sign-ins (`hubPage` in src/org/node.ts), which takes it only for a state it
+   * issued. Absent, the frame is ignored: a bot where no sign-in can wait has nothing to do with one.
+   */
+  signin?: (answer: SignInAnswer) => void;
 }
 
 export const SKEW_WARN_MS = 30_000;
@@ -392,6 +398,12 @@ export class HubClient implements PeerTransport {
         return this.direct.has(f.id) ? this.settleDirect(f.id, { routed: true }) : this.settle(f.id, { routed: true });
       case 'rejected':
         return this.direct.has(f.id) ? this.settleDirect(f.id, { rejected: f.reason }) : this.settle(f.id, { rejected: f.reason });
+      case 'signin': {
+        // Nothing is sent back, whatever becomes of it: the hub's page told the person all it tells anybody.
+        const { t: _t, ...answer } = f;
+        this.o.signin?.(answer);
+        return;
+      }
       case 'listed':
         // The hub sends a list only to a node listed under its id; one in no organisation hears nothing of it.
         if (!this.inOrg()) return;

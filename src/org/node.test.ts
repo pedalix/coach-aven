@@ -23,9 +23,11 @@ import { orgId, type OrgEntry } from './entry.js';
 import { keysOf } from './keys.js';
 import { commitment, proven, type KeysOf } from './proof.js';
 import {
-  RETRY_MAX_MS, SIGNIN_PORT, SIGNIN_WAIT_MS, begin, commandLineSigner, complete, join, leave, loopback, orgsPath, proofFor, readContexts, renewSignIns,
-  retryDelay, signIn, signInsOf, signinsDir, type Context, type Outcome, type Redirect, type SignInDeps, type Source,
+  ABANDONED, EXPIRED, MACHINE, RETRY_MAX_MS, SIGNIN_PORT, SIGNIN_WAIT_MS, begin, commandLineSigner, complete, hubPage, join, leave, loopback, machineUsers, orgsPath,
+  proofFor, readContexts, renewSignIns, retryDelay, signIn, signInDigest, signInsOf, signOut, signinsDir, type Context, type HubPage, type Outcome, type Redirect,
+  type SignInDeps, type Source,
 } from './node.js';
+import { SIGNIN_STATE_RE, parseSignInAnswer, signInNode, type SignInAnswer } from '../messaging/protocol.js';
 
 const T0 = Date.UTC(2026, 11, 10, 9, 0, 0);
 const MIN = 60_000;
@@ -511,7 +513,7 @@ describe('the sign-in files (task 5.3)', () => {
     const texts = [...lines, ...alerts, ...said, ...whys];
     for (const text of texts) for (const secret of secrets) assert.ok(!text.includes(secret), `a secret in: ${text}`);
     const fp = /\b[0-9a-f]{8}\b/;
-    const signedInLine = lines.find((l) => l.startsWith(`organisation bluefin: ${OWEN} signed in at the command line, sign-in `));
+    const signedInLine = lines.find((l) => l.startsWith(`organisation bluefin: ${OWEN} signed in on this machine, sign-in `));
     assert.match(signedInLine ?? '', fp);
     for (const what of ['renewed', 'cannot be reached', 'refused to renew']) {
       const l = lines.find((x) => x.includes(OWEN) && x.includes(what));
@@ -520,7 +522,7 @@ describe('the sign-in files (task 5.3)', () => {
     assert.ok(alerts.some((a) => a.includes('lapsed')));
     for (const a of alerts) assert.match(a, /^organisation bluefin: (owen|mira)@bluefin\.example's sign-in [0-9a-f]{8} /);
     assert.equal(whys.length, 1);
-    assert.ok(lines.includes(`organisation bluefin: a sign-in at the command line failed: ${whys[0]}`));
+    assert.ok(lines.includes(`organisation bluefin: a sign-in on this machine failed: ${whys[0]}`));
     assert.match(whys[0]!, /^The sign-in to bluefin did not verify: /);
   });
 
@@ -677,7 +679,7 @@ describe('renewal (task 5.4)', () => {
     await renewSignIns([ctx], deps(vm));
     await renewSignIns([ctx], deps(vm));
     assert.equal(alerts.length, 1);
-    assert.match(alerts[0]!, /^organisation bluefin: owen@bluefin\.example's sign-in [0-9a-f]{8} \(at the command line\) ends at 2026-12-10T21:00:00\.000Z, in under an hour, without a renewal/);
+    assert.match(alerts[0]!, /^organisation bluefin: owen@bluefin\.example's sign-in [0-9a-f]{8} \(on this machine\) ends at 2026-12-10T21:00:00\.000Z, in under an hour, without a renewal/);
     t = T0 + 12 * H;
     await renewSignIns([ctx], deps(vm));
     t = T0 + 12 * H + 30 * MIN;
@@ -853,7 +855,7 @@ describe('renewal (task 5.4)', () => {
     assert.deepEqual(Object.keys(pinned(laptop)), ['harbor']);
     assert.equal(existsSync(signinsDir(laptop.dir, 'bluefin')), false, 'the left organisation stays gone');
     assert.equal(fileOf(laptop, 'harbor', 'owen@harbor.example').until, T0 + 18 * H, 'harbor renewed in the same pass');
-    assert.ok(lines.some((l) => new RegExp(`^organisation bluefin: ${OWEN}'s sign-in [0-9a-f]{8} \\(at the command line\\): the sign-in was deleted or replaced while it renewed`).test(l)));
+    assert.ok(lines.some((l) => new RegExp(`^organisation bluefin: ${OWEN}'s sign-in [0-9a-f]{8} \\(on this machine\\): the sign-in was deleted or replaced while it renewed`).test(l)));
   });
 
   test('a sign-in whose renewal cannot be written is one log line without a token, and the pass goes on to the other organisations', async (tc) => {
@@ -1395,5 +1397,247 @@ describe('leave (task 6.3)', () => {
     assert.deepEqual(reaching, ['avencli.ts']);
     assert.deepEqual(Object.keys(pinned(server)), ['bluefin']);
     assert.deepEqual(signInsOf('bluefin', { dir: server.dir }).map((s) => s.person), [MIRA]);
+  });
+});
+
+// ── the hub's page as the way back; a chat person's sign-in (tasks 4.4, 5.5; design D5, D9) ───────────────────────
+// The hub is this file: the provider sends the "browser" to `https://hub.example/signin`, the test reads where, and
+// hands the node what the page would hand on once the person went on (`deliver`, as the hub client does with a
+// `signin` frame). The page itself, and what it refuses to hand on, is tested in workerd (hub/test/hub.test.ts).
+describe("the hub's page as the way back, and a chat person's sign-in (tasks 4.4, 5.5)", () => {
+  const SAM_CHAT = 'slack:U0SAM';
+  const hubOf = (n: TestNode): HubPage => hubPage('wss://hub.example', n.name, { now });
+  /** The address a sign-in hands out, when it does. */
+  function opened(): { url: Promise<URL>; open: (u: URL) => void } {
+    let open!: (u: URL) => void;
+    const url = new Promise<URL>((resolve) => (open = resolve));
+    return { url, open };
+  }
+  /** The person's browser as far as the hub's page: what the provider sent there, as the page reads it. */
+  async function atHubPage(idp: FakeIdp, url: URL): Promise<SignInAnswer> {
+    const res = await idp.fetch(url, { redirect: 'manual' });
+    const to = new URL(res.headers.get('location')!);
+    assert.equal(`${to.origin}${to.pathname}`, 'https://hub.example/signin', 'the one address every node shares');
+    const answer = parseSignInAnswer(Object.fromEntries(to.searchParams));
+    assert.ok(answer, 'an answer the page hands on');
+    return answer;
+  }
+  /** A sign-in begun for `forWho` over the hub's page: its outcome, and the answer waiting at the page. */
+  async function begun(n: TestNode, page: HubPage, forWho: string, idp = idpBluefin): Promise<{ out: Promise<Outcome>; answer: SignInAnswer; url: URL }> {
+    const o = opened();
+    const out = signIn('bluefin', page.redirect, deps(n, { for: forWho, open: o.open }));
+    const url = await o.url;
+    return { out, url, answer: await atHubPage(idp, url) };
+  }
+  const filesOf = (n: TestNode): string[] => (existsSync(signinsDir(n.dir, 'bluefin')) ? readdirSync(signinsDir(n.dir, 'bluefin')).sort() : []);
+
+  test("Scenario: A machine without a browser — the address returns to the hub's page with a state that names the node; the answer the hub hands over completes the sign-in with the node's own verifier", async () => {
+    const server = node('server');
+    await joined(server, fromHub('bluefin'), idpBluefin, OWEN);
+    const page = hubOf(server);
+    assert.equal(page.uri, 'https://hub.example/signin');
+    idpBluefin.signInAs(MIRA);
+    const { out, url, answer } = await begun(server, page, SAM_CHAT);
+    assert.equal(url.searchParams.get('redirect_uri'), 'https://hub.example/signin');
+    assert.equal(url.searchParams.get('prompt'), 'login', 'a fresh authentication, as at the command line');
+    assert.match(answer.state, SIGNIN_STATE_RE);
+    assert.equal(signInNode(answer.state), 'server', 'the page reads whose connection to hand it to');
+    assert.equal(page.deliver(answer), true);
+    const r = await out;
+    ok(r);
+    assert.deepEqual([r.ok && r.org, r.ok && r.person, r.ok && r.until], ['bluefin', MIRA, T0 + 12 * H]);
+    // Nothing listened on the node for it: no loopback port was opened.
+    assert.ok(!lines.some((l) => l.includes(String(SIGNIN_PORT))));
+  });
+
+  test('One provider set-up for every node: two nodes on one hub share the address, and each takes only the answer of its own state', async () => {
+    const server = node('server');
+    const vm = node('vm');
+    await joined(server, fromHub('bluefin'), idpBluefin, OWEN);
+    await joined(vm, fromHub('bluefin'), idpBluefin, OWEN);
+    const pages = { server: hubOf(server), vm: hubOf(vm) };
+    assert.equal(pages.server.uri, pages.vm.uri);
+    const a = await begun(server, pages.server, SAM_CHAT);
+    const b = await begun(vm, pages.vm, 'web:mira@home.example');
+    assert.deepEqual([signInNode(a.answer.state), signInNode(b.answer.state)], ['server', 'vm']);
+    assert.equal(pages.vm.deliver(a.answer), false, 'a state another node issued');
+    assert.equal(pages.server.deliver(a.answer), true);
+    assert.equal(pages.vm.deliver(b.answer), true);
+    ok(await a.out);
+    ok(await b.out);
+  });
+
+  test('Scenario: Another address in the organisation, and Somebody else follows the address — the sign-in is kept for the chat person who started it, under the account that completed it, and the log line names both', async () => {
+    const server = node('server');
+    await joined(server, fromHub('bluefin'), idpBluefin, OWEN);
+    const page = hubOf(server);
+    idpBluefin.signInAs(MIRA); // whoever completes it: Sam under another address, or Mira who followed his
+    const { out, answer } = await begun(server, page, SAM_CHAT);
+    page.deliver(answer);
+    const r = await out;
+    assert.equal(r.ok && r.person, MIRA);
+    const kept = signInsOf('bluefin', { dir: server.dir, now }).find((s) => s.for === SAM_CHAT);
+    assert.deepEqual([kept?.person, kept?.until], [MIRA, T0 + 12 * H]);
+    assert.ok(filesOf(server).includes(`${signInDigest(SAM_CHAT, MIRA)}.json`), 'under the chat identity, whatever account it names');
+    assert.equal(signInDigest(SAM_CHAT, MIRA), signInDigest(SAM_CHAT, OWEN));
+    assert.ok(lines.some((l) => new RegExp(`^organisation bluefin: ${MIRA} signed in for ${SAM_CHAT}, sign-in [0-9a-f]{8}, until `).test(l)), lines.join('\n'));
+    // Toward other nodes Sam's asks carry that proof and name that account (R2, on an honest node).
+    const ctx = await ctxOf(server, 'bluefin');
+    assert.equal(proofFor(ctx, SAM_CHAT, { dir: server.dir, now })?.person, MIRA);
+    assert.equal(proofFor(ctx, 'slack:U0NORA', { dir: server.dir, now })?.person, undefined, 'another chat person is nobody of the organisation');
+  });
+
+  test("Scenario: Signing in as another account — a chat person's later sign-in takes the earlier one's place; the machine's user keeps one per account", async () => {
+    const server = node('server');
+    await joined(server, fromHub('bluefin'), idpBluefin, OWEN);
+    const page = hubOf(server);
+    const before = filesOf(server);
+    for (const account of [OWEN, MIRA]) {
+      idpBluefin.signInAs(account);
+      t += MIN;
+      const { out, answer } = await begun(server, page, SAM_CHAT);
+      page.deliver(answer);
+      ok(await out);
+    }
+    assert.equal(filesOf(server).length, before.length + 1, 'one file for the chat person');
+    assert.deepEqual(signInsOf('bluefin', { dir: server.dir, now }).filter((s) => s.for === SAM_CHAT).map((s) => s.person), [MIRA]);
+    // On the machine itself, two accounts are two people (two at one command line).
+    idpBluefin.signInAs(MIRA);
+    const m = await begun(server, page, MACHINE);
+    page.deliver(m.answer);
+    ok(await m.out);
+    assert.deepEqual(machineUsers(await ctxOf(server, 'bluefin'), { dir: server.dir, now }), [MIRA, OWEN]);
+    assert.equal(commandLineSigner(await ctxOf(server, 'bluefin'), { dir: server.dir, now }), undefined, 'several: the machine acts for nobody');
+  });
+
+  test('Scenario: Too late — a code that arrives after the ten minutes keeps nothing, and after a restart nothing waits for it', async () => {
+    const server = node('server');
+    await joined(server, fromHub('bluefin'), idpBluefin, OWEN);
+    const page = hubOf(server);
+    const before = filesOf(server);
+    const { out, answer } = await begun(server, page, SAM_CHAT);
+    t += SIGNIN_WAIT_MS;
+    page.deliver(answer);
+    const r = await out;
+    assert.deepEqual([r.ok, !r.ok && r.why], [false, EXPIRED]);
+    assert.deepEqual(filesOf(server), before);
+    assert.ok(lines.includes(`organisation bluefin: a sign-in for ${SAM_CHAT} failed: ${EXPIRED}`));
+    // The bot restarted while one waited: its page is a new one, and the old state is nobody's.
+    t = T0;
+    const again = await begun(server, hubOf(server), SAM_CHAT);
+    assert.equal(hubOf(server).deliver(again.answer), false);
+    assert.deepEqual(filesOf(server), before);
+  });
+
+  test('Scenario: The same answer twice — a state works once', async () => {
+    const server = node('server');
+    await joined(server, fromHub('bluefin'), idpBluefin, OWEN);
+    const page = hubOf(server);
+    const { out, answer } = await begun(server, page, SAM_CHAT);
+    assert.equal(page.deliver(answer), true);
+    assert.equal(page.deliver(answer), false);
+    ok(await out);
+    const kept = readFileSync(pathJoin(signinsDir(server.dir, 'bluefin'), `${signInDigest(SAM_CHAT, OWEN)}.json`), 'utf8');
+    t += MIN;
+    assert.equal(page.deliver(answer), false);
+    assert.equal(readFileSync(pathJoin(signinsDir(server.dir, 'bluefin'), `${signInDigest(SAM_CHAT, OWEN)}.json`), 'utf8'), kept);
+  });
+
+  test("Scenario: A code for somebody else's sign-in — a state the node did not issue reaches nothing, and somebody else's code behind the right state fails the exchange; the sign-in that waits is not spent by the first", async () => {
+    const vm = node('vm');
+    await joined(vm, fromHub('bluefin'), idpBluefin, OWEN);
+    const page = hubOf(vm);
+    const before = filesOf(vm);
+    const { out, url, answer } = await begun(vm, page, SAM_CHAT);
+    // Eve's own code, from her own request at the same provider, with a state of her making.
+    idpBluefin.signInAs(MIRA);
+    const hers = new URL(url);
+    hers.searchParams.set('code_challenge', 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM');
+    hers.searchParams.set('state', `vm.${'e'.repeat(43)}`);
+    const eve = await atHubPage(idpBluefin, hers);
+    assert.equal(page.deliver(eve), false, 'not a state this node issued');
+    assert.equal(page.deliver({ state: `vm.${'x'.repeat(43)}`, code: answer.code! }), false);
+    // With the state of the sign-in that waits (she saw the address), her code is not the one its verifier made.
+    assert.equal(page.deliver({ state: answer.state, code: eve.code! }), true);
+    const r = await out;
+    assert.equal(r.ok, false);
+    assert.match(!r.ok ? r.why : '', /^The sign-in to bluefin did not verify: /);
+    assert.deepEqual(filesOf(vm), before);
+    for (const secret of [eve.code!, answer.code!]) assert.ok(!lines.some((l) => l.includes(secret)), 'no line carries a code');
+  });
+
+  test("The provider's refusal and its name travel as they came: an error ends the sign-in in a sentence, an `iss` that is the issuer's is accepted, another one is not", async () => {
+    const server = node('server');
+    await joined(server, fromHub('bluefin'), idpBluefin, OWEN);
+    const page = hubOf(server);
+    const a = await begun(server, page, SAM_CHAT);
+    page.deliver({ state: a.answer.state, error: 'access_denied' });
+    assert.deepEqual(await a.out, { ok: false, why: 'The provider of bluefin refused the sign-in (access_denied).' });
+    const b = await begun(server, page, SAM_CHAT);
+    page.deliver({ ...b.answer, iss: idpBluefin.issuer });
+    ok(await b.out);
+    const c = await begun(server, page, SAM_CHAT);
+    page.deliver({ ...c.answer, iss: idpEve.issuer });
+    const r = await c.out;
+    assert.equal(r.ok, false, 'an answer that names another issuer');
+  });
+
+  test('A sign-in that is abandoned or times out takes no answer; over TLS only', async () => {
+    const page = hubPage('wss://hub.example/connect', 'server', { now });
+    assert.equal(page.uri, 'https://hub.example/signin', 'whatever path the hub is dialled at');
+    assert.equal(hubPage('https://hub.example', 'server').uri, 'https://hub.example/signin');
+    for (const clear of ['ws://hub.example', 'http://hub.example', 'ws://127.0.0.1:8787']) assert.throws(() => hubPage(clear, 'server'), /not reached over TLS: a sign-in comes back through a hub's page over https only/);
+    const cb = await page.redirect();
+    assert.deepEqual([cb.uri, cb.statePrefix], ['https://hub.example/signin', 'server.']);
+    const state = `server.${'r'.repeat(43)}`;
+    const waits = cb.receive(state, now() + SIGNIN_WAIT_MS);
+    cb.close();
+    await assert.rejects(waits, new Error(ABANDONED));
+    assert.equal(page.deliver({ state, code: 'c0de' }), false);
+    cb.close(); // twice is nothing
+    // Its own clock ends a wait nobody answered (a real timer here: one that is due at once).
+    const late = (await page.redirect()).receive(`server.${'s'.repeat(43)}`, now());
+    await assert.rejects(late, new Error(EXPIRED));
+    assert.equal(page.deliver({ state: `server.${'s'.repeat(43)}`, code: 'c0de' }), false);
+  });
+
+  test("A join over the hub's page keeps the joiner's own sign-in: the pin names the account proven, the sign-in is kept for who started it (The operator's address in the organisation is another one)", async () => {
+    const server = node('server');
+    const page = hubOf(server);
+    const o = opened();
+    idpBluefin.signInAs(OWEN);
+    const out = join(fromHub('bluefin'), page.redirect, deps(server, { for: 'web:owen@home.example', open: o.open }));
+    page.deliver(await atHubPage(idpBluefin, await o.url));
+    const r = await out;
+    ok(r);
+    assert.equal(pinned(server).bluefin!.by, OWEN);
+    assert.deepEqual(signInsOf('bluefin', { dir: server.dir, now }).map((s) => [s.for, s.person]), [['web:owen@home.example', OWEN]]);
+    assert.equal(proofFor(await ctxOf(server, 'bluefin'), 'web:owen@home.example', { dir: server.dir, now })?.person, OWEN, 'joining signed them in');
+  });
+
+  test("signOut deletes the sign-ins kept for one identity and nobody else's: a chat person's one, the machine's user's every account; the context stays", async () => {
+    const server = node('server');
+    await joined(server, fromHub('bluefin'), idpBluefin, OWEN); // on the machine
+    await signedIn(server, 'bluefin', idpBluefin, MIRA); // a second account there
+    const page = hubOf(server);
+    for (const who of [SAM_CHAT, 'slack:U0NORA']) {
+      idpBluefin.signInAs(OWEN);
+      const { out, answer } = await begun(server, page, who);
+      page.deliver(answer);
+      ok(await out);
+    }
+    const kept = (): string[] => signInsOf('bluefin', { dir: server.dir, now }).map((s) => `${s.for} ${s.person}`).sort();
+    assert.deepEqual(kept(), [`cli ${MIRA}`, `cli ${OWEN}`, `slack:U0NORA ${OWEN}`, `${SAM_CHAT} ${OWEN}`]);
+    assert.deepEqual(signOut('bluefin', SAM_CHAT, { dir: server.dir, log }), { ok: true, people: [OWEN] });
+    assert.deepEqual(kept(), [`cli ${MIRA}`, `cli ${OWEN}`, `slack:U0NORA ${OWEN}`]);
+    assert.ok(lines.some((l) => new RegExp(`^organisation bluefin: ${OWEN} signed out for ${SAM_CHAT}, sign-in [0-9a-f]{8} deleted$`).test(l)));
+    assert.deepEqual(signOut('bluefin', SAM_CHAT, { dir: server.dir, log }), { ok: true, people: [] }, 'nothing left to sign out');
+    assert.deepEqual(signOut('bluefin', 'slack:U0EVE', { dir: server.dir, log }), { ok: true, people: [] });
+    // The machine's own chat tells nobody apart: its sign-out is every account's signed in there.
+    assert.deepEqual(signOut('bluefin', MACHINE, { dir: server.dir, log }), { ok: true, people: [MIRA, OWEN].sort() });
+    assert.deepEqual(kept(), [`slack:U0NORA ${OWEN}`]);
+    assert.deepEqual((await contexts(server)).map((c) => c.name), ['bluefin'], 'the node stays in the organisation: only the command line leaves');
+    for (const bad of ['..', '', 'Blue Fin']) assert.equal(signOut(bad, SAM_CHAT, { dir: server.dir, log }).ok, false);
+    assert.deepEqual(signOut('harbor', SAM_CHAT, { dir: server.dir, log }), { ok: true, people: [] }, 'an organisation the node does not hold has nobody to sign out');
   });
 });

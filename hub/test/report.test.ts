@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { connect, freshKey, keyOf, login, sign, waitClosed } from './client.js';
 import { sentryRequests } from './setup.js';
 import { challengeText } from '../../src/messaging/protocol.js';
-import { log, SENTRY_KEYS_MAX, sentryKeys, sentryOptions, toSentry } from '../src/report.js';
+import { getDefaultIntegrations } from '@sentry/cloudflare';
+import { BODY_CAPTURE, log, SENTRY_KEYS_MAX, sentryKeys, sentryOptions, toSentry, withoutQuery } from '../src/report.js';
 
 interface SentEvent {
   message?: string;
@@ -52,13 +53,32 @@ describe('What reaches Sentry', () => {
   it('No DSN, no SDK; the environment tells the hub apart', () => {
     expect(sentryOptions({}).dsn).toBeUndefined();
     expect(sentryOptions({ SENTRY_DSN: '' }).dsn).toBeUndefined();
-    expect(sentryOptions({ SENTRY_DSN: 'https://k@sentry.example/2', SENTRY_ENVIRONMENT: 'hub-north', SENTRY_RELEASE: 'abc123' })).toEqual({
+    const { beforeSend, integrations, ...plain } = sentryOptions({ SENTRY_DSN: 'https://k@sentry.example/2', SENTRY_ENVIRONMENT: 'hub-north', SENTRY_RELEASE: 'abc123' });
+    expect(plain).toEqual({
       dsn: 'https://k@sentry.example/2',
       environment: 'hub-north',
       release: 'abc123',
       sendDefaultPii: false,
     });
+    expect([typeof beforeSend, typeof integrations]).toEqual(['function', 'function']);
     expect(sentryOptions({ SENTRY_DSN: 'https://k@sentry.example/2' }).environment).toBe('hub');
+  });
+
+  it('No event keeps what a request carried beside its path: a sign-in’s code and state come in the address and the form (`/signin`)', () => {
+    const request = { method: 'GET', url: 'https://hub.example/signin?code=c0de&state=home.rrrr#frag', query_string: 'code=c0de&state=home.rrrr', data: 'code=c0de', cookies: { a: 'b' }, headers: { 'user-agent': 'x' } };
+    const event = { message: 'boom', request };
+    expect(withoutQuery(event)).toEqual({ message: 'boom', request: { method: 'GET', url: 'https://hub.example/signin', headers: { 'user-agent': 'x' } } });
+    expect(event.request.url, 'the event it was given is left as it was').toContain('code=c0de');
+    const bare: { message: string; request?: { url?: string } } = { message: 'no request' };
+    expect(withoutQuery(bare)).toEqual({ message: 'no request' });
+    const posted: { request: { method: string; url?: string } } = { request: { method: 'POST' } };
+    expect(withoutQuery(posted)).toEqual({ request: { method: 'POST' } });
+    // The options' hook is this function, and their integrations are the SDK's own without the one that reads bodies.
+    const o = sentryOptions({ SENTRY_DSN: 'https://k@sentry.example/2' }) as unknown as { beforeSend: (e: unknown, hint: unknown) => unknown; integrations: (d: { name: string }[]) => { name: string }[] };
+    expect(JSON.stringify(o.beforeSend(event, {}))).not.toContain('c0de');
+    const defaults = getDefaultIntegrations({});
+    expect(defaults.map((i) => i.name), 'the SDK still names it so').toContain(BODY_CAPTURE);
+    expect(o.integrations(defaults).map((i) => i.name)).toEqual(defaults.map((i) => i.name).filter((n) => n !== BODY_CAPTURE));
   });
 
   it('A refused key reaches Sentry once an hour, without the signature', async () => {

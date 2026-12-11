@@ -8,12 +8,14 @@
 // - It sees installations, never agents (N5), and decides nothing about which agent may ask which.
 // - A node lists itself under the id of each organisation it holds (OpenSpec `node-login`, D5); the hub
 //   sends that list to the nodes listed under the same id and to nobody else, and decides nothing by it.
+// - A sign-in's answer that a person confirmed on the hub's page (OpenSpec `organisation-membership`, D5) is
+//   passed to the live connection of the installation its state names, and nowhere else; nothing of it is kept.
 //
 // Stateless in memory on purpose: connections are found through their sockets' attachments
 // (WebSocket Hibernation), everything else is in SQLite (store.ts). So an eviction between messages
 // loses nothing, and keep-alive pings are answered by the runtime without waking the object.
 import { DurableObject } from 'cloudflare:workers';
-import { challengeText, parseClientFrame, parseWireEnvelope, type HubFrame, type Removed, type WireEnvelope } from '../../src/messaging/protocol.js';
+import { challengeText, parseClientFrame, parseSignInAnswer, parseWireEnvelope, signInNode, type HubFrame, type Removed, type WireEnvelope } from '../../src/messaging/protocol.js';
 import { keysValidAt, parseHubConfig, reservation, reservedNameOfKey, type HubConfig } from './config.js';
 import { randomNonce, verifyEd25519 } from './crypto.js';
 import { claimBucket } from './net.js';
@@ -199,9 +201,33 @@ export class Hub extends DurableObject<Env> {
     if (cur === null || at < cur) await this.ctx.storage.setAlarm(at);
   }
 
+  /**
+   * A sign-in's answer that the person confirmed on the page (index.ts, the only caller: the Worker hands no other
+   * request of `/signin` on). To the installation the state names, on its live connection, and to nobody else; a
+   * node that is not connected gets nothing, now or later. The answer is the same either way, so the page cannot
+   * tell who is connected. Nothing is stored, and the one line names the installation, never the code or the state.
+   */
+  private async signIn(request: Request): Promise<Response> {
+    let raw: unknown;
+    try {
+      raw = await request.json();
+    } catch {
+      raw = undefined;
+    }
+    const answer = parseSignInAnswer(raw);
+    const name = answer && signInNode(answer.state);
+    const ws = name ? this.socketOf(name) : undefined;
+    if (answer && name && ws) {
+      this.send(ws, { t: 'signin', ...answer });
+      log('info', 'hub.signin.handed', this.who(name));
+    }
+    return new Response(null, { status: 204 });
+  }
+
   async fetch(request: Request): Promise<Response> {
-    if (request.headers.get('Upgrade') !== 'websocket') return new Response('expected a WebSocket upgrade', { status: 426 });
     const url = new URL(request.url);
+    if (url.pathname === '/signin' && request.method === 'POST') return this.signIn(request);
+    if (request.headers.get('Upgrade') !== 'websocket') return new Response('expected a WebSocket upgrade', { status: 426 });
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
     const nonce = randomNonce();

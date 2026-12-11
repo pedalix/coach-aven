@@ -22,7 +22,25 @@ export function sentryOptions(env: SentryEnv): CloudflareOptions {
     environment: env.SENTRY_ENVIRONMENT || 'hub',
     ...(env.SENTRY_RELEASE ? { release: env.SENTRY_RELEASE } : {}),
     sendDefaultPii: false,
+    // A request to `/signin` carries a sign-in's code and state (signin.ts), in its address or in its form, and the
+    // hub keeps and logs none. The SDK would: its `HttpServer` integration reads the body of every request that is
+    // not a GET into the scope, so it is left out (nothing here needs a body: the rest are WebSocket upgrades), and
+    // no event keeps a query, whatever threw. Tracing is off (no sample rate), so no transaction is sent; whoever
+    // turns it on strips the same from its spans. The hub's own lines never held any of this.
+    integrations: (defaults) => defaults.filter((i) => i.name !== BODY_CAPTURE),
+    beforeSend: (event) => withoutQuery(event),
   };
+}
+
+/** The SDK's integration that reads request bodies (`httpServerIntegration`), by the name it registers under. */
+export const BODY_CAPTURE = 'HttpServer';
+
+/** An event without what its request carried beside the path: the query string, the body, the cookies. */
+export function withoutQuery<E extends { request?: { url?: string; query_string?: unknown; data?: unknown; cookies?: unknown } }>(event: E): E {
+  const r = event.request;
+  if (!r) return event;
+  const { query_string: _q, data: _d, cookies: _c, ...rest } = r;
+  return { ...event, request: { ...rest, ...(typeof r.url === 'string' ? { url: r.url.split(/[?#]/, 1)[0] } : {}) } };
 }
 
 /** One Sentry event per key per hour: a bot with a wrong key redials every minute, and its every refusal is in the logs anyway. */

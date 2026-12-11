@@ -2,14 +2,16 @@
 // workerd with the real Durable Object, its SQLite and WebSocket Hibernation (evictDurableObject tears
 // the instance down for real). The object's storage lives across the tests of this file, so every test
 // sets the allow lists it relies on.
-import { env } from 'cloudflare:workers';
+import { env, exports } from 'cloudflare:workers';
 import { createExecutionContext, evictDurableObject, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from 'cloudflare:test';
 import { describe, expect, it, vi } from 'vitest';
 import { allow, connect, envelope, freshKey, keyOf, login, pair, sign, storedAllow, waitClosed, type Client, type TestKey } from './client.js';
 import { challengeText } from '../../src/messaging/protocol.js';
 import { parseHubConfig } from '../src/config.js';
 import { bytesToB64u } from '../src/crypto.js';
+import { CONFIRM_FIELD, CONFIRM_VALUE, SIGNIN_BODY_MAX } from '../src/signin.js';
 import { HubStore, LISTINGS_PER_NAME } from '../src/store.js';
+import { sentryRequests } from './setup.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -1287,6 +1289,226 @@ describe('The hub’s directory serves the entries its operator wrote', () => {
     expect(() => parseHubConfig(withOrgs({ harbor: ENTRY }))).toThrow(/orgs\.harbor holds the entry of "bluefin"/);
     expect(() => parseHubConfig(withOrgs([ENTRY]))).toThrow(/orgs must be an object/);
     expect(parseHubConfig(withOrgs({})).orgs).toEqual({});
+  });
+});
+
+// ── OpenSpec `organisation-membership`: the sign-in page (task 4.3; design D5) ─────────────────────
+// The provider sends the person's browser to `/signin` with a code and a state `<installation>.<random>`. The Worker
+// answers the question alone; only the question's own form reaches the object, which hands the answer to that
+// installation's live connection and keeps nothing.
+const CODE = `c0de-${'k'.repeat(40)}`;
+const RANDOM = 'r'.repeat(43);
+const stateOf = (node: string, random = RANDOM): string => `${node}.${random}`;
+const FORM = 'application/x-www-form-urlencoded';
+/** A fake object binding that counts what touches it: a request that woke the object shows here. */
+const countingHub = (): { touched: number; HUB: Any } => {
+  const o = { touched: 0, HUB: undefined as Any };
+  o.HUB = { idFromName: () => (o.touched++, 'id'), get: () => (o.touched++, { fetch: async () => (o.touched++, new Response(null, { status: 204 })) }) };
+  return o;
+};
+/** A request to `/signin`: through the real Worker and its object, or — with `hub` — the Worker alone over that binding. */
+async function signin(o: { query?: Record<string, string>; form?: Record<string, string>; body?: string; type?: string; hub?: Any } = {}): Promise<Response> {
+  const q = o.query ? `?${new URLSearchParams(o.query)}` : '';
+  const posted = o.form !== undefined || o.body !== undefined;
+  const req = new Request(`https://hub.example/signin${q}`, posted ? { method: 'POST', headers: { 'content-type': o.type ?? FORM }, body: o.body ?? new URLSearchParams(o.form).toString() } : {});
+  if (o.hub === undefined) return (exports as unknown as { default: { fetch(r: Request): Promise<Response> } }).default.fetch(req);
+  const w = (await import('../src/index.js')).default as Any;
+  const ctx = createExecutionContext();
+  const res = await w.fetch(req, { ...(env as Any), HUB: o.hub }, ctx);
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+const confirm = (fields: Record<string, string>): Record<string, string> => ({ ...fields, [CONFIRM_FIELD]: CONFIRM_VALUE });
+/** Everything the Worker and the object write while `fn` runs, as text. */
+async function written(fn: () => Promise<void>): Promise<string> {
+  const lines: string[] = [];
+  const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) => vi.spyOn(console, m).mockImplementation((...a: unknown[]) => void lines.push(a.map(String).join(' '))));
+  try {
+    await fn();
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+  return lines.join('\n');
+}
+/** Frames of kind `signin` that reached a client, after the hub had time to send one. */
+const signins = async (c: Client, ms = 60): Promise<Any[]> => {
+  await new Promise((r) => setTimeout(r, ms));
+  return c.frames.filter((f) => f.t === 'signin');
+};
+
+describe('The authorization code comes back to the node', () => {
+  it('A machine without a browser: the page names the node and asks; when the person goes on, the hub hands the code to that node’s connection and to no other', async () => {
+    const home = await login('home');
+    const bluefin = await login('bluefin');
+    const state = stateOf('home');
+    const asked = await signin({ query: { code: CODE, state } });
+    const html = await asked.text();
+    expect(asked.status).toBe(200);
+    expect(html).toContain('Finish signing in on <strong>home</strong>?');
+    expect(html).toContain('Go on only if you started it yourself');
+    // The form carries the answer back in its body, with the page's own field.
+    expect(html).toContain('<form method="post" action="/signin">');
+    for (const [name, value] of [['state', state], ['code', CODE], [CONFIRM_FIELD, CONFIRM_VALUE]]) expect(html).toContain(`<input type="hidden" name="${name}" value="${value}">`);
+    expect(await signins(home), 'asking hands nothing over').toEqual([]);
+
+    const done = await signin({ form: confirm({ code: CODE, state }) });
+    expect(done.status).toBe(200);
+    expect(await done.text()).toContain('<h1>Passed on</h1>');
+    expect(await home.next((f) => f.t === 'signin')).toEqual({ t: 'signin', state, code: CODE });
+    expect(await signins(bluefin), 'another node’s connection').toEqual([]);
+
+    // A provider that names itself (RFC 9207) and one that answers an error: both travel as they came.
+    await signin({ form: confirm({ code: CODE, state, iss: 'https://id.bluefin.example' }) });
+    await signin({ form: confirm({ error: 'access_denied', state, error_description: 'She said no' }) });
+    expect((await signins(home)).slice(1)).toEqual([
+      { t: 'signin', state, code: CODE, iss: 'https://id.bluefin.example' },
+      { t: 'signin', state, error: 'access_denied' },
+    ]);
+    // The newest connection of a name gets it (a bot that redialled), as with every frame.
+    const again = await login('home');
+    await signin({ form: confirm({ code: CODE, state }) });
+    expect(await again.next((f) => f.t === 'signin')).toEqual({ t: 'signin', state, code: CODE });
+  });
+
+  it('Somebody who did not start it: a provider’s answer, redirected or posted, gets the question from the Worker alone — when she leaves, no code reaches the node and no object woke', async () => {
+    const home = await login('home');
+    const state = stateOf('home');
+    const before = home.frames.length;
+    const hub = countingHub();
+    const asks: [string, Response][] = [
+      ['redirected', await signin({ query: { code: CODE, state }, hub: hub.HUB })],
+      ['posted (response_mode=form_post)', await signin({ form: { code: CODE, state }, hub: hub.HUB })],
+      ['posted with the field in the address, where a provider could be made to put it', await signin({ query: { [CONFIRM_FIELD]: CONFIRM_VALUE }, form: { code: CODE, state }, hub: hub.HUB })],
+      ['redirected with the field in the address', await signin({ query: { code: CODE, state, [CONFIRM_FIELD]: CONFIRM_VALUE }, hub: hub.HUB })],
+      ['posted with another value in the field', await signin({ form: { code: CODE, state, [CONFIRM_FIELD]: 'yes' }, hub: hub.HUB })],
+      ['an error instead of a code', await signin({ query: { error: 'access_denied', state }, hub: hub.HUB })],
+    ];
+    for (const [what, res] of asks) {
+      const html = await res.text();
+      expect([what, res.status]).toEqual([what, 200]);
+      expect(html, what).toContain('Finish signing in on <strong>home</strong>?');
+      expect(html, what).toContain('If somebody sent you the address, close this page: nothing is passed on.');
+    }
+    expect(hub.touched, 'the question wakes no object').toBe(0);
+    expect((await signins(home)).length + home.frames.length - before, 'nothing reached the node').toBe(0);
+  });
+
+  it('The page tells nobody who is connected: a confirmed request gets the same page whether the node took the code, is not connected, or the state names none', async () => {
+    const home = await login('home');
+    const taken = await signin({ form: confirm({ code: CODE, state: stateOf('home') }) });
+    await home.next((f) => f.t === 'signin');
+    const answers: [string, Response][] = [
+      ['a node that is not connected', await signin({ form: confirm({ code: CODE, state: stateOf('nobody-here') }) })],
+      ['a reserved name that never connects', await signin({ form: confirm({ code: CODE, state: stateOf('mallory') }) })],
+      ['a state that names no node', await signin({ form: confirm({ code: CODE, state: 'no-dot-in-this-state' }) })],
+      ['a name no installation can have', await signin({ form: confirm({ code: CODE, state: stateOf('Not_A_Name') }) })],
+      ['no state at all', await signin({ form: confirm({ code: CODE }) })],
+      ['neither a code nor an error', await signin({ form: confirm({ state: stateOf('home') }) })],
+      ['a code longer than any provider’s', await signin({ form: confirm({ code: 'x'.repeat(5000), state: stateOf('home') }) })],
+    ];
+    const page = await taken.text();
+    const headers = (r: Response): string => JSON.stringify([...r.headers].sort());
+    for (const [what, res] of answers) {
+      expect([what, res.status, await res.text()]).toEqual([what, taken.status, page]);
+      expect(headers(res), what).toBe(headers(taken));
+    }
+    expect(await signins(home), 'only the one that named it, well-formed').toHaveLength(1);
+    // And the object is not asked about a state that names nobody.
+    const hub = countingHub();
+    await signin({ form: confirm({ code: CODE, state: 'no-dot-in-this-state' }), hub: hub.HUB });
+    expect(hub.touched).toBe(0);
+  });
+
+  it('It stores and logs no code: the one line names the installation, nothing reaches Sentry, the storage holds nothing new, and a failing object says no more', async () => {
+    const home = await login('home');
+    const state = stateOf('home', 's'.repeat(43));
+    const tables = async (): Promise<string> => JSON.stringify(await Promise.all(['outbox', 'allow', 'listings', 'meta'].map((t) => sql(`SELECT * FROM ${t}`))));
+    const before = await tables();
+    const sent = sentryRequests().length;
+    const text = await written(async () => {
+      await signin({ query: { code: CODE, state } });
+      await signin({ form: { code: CODE, state } });
+      await signin({ form: confirm({ code: CODE, state, iss: 'https://id.bluefin.example' }) });
+      await home.next((f) => f.t === 'signin');
+      await signin({ form: confirm({ code: CODE, state: stateOf('nobody-here') }) });
+      await signin({ form: confirm({ error: 'access_denied', state }) });
+      // An object that fails: the page is the same, and the line carries the error's kind alone.
+      const failing = { idFromName: () => 'id', get: () => ({ fetch: async () => Promise.reject(new TypeError(`cannot send ${CODE} for ${state}`)) }) };
+      const res = await signin({ form: confirm({ code: CODE, state }), hub: failing });
+      expect([res.status, await res.text()]).toEqual([200, expect.stringContaining('<h1>Passed on</h1>')]);
+    });
+    expect(text).toContain('{"event":"hub.signin.handed","installation":"home"}');
+    expect(text).toContain('{"event":"hub.signin.failed","error":"TypeError"}');
+    for (const secret of [CODE, state, 's'.repeat(43), 'access_denied', 'id.bluefin.example']) expect(text, secret).not.toContain(secret);
+    // The warning did reach Sentry, from inside the request that carried the form: the event has neither the form
+    // nor a word of it (the SDK would attach a request's body; report.ts leaves that integration out).
+    const events = JSON.stringify(sentryRequests().slice(sent));
+    expect(events).toContain('hub.signin.failed error=TypeError');
+    for (const secret of [CODE, state, 's'.repeat(43), CONFIRM_FIELD + '=' + CONFIRM_VALUE]) expect(events, secret).not.toContain(secret);
+    expect(await tables(), 'nothing kept').toBe(before);
+  });
+
+  it('The page is one self-contained answer: no script, nothing loaded from elsewhere, nothing cached or framed, no address sent on — and every word that came with the request is escaped', async () => {
+    const hostile = { code: `"><script>alert(1)</script>'&`, state: stateOf('home'), iss: `https://id.example/?a="><img src=x>` };
+    const pages: Response[] = [await signin({ query: hostile }), await signin({ form: confirm(hostile) }), await signin(), await signin({ query: { error: '<b>denied</b>', state: stateOf('home') } })];
+    for (const res of pages) {
+      expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+      expect(res.headers.get('x-frame-options')).toBe('DENY');
+      expect(res.headers.get('content-security-policy')).toBe("default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+      const html = await res.text();
+      // Outside the hidden fields' values, which are the request's own words, escaped: no tag that loads or runs
+      // anything, no attribute that names an address, no address at all.
+      expect(html.replace(/ value="[^"]*"/g, '')).not.toMatch(/<script|<img|<link|<iframe|<object|<embed|\bsrc=|\bhref=|\bon[a-z]+=|https?:/i);
+      expect(html.match(/<form/g)?.length ?? 0).toBeLessThanOrEqual(1);
+    }
+    const asked = await (await signin({ query: hostile })).text();
+    expect(asked).toContain('value="&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;&#39;&amp;"');
+    expect(asked).toContain('value="https://id.example/?a=&quot;&gt;&lt;img src=x&gt;"');
+    expect(await (await signin({ query: { error: '<b>denied</b>', state: stateOf('home') } })).text()).toContain('<code>&lt;b&gt;denied&lt;/b&gt;</code>');
+  });
+
+  it('A request that names no sign-in gets the page that says so, from the Worker alone: an address opened by hand, a state no node issued, another kind of body, a body past the bound', async () => {
+    const hub = countingHub();
+    const big = new URLSearchParams(confirm({ code: 'x'.repeat(SIGNIN_BODY_MAX), state: stateOf('home') })).toString();
+    const none: [string, Response][] = [
+      ['opened by hand', await signin({ hub: hub.HUB })],
+      ['a state that names no node', await signin({ query: { code: CODE, state: 'plain' }, hub: hub.HUB })],
+      ['a state whose random half is too short to be one', await signin({ query: { code: CODE, state: 'home.short' }, hub: hub.HUB })],
+      ['a state without a code', await signin({ query: { state: stateOf('home') }, hub: hub.HUB })],
+      ['an empty code', await signin({ query: { code: '', state: stateOf('home') }, hub: hub.HUB })],
+      ['posted as JSON', await signin({ body: JSON.stringify(confirm({ code: CODE, state: stateOf('home') })), type: 'application/json', hub: hub.HUB })],
+      ['posted as a multipart form', await signin({ body: `--b\r\ncontent-disposition: form-data; name="${CONFIRM_FIELD}"\r\n\r\n${CONFIRM_VALUE}\r\n--b--`, type: 'multipart/form-data; boundary=b', hub: hub.HUB })],
+      ['a body past the bound, whatever it says', await signin({ body: big, hub: hub.HUB })],
+      ['an unconfirmed form with nothing in it', await signin({ form: {}, hub: hub.HUB })],
+    ];
+    for (const [what, res] of none) {
+      expect([what, res.status]).toEqual([what, 400]);
+      expect(await res.text(), what).toContain('<h1>Nothing to finish here</h1>');
+    }
+    expect(hub.touched).toBe(0);
+    // Every other method is not served, like every other path.
+    for (const method of ['PUT', 'DELETE', 'PATCH']) {
+      const res = await worker('/signin', { method });
+      expect([method, res.status, await res.text()]).toEqual([method, 404, 'not found']);
+    }
+  });
+
+  it('The object hands on nothing the Worker did not ask it to: a request for `/signin` that is no confirmed answer changes nothing, and every other request is refused as before', async () => {
+    const home = await login('home');
+    const ask = (init: RequestInit, path = '/signin'): Promise<Response> => stub().fetch(new Request(`https://hub.invalid${path}`, init));
+    const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body) });
+    for (const body of ['not json', '[]', { state: 'plain', code: CODE }, { state: stateOf('home') }, { state: stateOf('nobody-here'), code: CODE }, { state: stateOf('home'), code: 7 }]) {
+      expect([(await ask(json(body))).status, JSON.stringify(body)]).toEqual([204, JSON.stringify(body)]);
+    }
+    expect(await signins(home)).toEqual([]);
+    expect((await ask({ method: 'GET' })).status, 'a GET is no hand-over').toBe(426);
+    expect((await ask(json({ state: stateOf('home'), code: CODE }), '/elsewhere')).status).toBe(426);
+    expect(await signins(home)).toEqual([]);
+    // Unknown fields do not travel: the frame is exactly what the protocol names.
+    expect((await ask(json({ state: stateOf('home'), code: CODE, to: 'bluefin', t: 'deliver', extra: 1 }))).status).toBe(204);
+    expect(await signins(home)).toEqual([{ t: 'signin', state: stateOf('home'), code: CODE }]);
   });
 });
 

@@ -16,18 +16,20 @@
 //   then nothing here reads anything else (D11); with `RULES` off it counts none of those it holds, and deletes none.
 // - `signins/<org>/<digest>.json`, one file per sign-in (directory 0700, file 0600, a temporary file renamed into
 //   place as `state.ts` does): the proof (the first ID token and the newest), the refresh token, and the end. The
-//   digest is taken over where it was made and for whom, the command line and the proven e-mail or a chat identity,
-//   so two people at one command line keep two files, and the command line and the bot never write the same file
-//   but when the bot renews one. Log lines name the organisation, the person and a fingerprint of the first token,
-//   never a token, a code, a verifier or a refresh token.
+//   digest is taken over where it was made and for whom: on this machine (its command line, and its own chat where
+//   that tells nobody apart: D13) and the proven e-mail, or a chat identity alone. So two people at one command
+//   line keep two files, a chat person keeps one whatever account they sign in as (D9), and the command line and
+//   the bot write the same file only for the machine's user. Log lines name the organisation, the person and a
+//   fingerprint of the first token, never a token, a code, a verifier or a refresh token.
 //
 // A sign-in (D1, D2a, D5): the authorization code with PKCE against the pinned issuer and the organisation's public
 // client, a `nonce` that commits to the organisation's id, the node's signing key and 32 fresh random bytes, and a
 // fresh authentication (`prompt=login`, `max_age=0`); `offline_access` only where the discovery document lists it.
 // The code comes back at the loopback listener (`loopback()`: the fixed port, listening only while one sign-in
-// waits, ten minutes, one use) or through the hub's page (block 4 hands the frame to a `Callback` of its own). The
-// node keeps a sign-in only when the tokens verify as a proof OF THIS NODE (`verifyProof` with its own key), as
-// every other node will verify them.
+// waits, ten minutes, one use) or through the hub's page (`hubPage()`: the hub client hands it the frame, and the
+// sign-in that waits for that state takes it, once). The node keeps a sign-in only when the tokens verify as a
+// proof OF THIS NODE (`verifyProof` with its own key), as every other node will verify them. It compares no
+// addresses (D9): a sign-in is kept for whoever started it, under the account that completed it.
 //
 // Renewal (D2): at half the lifetime, for as long as the provider answers, keeping the first token and the newest;
 // a renewed token counts only with the first's `auth_time` (the verifier says so); a refused refresh ends renewing
@@ -40,6 +42,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { join as joinPath } from 'node:path';
 import { log as defaultLog } from '../log.js';
 import { pkce, publicClient, type PublicClient } from '../oidc.js';
+import type { SignInAnswer } from '../messaging/protocol.js';
 import { installDir } from '../paths.js';
 import { orgId, orgNameError, parseOrgEntry, type OrgEntry } from './entry.js';
 import { keysOf } from './keys.js';
@@ -91,10 +94,13 @@ export interface Context extends Pin {
   id: string;
 }
 
+/** For whom a sign-in made on this machine is kept: at its command line, or in its own chat where that tells nobody apart (D13). */
+export const MACHINE = 'cli';
+
 /** A sign-in kept on the node (D4). */
 export interface SignInFile {
   v: 1;
-  /** Where it was made and for whom: `cli` for the command line, else the chat identity (`slack:U123`). */
+  /** For whom it is kept: `cli` for the machine's user (`MACHINE`), else the chat identity that started it (`slack:U123`). */
   for: string;
   /** The person it proves: its e-mail, lower-cased. */
   person: string;
@@ -166,9 +172,13 @@ function writePins(dir: string, pins: Record<string, Pin>): void {
   else rmSync(orgsPath(dir), { force: true });
 }
 
-/** The file of a sign-in: the digest of where it was made and for whom (D4). */
+/**
+ * The file of a sign-in: the digest of whom it is kept for (D4). The machine's user is told apart by the proven
+ * e-mail, as two people share one command line; a chat identity is one file whatever account it proves (D9), so its
+ * next sign-in takes the place of the earlier one.
+ */
 export const signInDigest = (forWho: string, person: string): string =>
-  createHash('sha256').update(forWho === 'cli' ? `cli\n${person.toLowerCase()}` : `chat\n${forWho}`).digest('base64url');
+  createHash('sha256').update(forWho === MACHINE ? `cli\n${person.toLowerCase()}` : `chat\n${forWho}`).digest('base64url');
 
 /** What a log line may name of a sign-in: a fingerprint of its first token, never the token. */
 export const fingerprintOf = (proof: Proof): string => createHash('sha256').update(proof.first).digest('hex').slice(0, 8);
@@ -221,10 +231,16 @@ export interface Deps {
 export interface SignInDeps extends Deps {
   /** The node's signing key: the Ed25519 public half of its key file, as `orch hub keygen` writes it. */
   signingKey: string;
-  /** Hand the sign-in's address to the person: open the browser, or print it for another device. */
+  /** Hand the sign-in's address to the person: open the browser, print it for another device, or answer it in their chat. */
   open: (url: URL) => void;
   /** A line for the person at the command line: the entry before the browser opens, a note after. */
   say?: (line: string) => void;
+  /**
+   * For whom the sign-in is kept: the machine's user (`MACHINE`, the default: the command line, and the machine's
+   * own chat) or the chat identity that started it (`slack:U123`). The account that completes it is what the
+   * provider proves; it is compared with nothing the chat knows of that person (D9).
+   */
+  for?: string;
 }
 
 // One cache of the provider's keys for every call given none, while the `fetch` and the clock stay the same: the
@@ -263,7 +279,9 @@ export interface Callback {
 /** How a sign-in's code comes back, made ready only once the sign-in starts: `loopback()`, or the hub's page (block 4). */
 export type Redirect = () => Promise<Callback>;
 
-const EXPIRED = 'Nobody completed the sign-in within ten minutes.';
+/** Why a sign-in ended without an answer: said to whoever waits for it, at the command line and in a chat. */
+export const EXPIRED = 'Nobody completed the sign-in within ten minutes.';
+export const ABANDONED = 'The sign-in was abandoned.';
 
 /**
  * The loopback listener (D5): `http://localhost:<port>/signin`, on 127.0.0.1 and ::1 only, listening from the moment
@@ -330,8 +348,71 @@ export function loopback(o: { port?: number; now?: () => number } = {}): Redirec
           timer = setTimeout(() => stop(new Error(EXPIRED)), Math.max(0, until - now()));
           timer.unref();
         }),
-      close: () => stop(new Error('The sign-in was abandoned.')),
+      close: () => stop(new Error(ABANDONED)),
     };
+  };
+}
+
+/** A node's way back through its hub's sign-in page (D5). */
+export interface HubPage {
+  /** The page's address: what an organisation registered with its provider once, beside the loopback's. */
+  uri: string;
+  /** How a sign-in's code comes back there: every sign-in begun with it waits for its own state. */
+  redirect: Redirect;
+  /**
+   * An answer the hub handed over (a `signin` frame: hubclient.ts): to the sign-in that waits for its state, once.
+   * False when none does, and then nothing follows: a state this node did not issue, one answered already, one
+   * whose ten minutes passed, one from before a restart.
+   */
+  deliver(answer: SignInAnswer): boolean;
+}
+
+/**
+ * The hub's page as a way back (D5): `https://<hub>/signin`, with a state that begins with this installation's name,
+ * so the page knows whose connection to hand the answer to. Nothing listens here: the bot's own connection to the
+ * hub brings the answer, and it reaches a sign-in only by the state that sign-in drew, within its ten minutes, once.
+ * Whoever sends another state (somebody else's code, a guess) reaches nothing, and a matching state would still fail
+ * the exchange without the verifier, which never leaves `begin`'s result. Over TLS only: the page carries the code.
+ */
+export function hubPage(hub: string, installation: string, o: { now?: () => number } = {}): HubPage {
+  const now = o.now ?? Date.now;
+  const at = new URL(hub);
+  if (at.protocol !== 'wss:' && at.protocol !== 'https:') throw new Error(`The hub ${at.host} is not reached over TLS: a sign-in comes back through a hub's page over https only.`);
+  const uri = `https://${at.host}/signin`;
+  const waiting = new Map<string, { resolve: (q: URLSearchParams) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+  /** The sign-in that waits for `state`, no longer waiting. */
+  const take = (state: string | undefined): { resolve: (q: URLSearchParams) => void; reject: (e: Error) => void } | undefined => {
+    const w = state === undefined ? undefined : waiting.get(state);
+    if (!w) return undefined;
+    waiting.delete(state!);
+    clearTimeout(w.timer);
+    return w;
+  };
+  return {
+    uri,
+    redirect: async () => {
+      let mine: string | undefined;
+      return {
+        uri,
+        statePrefix: `${installation}.`,
+        receive: (state, until) =>
+          new Promise<URLSearchParams>((resolve, reject) => {
+            mine = state;
+            const timer = setTimeout(() => take(state)?.reject(new Error(EXPIRED)), Math.max(0, until - now()));
+            timer.unref();
+            waiting.set(state, { resolve, reject, timer });
+          }),
+        close: () => take(mine)?.reject(new Error(ABANDONED)),
+      };
+    },
+    deliver: (answer) => {
+      const w = take(answer.state);
+      if (!w) return false;
+      const q = new URLSearchParams({ state: answer.state });
+      for (const k of ['code', 'error', 'iss'] as const) if (answer[k] !== undefined) q.set(k, answer[k]);
+      w.resolve(q);
+      return true;
+    },
   };
 }
 
@@ -411,9 +492,14 @@ export async function complete(p: Pending, response: URLSearchParams, deps: Deps
   return { ok: true, proof, verified: v.proof, ...(tokens.refreshToken ? { refreshToken: tokens.refreshToken } : {}) };
 }
 
-const where = (forWho: string): string => (forWho === 'cli' ? 'at the command line' : `for ${forWho}`);
+/** Whom a sign-in is kept for, in words: the machine's user's is made at its command line or in its own chat (D13). */
+const where = (forWho: string): string => (forWho === MACHINE ? 'on this machine' : `for ${forWho}`);
 
-/** Keep a completed sign-in in its file, for the command line (`cli`) or a chat identity, and log it without a token. */
+/**
+ * Keep a completed sign-in in its file, for the machine's user (`MACHINE`) or the chat identity that started it, and
+ * log it without a token. The line names both: whoever completes an address somebody else started is the account
+ * that person now holds here (D9), and the log is where the node's operator sees it.
+ */
 export function keep(org: string, forWho: string, done: Extract<Completed, { ok: true }>, deps: Deps = {}): SignInFile {
   const c = resolved(deps);
   const s: SignInFile = {
@@ -448,8 +534,8 @@ async function signInWith(entry: OrgEntry, redirect: Redirect, deps: SignInDeps)
   }
 }
 
-function failed(c: Required<Deps>, org: string, why: string): Outcome {
-  c.log.warn(`organisation ${org}: a sign-in at the command line failed: ${why}`);
+function failed(c: Required<Deps>, org: string, forWho: string, why: string): Outcome {
+  c.log.warn(`organisation ${org}: a sign-in ${where(forWho)} failed: ${why}`);
   return refused(why);
 }
 
@@ -526,7 +612,8 @@ async function fromDirectory(hub: string, name: string, fetchFn: typeof fetch): 
  * Join an organisation, with or without a running bot (D10): refused while `RULES` is off, before anything is read
  * or opened; the entry from a hub's directory or from a file, refused when the node holds that name already (the
  * directory then not asked); the entry's six fields, its id and where it came from shown before the browser opens;
- * then the sign-in, its file, and the pin with its time, in that order. No rule is written.
+ * then the sign-in, its file, and the pin with its time, in that order. No rule is written. The sign-in kept is the
+ * joiner's own (`deps.for`), so that joining signs them in.
  *
  * `orgs.json` is read again once the sign-in came back: it may wait ten minutes for the browser, and meanwhile the
  * operator may have left another organisation or joined one in another terminal. Writing back the copy read before
@@ -537,6 +624,7 @@ async function fromDirectory(hub: string, name: string, fetchFn: typeof fetch): 
 export async function join(source: Source, redirect: Redirect, deps: SignInDeps & { rules: boolean }): Promise<Outcome> {
   const c = resolved(deps);
   const say = deps.say ?? (() => {});
+  const forWho = deps.for ?? MACHINE;
   if (!deps.rules) return refused(RULES_OFF);
   const pins = readPins(c.dir);
   let entry: OrgEntry;
@@ -568,13 +656,13 @@ export async function join(source: Source, redirect: Redirect, deps: SignInDeps 
   say(`  ${'id'.padEnd(12)} ${id}`);
   say(`Signing in at ${new URL(entry.issuer).host}: the browser opens there.`);
   const done = await signInWith(entry, redirect, deps);
-  if (!done.ok) return failed(c, entry.name, done.why);
+  if (!done.ok) return failed(c, entry.name, forWho, done.why);
   const latest = readPins(c.dir) ?? {};
   const meanwhile = pinOf(latest, entry.name);
-  if (meanwhile) return failed(c, entry.name, heldAlready(entry.name, meanwhile));
+  if (meanwhile) return failed(c, entry.name, forWho, heldAlready(entry.name, meanwhile));
   // Sign-ins left by a join that stopped before its pin count for nothing: this stay starts without them.
   rmSync(signinsDir(c.dir, entry.name), { recursive: true, force: true });
-  const s = keep(entry.name, 'cli', done, deps);
+  const s = keep(entry.name, forWho, done, deps);
   writePins(c.dir, { ...latest, [entry.name]: { entry, from, at: new Date(c.now()).toISOString(), by: s.person } });
   c.log.info(`organisation ${entry.name} (${id}) joined, from ${from}, by ${s.person}, sign-in ${fingerprintOf(s.proof)}`);
   if (done.verified.note) say(done.verified.note);
@@ -582,12 +670,15 @@ export async function join(source: Source, redirect: Redirect, deps: SignInDeps 
 }
 
 /**
- * Sign in on an organisation the node holds, at the command line: against the entry it pinned, never a directory.
- * Another person keeps another file; the same person replaces their own. As `join` does, it reads `orgs.json` again
- * once the sign-in came back, and keeps nothing for a context left meanwhile.
+ * Sign in on an organisation the node holds, at the command line or from a chat (`deps.for`): against the entry it
+ * pinned, never a directory. On this machine another person keeps another file and the same person replaces their
+ * own; a chat identity keeps one, whatever account completes it, and its next sign-in takes that one's place (D9).
+ * As `join` does, it reads `orgs.json` again once the sign-in came back, and keeps nothing for a context left
+ * meanwhile.
  */
 export async function signIn(org: string, redirect: Redirect, deps: SignInDeps & { rules: boolean }): Promise<Outcome> {
   const c = resolved(deps);
+  const forWho = deps.for ?? MACHINE;
   if (!deps.rules) return refused(RULES_OFF);
   const bad = orgNameError(org);
   if (bad) return refused(`Nothing signed in: ${bad}.`);
@@ -595,10 +686,10 @@ export async function signIn(org: string, redirect: Redirect, deps: SignInDeps &
   if (!pin) return refused(`This node holds no organisation ${org}: its operator joins it first.`);
   deps.say?.(`Signing in to ${org} at ${new URL(pin.entry.issuer).host}: the browser opens there.`);
   const done = await signInWith(pin.entry, redirect, deps);
-  if (!done.ok) return failed(c, org, done.why);
+  if (!done.ok) return failed(c, org, forWho, done.why);
   const still = pinOf(readPins(c.dir), org);
-  if (!still || (await orgId(still.entry)) !== done.proof.org) return failed(c, org, `This node left ${org} while the sign-in waited: nothing is kept.`);
-  const s = keep(org, 'cli', done, deps);
+  if (!still || (await orgId(still.entry)) !== done.proof.org) return failed(c, org, forWho, `This node left ${org} while the sign-in waited: nothing is kept.`);
+  const s = keep(org, forWho, done, deps);
   if (done.verified.note) deps.say?.(done.verified.note);
   return { ok: true, org, id: done.proof.org, person: s.person, until: s.until, ...(done.verified.note ? { note: done.verified.note } : {}) };
 }
@@ -621,6 +712,25 @@ export function leave(org: string, deps: Deps = {}): { ok: true } | { ok: false;
   writePins(c.dir, pins);
   c.log.info(`organisation ${org} left: its sign-ins and its pin are deleted`);
   return { ok: true };
+}
+
+/**
+ * Sign out of an organisation (D9): the sign-ins kept for `forWho`, each with its refresh token, and nobody else's.
+ * A chat identity has one. The machine's user (`MACHINE`: its command line and its own chat, which tells nobody
+ * apart, D13) has one per account signed in there, and all of them go: that chat cannot say which is whose. The
+ * context stays: only `leave`, at the command line, ends it. Answers the accounts signed out, none when there were
+ * none.
+ */
+export function signOut(org: string, forWho: string, deps: Deps = {}): { ok: true; people: string[] } | { ok: false; why: string } {
+  const c = resolved(deps);
+  const bad = orgNameError(org);
+  if (bad) return refused(`Nothing signed out: ${bad}.`);
+  const own = readSignIns(c.dir, org).filter(({ s }) => s.for === forWho);
+  for (const { file, s } of own) {
+    rmSync(file, { force: true });
+    c.log.info(`organisation ${org}: ${s.person} signed out ${where(forWho)}, sign-in ${fingerprintOf(s.proof)} deleted`);
+  }
+  return { ok: true, people: own.map(({ s }) => s.person) };
 }
 
 // ── the bot's side ──────────────────────────────────────────────────────────────────────────────
@@ -660,7 +770,7 @@ export function proofFor(ctx: Context, person: string | undefined, deps: Deps = 
   const c = resolved(deps);
   const now = c.now();
   const live = readSignIns(c.dir, ctx.name).map((x) => x.s).filter((s) => s.until > now && s.proof.org === ctx.id);
-  const own = person === undefined ? undefined : live.find((s) => s.for === person || (s.for === 'cli' && s.person === person.toLowerCase()));
+  const own = person === undefined ? undefined : live.find((s) => s.for === person || (s.for === MACHINE && s.person === person.toLowerCase()));
   if (own) return { proof: own.proof, person: own.person };
   const any = live.sort((a, b) => b.until - a.until)[0];
   return any && { proof: any.proof };
@@ -673,10 +783,15 @@ export function proofFor(ctx: Context, person: string | undefined, deps: Deps = 
  * several signed in there, undefined: the chat's asks then carry a proof that names nobody (`proofFor`'s fallback).
  */
 export function commandLineSigner(ctx: Context, deps: Deps = {}): string | undefined {
+  const people = machineUsers(ctx, deps);
+  return people.length === 1 ? people[0] : undefined;
+}
+
+/** The accounts signed in on this machine in `ctx` with a sign-in in force: its command line's and its own chat's (D13). */
+export function machineUsers(ctx: Context, deps: Deps = {}): string[] {
   const c = resolved(deps);
   const now = c.now();
-  const people = new Set(readSignIns(c.dir, ctx.name).map((x) => x.s).filter((s) => s.for === 'cli' && s.until > now && s.proof.org === ctx.id).map((s) => s.person));
-  return people.size === 1 ? [...people][0] : undefined;
+  return [...new Set(readSignIns(c.dir, ctx.name).map((x) => x.s).filter((s) => s.for === MACHINE && s.until > now && s.proof.org === ctx.id).map((s) => s.person))].sort();
 }
 
 /** A sign-in as `aven status` shows it: whom it proves, where it was made, when it ends, and whether it renews. */
@@ -769,7 +884,7 @@ async function renewOne(ctx: Context, file: string, s: SignInFile, signingKey: s
       c.log.warn(`${who}: the provider cannot be reached (${unreachable}); trying again in ${retryDelay(tries) / 60_000} min`);
     }
   }
-  if (next.for === 'cli') {
+  if (next.for === MACHINE) {
     const told = next.told ?? [];
     // "Without a renewal": none is coming (renewing ended, or there is no refresh token) or the last one failed. A
     // sign-in of one hour that renews at its half always has under an hour left, and is no news.
