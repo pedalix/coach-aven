@@ -59,8 +59,8 @@ export interface NodeSettings {
   surfaces: readonly Surface[];
   /** OPERATOR_CONTROLS: the operators listed in chat count only with it. */
   operatorControls: boolean;
-  /** The organisations the node holds (block 2), each with its entry's operators group. */
-  contexts?: readonly { org: string; operators: string }[];
+  /** The organisations the node holds (block 2), each with its entry's operators group and when the node's present stay in it began (the pin's `at`, ms). */
+  contexts?: readonly { org: string; operators: string; since?: number }[];
 }
 
 /** What the table reads of state.json; `Store` satisfies it, and nothing here writes it. */
@@ -232,8 +232,30 @@ export function readJournal(text: string): { lines: JournalLine[]; torn: boolean
   return { lines, torn: text !== '' && !text.endsWith('\n') };
 }
 
-/** Pure: the lines in order. `f` names the node, so a thing named with this node's prefix is the same thing as without. */
-export function fold(lines: readonly JournalLine[], f: Facts): Written {
+/** Who a `revoke` line names when the node itself took a rule back at a read of its contexts (D3): no person is called this. */
+export const LEFT = 'leave';
+
+/** The organisations the node holds, each with when its present stay began (ms): the pin's `at`. */
+export type Stays = ReadonlyMap<string, number>;
+export const staysOf = (node: Pick<NodeSettings, 'contexts'>): Stays => new Map((node.contexts ?? []).map((c) => [c.org, c.since ?? 0]));
+/** Whether something stamped at `at` that names these organisations belongs to the node's present stay in each of them. */
+const inStay = (orgs: readonly string[], at: number, stays: Stays): boolean => orgs.every((o) => at >= (stays.get(o) ?? Infinity));
+
+/**
+ * Pure: the written rules a read of the contexts takes back (D3; the model's `leave`, invariant 10) — each one that
+ * names an organisation, as who or as the context it is about, which the node does not hold or which was written
+ * before the node's present stay there began. A rule that names no organisation never falls with one.
+ */
+export const outlived = (written: readonly Rule[], stays: Stays): Rule[] => written.filter((r) => !inStay(orgsNamed(r), r.since, stays));
+
+/**
+ * Pure: the lines in order. `f` names the node, so a thing named with this node's prefix is the same thing as without.
+ * With `stays`, a rule about an organisation lasts one stay in it (D3): a written rule that outlived its stay is not
+ * among the written ones even before a `revoke` line says so, and a revoke made in an earlier stay hides nothing in
+ * this one — the context starts with the one rule of holding it. The node's own take-back (`LEFT`) drops what was
+ * written and hides no derived rule.
+ */
+export function fold(lines: readonly JournalLine[], f: Facts, stays?: Stays): Written {
   let written: Rule[] = [];
   let revoked: Revoked[] = [];
   for (const l of lines) {
@@ -242,9 +264,11 @@ export function fold(lines: readonly JournalLine[], f: Facts): Written {
       continue;
     }
     written = written.filter((r) => !same(r, l.rule, f));
+    if (l.by === LEFT) continue;
     revoked = [...revoked.filter((r) => !same(r.rule, l.rule, f)), { rule: l.rule, by: l.by, at: l.at, ask: l.ask }];
   }
-  return { written, revoked };
+  if (!stays) return { written, revoked };
+  return { written: written.filter((r) => inStay(orgsNamed(r), r.since, stays)), revoked: revoked.filter((r) => inStay(orgsNamed(r.rule), r.at, stays)) };
 }
 
 /** Pure: the table the check reads — the derived rules minus the revoked ones, plus the written ones in force. */
@@ -289,9 +313,20 @@ export class RuleJournal {
     this.append({ op: 'revoke', rule: { who: rule.who, may: rule.may, on: rule.on }, by, at, ask });
   }
 
-  /** The table over these derived rules. */
-  table(derived: readonly Rule[], f: Facts): Rule[] {
-    return ruleTable(derived, fold(this.lines, f), f);
+  /** The table over these derived rules; with `stays`, a rule about an organisation counts for one stay in it (`fold`). */
+  table(derived: readonly Rule[], f: Facts, stays?: Stays): Rule[] {
+    return ruleTable(derived, fold(this.lines, f, stays), f);
+  }
+
+  /**
+   * Take back, with a line each, the written rules that outlived the node's stay in an organisation they name (D3):
+   * called at each read of the contexts. Returns how many fell. Nothing is appended when none did, so a node in no
+   * organisation, with no rule that names one, never writes here.
+   */
+  takeBack(stays: Stays, f: Facts, at: number, newId: () => string): number {
+    const fell = outlived(fold(this.lines, f).written, stays);
+    for (const r of fell) this.append({ op: 'revoke', rule: { who: r.who, may: r.may, on: r.on }, by: LEFT, at, ask: newId() });
+    return fell.length;
   }
 
   private append(l: JournalLine): void {

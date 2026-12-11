@@ -14,6 +14,7 @@
 //
 // Facts come from the node, never from the ask: this module is where each provider the authority reads is plugged
 // in. A provider that a later part owns answers "none" until that part is built into the plane.
+import { randomUUID } from 'node:crypto';
 import type { Config } from './config.js';
 import { serve } from './control.js';
 import { createAuthority, type Authority, type Link, type Organisations, type ToolEdits } from './authority.js';
@@ -22,7 +23,7 @@ import { readContexts, type Context } from './org/node.js';
 import { installDir } from './paths.js';
 import { unjoined, type RegistryRef } from './projects.js';
 import type { RecordLog } from './record.js';
-import { rulesAtBoot, type RuleJournal, type Surface } from './ruletable.js';
+import { rulesAtBoot, staysOf, type NodeSettings, type RuleJournal, type Surface } from './ruletable.js';
 import type { Store } from './state.js';
 import type { ChatDriverName } from './chat/drivers.js';
 
@@ -98,7 +99,10 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
   if (!rules) return undefined;
 
   const node = cfg.messaging.installation;
+  const clock = deps.clock ?? Date.now;
   for (const line of unjoined(reg.current, contexts.map((c) => c.name))) log.warn(line);
+  /** The organisations held, as the table reads them: each with its operators group and when the present stay began (the pin's `at`). */
+  const held = (): NonNullable<NodeSettings['contexts']> => contexts.map((c) => ({ org: c.name, operators: c.entry.operators, since: Date.parse(c.at) || 0 }));
   const authority = createAuthority({
     settings: {
       installation: node,
@@ -107,19 +111,35 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
       },
       operatorControls: cfg.operatorControls,
       get contexts() {
-        return contexts.map((c) => ({ org: c.name, operators: c.entry.operators }));
+        return held();
       },
     },
     registry: () => reg.current,
     state: store,
     journal: rules.journal,
     record: rules.record,
-    clock: deps.clock ?? Date.now,
+    clock,
     tz: deps.tz,
     organisations: organisationsOf(reg, node, () => contexts),
     ...(deps.link ? { link: deps.link } : {}),
     ...(deps.toolEdits ? { toolEdits: deps.toolEdits } : {}),
   });
+  /**
+   * A rule about an organisation lasts one stay in it (session-authority D3): at each read of the contexts, the
+   * written rules that name an organisation the node left, or that are older than its present stay there, are taken
+   * back with a line each. The table leaves them out with or without that line (`fold`), so a journal that cannot be
+   * written costs the trail, never the rule.
+   */
+  const takeBack = (): void => {
+    try {
+      const now = clock();
+      const fell = rules.journal.takeBack(staysOf({ contexts: held() }), authority.facts(now), now, randomUUID);
+      if (fell) log.info(`rules: ${fell} written rule(s) taken back: they name an organisation ${node} left, or are older than its present stay there`);
+    } catch (e) {
+      log.error(`rules: could not write the take-back of rules that outlived an organisation: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  takeBack();
   // The requests' loop: nothing is created by it (the command leaves `control/`), and a request no part owns is said so.
   const requests = new Map<string, (body: unknown) => unknown>();
   const control = serve((body) => {
@@ -137,6 +157,7 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
     async reload() {
       contexts = await readContexts({ dir, rules: true });
       for (const line of unjoined(reg.current, contexts.map((c) => c.name))) log.warn(line);
+      takeBack();
     },
     onRequest(op, answer) {
       if (requests.has(op)) throw new Error(`plane: two parts answer the request \`${op}\``);

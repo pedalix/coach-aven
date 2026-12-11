@@ -20,8 +20,8 @@ import type { ProjectConfig, ProjectsRegistry } from './projects.js';
 import { recordLine } from './record.js';
 import { LONGEST_GRANT_MS, allowed, formatRule, parseRule, stamp, type Ask, type Facts, type Rule, type RuleText, type Thing } from './rules.js';
 import {
-  CLI_PERSON, NO_SUCH_SESSION, UNKNOWN_OWNER, calledDirectly, derive, fold, formatRules, namedOperatorsStop, nodeOperator, personOf, pluggedInto, readJournal,
-  ruleTable, RuleJournal, rulesAtBoot, whoProject,
+  CLI_PERSON, LEFT, NO_SUCH_SESSION, UNKNOWN_OWNER, calledDirectly, derive, fold, formatRules, namedOperatorsStop, nodeOperator, outlived, personOf, pluggedInto,
+  readJournal, ruleTable, RuleJournal, rulesAtBoot, staysOf, whoProject,
   type NodeSettings, type RuleState, type RulesView, type Surface,
 } from './ruletable.js';
 import { Store } from './state.js';
@@ -184,6 +184,95 @@ describe('derive (task 2.1): an organisation the node holds', () => {
     j.revoke(ruleText('bluefin:group:aven-operators see context:bluefin'), 'cli', T0, 'r1');
     assert.ok(!texts(j.table(derive(reg, state, n, T0), f)).includes('bluefin:group:aven-operators see context:bluefin'));
     assert.deepEqual(fold(j.read(), f).revoked.map((r) => r.by), ['cli'], 'rules lists it as revoked by Owen at the command line');
+  });
+});
+
+describe('A rule about an organisation lasts one stay in it (design D3; the model\'s `leave`, invariant 10)', () => {
+  const HOUR = 60 * MIN;
+  const reg: ProjectsRegistry = { projects: [caldora] };
+  const state = stateWith();
+  const held = (stays: Record<string, number>): NodeSettings =>
+    node({ installation: 'laptop', contexts: Object.entries(stays).map(([org, since]) => ({ org, operators: 'operators', since })) });
+  const journalPath = (): string => join(mkdtempSync(join(tmpdir(), 'ruletable-')), 'rules.jsonl');
+  const journal = (): RuleJournal => new RuleJournal(journalPath());
+  let n = 0;
+  const id = (): string => `leave-${++n}`;
+  /** A rule Owen wrote at `at`. */
+  const write = (j: RuleJournal, s: string, at: number, f: Facts): void => j.allow({ ...writtenBy('slack:U0OWEN', s, f), since: at }, `w${at}`);
+  const table = (j: RuleJournal, s: NodeSettings, now: number): string[] => {
+    const f = factsOf(reg, state, s, now, { node: 'laptop', holds: (o) => staysOf(s).has(o) });
+    return texts(j.table(derive(reg, state, s, now), f, staysOf(s)), now);
+  };
+
+  test('Scenario: Leaving (`leaveTakesItsRulesTest`, `leaveTakesTheContextsRulesTest`) — the journal gets a revoke of each, and no rule on laptop names Harbor', () => {
+    const during = held({ harbor: T0 });
+    const f = factsOf(reg, state, during, T0 + HOUR, { node: 'laptop', holds: () => true });
+    const j = journal();
+    write(j, 'harbor:group:operators change context:harbor', T0 + MIN, f);
+    write(j, 'slack:U0SAM see context:harbor', T0 + 2 * MIN, f);
+    write(j, 'slack:U0SAM see project:caldora', T0 + 3 * MIN, f);
+    assert.equal(j.takeBack(staysOf(during), f, T0 + HOUR, id), 0, 'while the node holds Harbor nothing falls');
+    assert.ok(table(j, during, T0 + HOUR).includes('harbor:group:operators change context:harbor'));
+
+    const after = held({}); // Owen took laptop out of Harbor
+    // even before the take-back is written, neither rule counts
+    assert.deepEqual(table(j, after, T0 + HOUR).filter((r) => /harbor/.test(r)), []);
+    assert.equal(j.takeBack(staysOf(after), f, T0 + HOUR, id), 2);
+    assert.deepEqual(j.read().filter((l) => l.op === 'revoke').map((l) => [formatRule(l.rule, T0, TZ), l.op === 'revoke' && l.by]), [
+      ['harbor:group:operators change context:harbor', LEFT],
+      ['slack:U0SAM see context:harbor', LEFT],
+    ]);
+    assert.equal(j.takeBack(staysOf(after), f, T0 + 2 * HOUR, id), 0, 'taken back once');
+    assert.deepEqual(table(j, after, T0 + 2 * HOUR).filter((r) => /harbor/.test(r)), []);
+    assert.ok(table(j, after, T0 + 2 * HOUR).includes('slack:U0SAM see project:caldora'), 'a rule that names no organisation stays');
+    assert.deepEqual(fold(j.read(), f, staysOf(after)).revoked, [], 'the node\'s own take-back is no revocation `rules` lists');
+  });
+
+  test('Scenario: Leaving and joining again while the bot is down — the first stay\'s rules are taken back at that start, and the context has its one derived rule', () => {
+    const first = held({ harbor: T0 });
+    const f = factsOf(reg, state, first, T0 + HOUR, { node: 'laptop', holds: () => true });
+    const path = journalPath();
+    const j = new RuleJournal(path);
+    write(j, 'harbor:group:staff see project:caldora', T0 + MIN, f);
+    // one more rule of the first stay, and the derived one revoked by Owen during it
+    write(j, 'slack:U0SAM change context:harbor', T0 + 2 * MIN, f);
+    j.revoke(ruleText('harbor:group:operators see context:harbor'), 'slack:U0OWEN', T0 + 3 * MIN, 'r1');
+    assert.ok(!table(j, first, T0 + 4 * MIN).includes('harbor:group:operators see context:harbor'), 'revoked like any derived rule, for that stay');
+
+    const second = held({ harbor: T0 + 2 * HOUR }); // logout and login while the bot was stopped
+    const start = T0 + 3 * HOUR;
+    assert.equal(new RuleJournal(path).takeBack(staysOf(second), f, start, id), 2);
+    const again = new RuleJournal(path); // the bot started
+    assert.equal(again.takeBack(staysOf(second), f, start, id), 0);
+    assert.deepEqual(table(again, second, start).filter((r) => /harbor/.test(r)), ['harbor:group:operators see context:harbor']);
+    // a rule written in the second stay counts, and a revoke made in it hides the derived rule again
+    write(again, 'harbor:group:staff see project:caldora', start + MIN, f);
+    assert.ok(table(again, second, start + 2 * MIN).includes('harbor:group:staff see project:caldora'));
+    again.revoke(ruleText('harbor:group:operators see context:harbor'), 'slack:U0OWEN', start + 3 * MIN, 'r2');
+    assert.ok(!table(again, second, start + 4 * MIN).includes('harbor:group:operators see context:harbor'));
+  });
+
+  test('Scenario: What its people wrote stays — a rule that names nobody of the organisation does not fall with it', () => {
+    const during = held({ bluefin: T0 });
+    const f = factsOf(reg, state, during, T0 + HOUR, { node: 'laptop', holds: () => true });
+    const j = journal();
+    // Mira, of Bluefin's operators, wrote it from server: the rule itself names a chat person of laptop and a session there
+    j.allow({ ...stamp(ruleText(`slack:U0SAM write session:${SAM_THREAD}`, f.now), { id: 'm1', from: 'server', org: 'bluefin', person: 'mira@bluefin.example', act: 'change', on: thing('session', SAM_THREAD) }, f), since: T0 + MIN }, 'm1');
+    const after = held({});
+    assert.deepEqual(outlived(fold(j.read(), f).written, staysOf(after)), []);
+    assert.equal(j.takeBack(staysOf(after), f, T0 + HOUR, id), 0);
+    assert.equal(fold(j.read(), f, staysOf(after)).written.length, 1);
+  });
+
+  test('a node in no organisation, with no rule that names one, writes nothing; without the stays the fold is what it was', () => {
+    const j = journal();
+    const s = held({});
+    const f = factsOf(reg, state, s, T0, { node: 'laptop' });
+    write(j, 'slack:U0SAM see project:caldora', T0, f);
+    const before = j.read().length;
+    assert.equal(j.takeBack(staysOf(s), f, T0 + HOUR, id), 0);
+    assert.equal(j.read().length, before);
+    assert.deepEqual(fold(j.read(), f), fold(j.read(), f, staysOf(s)));
   });
 });
 

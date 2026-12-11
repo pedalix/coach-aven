@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { request } from './control.js';
 import { UNKNOWN_REQUEST, createPlane, organisationsOf, type PlaneSurface } from './plane.js';
 import { parseRegistry, type RegistryRef } from './projects.js';
-import { parseRule } from './rules.js';
+import { formatRule, parseRule } from './rules.js';
 import { Store } from './state.js';
 
 const ENTRY = { name: 'bluefin', issuer: 'https://id.bluefin.example', clientId: 'aven', operators: 'operators', groupsClaim: 'groups', signInHours: 8 };
@@ -110,6 +110,43 @@ test('the organisations the node holds: read at start, again at a reload, and na
     assert.deepEqual(plane.contexts(), []);
     assert.equal(plane.authority.facts(0).holds('bluefin'), false);
     assert.equal(plane.authority.table(0).some((r) => r.on.kind === 'context'), false);
+  } finally {
+    n.done();
+  }
+});
+
+test('a rule about an organisation lasts one stay in it: a leave read at reload takes its rules back with a line each, and a later stay starts with the one rule of holding it', async () => {
+  const n = node({ rules: true, orgs: true });
+  try {
+    const plane = (await n.make())!;
+    try {
+      const now = Date.parse('2031-03-02T10:00:00Z');
+      const write = (text: string, id: string) => {
+        const rule = parseRule(text, now, 'UTC');
+        assert.ok(!('error' in rule));
+        return plane.authority.change({ id, from: 'server', person: 'web:mira', speaker: 'web:mira', act: 'change', on: rule.on, edit: { allow: rule } }, 'chat');
+      };
+      const texts = (): string[] => plane.authority.table(now).map((r) => formatRule(r, now, 'UTC'));
+      assert.deepEqual(write('bluefin:group:staff see project:caldora', 'a1').ok, true);
+      assert.deepEqual(write('web:sam see project:ops', 'a2').ok, true);
+      assert.ok(texts().includes('bluefin:group:staff see project:caldora'));
+      assert.ok(texts().includes('bluefin:group:operators see context:bluefin'), 'holding it lets its operators see its context');
+      assert.equal(plane.journal.read().filter((l) => l.op === 'revoke').length, 0, 'nothing falls while the node holds it');
+
+      rmSync(join(n.dir, 'orgs.json')); // `aven logout bluefin`, and the command tells the bot
+      await plane.reload();
+      assert.deepEqual(texts().filter((r) => /bluefin/.test(r)), []);
+      assert.ok(texts().includes('web:sam see project:ops'), 'a rule that names no organisation stays');
+      assert.deepEqual(plane.journal.read().flatMap((l) => (l.op === 'revoke' ? [[formatRule(l.rule, now, 'UTC'), l.by]] : [])), [['bluefin:group:staff see project:caldora', 'leave']]);
+
+      // joined again an hour later: what was written in the first stay does not come back
+      writeFileSync(join(n.dir, 'orgs.json'), JSON.stringify({ bluefin: { entry: ENTRY, from: 'file', at: '2031-03-02T11:00:00.000Z', by: 'mira@bluefin.example' } }));
+      await plane.reload();
+      assert.deepEqual(texts().filter((r) => /bluefin/.test(r)), ['bluefin:group:operators see context:bluefin']);
+      assert.equal(plane.journal.read().filter((l) => l.op === 'revoke').length, 1, 'taken back once');
+    } finally {
+      plane.stop();
+    }
   } finally {
     n.done();
   }

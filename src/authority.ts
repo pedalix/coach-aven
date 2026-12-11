@@ -51,7 +51,7 @@ import {
   LONGEST_GRANT_MS, type Ask, type Facts, type Rule, type RuleText, type SignIn, type Thing, type Verdict,
 } from './rules.js';
 import {
-  NO_SUCH_SESSION, UNKNOWN_OWNER, calledDirectly, derive, fold, formatRules, isOwnerPerson, nodeOperator, pluggedInto, whoProject,
+  NO_SUCH_SESSION, UNKNOWN_OWNER, calledDirectly, derive, fold, formatRules, isOwnerPerson, nodeOperator, pluggedInto, staysOf, whoProject,
   type JournalLine, type NodeSettings, type RuleJournal, type RuleState,
 } from './ruletable.js';
 import type { ChatRecord, RoutineRecord, Store } from './state.js';
@@ -243,7 +243,7 @@ export function createAuthority(deps: AuthorityDeps): Authority {
     const reg = deps.registry();
     const f = factsIn(reg, now);
     const derived = derive(reg, state, settings, now);
-    return { reg, f, derived, rules: journal.table(derived, f) };
+    return { reg, f, derived, rules: journal.table(derived, f, staysOf(settings)) };
   }
 
   const write = (a: Ask, v: Verdict, via: Via, at: number, why?: string): void =>
@@ -424,7 +424,7 @@ export function createAuthority(deps: AuthorityDeps): Authority {
       const v = allowed(ask, rules, f);
       write(ask, v, via, now);
       if (!v.ok) return { ok: false, why: `you may not see \`${formatThing(what)}\`` };
-      const view = { table: rules, derived, revoked: fold(journal.read(), f).revoked };
+      const view = { table: rules, derived, revoked: fold(journal.read(), f, staysOf(settings)).revoked };
       return { ok: true, text: formatRules(ask, view, f, (t, p) => calledDirectly(reg, t, p), tz) };
     },
   };

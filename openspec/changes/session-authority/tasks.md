@@ -143,7 +143,7 @@ one on production, and they ship as their own pull request.
 - [ ] 8.1 `Facts.validSignIns` and `Facts.peer` from the verifier, for a person who signed in from the chat and for the
       machine's own chat person too; an ask in no organisation's name keeps today's pinned peers. Tests: `otherOrganisationTest` and `notAMemberTest` on real
       proofs [needs: who.verify (organisation-membership 2.5)]
-- [ ] 8.2 `Facts.projectOrg`, `Facts.holds` and the `context:<org>` thing from the node's contexts; the derived
+- [x] 8.2 `Facts.projectOrg`, `Facts.holds` and the `context:<org>` thing from the node's contexts; the derived
       see rule of each organisation held; at each read of the contexts, a `revoke` line (`by: leave`) for every
       written rule that names an organisation the node does not hold or that is older than its present stay there.
       Tests: `contextsStayApartTest`, `ruleNeedsItsOrganisationTest`, `leaveTakesItsRulesTest` and
