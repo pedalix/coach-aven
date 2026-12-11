@@ -52,7 +52,8 @@
         "plug": "server/monitoring"
       }
     ],
-    "asker": "U0OWEN"
+    "asker": "U0OWEN",
+    "far": true
   },
   "undo": {
     "id": "c3c3c3c3c3c3c3c3c3c3c3c3",
@@ -94,7 +95,8 @@
         }
       }
     ],
-    "asker": "U0OWEN"
+    "asker": "U0OWEN",
+    "far": true
   },
   "undoAdd": {
     "id": "e5e5e5e5e5e5e5e5e5e5e5e5",

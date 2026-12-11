@@ -141,6 +141,13 @@ export interface Authority {
   change(ask: RuleEdit, via: Via): Changed;
   /** A session calls a tool: the session's node checks first (`beforeAsking`), then the call is asked in its owner's name. */
   sessionCall(c: SessionCall): Called;
+  /**
+   * Whether every session of one of this node's projects may call one of its tools, whoever opened it: asked as a
+   * session of the project that nobody owns, which has only what the rules give it. False where only a session that
+   * one of the node's operators owns calls the tool. For the answer to a plug (changeconfig.ts `callsNeedRule`):
+   * plugging a tool in lets nobody call it. Nobody asked, so no record line is written.
+   */
+  projectCalls(project: string, tool: string): boolean;
   /** `rules <what>`: a `see` ask on the thing, and the listing when it is allowed. */
   rulesText(what: Thing, asker: Asker, via: Via): { ok: true; text: string } | { ok: false; why: string };
   /**
@@ -401,6 +408,15 @@ export function createAuthority(deps: AuthorityDeps): Authority {
       const v = allowed(ask, rules, f);
       write(ask, v, 'session', now, v.ok ? undefined : noRule(c.tool));
       return v.ok ? v : { ok: false, why: noRuleSaid(c.tool, ask.session?.project) };
+    },
+
+    projectCalls(project, tool) {
+      const { f, rules } = snapshot(clock());
+      // A session id nothing has (no key holds a NUL): the facts answer for it alone, as a session of `project` that
+      // nobody owns; every other session keeps its own answer.
+      const probe = '\u0000any';
+      const g: Facts = { ...f, sessionProject: (s) => (s.name === probe ? project : f.sessionProject(s)), owner: (s) => (s.name === probe ? '' : f.owner(s)) };
+      return allowed({ id: probe, from: f.node, act: 'call', on: { kind: 'tool', name: tool }, session: { id: probe, project } }, rules, g).ok;
     },
 
     check(asked, via) {

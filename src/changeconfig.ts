@@ -63,7 +63,20 @@ export interface ChangeConfigDeps {
    * the answer of a change that added one. Absent: the answer says what changed, as for every other edit.
    */
   reached?: (slug: string) => string;
+  /**
+   * Whether every session of a project may call a tool, whoever opened it (authority.ts `projectCalls`). Asked after
+   * a plug, since a tool plugged in is not thereby allowed (`callsNeedRule`). Absent: the answer says what changed.
+   */
+  projectCalls?: (project: string, tool: string) => boolean;
 }
+
+/**
+ * What the answer to a plug adds while only the operators' sessions may call the tool. Plugging a tool in lets
+ * nobody call it (docs/rules.md), and a person who plugged one and then watched an agent refused could not tell
+ * whether the plug had failed. Said as who may call it, not as a fault: an operator's own sessions do.
+ */
+export const callsNeedRule = (tool: string, project: string): string =>
+  `Who may call \`${tool}\`: a session that one of this node's operators opened. Anybody else's session, and a routine's, needs a rule: \`allow project:${project} call tool:${tool}\` lets every session of \`${project}\` call it.`;
 
 export type ChangeOutcome = { ok: true; lines: HistoryLine[]; text: string } | { ok: false; why: string };
 
@@ -260,7 +273,20 @@ export function createChangeConfig(deps: ChangeConfigDeps): ChangeConfig {
     }
     // D16: an add built nothing, and its answer says where the project is reached, as this node's surfaces reach it.
     const reach = deps.reached ? lines.flatMap((l) => ('add' in l.edit ? [deps.reached!(l.edit.add.slug)] : [])) : [];
-    return recorded({ ok: true, lines, text: [answerText(lines, deps.facts(asks[0]!).node, unset), ...reach].join('\n') });
+    // This node's own tools, for whoever asked on this node: whether a session may call another node's tool is its
+    // holder's to say, and an asker on another node reads what changed and no more of this node's rules.
+    const plugs = lines.flatMap((l): { project: string; tool: string }[] => {
+      const e = l.edit;
+      if ('plug' in e && l.on !== 'node') return [{ project: l.on.slice('project:'.length), tool: e.plug }];
+      if ('add' in e && Array.isArray(e.add.plug)) return e.add.plug.flatMap((tool) => (typeof tool === 'string' ? [{ project: String(e.add.slug), tool }] : []));
+      return [];
+    });
+    const calls = via === 'link' || !deps.projectCalls ? [] : plugs.flatMap(({ project, tool }) => {
+      if (holderOf(tool, here) !== undefined) return [];
+      const name = tool.slice(tool.lastIndexOf('/') + 1);
+      return deps.projectCalls!(project, name) ? [] : [callsNeedRule(name, project)];
+    });
+    return recorded({ ok: true, lines, text: [answerText(lines, deps.facts(asks[0]!).node, unset), ...reach, ...calls].join('\n') });
   };
 }
 

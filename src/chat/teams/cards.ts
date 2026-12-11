@@ -7,7 +7,7 @@
 //
 // Golden-tested: src/chat/teams/cards.test.ts pins every kind.
 
-import type { DialogView, HomeView, MessageView, PrivateView } from '../views.js';
+import { decidedAt, proposalWaits, type DialogView, type HomeView, type MessageView, type PrivateView } from '../views.js';
 import type { ProjectConfig } from '../../projects.js';
 import { fmtElapsed, prUrls } from '../../format.js';
 import { plural } from '../slack/blocks.js';
@@ -174,7 +174,7 @@ function renderProposal(v: Extract<MessageView, { kind: 'proposal' }>, nameOf?: 
   const asked = p.asker ? `Asked by ${person(p.asker)}` : 'Asked in a session nobody owns';
   const outcome = v.state === 'expired' ? 'Expired after seven days — nothing was changed' : `${v.state === 'applied' ? 'Applied' : 'Dismissed'}${v.by ? ` by ${person(v.by)}` : ''}`;
   // The note may be another node's answer, written there: escaped like the rest, so it writes no link of its own.
-  const foot = v.state === 'pending' ? `_${asked}. Nothing changes until somebody who may make this change applies it._` : `_${asked} · ${outcome}${v.note ? ` — ${teamsEsc(v.note)}` : ''}_`;
+  const foot = v.state === 'pending' ? `_${asked}. ${proposalWaits(p, code).join('')}_` : `_${asked} · ${outcome}${v.at ? `, ${decidedAt(v.at)}` : ''}${v.note ? ` — ${teamsEsc(v.note)}` : ''}_`;
   return {
     card: card(
       [

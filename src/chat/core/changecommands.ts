@@ -222,6 +222,8 @@ const cardView = (p: ChangeProposal, deps: ChangesChat, state: ProposalState, by
   proposal: proposalCard(p, deps.node, deps.secretSet),
   state,
   ...(by ? { by } : {}),
+  // A card somebody decided says when: it is not rewritten when the project changes later (an undo, another change).
+  ...(state === 'applied' || state === 'dismissed' ? { at: new Date(now(deps)).toISOString() } : {}),
   ...(note ? { note } : {}),
 });
 

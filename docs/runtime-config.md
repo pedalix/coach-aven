@@ -1126,10 +1126,18 @@ written into the history; a definition that carries one is refused, saying to tr
 context:<org>] repo:<owner>/<name> … [plug tool:<name> …]`, and a new tool with its plug as `/aven plug {…}` (the
 JSON object of the command line's `--define`). A change the typist may make is made at once and answered to them
 alone. Otherwise it becomes a *Proposed change* card in the conversation: what is asked, the project's tools before
-and after, who asked. Nothing changes until somebody presses **Apply**; the change is then that person's own ask,
-decided and recorded like any other, with the asker as its speaker. A refusal goes to the presser alone.
-**Dismiss** is the asker's, or anybody's who could apply it. A card waits seven days. With the switch off the four
-verbs are unknown commands, as today.
+and after, who asked, and who can make it happen: one of the node's operators or somebody a rule lets, and for a
+change of another node whoever that node lets. Nothing changes until somebody presses **Apply**; the change is then
+that person's own ask, decided and recorded like any other, with the asker as its speaker. A refusal goes to the
+presser alone. **Dismiss** is the asker's, or anybody's who could apply it. A card waits seven days. A card somebody
+applied or dismissed says who and when (`Applied by @Mira, 2026-12-10 14:05 UTC`): it states what was done then, and
+nothing rewrites it when the project changes later, by an undo for one. With the switch off the four verbs are
+unknown commands, as today.
+
+**Plugged is not allowed.** The answer to a plug of one of the node's own tools, and to an add that plugs one in, ends
+with who may call the tool while no rule opens it to the project's sessions: a session one of the node's operators
+opened may, and `allow project:<slug> call tool:<name>` lets every session of the project (a routine's too). Once
+such a rule is in force the answer says no more. See [`rules.md`](rules.md).
 
 **The agent proposes.** Where the switch is on, a session's `host` server has `propose_change`: the same edits, in
 the name of whoever spoke the turn. It only ever makes a card, even when the speaker could make the change, and the
