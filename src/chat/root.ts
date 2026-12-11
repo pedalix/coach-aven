@@ -128,7 +128,8 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
   if (writes.warning) log.warn(writes.warning);
   if (cfg.configWrites) completeHistory(cfg.projectsConfigPath, options.env ?? process.env, store);
   const fingerprint = loadedFingerprint(cfg.projectsConfigPath, 'start');
-  const reg: RegistryRef = { current: loadProjects(cfg.projectsConfigPath) };
+  // Where the bot writes the file a node may hold no project yet: its first comes from `add` (chat-write-path D20).
+  const reg: RegistryRef = { current: loadProjects(cfg.projectsConfigPath, undefined, { mayBeEmpty: cfg.configWrites }) };
   recordLoad(store, fingerprint, 'start'); // a start: no person
   // Every surface prepared before any starts (D7): a missing setting fails the boot naming the surface.
   const surfaces = new Map<ChatDriverName, PreparedSurface>();

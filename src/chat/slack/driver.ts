@@ -161,7 +161,7 @@ export function renderDialogView(v: DialogView): any {
 export function renderHomeView(v: HomeView): any[] {
   return v.kind === 'home'
     ? homeBlocks(v.projects, v.prefix, { ...(v.messaging ? { messaging: true } : {}), ...(v.outboundFiles ? { outboundFiles: true } : {}), ...(v.operatorControls ? { operatorControls: true } : {}), ...(v.rules ? { rules: true } : {}), ...(v.writes ? { writes: true } : {}), ...(v.operator ? { operator: v.operator } : {}), ...(v.notice ? { notice: v.notice } : {}) })
-    : onboardingHomeBlocks();
+    : onboardingHomeBlocks(v.empty);
 }
 
 // What a Slack interaction carries that the core never sees: the response_url responder,

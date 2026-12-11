@@ -24,12 +24,13 @@ import { loadProjects, type ProjectsRegistry } from '../../projects.js';
 import { createAuthority } from '../../authority.js';
 import { rulesAtBoot, type NodeSettings } from '../../ruletable.js';
 
-function setup(o: { flag?: boolean; projectConv?: boolean; rules?: boolean; writes?: boolean; servedAlso?: string } = {}) {
+function setup(o: { flag?: boolean; projectConv?: boolean; rules?: boolean; writes?: boolean; servedAlso?: string; noProjects?: boolean } = {}) {
   const store = new Store(join(mkdtempSync(join(tmpdir(), 'aven-operate-')), 'state.json'));
   const calls: { op: string; args: unknown[] }[] = [];
   const d = new Proxy({}, { get: (_t, op: string) => async (...args: unknown[]) => (calls.push({ op, args }), undefined) }) as unknown as ChatDriver;
   const cfg = { operatorControls: o.flag !== false, projectsConfigPath: '/nonexistent/projects.config.json' } as unknown as Config;
-  const reg = { current: { projects: [{ slug: 'atlas', repos: ['Org/atlas'] }, { slug: 'borealis', repos: ['Org/borealis'] }], workspaces: { H: ['atlas', 'borealis'], C: ['borealis'] } } };
+  // `noProjects`: a node that holds none yet, which loads only where the bot writes its configuration.
+  const reg = { current: o.noProjects ? { projects: [] } : { projects: [{ slug: 'atlas', repos: ['Org/atlas'] }, { slug: 'borealis', repos: ['Org/borealis'] }], workspaces: { H: ['atlas', 'borealis'], C: ['borealis'] } } };
   const engine = { slugForKey: () => 'atlas', hasKey: () => false } as unknown as TurnEngine;
   const ended: string[] = [];
   const pollers = { endGrant: async (g: { slug: string; capability: string }) => (ended.push(`${g.slug}:${g.capability}`), store.deleteGrant(g.slug, g.capability)) };
@@ -132,6 +133,18 @@ test('the Home view says the rules are on and writes are let exactly where the r
   // The web serves the same view itself (homeView): the same two fields.
   const v = setup({ flag: false, rules: true, writes: true }).core.homeView({ tenant: 'H', user: 'UDANA' });
   assert.ok(v.kind === 'home' && v.rules === true && v.writes === true);
+});
+
+// A node that holds no project (chat-write-path D20): its own workspace is told how the first one is added. A
+// client workspace, a stranger, and a node whose router answers no `add`, get the onboarding view they always got.
+test('Scenario: A node started with no project — the Home of its own workspace says so; nobody else\'s does', () => {
+  const t = setup({ flag: false, rules: true, writes: true, noProjects: true });
+  assert.deepEqual(t.core.homeView({ tenant: 'H', user: 'UDANA' }), { kind: 'onboarding', empty: true });
+  assert.deepEqual(t.core.homeView({ tenant: 'C', user: 'UCLIENT' }), { kind: 'onboarding' });
+  assert.deepEqual(t.core.homeView({ tenant: 'TNOBODY9', user: 'UX' }), { kind: 'onboarding' });
+  assert.deepEqual(setup({ flag: false, rules: true, noProjects: true }).core.homeView({ tenant: 'H', user: 'UDANA' }), { kind: 'onboarding' });
+  // A node with projects, seen from a workspace that has none of them: the plain view, as before.
+  assert.deepEqual(setup({ flag: false, rules: true, writes: true }).core.homeView({ tenant: 'TNOBODY9', user: 'UX' }), { kind: 'onboarding' });
 });
 
 test('the ⚙️ Session card shows the session\'s id and its owner with the rules on, and nothing new without them', async () => {
@@ -358,6 +371,21 @@ test('a reload records the config it loaded and who asked; the reply text and th
   assert.deepEqual({ ...rec, at: undefined }, { fingerprint: configFingerprint(t.path), at: undefined, by: 'U0OWEN' });
   assert.ok(Date.parse(rec!.at) >= before && Date.parse(rec!.at) <= Date.now());
   assert.deepEqual(t.rest(), t.seed, 'every other record as it was');
+});
+
+test('Scenario: Not where the bot does not write — a reload of a list emptied by hand keeps the registry in force; where the bot writes its file the same list loads', () => {
+  const t = installation();
+  const store = new Store(t.statePath);
+  const reg = { current: loadProjects(t.path) };
+  const pollers = { endGrant: async () => {} } as never;
+  writeFileSync(t.path, JSON.stringify({ projects: [] }));
+  const reply = createOperate({ cfg: t.cfg, store, reg, pollers, homeTeamId: 'T0HARBOR' }).reload('T0HARBOR', 'U0OWEN');
+  assert.match(reply, /with at least one project — an empty list loads only where the bot writes this file/);
+  assert.match(reply, /_The previous config stays active\._$/);
+  assert.deepEqual(reg.current.projects.map((p) => p.slug), ['shop'], 'the registry in force stays');
+  const writing = createOperate({ cfg: { ...t.cfg, configWrites: true }, store, reg, pollers, homeTeamId: 'T0HARBOR' });
+  assert.match(writing.reload('T0HARBOR', 'U0OWEN'), /^:arrows_counterclockwise: Config reloaded — 0 project\(s\) \(removed: shop\)\./);
+  assert.deepEqual(reg.current.projects.map((p) => p.slug), []);
 });
 
 // The person a reload records is the one who typed `/aven reload` or pressed the Home's reload button: the two callers

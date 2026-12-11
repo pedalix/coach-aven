@@ -10,6 +10,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply, fits, type ConfigEdit, type ConfigJson, type FitsContext, type HistoryLine, type ToolDefinition } from './changes.js';
+import { configWritesEnv } from './config.js';
 import { completeHistory, configText, createConfigStore, NOT_IN_FORCE, NOT_LET, readHistory, type ConfigStore } from './confighistory.js';
 import { configFingerprint } from './inventory.js';
 import { historyPath } from './paths.js';
@@ -102,7 +103,7 @@ function scratch(config: ConfigJson, o: { mode?: number; prompts?: Record<string
   };
   const load = (at: string, by?: string): void => {
     const fingerprint = configFingerprint(path);
-    current = loadProjects(path, env);
+    current = loadProjects(path, env, { mayBeEmpty: configWritesEnv(env, path).on }); // as chat/root.ts loads it
     state.setConfigLoaded({ fingerprint, at, ...(by ? { by } : {}) });
   };
   const start = (at: string): string | undefined => {
@@ -612,4 +613,45 @@ test('an undone add leaves no project: the file is again what it was, and a stop
   assert.match(t.restart() ?? '', /completed/);
   assert.equal(readFileSync(t.path, 'utf8'), original);
   assert.deepEqual(t.reg.current.projects.map((p) => p.slug), ['ops']);
+});
+
+// ── a node that holds no project (design D20) ────────────────────────────────────────────────────────────
+
+/** A new node's file: no project yet. */
+const NONE: ConfigJson = { projects: [] };
+const FIRST: ConfigEdit = { add: { slug: 'shop', repos: ['Owen-example/shop'] } };
+const AT_VM: FitsContext = { node: 'vm', from: 'vm', sandboxes: [] };
+
+test('Scenario: A node started with no project — the empty file loads where the bot writes it, and the first project comes from an add', () => {
+  const s = scratch(NONE);
+  assert.deepEqual(s.reg.current.projects.map((p) => p.slug), []);
+  assert.ok(change(s, [[FIRST, NODE]], AT_VM, 'cli').ok);
+  assert.deepEqual(fileOf(s), { projects: [{ slug: 'shop', repos: ['Owen-example/shop'] }] });
+  assert.deepEqual(s.reg.current.projects.map((p) => p.slug), ['shop']);
+  assert.deepEqual(s.history().map((l) => [l.on, l.project, l.before]), [['node', 'shop', null]]);
+});
+
+test('Scenario: The only project taken out — the undo of its add leaves a node with no project, which the next start loads', () => {
+  const s = scratch(NONE);
+  const none = readFileSync(s.path, 'utf8');
+  assert.ok(change(s, [[FIRST, NODE]], AT_VM, 'cli').ok);
+  const undone = change(s, [[{ undo: true, project: 'shop' }, NODE]], AT_VM, 'cli', '2026-12-10T10:00:00.000Z');
+  assert.ok(undone.ok, undone.ok ? '' : undone.why);
+  assert.equal(readFileSync(s.path, 'utf8'), none, 'the file is again the empty node');
+  assert.deepEqual(s.reg.current.projects.map((p) => p.slug), []);
+  assert.equal(s.restart(), undefined, 'nothing to complete');
+  assert.deepEqual(s.reg.current.projects.map((p) => p.slug), []);
+  // Stopped between the undo's line and the file: the start takes the project out, and the empty file passes its checks.
+  const t = scratch(NONE);
+  assert.ok(change(t, [[FIRST, NODE]], AT_VM, 'cli').ok);
+  stopped(t, () => change(t, [[{ undo: true, project: 'shop' }, NODE]], AT_VM, 'cli', '2026-12-10T10:00:00.000Z'));
+  assert.match(t.restart() ?? '', /completed/);
+  assert.equal(readFileSync(t.path, 'utf8'), none);
+  assert.deepEqual(t.reg.current.projects.map((p) => p.slug), []);
+});
+
+test('a node with projects keeps one: taking the last of them out by hand is still a file the checks refuse where the bot does not write', () => {
+  // The same text, judged as an installation without CONFIG_WRITES judges it at a start and a reload.
+  assert.throws(() => parseRegistry(configText(NONE), 'projects.config.json', { RULES: '1' }), /at least one project — an empty list loads only where the bot writes this file/);
+  assert.deepEqual(parseRegistry(configText(NONE), 'projects.config.json', { RULES: '1' }, { mayBeEmpty: true }).projects, []);
 });

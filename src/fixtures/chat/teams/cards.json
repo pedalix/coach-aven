@@ -653,6 +653,9 @@
     },
     "onboarding": {
       "text": "👋 I'm CoachAven. This installation serves no projects yet — ask your operator to bind a channel."
+    },
+    "onboardingEmpty": {
+      "text": "👋 I'm CoachAven. This node has no project yet. One of its operators adds the first: `/add project:<slug> repo:<owner>/<name>`. The answer says where the project is reached."
     }
   }
 }

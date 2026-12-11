@@ -33,6 +33,8 @@ project or the node, and the record says who did. It edits the structures `share
   organisation the ask is made in, or to none. Nothing is built until the project's first session, and the answer
   says where the project is reached, or that nothing reaches it yet. `undo` takes the project out again only before
   the node has built a sandbox for it.
+- **A node may start with no project.** Where the bot writes its configuration, an empty `projects` list loads, and
+  the node says how its first project is added. Everywhere else an empty list fails the load, as before.
 - **A new tool comes with its plug.** Defining a tool the node does not have is a `change` on the node. It is
   asked on the node itself, together with the plug, and both must be allowed for the same person.
 - **The node writes its own configuration.** It writes the same file. A change is checked by the code that

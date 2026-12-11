@@ -199,7 +199,7 @@ export function createConfigStore(deps: ConfigStoreDeps): ConfigStore {
       if (!configWritesEnv(env, path).on) return { ok: false, why: NOT_LET };
       const text = configText(config);
       try {
-        parseRegistry(text, path, env);
+        parseRegistry(text, path, env, { mayBeEmpty: true }); // in force here: the undo of a node's only project leaves none
       } catch (e) {
         return { ok: false, why: message(e) };
       }
@@ -231,7 +231,7 @@ export function createConfigStore(deps: ConfigStoreDeps): ConfigStore {
       let next: ProjectsRegistry;
       try {
         fingerprint = configFingerprint(path); // before the load, as at a start and a reload
-        next = loadProjects(path, env);
+        next = loadProjects(path, env, { mayBeEmpty: true });
       } catch (e) {
         // The text passed the checks a moment ago, so only a file beside it (a prompt) failed: the file goes back to
         // what it was, so the next boot loads what this one did, and the lines out.
@@ -374,7 +374,7 @@ export function completeHistory(path: string, env: Env, state: Pick<Store, 'getC
   };
   const text = configText(config);
   try {
-    parseRegistry(text, path, env);
+    parseRegistry(text, path, env, { mayBeEmpty: true });
   } catch (e) {
     return notMade(`the file it would make fails its checks: ${message(e)}`);
   }

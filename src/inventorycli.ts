@@ -100,7 +100,8 @@ export async function runInventory(args: { slug?: string; json?: boolean }, io: 
   let fingerprint: string;
   try {
     path = settingPath(io.env.PROJECTS_CONFIG_PATH, io.env) ?? projectsConfigDefault(io.env);
-    reg = quietly(io.err, () => loadProjects(path, io.env)); // its own message, the one the bot stops its start with
+    // Its own message, the one the bot stops its start with; and the bot's own judgment of an empty list (it loads where the bot writes the file).
+    reg = quietly(io.err, () => loadProjects(path, io.env, { mayBeEmpty: configWritesEnv(io.env, path).on }));
     // The files the registry was just read from, to compare with the load the bot recorded (configLoaded in
     // state.json); a file the loader skips but cannot be read either (a prompt of an unlisted slug) fails here.
     fingerprint = configFingerprint(path);

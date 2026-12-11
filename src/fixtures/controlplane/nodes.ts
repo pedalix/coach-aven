@@ -343,7 +343,7 @@ export async function boot(i: Installed, mesh: LocalNodes, fetchFn: typeof fetch
   const writes = configWritesEnv(env, path);
   if (writes.on) completeHistory(path, env, store);
   const fingerprint = loadedFingerprint(path, 'start');
-  const reg: RegistryRef = { current: loadProjects(path, env) };
+  const reg: RegistryRef = { current: loadProjects(path, env, { mayBeEmpty: writes.on }) };
   recordLoad(store, fingerprint, 'start');
   const surface: PlaneSurface =
     spec.chat === 'slack'

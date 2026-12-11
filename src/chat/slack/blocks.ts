@@ -1056,9 +1056,25 @@ export function notConfiguredText(): string {
 
 // The Home tab for a workspace that installed the app but has no projects mapped yet —
 // the onboarding view of the tenant gate (never the fleet's project list).
+// `empty`: the node's own workspace on a node that holds no project yet (views.ts) — the first one comes from `add`.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack block union
-export function onboardingHomeBlocks(): any[] {
+export function onboardingHomeBlocks(empty?: boolean): any[] {
   const contact = process.env.AVEN_CONTACT || 'the CoachAven team';
+  if (empty) {
+    return [
+      { type: 'header', text: { type: 'plain_text', text: '🧭 CoachAven' } },
+      {
+        type: 'section',
+        text: {
+          type: 'mrkdwn',
+          text:
+            "I'm a coding agent that lives in project channels — I investigate, build, and open PRs without leaving Slack.\n\n" +
+            `*This node has no project yet.* One of its operators adds the first, in any channel: \`${CMD} add project:<slug> repo:<owner>/<name>\`. ` +
+            'The answer says where the project is reached.',
+        },
+      },
+    ];
+  }
   return [
     { type: 'header', text: { type: 'plain_text', text: '🧭 CoachAven' } },
     {

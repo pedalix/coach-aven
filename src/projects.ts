@@ -198,17 +198,27 @@ export interface RegistryRef {
   current: ProjectsRegistry;
 }
 
+/**
+ * What the caller knows that the file does not say. `mayBeEmpty`: the bot writes this file (CONFIG_WRITES in force,
+ * config.ts configWritesEnv — not imported here: importing config.ts loads .env), so a node may hold no project and
+ * get its first one from `add` (chat-write-path D20). Everywhere else an empty list stays an error: a list emptied
+ * by a hand edit would take every project out at the next reload, where a refused reload keeps the registry in force.
+ */
+export interface LoadOptions {
+  mayBeEmpty?: boolean;
+}
+
 // The registry in force: the file read, then parseRegistry's checks, then the prompts beside it. Boot and
 // `/aven reload` call this. `env` is read for checks only (the installation gateway client, BITBUCKET_TOKEN,
 // composerAuth refs, RULES); tests inject it.
-export function loadProjects(path: string, env: Record<string, string | undefined> = process.env): ProjectsRegistry {
+export function loadProjects(path: string, env: Record<string, string | undefined> = process.env, opts: LoadOptions = {}): ProjectsRegistry {
   if (!existsSync(path)) {
     throw new Error(
       `Project registry not found at ${path}. Copy projects.config.example.json → ` +
         `projects.config.json (or set PROJECTS_CONFIG_PATH).`,
     );
   }
-  const reg = parseRegistry(readFileSync(path, 'utf8'), path, env);
+  const reg = parseRegistry(readFileSync(path, 'utf8'), path, env, opts);
   // System prompts live as markdown files BESIDE the config — projects.d/<slug>.md —
   // instead of multi-KB one-line JSON strings (diffable, editable, no JSON escaping).
   // A file, when present and non-empty, WINS over the JSON `systemPrompt` field (kept as
@@ -230,10 +240,13 @@ export function loadProjects(path: string, env: Record<string, string | undefine
  * `config-writes` D5). Reads no file and no process.env: `path` only names the file in the messages, and the
  * prompts in projects.d/ are the loader's to add. A fresh object every call: the checks normalise in place.
  */
-export function parseRegistry(json: string, path: string, env: Record<string, string | undefined>): ProjectsRegistry {
+export function parseRegistry(json: string, path: string, env: Record<string, string | undefined>, opts: LoadOptions = {}): ProjectsRegistry {
   const reg = JSON.parse(json) as ProjectsRegistry;
-  if (!Array.isArray(reg.projects) || reg.projects.length === 0) {
-    throw new Error(`${path}: expected { "projects": [ … ] } with at least one project`);
+  if (!Array.isArray(reg.projects) || (reg.projects.length === 0 && !opts.mayBeEmpty)) {
+    throw new Error(
+      `${path}: expected { "projects": [ … ] } with at least one project` +
+        (Array.isArray(reg.projects) ? ' — an empty list loads only where the bot writes this file (CONFIG_WRITES=1 with RULES=1): there the first project comes from `add`' : ''),
+    );
   }
   for (const p of reg.projects) {
     if (!p.slug || !Array.isArray(p.repos) || p.repos.length === 0) {
@@ -457,7 +470,8 @@ export function teamProjects(
  */
 export function noProjectsReason(reg: ProjectsRegistry, tenantId: string | undefined, homeTenant: string | undefined): string {
   const lead = 'This workspace has no projects configured yet';
-  if (!reg.projects.length) return `${lead}: the installation's project registry lists none.`;
+  // An empty registry loads only where the bot writes it (LoadOptions.mayBeEmpty), so `add` is there to name.
+  if (!reg.projects.length) return `${lead}: the installation's project registry lists none. One of this node's operators adds the first with \`add project:<slug> repo:<owner>/<name>\`.`;
   const id = tenantId ?? homeTenant;
   if (!reg.workspaces) {
     return `${lead}: it is not this installation's home workspace${id ? ` (${id})` : ''}, and the project registry has no \`workspaces\` block to serve others — an operator adds one with this workspace's id and its projects.`;

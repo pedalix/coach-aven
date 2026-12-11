@@ -63,6 +63,7 @@ const dialogs: Record<string, DialogView> = {
 const homes: Record<string, HomeView> = {
   home: { kind: 'home', projects: [{ slug: 'alpha', repos: ['Org/alpha'] }, { slug: 'beta', repos: ['Org/beta', 'Org/beta-infra'] }] as never, prefix: 'aven-', messaging: true },
   onboarding: { kind: 'onboarding' },
+  onboardingEmpty: { kind: 'onboarding', empty: true },
 };
 
 test('every view kind renders to its golden fragment', () => {

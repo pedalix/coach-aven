@@ -103,7 +103,7 @@ export function createOperate(deps: OperateDeps): Operate {
         const before = reg.current.projects.map((p) => p.slug);
         // Fingerprinted before the load, as at start (root.ts): a file changed in between reads as pending, never in force.
         const fingerprint = loadedFingerprint(cfg.projectsConfigPath, 'reload');
-        const next = loadProjects(cfg.projectsConfigPath);
+        const next = loadProjects(cfg.projectsConfigPath, undefined, { mayBeEmpty: cfg.configWrites });
         reg.current = next;
         // The registry in force is the new one: the inventory compares the files on disk with this (agent-inventory D5).
         recordLoad(store, fingerprint, 'reload', by);

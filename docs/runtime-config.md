@@ -1158,6 +1158,13 @@ reads `not allowed on <node>`. A typed change of another node's project is never
 `propose_change` for one is, and Apply sends the presser's own ask. A new tool is never defined from afar: its
 credential is put on the machine that will hold it, by somebody there.
 
+**A node with no project.** Where the bot writes its configuration, `{"projects": []}` loads: the node starts
+with no project and gets its first from `add project:<slug> repo:<owner>/<name>` — `/aven add …` in any Slack
+channel, to the bot on Teams, and `aven add …` on the node's command line for the web chat, which has no room to
+type in until a project exists. The Home of the node's own workspace says so. The undo of the node's only project
+(before it has a sandbox) leaves it with none again. Without `CONFIG_WRITES` in force an empty list still stops the
+start, and a reload of one keeps the registry in force: a list emptied by a hand edit takes no project out.
+
 **The ops repository.** Where an installation's configuration travels from an ops checkout (`npm run ops -- <slug>
 export`), the box's file can now be newer than the checkout's. `import` pulls `projects.history.jsonl` with the
 configuration; `export` counts the box's history lines first and refuses while the box has more than the checkout's

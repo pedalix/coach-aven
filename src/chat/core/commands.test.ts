@@ -484,7 +484,7 @@ function writable(o: { node?: string; file?: ConfigJson; surface?: ChatDriverNam
   const env = { AVEN_DIR: dir, RULES: '1', CONFIG_WRITES: '1' };
   const settings: NodeSettings = { installation: name, surfaces: [{ name: surface, home: HOME }], operatorControls: true };
   const store = new Store(join(dir, 'state.json'));
-  const reg = { current: loadProjects(path, env) };
+  const reg = { current: loadProjects(path, env, { mayBeEmpty: true }) }; // as a start loads it where the bot writes the file
   store.setConfigLoaded({ fingerprint: configFingerprint(path), at: '2026-12-10T08:00:00.000Z' });
   const booted = rulesAtBoot(true, store, settings, env)!;
   const clock = { now: T0 };
@@ -588,6 +588,16 @@ test('Scenario: Nothing is built when a project is added — Owen adds `clientsi
   assert.match(answer, /`clientsite` is reached on `vm` in the web room `#clientsite`\. Nothing was built for it/);
   assert.ok(n.reg.current.projects.some((p) => p.slug === 'clientsite'));
   assert.deepEqual([n.store.projectSlugs(), n.posts, n.questions], [[], [], []], 'no sandbox record, no message, no turn');
+});
+
+test('Scenario: The first project — on a node that holds none a question is answered with how one is added, and Owen\'s `/aven add`, typed in any channel, makes it', async () => {
+  const n = writable({ file: { projects: [] } });
+  assert.match(await n.type('U0OWEN', 'what is deployed', 'C0ANY'), /registry lists none\. One of this node's operators adds the first with `add project:<slug> repo:<owner>\/<name>`\./);
+  const answer = await n.type('U0OWEN', 'add project:shop repo:owen/shop', 'C0ANY');
+  assert.match(answer, /^Done: added `shop` to `server`\.\n/);
+  assert.match(answer, /`shop` is reached on `server` /);
+  assert.deepEqual(n.reg.current.projects.map((p) => p.slug), ['shop']);
+  assert.deepEqual([n.store.projectSlugs(), n.questions], [[], []], 'nothing built, no turn');
 });
 
 test('Scenario: Asked as a change of the project — a rule lets Sam change `clientsite` and nothing more; its last line is its add; his `/aven undo` in the room `#clientsite` becomes a proposal, as the undo of the add, on the node', async () => {

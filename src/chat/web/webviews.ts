@@ -320,6 +320,11 @@ export function renderDialogView(v: DialogView, c: RenderCtx = {}): RenderedDial
 // organization), with the room links the web serves.
 
 export function renderHomeView(v: HomeView, rooms: (slug: string) => string | undefined = () => undefined): Html {
+  // `empty`: a node that holds no project yet (views.ts). A command needs a room to be typed in, and there is none,
+  // so the first project comes from the node's command line.
+  if (v.kind === 'onboarding' && v.empty) {
+    return h`<p>👋 I'm CoachAven. This node has no project yet. One of its operators adds the first from the node's command line:</p><p><code>aven add project:&lt;slug&gt; repo:&lt;owner&gt;/&lt;name&gt;</code></p><p>Its room then appears here.</p>`;
+  }
   if (v.kind === 'onboarding') return h`<p>👋 I'm CoachAven. This installation serves no projects yet — ask your operator to add one.</p>`;
   const projects = v.projects.map((p) => {
     const url = rooms(p.slug);
