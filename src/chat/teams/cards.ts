@@ -71,7 +71,8 @@ export function answerCard(v: Extract<MessageView, { kind: 'answer' }>, tally?: 
 
 const liveActions = (turnId: string) => [dialog('🧭 Show steps', 'show_trail', turnId), execute('✖ Cancel', 'cancel_turn', turnId)];
 
-export function renderMessageView(v: MessageView): TeamsMessage {
+// `nameOf`: a person's display name as the driver knows it, for the people a card names in its own text (a proposal's).
+export function renderMessageView(v: MessageView, nameOf?: (id: string) => string | undefined): TeamsMessage {
   switch (v.kind) {
     case 'status':
       return { card: card([text(mrkdwnToTeams(v.line || '…'))], liveActions(v.turnId)) };
@@ -129,7 +130,61 @@ export function renderMessageView(v: MessageView): TeamsMessage {
       return { text: `🎫 **[${v.ticket.id}](${v.url})** — ${v.ticket.summary}${v.flaggedBy ? `\n\n_flagged by ${v.flaggedBy}_` : ''}` };
     case 'question':
       return renderQuestion(v);
+    case 'proposal':
+      return renderProposal(v, nameOf);
   }
+}
+
+// A change of the configuration held for a person's Apply (chat-write-path D8), with the same action ids and value
+// as Slack. A definition shows its address without the query, its headers' names and its secrets marked set or
+// not, never a value. A card carries no mention entities, so a person is `@Name` as the driver's roster knows them
+// (`nameOf`), else the plain `@id`, as `teamsMentions` shows one it has no name for.
+// What the asker wrote cannot write markdown of its own: its markup characters are escaped, and a backtick becomes
+// U+02CB, which looks like one, so it closes no code span whether Teams renders code spans in a card or not (the
+// view already showed newlines and bidi controls as text: views.ts shownText).
+const PROPOSAL_HEAD: Record<Extract<MessageView, { kind: 'proposal' }>['state'], string> = { pending: '🛠 **Proposed change:**', applied: '✅ **Applied:**', dismissed: '🚫 **Dismissed:**', expired: '⌛ **Expired:**' };
+const teamsEsc = (s: string): string => s.replace(/`/g, '\u{2cb}').replace(/[\\*_[\]()<>~]/g, '\\$&');
+function renderProposal(v: Extract<MessageView, { kind: 'proposal' }>, nameOf?: (id: string) => string | undefined): TeamsMessage {
+  const p = v.proposal;
+  const code = (s: string) => `\`${teamsEsc(s)}\``;
+  const codes = (xs: readonly string[]) => (xs.length ? xs.map(code).join(', ') : '_none_');
+  const person = (id: string) => `@${teamsEsc(nameOf?.(id) ?? id)}`;
+  const edits = p.edits.flatMap((e): string[] => {
+    if ('plug' in e) return [`• plug ${code(e.plug)}`];
+    if ('unplug' in e) return [`• unplug ${code(e.unplug)}`];
+    if ('undo' in e) return ['project' in e ? `• undo the add of ${code(e.project)}` : `• undo the last change of ${code(p.project)}`];
+    if ('add' in e) {
+      const a = e.add;
+      return [
+        `• add ${code(a.slug)} ${a.organisation !== undefined ? `in the context of ${code(a.organisation)}` : 'as a local project'}`,
+        `◦ repositories: ${codes(a.repos)}`,
+        `◦ plugs in: ${codes(a.plug)}`,
+      ];
+    }
+    const d = e.define;
+    const unset = d.secrets.filter((s) => !s.set);
+    return [
+      `• define ${code(d.name)} at ${d.address ? `${code(d.address)}${d.query ? ' (with a query, not shown)' : ''}` : '_no valid address_'}`,
+      ...(d.headers.length ? [`◦ headers: ${codes(d.headers)}`] : []),
+      ...(d.secrets.length
+        ? [`◦ secrets, kept on ${code(p.node)}: ${d.secrets.map((s) => `${code(s.name)} ${s.set ? 'set' : '**not set**'}`).join(', ')}${unset.length ? ` — ${unset.map((s) => code(`aven secret set ${d.name} ${s.name}`)).join(', ')} there` : ''}`]
+        : []),
+    ];
+  });
+  const asked = p.asker ? `Asked by ${person(p.asker)}` : 'Asked in a session nobody owns';
+  const outcome = v.state === 'expired' ? 'Expired after seven days — nothing was changed' : `${v.state === 'applied' ? 'Applied' : 'Dismissed'}${v.by ? ` by ${person(v.by)}` : ''}`;
+  const foot = v.state === 'pending' ? `_${asked}. Nothing changes until somebody who may make this change applies it._` : `_${asked} · ${outcome}${v.note ? ` — ${v.note}` : ''}_`;
+  return {
+    card: card(
+      [
+        text(`${PROPOSAL_HEAD[v.state]} ${code(p.project)} on ${code(p.node)}`),
+        text(edits.join('\n\n')),
+        ...(p.tools ? [text(`Tools of ${code(p.project)}: ${codes(p.tools.before)} → ${codes(p.tools.after)}`)] : []),
+        text(foot, { isSubtle: true }),
+      ],
+      v.state === 'pending' ? [execute('Apply', 'proposal_apply', p.id), execute('Dismiss', 'proposal_dismiss', p.id)] : [],
+    ),
+  };
 }
 
 function renderQuestion(v: Extract<MessageView, { kind: 'question' }>): TeamsMessage {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { Store } from './state.js';
+import { PROPOSAL_TTL_MS, Store, proposalExpired } from './state.js';
 import type { InTask, OutTask } from './messaging/records.js';
 
 // A Store backed by a throwaway temp file (path injection keeps the real state.json safe).
@@ -69,6 +69,16 @@ test('routines — id is max(existing)+1 (can reuse a freed number)', () => {
   store.addRoutine(routine()); // r2
   store.deleteRoutine('r2');
   assert.equal(store.addRoutine(routine()).id, 'r2'); // max is r1 → next r2
+});
+
+test('projectSlugs — the slugs a sandbox was named for: none at first, one per record, kept across a restart', () => {
+  const { store, path } = freshStore();
+  assert.deepEqual(store.projectSlugs(), []);
+  store.upsertProject('shop', 'bluefin/shop');
+  store.upsertProject('caldora', 'bluefin/caldora');
+  store.upsertProject('shop', 'bluefin/shop'); // a second session of it
+  assert.deepEqual(store.projectSlugs().sort(), ['caldora', 'shop']);
+  assert.deepEqual(new Store(path).projectSlugs().sort(), ['caldora', 'shop']);
 });
 
 test('grants — one per (project, capability): a repeat replaces, survives a reload, delete removes', () => {
@@ -494,4 +504,110 @@ test('project settings — the last housekeeping pass is kept beside the others'
   store.patchProjectSettings('caldora', { autoReview: true });
   store.patchProjectSettings('caldora', { housekeeping: { at: '2026-03-02T03:04:05.000Z', summary: 'disk 41%' } });
   assert.deepEqual(new Store(path).getProjectSettings('caldora'), { autoReview: true, housekeeping: { at: '2026-03-02T03:04:05.000Z', summary: 'disk 41%' } });
+});
+
+// ── change proposals (OpenSpec chat-write-path D8, task 4.2) ───────────────────────────────────────
+// Sam asks in a thread of `shop` for `server`'s own new tool `tracker`, with its plug; the card waits for a person.
+const proposal = () => ({
+  project: 'shop',
+  conversation: 'thread:1733832000.0004',
+  asks: [
+    { on: { kind: 'node' as const, name: '' }, edit: { define: { name: 'tracker', url: 'https://tracker.bluefin.example/mcp', headers: { Authorization: 'Bearer ${secret:TOKEN}' } } } },
+    { on: { kind: 'project' as const, name: 'shop' }, edit: { plug: 'tracker' } },
+  ],
+  shown: { before: ['monitoring', 'orders'], after: ['monitoring', 'orders', 'tracker'] },
+  asker: 'U0SAM',
+});
+
+test('change proposals — the store names the id, the time and the pending state; the card and the decision are patched; it all survives a reload (After a restart)', () => {
+  const { store, path } = freshStore();
+  const now = Date.parse('2026-12-10T09:00:00.000Z');
+  const p = store.addProposal(proposal(), now);
+  assert.match(p.id, /^[0-9a-f]{24}$/);
+  assert.deepEqual(p, { ...proposal(), id: p.id, at: '2026-12-10T09:00:00.000Z', state: 'pending' });
+  assert.notEqual(store.addProposal(proposal(), now).id, p.id, 'each proposal its own id');
+  store.patchProposal(p.id, { card: { conv: 'C0SHOP', id: '1733832000.0005', thread: '1733832000.0004' } });
+  // A restart: a new Store over the same file has it as it was, with its card.
+  const reloaded = new Store(path);
+  assert.deepEqual(reloaded.getProposal(p.id), { ...p, card: { conv: 'C0SHOP', id: '1733832000.0005', thread: '1733832000.0004' } });
+  reloaded.patchProposal(p.id, { state: 'applied' });
+  assert.equal(new Store(path).getProposal(p.id)?.state, 'applied');
+  assert.deepEqual(new Store(path).getProposal(p.id)?.asks, proposal().asks, 'what it asks never changes');
+  assert.equal(store.getProposal('f'.repeat(24)), undefined);
+  assert.equal(store.patchProposal('f'.repeat(24), { state: 'dismissed' }), undefined);
+});
+
+test('change proposals — one expires after seven days; the held messages’ sweep keeps it past that for a late Apply and drops it with them, with or without a messaging block', () => {
+  const { store, path } = freshStore();
+  const at = Date.parse('2026-12-10T09:00:00.000Z');
+  const p = store.addProposal(proposal(), at);
+  assert.equal(proposalExpired(p, at + PROPOSAL_TTL_MS), false, 'seven days to the millisecond still applies');
+  assert.equal(proposalExpired(p, at + PROPOSAL_TTL_MS + 1), true);
+  assert.equal(PROPOSAL_TTL_MS, 7 * DAY_MS);
+  // Mira presses Apply eight days later (the scenario "Stale"): the record is there, so she is told it expired and the card says what it proposed.
+  assert.equal(store.pruneMessaging(30 * DAY_MS, at + 8 * DAY_MS), 0);
+  assert.ok(store.getProposal(p.id));
+  assert.equal('messaging' in JSON.parse(readFileSync(path, 'utf8')), false, 'no messaging block is needed or made');
+  const fresh = store.addProposal(proposal(), at + 20 * DAY_MS);
+  assert.equal(store.pruneMessaging(30 * DAY_MS, at + 30 * DAY_MS + 1), 1);
+  assert.equal(new Store(path).getProposal(p.id), undefined, 'the sweep’s write persists it');
+  assert.ok(new Store(path).getProposal(fresh.id));
+});
+
+test('change proposals — a state.json written by today’s release has none and gets none from reads or a sweep; the retired `proposals` key still goes, `changeProposals` stays', () => {
+  const { path } = freshStore();
+  const today = JSON.stringify({ projects: {}, chats: { 'thread:1.2': { threadTs: 'thread:1.2', slug: 'caldora', updatedAt: '2026-12-10T09:00:00.000Z' } } });
+  writeFileSync(path, today);
+  const store = new Store(path);
+  assert.equal(store.getProposal('a'.repeat(24)), undefined);
+  assert.equal(store.pruneMessaging(30 * DAY_MS), 0);
+  assert.equal(readFileSync(path, 'utf8'), today, 'nothing written');
+  store.addRoutine(routine());
+  assert.equal('changeProposals' in JSON.parse(readFileSync(path, 'utf8')), false);
+  const kept = { ...proposal(), id: 'a'.repeat(24), at: '2026-12-10T09:00:00.000Z', state: 'pending' };
+  writeFileSync(path, JSON.stringify({ projects: {}, proposals: { 'p-1': { id: 'p-1' } }, changeProposals: { [kept.id]: kept } }));
+  const both = new Store(path);
+  both.addRoutine(routine());
+  const saved = JSON.parse(readFileSync(path, 'utf8'));
+  assert.equal('proposals' in saved, false);
+  assert.deepEqual(saved.changeProposals, { [kept.id]: kept });
+});
+
+test('change proposals — stamped with their conversation’s tenant and surface; per-tenant export and purge cover them (the multi-tenancy invariant)', () => {
+  const { store, path } = freshStore();
+  const client = store.addProposal({ ...proposal(), conversation: `web:${TENANT}:thread:1.2` });
+  const home = store.addProposal(proposal());
+  assert.equal(client.teamId, TENANT);
+  assert.equal(client.surface, 'web');
+  assert.equal('teamId' in home, false, 'home: no field, as a chat’s');
+  assert.equal('surface' in home, false);
+  // The key decides, never what a caller passed.
+  const forged = store.addProposal({ ...proposal(), teamId: 'T0EVIL999', surface: 'teams' } as never);
+  assert.equal('teamId' in forged || 'surface' in forged, false);
+  assert.deepEqual(store.exportTenant(TENANT).changeProposals.map((p) => p.id), [client.id]);
+  assert.deepEqual(store.exportTenant(undefined).changeProposals.map((p) => p.id).sort(), [home.id, forged.id].sort());
+  assert.equal(store.purgeTenant(TENANT).changeProposals, 1);
+  assert.equal(new Store(path).getProposal(client.id), undefined, 'the purge persists');
+  assert.ok(new Store(path).getProposal(home.id), 'home’s stays');
+  // A state that never had a proposal: purge counts what it always counted (the test above pins the shape).
+  assert.equal('changeProposals' in freshStore().store.purgeTenant(TENANT), false);
+});
+
+// ── the link between nodes (OpenSpec node-login, tasks 4.4 and 5.3): the table of nodes, the seen ids, the last listing ──
+test('the link — absent until written; the table of nodes, the seen ids and the last listing survive a restart; an empty listing is forgotten', () => {
+  const { store, path } = freshStore();
+  assert.deepEqual([store.linkNodes(), store.linkSeen(), store.linkListed()], [{}, {}, []]);
+  store.setLinkListed([]); // a node in no organisation that never listed itself
+  assert.equal(existsSync(path), false, 'an installation in no organisation never writes the block');
+  const row = { sign: 'S'.repeat(43), box: 'B'.repeat(43), since: 1, orgs: { ['O'.repeat(43)]: 2 } };
+  store.setLinkNodes({ server: row });
+  store.setLinkSeen({ ['server/' + 'a'.repeat(24)]: 3 });
+  store.setLinkListed(['O'.repeat(43)]);
+  const after = new Store(path); // a restart
+  assert.deepEqual(after.linkNodes(), { server: row });
+  assert.deepEqual(after.linkSeen(), { ['server/' + 'a'.repeat(24)]: 3 });
+  assert.deepEqual(after.linkListed(), ['O'.repeat(43)]);
+  after.setLinkListed([]); // the withdrawal went out
+  assert.deepEqual(new Store(path).linkListed(), []);
+  assert.equal('listed' in (JSON.parse(readFileSync(path, 'utf8')) as { link: object }).link, false);
 });

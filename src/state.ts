@@ -1,5 +1,8 @@
+import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { log } from './log.js';
+import type { ConfigEdit } from './changes.js';
+import type { Thing } from './rules.js';
 import { statePath } from './paths.js';
 import { splitTeam } from './teamkeys.js';
 import type { TeamAccess } from './access.js';
@@ -8,6 +11,8 @@ import type { ChatSetValue, OperatorEntry } from './operators.js';
 import { countKeyDay, inTaskKey, isOpen, type DeliveryRecord, type HeldMessage, type InTask, type MessagingState, type OutTask } from './messaging/records.js';
 import type { Marks } from './messaging/protocol.js';
 import type { OutboxRecord, RecordStore } from './messaging/transport.js';
+import type { NodeTable } from './messaging/nodes.js';
+import type { Seen } from './messaging/link.js';
 
 // MVP state store: a single JSON file mapping projects → their warm sandbox, plus
 // chat-thread → Claude-session bindings. Swap for SQLite later if concurrency demands
@@ -215,6 +220,59 @@ interface StateShape {
   // The project registry the bot loaded last (OpenSpec agent-inventory D5): written at start and after every
   // successful reload, read only by the inventory (`orch inventory`), which compares it with the files on disk.
   configLoaded?: ConfigLoaded;
+  // Changes of the configuration waiting in a conversation for a person's Apply (OpenSpec chat-write-path D8), by id.
+  // Not `proposals`: that key is the retired dispatch's, dropped at every load. Absent until the first proposal, which
+  // only CONFIG_WRITES=1 makes.
+  changeProposals?: Record<string, ChangeProposal>;
+  // The link between nodes (OpenSpec node-login D5, D7, D10; src/messaging/nodelink.ts). Absent until the node first
+  // holds an organisation: an installation in no organisation never writes it.
+  link?: LinkState;
+}
+
+/**
+ * A change of the configuration proposed in a conversation and held for a person's Apply (OpenSpec chat-write-path
+ * D8): what a card shows and what its Apply asks, kept across a restart, so the edits never ride on a button a web
+ * client could forge. `node` names the node that decides when it is not this one; `shown` is kept only for the
+ * session's own project (D19): the tools the card showed and what they would become, which Apply holds the project to.
+ */
+export interface ChangeProposal {
+  id: string;
+  node?: string;
+  /** The project the edits are about: the slug, on `node` when that is set. */
+  project: string;
+  /** The conversation key it waits in (tenant and surface included). */
+  conversation: string;
+  /** The conversation's tenant and surface, stamped by the store from `conversation` as a chat's are (absent: home, the default driver), so export and purge stay a filter. */
+  teamId?: string;
+  surface?: string;
+  /** The asks Apply makes, each in the presser's name: a project's edits, or a definition on the node with its plug (D3). */
+  asks: { on: Thing; edit: ConfigEdit }[];
+  shown?: { before: string[]; after: string[] };
+  /** Who asked: the platform's user id in the conversation's surface, as a turn's speaker is kept (`inflight.speaker`). None: nobody (a session nobody owns). */
+  asker?: string;
+  at: string; // ISO, when it was proposed: it expires seven days later (proposalExpired)
+  /** The card that offers Apply and Dismiss, once posted: a driver's message reference, the chain included for Teams. */
+  card?: { conv: string; id: string; thread?: string; marked?: true };
+  state: ProposalState;
+}
+/** Pending until a person decides it; `expired` once an Apply came too late and marked the card. */
+export type ProposalState = 'pending' | 'applied' | 'dismissed' | 'expired';
+
+/** A proposal waits seven days (D8); after that it no longer applies. */
+export const PROPOSAL_TTL_MS = 7 * 24 * 60 * 60_000;
+export const proposalExpired = (p: Pick<ChangeProposal, 'at'>, now = Date.now()): boolean => now - Date.parse(p.at) > PROPOSAL_TTL_MS;
+
+/**
+ * What the link between nodes keeps across a restart (OpenSpec node-login): the table of nodes (`nodes.ts`: per name the
+ * key it was first proved with, its box key, and per organisation until when its last proof holds; nothing about
+ * people), the ids of the asks it acted on, each kept until its deadline (`link.ts` `Seen`: a `do` delivered again after
+ * a restart is acted on once), and the organisation ids it last listed itself under at the hub, so that a node that
+ * left its last organisation while the bot was down withdraws its listing at the next connection.
+ */
+export interface LinkState {
+  nodes?: NodeTable;
+  seen?: Seen;
+  listed?: string[];
 }
 
 /** A load of the project registry: the files' fingerprint (inventory.ts configFingerprint), when, and for a reload who asked (the platform's user id). */
@@ -273,6 +331,15 @@ export class Store {
 
   getProject(slug: string): ProjectRecord | undefined {
     return this.data.projects[slug];
+  }
+
+  /**
+   * The slugs a sandbox was ever named for here (a record is made when a project's first session builds its sandbox,
+   * tasks.ts). A change of the configuration reads it: a new project may not take one of them, and the add of a
+   * project whose sandbox exists is not undone (changes.ts `fits`).
+   */
+  projectSlugs(): string[] {
+    return Object.keys(this.data.projects);
   }
 
   // namePrefix lets dev/prod share one Docker host without colliding on containers
@@ -375,6 +442,59 @@ export class Store {
     if (rec) this.data.configLoaded = { ...rec };
     else if (this.data.configLoaded) delete this.data.configLoaded;
     else return;
+    this.save();
+  }
+
+  // ── change proposals (OpenSpec chat-write-path D8): a change held in its conversation for a person's Apply ──
+  // The store names the id (the buttons carry it alone), the time, the pending state and the tenant and surface of
+  // the conversation; the rest is the proposer's.
+  addProposal(rec: Omit<ChangeProposal, 'id' | 'at' | 'state' | 'teamId' | 'surface'>, now = Date.now()): ChangeProposal {
+    const { tenantId, surface } = splitTeam(rec.conversation);
+    const next: ChangeProposal = { ...rec, teamId: tenantId, surface, id: randomBytes(12).toString('hex'), at: new Date(now).toISOString(), state: 'pending' };
+    if (!next.teamId) delete next.teamId; // as `stamped`: the key decides, never what a caller passed
+    if (!next.surface) delete next.surface;
+    (this.data.changeProposals ??= {})[next.id] = next;
+    this.save();
+    return next;
+  }
+  getProposal(id: string): ChangeProposal | undefined {
+    return this.data.changeProposals?.[id];
+  }
+  /** The card once posted, and the state once decided; a key set to undefined is deleted. What it asks never changes. */
+  patchProposal(id: string, patch: Partial<Pick<ChangeProposal, 'card' | 'state'>>): ChangeProposal | undefined {
+    const cur = this.data.changeProposals?.[id];
+    if (!cur) return undefined;
+    const next = Store.patched<ChangeProposal>(cur, patch);
+    this.data.changeProposals![id] = next;
+    this.save();
+    return next;
+  }
+
+  // ── the link between nodes (OpenSpec node-login): the table of nodes, the seen ids, the last listing ──
+  // Written by src/messaging/nodelink.ts only, each BEFORE what depends on it is acted on (a seen id before the act).
+  linkNodes(): NodeTable {
+    return this.data.link?.nodes ?? {};
+  }
+  setLinkNodes(nodes: NodeTable): void {
+    (this.data.link ??= {}).nodes = nodes;
+    this.save();
+  }
+  linkSeen(): Seen {
+    return this.data.link?.seen ?? {};
+  }
+  setLinkSeen(seen: Seen): void {
+    (this.data.link ??= {}).seen = seen;
+    this.save();
+  }
+  linkListed(): string[] {
+    return [...(this.data.link?.listed ?? [])];
+  }
+  /** The organisation ids the node last listed itself under; none forgets them (a withdrawal sent). */
+  setLinkListed(orgs: readonly string[]): void {
+    if (!orgs.length && !this.data.link?.listed) return;
+    const link = (this.data.link ??= {});
+    if (orgs.length) link.listed = [...orgs];
+    else delete link.listed;
     this.save();
   }
 
@@ -635,11 +755,13 @@ export class Store {
     tasks: { out: OutTask[]; in: InTask[] };
     held: HeldMessage[];
     marks: Record<string, Marks>;
+    changeProposals: ChangeProposal[];
   } {
     const mine = <T extends { teamId?: string }>(rs: T[]) => rs.filter((r) => r.teamId === tenantId);
     return {
       tasks: { out: mine(Object.values(this.data.messaging?.out ?? {})), in: mine(Object.values(this.data.messaging?.in ?? {})) },
       held: mine(Object.values(this.data.messaging?.held ?? {})),
+      changeProposals: mine(Object.values(this.data.changeProposals ?? {})),
       marks: Object.fromEntries(Object.entries(this.data.messaging?.marks ?? {}).filter(([k]) => splitTeam(k).tenantId === tenantId)),
       chats: mine(Object.values(this.data.chats ?? {})),
       routines: mine(Object.values(this.data.routines ?? {})),
@@ -664,6 +786,11 @@ export class Store {
       }
       for (const [k, r] of Object.entries(m.held ?? {})) if (r.teamId === tenantId) { delete m.held![k]; counts.held!++; }
       for (const k of Object.keys(m.marks ?? {})) if (splitTeam(k).tenantId === tenantId) { delete m.marks![k]; counts.marks!++; }
+    }
+    const proposals = this.data.changeProposals; // counted only where a proposal was ever made, as messaging's are
+    if (proposals) {
+      counts.changeProposals = 0;
+      for (const [k, r] of Object.entries(proposals)) if (r.teamId === tenantId) { delete proposals[k]; counts.changeProposals++; }
     }
     for (const [k, r] of Object.entries(this.data.chats ?? {})) {
       if (r.teamId === tenantId) { delete this.data.chats![k]; counts.chats++; }
@@ -878,13 +1005,15 @@ export class Store {
   /**
    * Housekeeping (D17): drop ended tasks whose last message is older than `maxAgeMs` (30 days), and held
    * messages that old. Open tasks are never pruned here — they end by expiry first (idleOpenTasks).
+   * Change proposals that old go with them (chat-write-path D8), whatever their state: one expires at seven days
+   * (proposalExpired) and is kept past that, so an Apply that comes late still finds it, is told it expired and
+   * marks its card with what it proposed (the scenario "Stale").
    */
   pruneMessaging(maxAgeMs: number, now = Date.now()): number {
     const m = this.data.messaging;
-    if (!m) return 0;
     let dropped = 0;
     const old = (iso: string) => now - Date.parse(iso) > maxAgeMs;
-    for (const map of [m.out, m.in] as (Record<string, OutTask | InTask> | undefined)[]) {
+    for (const map of [m?.out, m?.in] as (Record<string, OutTask | InTask> | undefined)[]) {
       for (const [k, t] of Object.entries(map ?? {})) {
         if (!isOpen(t) && old(t.updatedAt)) {
           delete map![k];
@@ -892,9 +1021,15 @@ export class Store {
         }
       }
     }
-    for (const [k, h] of Object.entries(m.held ?? {})) {
+    for (const [k, h] of Object.entries(m?.held ?? {})) {
       if (old(h.createdAt)) {
-        delete m.held![k];
+        delete m!.held![k];
+        dropped++;
+      }
+    }
+    for (const [k, p] of Object.entries(this.data.changeProposals ?? {})) {
+      if (old(p.at)) {
+        delete this.data.changeProposals![k];
         dropped++;
       }
     }

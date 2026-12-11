@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import type { DialogView, HomeView, MessageView, PrivateView } from '../views.js';
 import { renderDialogView, renderHomeView, renderMessageView, renderPrivateView } from './webviews.js';
+import { CARDS } from '../../fixtures/chat/proposal/cases.js';
 
 const SNAP = new URL('../../fixtures/chat/web/views.json', import.meta.url).pathname;
 const UPDATE = process.env.UPDATE_SNAPSHOTS === '1';
@@ -116,4 +117,20 @@ test('the operator read-out on the Home and the Session card', async () => {
   const info = { slug: 'atlas', repos: ['Org/atlas'], hasSession: false, turnInFlight: false, prCreated: false };
   assert.match(String(renderPrivateView({ kind: 'sessionPanel', info: { ...info, operator: p }, value: '{}' }).html), /🛠 <strong>Operator<\/strong>/);
   assert.doesNotMatch(String(renderPrivateView({ kind: 'sessionPanel', info, value: '{}' }).html), /Operator/);
+});
+
+// chat-write-path 4.4: the proposal card in each state (src/fixtures/chat/proposal/cases.ts, shared with Slack and
+// Teams), with the same action ids and value. Re-snapshot on purpose with UPDATE_SNAPSHOTS=1.
+test('the proposal card is pinned: Apply and Dismiss carry the proposal’s id alone while pending; the outcome once decided', () => {
+  const SNAP = new URL('../../fixtures/chat/proposal/web.json', import.meta.url).pathname;
+  const people: Record<string, string> = { U0SAM: 'Sam', U0MIRA: 'Mira' };
+  const nameOf = (id: string) => people[id];
+  const got = Object.fromEntries(Object.entries(CARDS).map(([k, v]) => [k, (({ html, text }) => ({ html: html.html, text }))(renderMessageView(v, { nameOf }))]));
+  if (UPDATE || !existsSync(SNAP)) writeFileSync(SNAP, JSON.stringify(got, null, 2) + '\n');
+  assert.deepEqual(got, JSON.parse(readFileSync(SNAP, 'utf8')));
+  const actions = (k: string) => [...got[k]!.html.matchAll(/data-action="([^"]*)" data-value="([^"]*)"/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(actions('newTool'), [['proposal_apply', 'a1'.repeat(12)], ['proposal_dismiss', 'a1'.repeat(12)]]);
+  for (const k of ['applied', 'dismissed', 'expired']) assert.deepEqual(actions(k), [], `${k}: no controls`);
+  assert.match(got.newTool!.html, /Asked by @Sam/);
+  assert.match(got.dismissed!.html, /Dismissed by @U0OWEN/, 'a person never seen is named by id');
 });

@@ -1,0 +1,111 @@
+{
+  "newTool": {
+    "id": "a1a1a1a1a1a1a1a1a1a1a1a1",
+    "node": "server",
+    "project": "shop",
+    "edits": [
+      {
+        "define": {
+          "name": "tracker",
+          "address": "https://tracker.bluefin.example/mcp",
+          "query": true,
+          "headers": [
+            "Authorization",
+            "X-Org-Id",
+            "Accept"
+          ],
+          "secrets": [
+            {
+              "name": "TOKEN",
+              "set": true
+            },
+            {
+              "name": "ORG_ID",
+              "set": false
+            }
+          ]
+        }
+      },
+      {
+        "plug": "tracker"
+      }
+    ],
+    "tools": {
+      "before": [
+        "monitoring",
+        "orders"
+      ],
+      "after": [
+        "monitoring",
+        "orders",
+        "tracker"
+      ]
+    },
+    "asker": "U0SAM"
+  },
+  "otherNode": {
+    "id": "b2b2b2b2b2b2b2b2b2b2b2b2",
+    "node": "vm",
+    "project": "clientsite",
+    "edits": [
+      {
+        "plug": "server/monitoring"
+      }
+    ],
+    "asker": "U0OWEN"
+  },
+  "undo": {
+    "id": "c3c3c3c3c3c3c3c3c3c3c3c3",
+    "node": "server",
+    "project": "shop",
+    "edits": [
+      {
+        "undo": true
+      }
+    ],
+    "tools": {
+      "before": [
+        "monitoring",
+        "orders",
+        "tracker"
+      ],
+      "after": [
+        "monitoring",
+        "orders"
+      ]
+    }
+  },
+  "addProject": {
+    "id": "d4d4d4d4d4d4d4d4d4d4d4d4",
+    "node": "vm",
+    "project": "clientsite",
+    "edits": [
+      {
+        "add": {
+          "slug": "clientsite",
+          "organisation": "bluefin",
+          "repos": [
+            "bluefin/clientsite",
+            "bluefin/clientsite-theme"
+          ],
+          "plug": [
+            "server/monitoring"
+          ]
+        }
+      }
+    ],
+    "asker": "U0OWEN"
+  },
+  "undoAdd": {
+    "id": "e5e5e5e5e5e5e5e5e5e5e5e5",
+    "node": "server",
+    "project": "ops",
+    "edits": [
+      {
+        "undo": true,
+        "project": "ops"
+      }
+    ],
+    "asker": "U0MIRA"
+  }
+}

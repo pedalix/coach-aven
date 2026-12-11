@@ -4,7 +4,7 @@
 // wiring in events.ts/commands.ts stays thin.
 
 import type { RoutineRecord, PrWatch } from '../../state.js';
-import type { AnswerOpts, FollowUp, ProjectStatus, RateMeta, SessionPanelInfo, StatusReport, TrailMeta } from '../views.js';
+import type { AnswerOpts, FollowUp, ProjectStatus, ProposalCard, ProposalEdit, RateMeta, SessionPanelInfo, StatusReport, TrailMeta } from '../views.js';
 import { operatorControls, type OperatorPart, type OperatorProject } from '../../operators.js';
 import { MARKED_EVENT } from '../driver.js';
 import type { ProjectConfig, ProjectsRegistry } from '../../projects.js';
@@ -1213,3 +1213,71 @@ export function heldAskBlocks(v: HeldView): any[] {
   return blocks;
 }
 
+
+// ── a change of the configuration held for a person's Apply (OpenSpec chat-write-path D8) ──────────
+// The node, the project, the edits — a new tool by its address without the query, its headers' names and its
+// secrets marked set or not, never a value — the project's tools before and after for the session's own project,
+// and who asked; Apply / Dismiss while pending (action ids proposal_apply / proposal_dismiss, value = the
+// proposal's id), who decided it once decided.
+type ProposalView = Extract<import('../views.js').MessageView, { kind: 'proposal' }>;
+// Slack's three control characters, escaped in what a definition wrote: a header named `<!here>` stays text. A
+// backtick becomes U+02CB, which looks like one, so a name cannot close its code span and write mrkdwn of its own;
+// the view already showed its newlines and bidi controls as text (views.ts shownText).
+const slackEsc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const code = (s: string): string => `\`${slackEsc(s).replace(/`/g, '\u02cb')}\``;
+const codes = (xs: readonly string[]): string => (xs.length ? xs.map(code).join(', ') : '_none_');
+const PROPOSAL_HEAD: Record<ProposalView['state'], string> = { pending: '🛠 Proposed change', applied: '✅ Applied', dismissed: '🚫 Dismissed', expired: '⌛ Expired' };
+const PROPOSAL_SECTION_MAX = 3000;
+// The notification's line: plain, as a phone shows it.
+export function proposalText(v: ProposalView): string {
+  return `${PROPOSAL_HEAD[v.state]}: ${slackEsc(v.proposal.project)} on ${slackEsc(v.proposal.node)}`;
+}
+function proposalEditLines(e: ProposalEdit, p: ProposalCard): string[] {
+  if ('plug' in e) return [`• plug ${code(e.plug)}`];
+  if ('unplug' in e) return [`• unplug ${code(e.unplug)}`];
+  if ('undo' in e) return ['project' in e ? `• undo the add of ${code(e.project)}` : `• undo the last change of ${code(p.project)}`];
+  if ('add' in e) {
+    const a = e.add;
+    return [
+      `• add ${code(a.slug)} ${a.organisation !== undefined ? `in the context of ${code(a.organisation)}` : 'as a local project'}`,
+      `    ◦ repositories: ${codes(a.repos)}`,
+      `    ◦ plugs in: ${codes(a.plug)}`,
+    ];
+  }
+  const d = e.define;
+  const unset = d.secrets.filter((s) => !s.set);
+  return [
+    `• define ${code(d.name)} at ${d.address ? `${code(d.address)}${d.query ? ' (with a query, not shown)' : ''}` : '_no valid address_'}`,
+    ...(d.headers.length ? [`    ◦ headers: ${codes(d.headers)}`] : []),
+    ...(d.secrets.length
+      ? [`    ◦ secrets, kept on ${code(p.node)}: ${d.secrets.map((s) => `${code(s.name)} ${s.set ? 'set' : '*not set*'}`).join(', ')}${unset.length ? ` — ${unset.map((s) => code(`aven secret set ${d.name} ${s.name}`)).join(', ')} there` : ''}`]
+      : []),
+  ];
+}
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack block union
+export function proposalBlocks(v: ProposalView): any[] {
+  const p = v.proposal;
+  const lines = [`*${PROPOSAL_HEAD[v.state]}:* ${code(p.project)} on ${code(p.node)}`, ...p.edits.flatMap((e) => proposalEditLines(e, p))];
+  if (p.tools) lines.push(`Tools of ${code(p.project)}: ${codes(p.tools.before)} → ${codes(p.tools.after)}`);
+  const asked = p.asker ? `Asked by <@${p.asker}>` : 'Asked in a session nobody owns';
+  // Slack refuses a section past 3000 characters: each line is a section of its own, so none can push another off
+  // the card, and a line longer still (a definition with a great many headers) is cut where it says so.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const blocks: any[] = lines.map((t) => ({ type: 'section', text: { type: 'mrkdwn', text: t.length > PROPOSAL_SECTION_MAX ? `${t.slice(0, PROPOSAL_SECTION_MAX - 20)}… _(cut short)_` : t } }));
+  if (v.state === 'pending') {
+    blocks.push(
+      { type: 'context', elements: [{ type: 'mrkdwn', text: `${asked}. Nothing changes until somebody who may make this change applies it.` }] },
+      {
+        type: 'actions',
+        elements: [
+          { type: 'button', text: { type: 'plain_text', text: 'Apply' }, style: 'primary', action_id: 'proposal_apply', value: p.id },
+          { type: 'button', text: { type: 'plain_text', text: 'Dismiss' }, action_id: 'proposal_dismiss', value: p.id },
+        ],
+      },
+    );
+  } else {
+    const outcome = v.state === 'expired' ? 'Expired after seven days — nothing was changed' : `${v.state === 'applied' ? 'Applied' : 'Dismissed'}${v.by ? ` by <@${v.by}>` : ''}`;
+    blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `${asked} · ${outcome}${v.note ? ` — ${v.note}` : ''}` }] });
+  }
+  return blocks;
+}

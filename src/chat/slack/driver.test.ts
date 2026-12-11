@@ -6,8 +6,10 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import bolt from '@slack/bolt';
 import { RecordingApi } from './twin.js';
-import { slackDriver } from './driver.js';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { renderMessageView, slackDriver } from './driver.js';
 import { autofixNotifyBlocks, shortRepo, ticketCardBlocks } from './blocks.js';
+import { CARDS } from '../../fixtures/chat/proposal/cases.js';
 import type { PrWatch } from '../../state.js';
 import type { YouTrackIssue } from '../../youtrack.js';
 
@@ -136,4 +138,17 @@ test('driver golden: a post and an update in a marked conversation carry the ave
   assert.equal(ref.marked, true, 'the message keeps the mark, so its updates carry it');
   const updated = (await newPayload(() => d.update(ref, { kind: 'text', text: 'canceled' }))) as Record<string, unknown>;
   assert.deepEqual(JSON.parse(String(updated.metadata)), { event_type: 'aven_marked', event_payload: {} });
+});
+
+// chat-write-path 4.4: the proposal card in each state (src/fixtures/chat/proposal/cases.ts, shared with Teams and the
+// web). Re-snapshot on purpose with UPDATE_SNAPSHOTS=1.
+test('driver golden: the proposal card — Apply and Dismiss carry the proposal’s id alone while pending; the outcome once decided', () => {
+  const SNAP = new URL('../../fixtures/chat/proposal/slack.json', import.meta.url).pathname;
+  const got = Object.fromEntries(Object.entries(CARDS).map(([k, v]) => [k, renderMessageView(v)]));
+  if (process.env.UPDATE_SNAPSHOTS === '1' || !existsSync(SNAP)) writeFileSync(SNAP, JSON.stringify(got, null, 2) + '\n');
+  assert.deepEqual(got, JSON.parse(readFileSync(SNAP, 'utf8')));
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack block union
+  const actions = (k: string) => got[k]!.blocks!.filter((b: any) => b.type === 'actions').flatMap((b: any) => b.elements.map((e: any) => [e.action_id, e.value]));
+  assert.deepEqual(actions('newTool'), [['proposal_apply', 'a1'.repeat(12)], ['proposal_dismiss', 'a1'.repeat(12)]]);
+  for (const k of ['applied', 'dismissed', 'expired']) assert.deepEqual(actions(k), [], `${k}: no controls`);
 });

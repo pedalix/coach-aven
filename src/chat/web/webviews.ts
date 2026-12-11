@@ -13,7 +13,7 @@ import { fmtElapsed, prUrls } from '../../format.js';
 import { plural, shortRepo } from '../slack/blocks.js';
 import { webHomeBullets } from './webhome.js';
 import { BAD_REASONS, type Tally } from '../../feedback.js';
-import { Html, h, markdownToHtml, mrkdwnToHtml, plainText, raw } from './webformat.js';
+import { Html, h, markdownToHtml, mentionsToText, mrkdwnToHtml, plainText, raw } from './webformat.js';
 
 export type NameOf = (id: string) => string | undefined;
 
@@ -102,7 +102,41 @@ export function renderMessageView(v: MessageView, c: RenderCtx = {}): Rendered {
     }
     case 'question':
       return renderQuestion(v);
+    case 'proposal':
+      return renderProposal(v, c);
   }
+}
+
+// A change of the configuration held for a person's Apply (chat-write-path D8), with the same action ids and value
+// everywhere. A definition shows its address without the query, its headers' names and its secrets marked set or
+// not, never a value. `h` escapes the HTML; the view already showed newlines and bidi controls as text (shownText).
+const PROPOSAL_HEAD = { pending: '🛠 Proposed change', applied: '✅ Applied', dismissed: '🚫 Dismissed', expired: '⌛ Expired' } as const;
+function renderProposal(v: Extract<MessageView, { kind: 'proposal' }>, c: RenderCtx): Rendered {
+  const p = v.proposal;
+  const code = (s: string): Html => h`<code>${s}</code>`;
+  const codes = (xs: readonly string[]): Html => (xs.length ? h`${xs.map((x, n) => (n ? h`, ${code(x)}` : code(x)))}` : h`<em>none</em>`);
+  const person = (id: string): string => mentionsToText(`<@${id}>`, c.nameOf);
+  const edits = p.edits.map((e) => {
+    if ('plug' in e) return h`<li>plug ${code(e.plug)}</li>`;
+    if ('unplug' in e) return h`<li>unplug ${code(e.unplug)}</li>`;
+    if ('undo' in e) return 'project' in e ? h`<li>undo the add of ${code(e.project)}</li>` : h`<li>undo the last change of ${code(p.project)}</li>`;
+    if ('add' in e) {
+      const a = e.add;
+      return h`<li>add ${code(a.slug)} ${a.organisation !== undefined ? h`in the context of ${code(a.organisation)}` : 'as a local project'}<ul><li>repositories: ${codes(a.repos)}</li><li>plugs in: ${codes(a.plug)}</li></ul></li>`;
+    }
+    const d = e.define;
+    const unset = d.secrets.filter((s) => !s.set);
+    const secrets = d.secrets.map((s, n) => h`${n ? ', ' : ''}${code(s.name)} ${s.set ? 'set' : h`<strong>not set</strong>`}`);
+    const how = unset.length ? h` — ${unset.map((s, n) => h`${n ? ', ' : ''}${code(`aven secret set ${d.name} ${s.name}`)}`)} there` : '';
+    return h`<li>define ${code(d.name)} at ${d.address ? h`${code(d.address)}${d.query ? ' (with a query, not shown)' : ''}` : h`<em>no valid address</em>`}${d.headers.length || d.secrets.length ? h`<ul>${d.headers.length ? h`<li>headers: ${codes(d.headers)}</li>` : ''}${d.secrets.length ? h`<li>secrets, kept on ${code(p.node)}: ${secrets}${how}</li>` : ''}</ul>` : ''}</li>`;
+  });
+  const asked = p.asker ? `Asked by ${person(p.asker)}` : 'Asked in a session nobody owns';
+  const outcome = v.state === 'expired' ? 'Expired after seven days — nothing was changed' : `${v.state === 'applied' ? 'Applied' : 'Dismissed'}${v.by ? ` by ${person(v.by)}` : ''}`;
+  const foot = v.state === 'pending' ? `${asked}. Nothing changes until somebody who may make this change applies it.` : `${asked} · ${outcome}${v.note ? ` — ${v.note}` : ''}`;
+  return {
+    html: h`<div class="card proposal"><p>${PROPOSAL_HEAD[v.state]}: ${code(p.project)} on ${code(p.node)}</p><ul class="edits">${edits}</ul>${p.tools ? h`<p>Tools of ${code(p.project)}: ${codes(p.tools.before)} → ${codes(p.tools.after)}</p>` : ''}<p class="meta">${foot}</p></div>${v.state === 'pending' ? actions([btn('Apply', 'proposal_apply', p.id, 'primary'), btn('Dismiss', 'proposal_dismiss', p.id)]) : raw('')}`,
+    text: `${PROPOSAL_HEAD[v.state]}: ${p.project} on ${p.node}`,
+  };
 }
 
 function answerHtml(v: Extract<MessageView, { kind: 'answer' }>, c: RenderCtx): Html {

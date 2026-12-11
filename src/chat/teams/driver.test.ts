@@ -8,6 +8,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { teamsDriver, type TeamsActionCtx } from './driver.js';
 import { Recorder } from './twin.js';
 import type { ChatAction } from '../driver.js';
+import type { MessageView } from '../views.js';
+import { CARDS } from '../../fixtures/chat/proposal/cases.js';
 
 const SNAP = new URL('../../fixtures/chat/teams/calls.json', import.meta.url).pathname;
 const UPDATE = process.env.UPDATE_SNAPSHOTS === '1';
@@ -324,4 +326,18 @@ test('private replies as targeted messages: `replace` sends anew (a targeted mes
   await d.reply(cmd, { kind: 'text', text: 'first' });
   await d.reply(cmd, { kind: 'text', text: 'second' }, { replace: true });
   assert.deepEqual(api.calls.map((c) => [c.op, c.activity?.text]), [['sendTargeted', 'first'], ['sendTargeted', 'second']]);
+});
+
+// chat-write-path 4.4: a proposal card names its asker and whoever decided it in the card's own text, where no
+// mention entity reaches: by the roster's name, asked once per person, the id when the roster has none.
+test('a proposal card names the asker and the presser as the roster knows them', async () => {
+  const api = new Recorder();
+  api.names.set('U0SAM', 'Sam');
+  const d = teamsDriver(api, { tenantId: TENANT });
+  const ref = await d.post({ conv: CH, thread: '100' }, CARDS.newTool!);
+  const cardText = (a: { attachments?: { content: { body: { text: string }[] } }[] } | undefined) => a!.attachments![0]!.content.body.map((b) => b.text).join('\n');
+  assert.match(cardText(api.calls.find((c) => c.op === 'send')!.activity as never), /Asked by @Sam\./);
+  await d.update(ref, { ...(CARDS.newTool as Extract<MessageView, { kind: 'proposal' }>), state: 'dismissed', by: 'U0OWEN' });
+  assert.match(cardText(api.calls.find((c) => c.op === 'update')!.activity as never), /Asked by @Sam · Dismissed by @U0OWEN/);
+  assert.deepEqual(api.calls.filter((c) => c.op === 'memberName').map((c) => c.id), ['U0SAM', 'U0OWEN']);
 });

@@ -42,6 +42,8 @@ import {
   withRatingTally,
   heldAskBlocks,
   heldAskText,
+  proposalBlocks,
+  proposalText,
   markedFileBlocks,
 } from './blocks.js';
 import { fallbackText, mdToMrkdwn } from '../../format.js';
@@ -81,6 +83,8 @@ export function renderMessageView(v: MessageView): { text: string; blocks?: any[
       return { text: v.text };
     case 'heldAsk':
       return { text: heldAskText(v), blocks: heldAskBlocks(v) };
+    case 'proposal':
+      return { text: proposalText(v), blocks: proposalBlocks(v) };
     case 'autofixNotice':
       return {
         text: `${shortRepo(v.watch.repo)}#${v.watch.number}: ${v.notes.join('; ')}`,

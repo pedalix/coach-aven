@@ -90,13 +90,13 @@
       conversation's; made at once when the typist may make every ask, otherwise a proposal. Only when writes are
       let. Tests in `src/chat/core/commands.test.ts`: an unknown command when off; at once for an operator; a
       proposal for Sam [needs: rules.commands (session-authority 4.6)]
-- [ ] 4.2 `src/state.ts`: `changeProposals` (`id`, `node` when another node decides, `project`, `conversation`,
+- [x] 4.2 `src/state.ts`: `changeProposals` (`id`, `node` when another node decides, `project`, `conversation`,
       `asks`, `shown` for the session's own project, `asker`, `at`, `card`, `state`), kept across a restart and
       pruned after seven days by the held messages' sweep. Tests: survives a reload; expires
-- [ ] 4.3 The view `proposal` in `src/chat/views.ts`: project, for the session's own project its `tools` before and
+- [x] 4.3 The view `proposal` in `src/chat/views.ts`: project, for the session's own project its `tools` before and
       after, asker, a definition's address without its query, header and secret names marked set or unset, and
       where the value lives. A golden test of the view model
-- [ ] 4.4 The `proposal` view's renderers in the Slack, Teams and web drivers. `src/fixtures/chat/` snapshots for
+- [x] 4.4 The `proposal` view's renderers in the Slack, Teams and web drivers. `src/fixtures/chat/` snapshots for
       each
 - [ ] 4.5 `proposal_apply` and `proposal_dismiss` in `src/chat/core/interactions.ts`: for the session's own
       project Apply is refused when the project's `tools` differ from those the proposal showed; Apply runs
