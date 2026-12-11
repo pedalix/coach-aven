@@ -566,7 +566,7 @@ describe('sessionCall: the seam of a session\'s tools/call', () => {
     assert.deepEqual(call(SAM_THREAD, 'orders', 'slack:U0SAM'), { ok: false, why: '`tool:orders` is risky, and nobody approved the call' });
     assert.deepEqual(call(SAM_THREAD, 'orders', 'slack:U0SAM', 'slack:U0OWEN'), { ok: false, why: '`tool:orders` is risky, and slack:U0OWEN may not approve for this session' });
     assert.ok(call(SAM_THREAD, 'orders', 'slack:U0SAM', 'slack:U0SAM').ok, 'Scenario: The owner approves');
-    assert.deepEqual(call(OWEN_DM, 'orders', 'slack:U0OWEN', 'slack:U0OWEN'), { ok: false, why: 'no rule lets this session call `tool:orders`' });
+    assert.deepEqual(call(OWEN_DM, 'orders', 'slack:U0OWEN', 'slack:U0OWEN'), { ok: false, why: "no rule lets this session call `tool:orders`. One of this node's operators can allow it: `allow project:shop call tool:orders` lets every session of `shop` call it" });
     assert.equal(call('thread:1733839999.0000', 'sources', 'slack:U0SAM').ok, false, 'no such session');
     const lines = s.lines().slice(n);
     assert.equal(lines.length, 10, 'one line per call');

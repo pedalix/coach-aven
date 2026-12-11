@@ -123,7 +123,7 @@ test('refused: a plugged tool no rule covers is a tool error naming the reason, 
   const w = world();
   const out: unknown[] = [];
   await w.turn(SAM, SHOP, async (a) => (out.push(resultOf(await a.call('ledger', 'post', { amount: 3 }))), 'Done.'), { asker: 'U0SAM', thread: ROOT });
-  assert.deepEqual(out, [{ text: 'not allowed: no rule lets this session call `tool:ledger`', isError: true }]);
+  assert.deepEqual(out, [{ text: "not allowed: no rule lets this session call `tool:ledger`. One of this node's operators can allow it: `allow project:shop call tool:ledger` lets every session of `shop` call it", isError: true }]);
   assert.equal(w.ran.length, 0);
   await w.turn('thread:1733832000.5555', SHOP, async (a) => (out.push(resultOf(await a.call('ledger', 'post'))), 'Done.'), { asker: 'U0MIRA', thread: '1733832000.5555' });
   assert.deepEqual(out[1], { text: 'ledger ran', isError: false });
@@ -175,7 +175,7 @@ test('operatorJoinsNoRightsTest — only Mira, the node\'s operator, may call `o
   w.allow('slack:U0SAM', `slack:U0MIRA approve session:${SAM}`);
   let out: unknown;
   await w.turn(SAM, SHOP, async (a) => ((out = resultOf(await a.call('orders', 'refund', refunded))), 'Done.'), { asker: 'U0MIRA', thread: ROOT });
-  assert.deepEqual(out, { text: 'not allowed: no rule lets this session call `tool:orders`', isError: true });
+  assert.deepEqual(out, { text: "not allowed: no rule lets this session call `tool:orders`. One of this node's operators can allow it: `allow project:shop call tool:orders` lets every session of `shop` call it", isError: true });
   assert.equal(asked(w), 0);
   assert.equal(w.ran.length, 0);
   assert.deepEqual(calls(w), [{ session: SAM, person: 'slack:U0SAM', speaker: 'slack:U0MIRA', approver: null, on: 'tool:orders', answer: 'refused', by: null }]);
@@ -194,7 +194,7 @@ test('routineIsNobodyTest — with `project:shop call tool:sources` revoked, a r
   w.revoke('slack:U0MIRA', 'project:shop call tool:sources');
   const out: unknown[] = [];
   await w.turn(`thread:${RUN}`, SHOP, async (a) => (out.push(resultOf(await a.call('sources', 'search'))), 'Done.'), { thread: RUN, opts: R1 });
-  assert.deepEqual(out[0], { text: 'not allowed: no rule lets this session call `tool:sources`', isError: true });
+  assert.deepEqual(out[0], { text: "not allowed: no rule lets this session call `tool:sources`. One of this node's operators can allow it: `allow project:shop call tool:sources` lets every session of `shop` call it", isError: true });
   w.allow('slack:U0MIRA', `session:${ROUTINE} call tool:sources`);
   await w.turn('thread:1733832000.7778', SHOP, async (a) => (out.push(resultOf(await a.call('sources', 'search'))), 'Done.'), { thread: '1733832000.7778', opts: R1 });
   assert.deepEqual(out[1], { text: 'sources ran', isError: false });
@@ -337,7 +337,7 @@ test('a risky call the node refuses anyway posts no approval: no rule covers the
   const w = world();
   let out: unknown;
   await w.turn(SAM, SHOP, async (a) => ((out = resultOf(await a.call('orders', 'refund', refunded))), 'Done.'), { asker: 'U0SAM', thread: ROOT });
-  assert.deepEqual(out, { text: 'not allowed: no rule lets this session call `tool:orders`', isError: true });
+  assert.deepEqual(out, { text: "not allowed: no rule lets this session call `tool:orders`. One of this node's operators can allow it: `allow project:shop call tool:orders` lets every session of `shop` call it", isError: true });
   w.allow('slack:U0MIRA', `session:${SAM} call tool:orders`);
   w.store.setTeamAccess('T0BLUEFIN', { mode: 'allowlist', users: ['U0SAM', 'U0MIRA'], admins: [] });
   await w.turn(SAM, SHOP, async (a) => ((out = resultOf(await a.call('orders', 'refund', refunded))), 'Done.'), { asker: 'U0NORA', thread: ROOT });

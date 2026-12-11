@@ -117,6 +117,16 @@ export interface SessionCall {
   approver?: string;
 }
 export type Called = { ok: true; by: 'owner' | 'operator' | Rule } | { ok: false; why: string };
+
+/**
+ * A session's call that no rule lets through. `noRule` is the reason, which the record line keeps alone; `noRuleSaid`
+ * is what the session's agent reads, and through it the person: the reason, who decides, and a rule that would let
+ * the call. A bare "no rule" left a person guessing whether the bot had failed. Operators' sessions need no rule;
+ * `project` is the session's own, absent for a session no project is known for.
+ */
+export const noRule = (tool: Thing): string => `no rule lets this session call \`${formatThing(tool)}\``;
+export const noRuleSaid = (tool: Thing, project: string | undefined): string =>
+  project ? `${noRule(tool)}. One of this node's operators can allow it: \`allow project:${project} call ${formatThing(tool)}\` lets every session of \`${project}\` call it` : noRule(tool);
 /** Who asks `rules`: an ask without its verb and thing. */
 export type Asker = Omit<Ask, 'act' | 'on' | 'edit'>;
 
@@ -389,9 +399,8 @@ export function createAuthority(deps: AuthorityDeps): Authority {
         return { ok: false, why };
       }
       const v = allowed(ask, rules, f);
-      const why = `no rule lets this session call \`${formatThing(c.tool)}\``;
-      write(ask, v, 'session', now, v.ok ? undefined : why);
-      return v.ok ? v : { ok: false, why };
+      write(ask, v, 'session', now, v.ok ? undefined : noRule(c.tool));
+      return v.ok ? v : { ok: false, why: noRuleSaid(c.tool, ask.session?.project) };
     },
 
     check(asked, via) {

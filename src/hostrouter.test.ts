@@ -373,7 +373,7 @@ const callIn = async (node: TestNode, key: string, p: ProjectConfig, asker: stri
 test('pluggedIsNotAllowedTest — `notes` is plugged into caldora on laptop: Sam\'s session is refused by the rules and nothing is sent; Owen\'s, the operator\'s, calls it with laptop\'s credential and reads the answer redacted', async () => {
   const w = toolServers();
   const { node, caldora } = laptop({ fetchFn: w.fetchFn });
-  assert.deepEqual(await callIn(node, SAM_S6, caldora, 'U0SAM', 'notes', 'search', { q: 'Harbor' }), { text: 'not allowed: no rule lets this session call `tool:notes`', isError: true });
+  assert.deepEqual(await callIn(node, SAM_S6, caldora, 'U0SAM', 'notes', 'search', { q: 'Harbor' }), { text: "not allowed: no rule lets this session call `tool:notes`. One of this node's operators can allow it: `allow project:caldora call tool:notes` lets every session of `caldora` call it", isError: true });
   assert.equal(w.calls().length, 0, 'nothing sent');
   assert.deepEqual(await callIn(node, OWEN_S1, caldora, 'U0OWEN', 'notes', 'search', { q: 'Harbor' }), { text: `search ran; you sent ${REDACTED}`, isError: false });
   assert.equal(w.calls().length, 1);
@@ -404,7 +404,7 @@ test('nodesRuleIsForOtherNodesTest (Scenario: A rule for the other nodes) — `s
   node.allow('slack:U0MIRA', 'nodes:bluefin call tool:orders');
   // call("s2", "orders", "sam", "sam"): nothing an approval could change lets it through, so nobody is asked
   const out = await callIn(node, SAM_S2, shop, 'U0SAM', 'orders', 'refund', { order: 'A-1001' });
-  assert.deepEqual(out, { text: 'not allowed: no rule lets this session call `tool:orders`', isError: true });
+  assert.deepEqual(out, { text: "not allowed: no rule lets this session call `tool:orders`. One of this node's operators can allow it: `allow project:shop call tool:orders` lets every session of `shop` call it", isError: true });
   assert.equal(w.calls().length, 0, 'nothing sent');
   assert.equal(node.posts.filter((p) => p.view.kind === 'question').length, 0, 'decided at once');
   assert.deepEqual(node.lines().filter((l) => l.act === 'call').map((l) => [l.session, l.person, l.on, l.answer]), [[SAM_S2, 'slack:U0SAM', 'tool:orders', 'refused']]);
@@ -470,7 +470,7 @@ test('Scenario: Plugged, and no rule — `memory-caldora` plugged into ops, no r
   try {
     const { node, ops } = laptop({ fetchFn: toolServers().fetchFn, ops: { tools: ['memory-caldora'] } });
     const out = await callIn(node, 'thread:1733832000.0007', ops, 'U0SAM', 'memory-caldora', 'record', { name: 'refunds.md' });
-    assert.deepEqual(out, { text: 'not allowed: no rule lets this session call `tool:memory-caldora`', isError: true });
+    assert.deepEqual(out, { text: "not allowed: no rule lets this session call `tool:memory-caldora`. One of this node's operators can allow it: `allow project:ops call tool:memory-caldora` lets every session of `ops` call it", isError: true });
     assert.ok(!out.text.includes('Refunds within'));
     assert.deepEqual(node.lines().map((l) => [l.on, l.answer]), [['tool:memory-caldora', 'refused']]);
   } finally {

@@ -502,7 +502,7 @@ test('Scenario: One session for two terminals — Owen runs `allow session:mcp:n
   assert.equal((await first.call('notes_search', { q: 'refunds' })).isError, false);
   assert.equal((await second.call('notes_search', { q: 'invoices' })).isError, false);
   const eve = client(d, 'caldora', as('eve@bluefin.example'));
-  assert.deepEqual(await eve.call('notes_search'), { text: 'not allowed: no rule lets this session call `tool:notes`', isError: true });
+  assert.deepEqual(await eve.call('notes_search'), { text: "not allowed: no rule lets this session call `tool:notes`. One of this node's operators can allow it: `allow project:caldora call tool:notes` lets every session of `caldora` call it", isError: true });
   n.clock.now = T0 + HOUR;
   assert.equal((await second.call('notes_search')).isError, true, 'the rule ended');
   const calls = n.lines().filter((l) => l.act === 'call');
@@ -564,7 +564,7 @@ test('Scenario: Never nobody\'s — Owen runs `allow session:mcp:nora@bluefin.ex
   n.clock.now = T0 + DEFAULT_END_MS - 1;
   assert.equal((await nora.call('notes_search')).isError, false);
   n.clock.now = T0 + DEFAULT_END_MS;
-  assert.deepEqual(await nora.call('notes_search'), { text: 'not allowed: no rule lets this session call `tool:notes`', isError: true });
+  assert.deepEqual(await nora.call('notes_search'), { text: "not allowed: no rule lets this session call `tool:notes`. One of this node's operators can allow it: `allow project:caldora call tool:notes` lets every session of `caldora` call it", isError: true });
 });
 
 test('Scenario: What Owen\'s agent sees — caldora says `"tools": ["notes", "server/monitoring"]` and has a `sources` block and an `mcp` entry `tracker`: Owen\'s client lists `notes_search` and `monitoring_error_rate`, and nothing of `host`, `sources` or `tracker`', async () => {
@@ -623,7 +623,7 @@ test('Scenario: A rule for the project\'s sessions (projectRuleTest) — laptop 
 
 test('Scenario: Plugged is not allowed (pluggedIsNotAllowedTest, noRuleNoCallTest) — no rule of laptop covers Nora\'s session for `notes`: her call is refused, her client reads `not allowed`, nothing is sent', async () => {
   const { n, w, d } = laptop();
-  assert.deepEqual(await client(d, 'caldora', as('nora@bluefin.example')).call('notes_search'), { text: 'not allowed: no rule lets this session call `tool:notes`', isError: true });
+  assert.deepEqual(await client(d, 'caldora', as('nora@bluefin.example')).call('notes_search'), { text: "not allowed: no rule lets this session call `tool:notes`. One of this node's operators can allow it: `allow project:caldora call tool:notes` lets every session of `caldora` call it", isError: true });
   assert.equal(w.calls().length, 0);
   assert.deepEqual(n.lines().map(line), [['call', 'tool:notes', 'mcp:nora@bluefin.example:caldora', 'mcp:nora@bluefin.example', 'mcp:nora@bluefin.example', 'refused', null]]);
   n.allow('project:caldora call tool:notes');
@@ -636,7 +636,7 @@ test('Scenario: The operator\'s own client — WEB_OPERATORS names Owen, caldora
   const f = n.authority.facts(T0);
   assert.equal(f.operator('mcp:owen@bluefin.example'), false, 'whatever e-mail the headers name');
   const owen = client(d, 'caldora', as('owen@bluefin.example', 'operators'));
-  assert.deepEqual(await owen.call('notes_search'), { text: 'not allowed: no rule lets this session call `tool:notes`', isError: true });
+  assert.deepEqual(await owen.call('notes_search'), { text: "not allowed: no rule lets this session call `tool:notes`. One of this node's operators can allow it: `allow project:caldora call tool:notes` lets every session of `caldora` call it", isError: true });
   assert.equal(w.calls().length, 0);
   n.allow('mcp:owen@bluefin.example call node');
   assert.equal((await owen.call('notes_search')).isError, false);
@@ -681,7 +681,7 @@ test('a rule for the endpoint\'s group — `mcp:group:support call tool:notes`: 
   n.allow('mcp:group:support call tool:notes');
   assert.equal((await client(d, 'caldora', as('nora@bluefin.example', 'Support')).call('notes_search')).isError, false);
   assert.equal(n.lines().at(-1)!.by, 'mcp:group:support call tool:notes');
-  assert.deepEqual(await client(d, 'caldora', as('nora@bluefin.example', 'staff')).call('notes_search'), { text: 'not allowed: no rule lets this session call `tool:notes`', isError: true });
+  assert.deepEqual(await client(d, 'caldora', as('nora@bluefin.example', 'staff')).call('notes_search'), { text: "not allowed: no rule lets this session call `tool:notes`. One of this node's operators can allow it: `allow project:caldora call tool:notes` lets every session of `caldora` call it", isError: true });
   assert.deepEqual([...endpointGroups.groups('mcp:nora@bluefin.example')], [], 'nothing of a request\'s groups is kept');
 });
 
@@ -832,7 +832,7 @@ test('Scenario: A chat sign-in stays with the chat (the link stood in for) — M
     assert.equal(sent.ask.person, 'mcp:mira@bluefin.example');
     const carried = proofFor(server.bluefin, sent.ask.person, { dir: server.dir, now: () => T0 })!;
     assert.deepEqual([carried.person, carried.proof.first], [undefined, 'id-token-of-mira@bluefin.example'], 'her chat sign-in\'s proof, naming nobody');
-    assert.deepEqual(await mira.call('status_check'), { text: 'not allowed: no rule lets this session call `tool:status`', isError: true });
+    assert.deepEqual(await mira.call('status_check'), { text: "not allowed: no rule lets this session call `tool:status`. One of this node's operators can allow it: `allow project:shop call tool:status` lets every session of `shop` call it", isError: true });
   }
   assert.deepEqual(laptopNode.lines().map((l) => [l.person, l.answer]), [['mcp:mira@bluefin.example', 'refused'], ['mcp:mira@bluefin.example', 'refused']]);
 });

@@ -338,7 +338,8 @@ field, every such path is the 404 it always was.
   - A risky tool's function: `not approved` at once, as nobody can approve in a terminal.
   - A name a reload took out: `not plugged in`.
   - Plugged in is not allowed: a call that no rule of the node covers reads
-    ``not allowed: no rule lets this session call `tool:notes` ``. Another node's tool is decided by its holder
+    ``not allowed: no rule lets this session call `tool:notes` ``, followed by who can allow it and a rule that
+    would (`allow project:caldora call tool:notes`). Another node's tool is decided by its holder
     ([`hub.md`](hub.md#another-nodes-tools)).
 - **One session per person and project.** `mcp:<e-mail>:<slug>`, the e-mail lower-cased: all of a person's terminals
   on a project are one session, which a rule can name:

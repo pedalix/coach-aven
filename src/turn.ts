@@ -24,7 +24,7 @@ import { MAX_SLACK_TEXT, errText, alertOps } from './chat/slack/blocks.js';
 import { QueueJournal } from './queuejournal.js';
 import { isThreadKey, threadRoot, slugOfBase, splitTeam } from './teamkeys.js';
 import { APPROVAL_MS, APPROVE, NOT_REACHABLE, approvalQuestion, checkedRoute, type CallVerdict, type HostCaller, type HostServerRoute, type JsonRpc } from './hosttools.js';
-import type { Authority, SessionCall } from './authority.js';
+import { noRule, noRuleSaid, type Authority, type SessionCall } from './authority.js';
 import { beforeAsking, formatThing, type Ask } from './rules.js';
 import { DraftStore } from './drafts.js';
 import { UsageLog, aggregateUsage, originUser, usageSummaryText, type TurnUsage } from './metering.js';
@@ -660,9 +660,8 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       return r.ok ? undefined : { ok: false, why: refusalText(r.why) };
     }
     if (remote || authority.check(ask, 'session').ok) return undefined;
-    const why = `no rule lets this session call \`${formatThing(call.tool)}\``;
-    authority.record(ask, { ok: false }, 'session', why);
-    return { ok: false, why: refusalText(why) };
+    authority.record(ask, { ok: false }, 'session', noRule(call.tool));
+    return { ok: false, why: refusalText(noRuleSaid(call.tool, ask.session?.project)) };
   }
 
   // A risky call's approval (D7), in the turn's thread: the `question` view shows the tool, the function and the

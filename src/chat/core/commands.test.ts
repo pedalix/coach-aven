@@ -323,7 +323,7 @@ test('Scenario: Another node\'s routine — `session:server/cron:r1:shop` writte
 test('Scenario: A served tool — `sources`, served by the bot, takes a revoke; the session\'s next call is then checked, refused and recorded', async () => {
   const n = node();
   assert.match(await n.type('U0MIRA', 'revoke project:shop call tool:sources'), /^Revoked: `project:shop call tool:sources`\./);
-  assert.deepEqual(n.authority.sessionCall({ id: 'c1', session: SAM_THREAD, tool: sources, speaker: 'slack:U0SAM' }), { ok: false, why: 'no rule lets this session call `tool:sources`' });
+  assert.deepEqual(n.authority.sessionCall({ id: 'c1', session: SAM_THREAD, tool: sources, speaker: 'slack:U0SAM' }), { ok: false, why: "no rule lets this session call `tool:sources`. One of this node's operators can allow it: `allow project:shop call tool:sources` lets every session of `shop` call it" });
   const line = n.records().at(-1)!;
   assert.deepEqual([line.via, line.session, line.person, line.act, line.on, line.answer], ['session', SAM_THREAD, 'slack:U0SAM', 'call', 'tool:sources', 'refused']);
 });
