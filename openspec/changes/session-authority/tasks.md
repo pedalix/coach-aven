@@ -86,7 +86,7 @@
       deadline, acting on nothing; the command withdraws one not taken after 5 s. Tests over a temporary
       installation directory: answered, consumed once, the bot down (exit 2 after 5 s, nothing written then or
       later), past its deadline removed, a file under the data root never read [provides: rules.commands]
-- [ ] 4.7 The Home tab (`homeBullets`, `src/chat/slack/blocks.ts`), `src/chat/teams/teamshome.ts` and
+- [x] 4.7 The Home tab (`homeBullets`, `src/chat/slack/blocks.ts`), `src/chat/teams/teamshome.ts` and
       `src/chat/web/webhome.ts`: one bullet for `rules`, `allow`, `revoke` when `RULES` is on; the ⚙️ Session card
       shows the session's id and owner. Done when: snapshots updated on purpose with `UPDATE_SNAPSHOTS=1`,
       `docs/commands.md` regenerated, and with `RULES` off the Home and the card are what they were

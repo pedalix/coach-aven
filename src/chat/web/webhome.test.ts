@@ -11,16 +11,19 @@ const verbsIn = (text: string, prefix: string): Set<string> => {
   return new Set([...text.matchAll(re)].map((m) => m[1]));
 };
 
+// Every line on: the rules' and the changes' verbs (RULES=1, CONFIG_WRITES) are compared too.
+const ALL = { messaging: true, operatorControls: true, rules: true, writes: true } as const;
+
 test('every Slack Home verb is on the web Home, or listed as one the web lacks', () => {
-  const slack = verbsIn(homeBullets({ messaging: true, operatorControls: true }).join('\n'), `${CMD} `);
-  const web = verbsIn(webHomeBullets({ messaging: true, operatorControls: true }).join('\n'), '`/');
+  const slack = verbsIn(homeBullets(ALL).join('\n'), `${CMD} `);
+  const web = verbsIn(webHomeBullets(ALL).join('\n'), '`/');
   const missing = [...slack].filter((v) => !web.has(v) && !(v in WEB_LACKS));
   assert.deepEqual(missing, [], `Slack Home verbs missing from webhome.ts (add them, or to WEB_LACKS with the reason): ${missing.join(', ')}`);
   for (const v of Object.keys(WEB_LACKS)) assert.ok(slack.has(v), `WEB_LACKS names ${v}, which the Slack Home no longer teaches`);
 });
 
 test('no Slack workspace words on the web Home: mentions, DMs, pickers, Slack Connect, workspaces', () => {
-  const text = webHomeBullets({ messaging: true, operatorControls: true }).join('\n');
+  const text = webHomeBullets(ALL).join('\n');
   for (const word of [/@-?mention/i, /\bDM\b/, /picker/i, /Slack/i, /workspace/i, new RegExp(CMD.replace('/', '\\/') + '\\b')]) {
     assert.doesNotMatch(text, word);
   }
@@ -34,4 +37,24 @@ test('the messaging bullets only with messaging', () => {
 test('the operator-controls bullets only with the flag', () => {
   assert.ok(webHomeBullets({ operatorControls: true }).length > webHomeBullets().length);
   assert.doesNotMatch(webHomeBullets().join('\n'), /\/model|\/effort|\/operators/);
+});
+
+test('the rules line only with the rules, the changes line only with writes; off, the list is what it was', () => {
+  const added = (o: { rules?: boolean; writes?: boolean }) => webHomeBullets(o).filter((b) => !webHomeBullets().includes(b));
+  assert.deepEqual(webHomeBullets({ rules: false, writes: false }), webHomeBullets());
+  assert.equal(added({ rules: true }).length, 1);
+  assert.equal(added({ writes: true }).length, 1);
+  assert.deepEqual(verbsIn(added({ rules: true }).join('\n'), '`/'), new Set(['rules', 'allow', 'revoke']));
+  assert.deepEqual(verbsIn(added({ writes: true }).join('\n'), '`/'), new Set(['plug', 'unplug', 'undo', 'add']));
+  assert.match(added({ rules: true })[0], /`<kind>:<node>\/<name>`/, 'another node\'s thing, as the rules write it');
+  assert.match(added({ rules: true })[0], /⚙️ Session\* card/, 'where a session\'s id and owner are');
+  // A typed change's card is posted to the room the command came from, top level (commands.ts posts it with
+  // `{ conv }` only; ChatCommand carries no thread) — the router's own answer says "in this conversation".
+  assert.match(added({ writes: true })[0], /🛠 Proposed change\* card in the room until/);
+  assert.doesNotMatch(added({ writes: true })[0], /card in the thread/);
+  assert.doesNotMatch(webHomeBullets({ messaging: true, operatorControls: true, outboundFiles: true }).join('\n'), /`\/(allow|revoke|rules|plug|unplug|undo|add)\b/);
+  // The new lines come with the rest unchanged, whatever else is on.
+  const on = webHomeBullets(ALL);
+  const both = [...added({ rules: true }), ...added({ writes: true })];
+  assert.deepEqual(on.filter((b) => !both.includes(b)), webHomeBullets({ messaging: true, operatorControls: true }));
 });

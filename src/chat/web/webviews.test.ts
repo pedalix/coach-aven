@@ -134,3 +134,22 @@ test('the proposal card is pinned: Apply and Dismiss carry the proposal’s id a
   assert.match(got.newTool!.html, /Asked by @Sam/);
   assert.match(got.dismissed!.html, /Dismissed by @U0OWEN/, 'a person never seen is named by id');
 });
+
+// session-authority 4.7, chat-write-path 4.7: the Home with the rules on and writes let, and the ⚙️ Session card with the
+// session's id and owner — a golden file of their own (views.json above stays today's); re-snapshot on purpose with
+// UPDATE_SNAPSHOTS=1. An id and an owner are written by others: escaped like every other value.
+test('the Home with the rules on and writes let; the Session card with the session’s id and owner', () => {
+  const SNAP = new URL('../../fixtures/chat/rules/web.json', import.meta.url).pathname;
+  const info = { slug: 'shop', repos: ['bluefin/shop'], mcp: ['tracker'], hasSession: true, sessionSince: '2026-12-10T09:30:00Z', turnInFlight: false, prCreated: false };
+  const got = {
+    home: String(renderHomeView({ ...homes.home!, rules: true, writes: true } as HomeView).html),
+    sessionPanel: String(renderPrivateView({ kind: 'sessionPanel', info: { ...info, session: { id: 'web:thread:m1', owner: 'web:owen' } }, value: '{}' }).html.html),
+    sessionPanelNobody: String(renderPrivateView({ kind: 'sessionPanel', info: { ...info, session: { id: 'web:cron:r1:shop' } }, value: '{}' }).html.html),
+  };
+  if (UPDATE || !existsSync(SNAP)) writeFileSync(SNAP, JSON.stringify(got, null, 2) + '\n');
+  assert.deepEqual(got, JSON.parse(readFileSync(SNAP, 'utf8')));
+  assert.equal(String(renderHomeView({ ...homes.home!, rules: false, writes: false } as HomeView).html), String(renderHomeView(homes.home!).html), 'off: today’s Home');
+  const hostile = String(renderPrivateView({ kind: 'sessionPanel', info: { ...info, session: { id: 'web:thread:<b>x</b>', owner: 'web:<script>' } }, value: '{}' }).html.html);
+  assert.ok(!/<script|<b>x/.test(hostile), hostile);
+  assert.doesNotMatch(String(renderPrivateView({ kind: 'sessionPanel', info, value: '{}' }).html.html), /Session id|Owner/);
+});

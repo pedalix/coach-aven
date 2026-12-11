@@ -48,3 +48,15 @@ Shown with `OPERATOR_CONTROLS=1` ([`runtime-config.md`](runtime-config.md#operat
 
 - **Model and effort** — `/aven model` and `/aven effort` in a project channel show what that project's agent runs on; an operator changes it with `/aven model fable|opus|sonnet|haiku` or `/aven effort low|medium|high` (`default` returns to the installation's setting). It applies to conversations that start afterwards — **🔄 Restart session** brings a running thread over.
 - **Operators** — `/aven operators` lists who may run the operator commands; `/aven operators add @person` / `remove @person` change the list. While nobody is named, everyone in the home workspace is an operator; the first `add` makes it a list, the person who ran it included. An operator also gets a **🛠 Operator** section at the bottom of this tab — who the operators are, **🔄 Reload config**, and per project its model, effort and grants with controls to change them — and the same controls for the thread's project on the **⚙️ Session** card. _(Operators only.)_
+
+## On an installation with rules
+
+Shown with `RULES=1` ([`rules.md`](rules.md)):
+
+- **Rules** — what people and sessions may do on this node is one table of rules. `/aven rules` lists those that reach this channel's project, `/aven rules node` those of the whole node. `/aven allow @Mira approve session:<id> for 2h` writes one (a session's id and owner are on its **⚙️ Session** card), and `/aven revoke slack:* write project:shop` takes one out, a derived one too. Another node's thing is written `<kind>:<node>/<name>`: `/aven allow project:vm/clientsite call tool:tracker` lets the sessions of `clientsite` on `vm` call this node's `tracker`. Who may: the node's operators, a session's owner for that session, and whoever a rule lets change the thing; the answer is yours alone.
+
+## Where the bot changes its configuration
+
+Shown where `CONFIG_WRITES=1` is in force ([`runtime-config.md`](runtime-config.md#changes-from-the-chat-config_writes)):
+
+- **Change a project's tools** — `/aven plug tool:tracker` plugs one of this node's tools into this channel's project, `/aven unplug tool:tracker` takes it out and `/aven undo` takes back the project's last change; another project is named at the end (`/aven unplug tool:tracker from project:shop`, `/aven undo project:shop`), another node's tool as `tool:<node>/<name>` (`/aven plug tool:server/monitoring`). `/aven add project:<slug> [in context:<org>] repo:<repo> [repo:<repo> …] [plug tool:<name> …]` adds a project. A change the rules let you make is made at once; any other waits as a **🛠 Proposed change** card in the conversation until somebody who may make it presses **Apply** (or **Dismiss**; it expires after seven days) — except on another node's project (`project:<node>/<slug>`), where that node decides at once. Either way the answer is yours alone.

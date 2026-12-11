@@ -225,6 +225,25 @@ test('notPluggedInTest / Taken out while a session runs — a reload takes the t
   assert.deepEqual(calls(w).map((c) => [c.on, c.answer]), [['tool:ledger', 'done'], ['tool:ledger', 'refused'], ['tool:orders', 'refused']]);
 });
 
+test('Marked risky while a session runs — a reload marks `ledger` risky while Sam\'s session is open: its call is refused with what helps (a new conversation waits for the approval), nobody is asked, one record line', async () => {
+  const w = world();
+  w.allow('slack:U0MIRA', 'project:shop call tool:ledger');
+  const out: unknown[] = [];
+  await w.turn(SAM, SHOP, async (a) => {
+    out.push(resultOf(await a.call('ledger', 'post')));
+    w.reg.current = { ...w.reg.current, tools: w.reg.current.tools!.map((x) => (x.name === 'ledger' ? { ...x, risky: true } : x)) }; // a hand edit and `/aven reload`
+    out.push(resultOf(await a.call('ledger', 'post')));
+    return 'Done.';
+  }, { asker: 'U0SAM', thread: ROOT });
+  assert.deepEqual(out, [
+    { text: 'ledger ran', isError: false },
+    { text: 'not approved: `tool:ledger` waits for an approval since this conversation started; start a new conversation to call it', isError: true },
+  ]);
+  assert.equal(asked(w), 0, 'this session\'s route has no time for an approval: nobody is asked');
+  assert.equal(w.ran.length, 1, 'and the call does not run');
+  assert.deepEqual(calls(w).map((c) => [c.on, c.answer]), [['tool:ledger', 'done'], ['tool:ledger', 'refused']]);
+});
+
 test('a call the CLI makes on its own after the turn settled (a background task\'s result) continues that turn: Sam\'s session, Sam speaking', async () => {
   const w = world();
   let agent!: Parameters<Parameters<TestNode['turn']>[2]>[0];

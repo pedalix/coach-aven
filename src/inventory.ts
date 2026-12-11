@@ -93,6 +93,7 @@ export interface InventorySettings {
   configuredOperators: string[]; // the operators a driver's config names, as written (TEAMS_OPERATORS, WEB_OPERATORS)
   slack: boolean; // a Slack surface runs: its driver names no operator, so the everyone rule can hold there
   endpoint: boolean; // the people's MCP endpoint is switched on (AGENT_MCP_LISTEN and AGENT_MCP_TOKEN)
+  writes?: boolean; // the bot may write its configuration (CONFIG_WRITES in force): a session's `host` has `propose_change`
 }
 
 export interface InventoryDocument {
@@ -201,6 +202,7 @@ export interface ServedServer {
   server: string; // `host` or `sources`
   declared?: true; // the project declares its own entry under this name (in `mcp`): that one serves, the bot's does not
   brain?: true; // host: brain_history over the project's logged answers
+  proposes?: true; // host: propose_change, where the bot may write its configuration (a card for a person, never a change)
   messaging?: 'send' | 'receive-only'; // host: agent messaging; receive-only answers asks and starts none
   kinds?: string[]; // sources: the kinds configured
   daemon?: boolean; // sources: a daemon holds the data and answers the calls
@@ -328,11 +330,11 @@ export function unsetCount(e: McpEntry): number {
   return names.size + (e.token && !e.token.client.set ? 1 : 0);
 }
 
-function servedOf(p: ProjectConfig): ServedServer[] {
+function servedOf(p: ProjectConfig, s: InventorySettings): ServedServer[] {
   const served = servedServers(p);
   const out: ServedServer[] = [
     served.includes(HOST_SERVER_NAME)
-      ? { server: HOST_SERVER_NAME, brain: true, ...(p.messaging ? { messaging: p.messaging.send === true ? 'send' : 'receive-only' } : {}) }
+      ? { server: HOST_SERVER_NAME, brain: true, ...(s.writes ? { proposes: true as const } : {}), ...(p.messaging ? { messaging: p.messaging.send === true ? 'send' : 'receive-only' } : {}) }
       : { server: HOST_SERVER_NAME, declared: true },
   ];
   if (p.sources) {
@@ -397,7 +399,7 @@ function projectInventory(reg: ProjectsRegistry, p: ProjectConfig, state: Invent
     ...(cli ? { cli } : {}),
     mcp: (p.mcp ?? []).map((m) => mcpEntry(p.slug, m, has)),
     ...(kept ? { ...(p.organisation ? { organisation: p.organisation } : {}), tools: pluggedOf(p, kept) } : {}),
-    served: servedOf(p),
+    served: servedOf(p, s),
     reach: reachOf(reg, p, state, s),
     settings: settingsOf(p, state, s),
     grants: activeGrants(state.listGrants(), p.slug, now).map((g) => ({ capability: g.capability, at: g.at, until: g.until, by: g.by })),
@@ -573,7 +575,7 @@ function pluggedLine(t: PluggedEntry): string {
 function servedLine(s: ServedServer): string {
   if (s.declared) return `${s.server} — the project's own entry`;
   if (s.server === HOST_SERVER_NAME) {
-    return `${s.server} — ${['brain_history', ...(s.messaging ? [`messaging, ${s.messaging === 'send' ? 'may send' : 'receive-only'}`] : [])].join('; ')}`;
+    return `${s.server} — ${['brain_history', ...(s.proposes ? ['propose_change'] : []), ...(s.messaging ? [`messaging, ${s.messaging === 'send' ? 'may send' : 'receive-only'}`] : [])].join('; ')}`;
   }
   return `${s.server} — ${(s.kinds ?? []).join(', ')}; ${s.daemon ? 'the data is with a daemon' : "the bot's replica"}`;
 }

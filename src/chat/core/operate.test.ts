@@ -17,11 +17,14 @@ import { createCommands } from './commands.js';
 import { createActorGate } from './gates.js';
 import { createInteractions } from './interactions.js';
 import { createOperate } from './operate.js';
+import type { ChangesChat } from './changecommands.js';
 import { runChat, type SurfacePlugin } from '../root.js';
 import { configFingerprint } from '../../inventory.js';
-import { loadProjects } from '../../projects.js';
+import { loadProjects, type ProjectsRegistry } from '../../projects.js';
+import { createAuthority } from '../../authority.js';
+import { rulesAtBoot, type NodeSettings } from '../../ruletable.js';
 
-function setup(o: { flag?: boolean; projectConv?: boolean } = {}) {
+function setup(o: { flag?: boolean; projectConv?: boolean; rules?: boolean; writes?: boolean; servedAlso?: string } = {}) {
   const store = new Store(join(mkdtempSync(join(tmpdir(), 'aven-operate-')), 'state.json'));
   const calls: { op: string; args: unknown[] }[] = [];
   const d = new Proxy({}, { get: (_t, op: string) => async (...args: unknown[]) => (calls.push({ op, args }), undefined) }) as unknown as ChatDriver;
@@ -37,11 +40,16 @@ function setup(o: { flag?: boolean; projectConv?: boolean } = {}) {
     reg: reg as never,
     engine,
     homeTeamId: 'H',
-    servedTenant: (t) => t === 'H' || t === 'C',
+    // `C` is the client workspace of most cases; `servedAlso` a client id of Slack's shape (T…), which a key carries.
+    servedTenant: (t) => t === 'H' || t === 'C' || (!!o.servedAlso && t === o.servedAlso),
     actor: createActorGate(store, 'H'),
     prefixFor: () => 'aven-',
     operate,
     ...(o.projectConv === false ? {} : { projectConv: async (_d: ChatDriver, p: { slug: string }) => `C_${p.slug}` }),
+    // As the drivers' composition roots pass them: `rules` with RULES=1, `changes` where CONFIG_WRITES is in force. The
+    // Home and the card read only whether each is there.
+    ...(o.rules ? { rules: { surface: 'slack' as const } } : {}),
+    ...(o.writes ? { changes: {} as ChangesChat } : {}),
   });
   const homes = () => calls.filter((c) => c.op === 'publishHome').map((c) => c.args[1] as Extract<HomeView, { kind: 'home' }>);
   const replies = () => calls.filter((c) => c.op === 'reply').map((c) => { const v = c.args[1] as { text?: string; info?: { note?: string } }; return v.text ?? v.info?.note ?? ''; });
@@ -106,6 +114,86 @@ test('a client workspace never gets the section', async () => {
   const t = setup();
   await t.core.home({ tenant: 'C', user: 'UCLIENT' }, t.d);
   assert.equal(t.homes()[0].operator, undefined);
+});
+
+// session-authority 4.7, chat-write-path 4.7: the Home teaches the rules' verbs and the changes' exactly where the
+// commands' router answers them — its own `rules` and `changes` — and the ⚙️ Session card names the session's id and
+// owner with the rules on. Without either, the Home view and the card carry nothing new.
+test('the Home view says the rules are on and writes are let exactly where the router answers those verbs', async () => {
+  const keys = async (o: { rules?: boolean; writes?: boolean }) => {
+    const t = setup({ flag: false, ...o });
+    await t.core.home({ tenant: 'H', user: 'UDANA' }, t.d);
+    await t.core.home({ tenant: 'C', user: 'UCLIENT' }, t.d);
+    return t.homes().map((h) => Object.keys(h).sort().join(' '));
+  };
+  assert.deepEqual(await keys({}), ['kind prefix projects', 'kind prefix projects'], 'off: today\'s Home view');
+  assert.deepEqual(await keys({ rules: true }), ['kind prefix projects rules', 'kind prefix projects rules']);
+  assert.deepEqual(await keys({ rules: true, writes: true }), ['kind prefix projects rules writes', 'kind prefix projects rules writes']);
+  // The web serves the same view itself (homeView): the same two fields.
+  const v = setup({ flag: false, rules: true, writes: true }).core.homeView({ tenant: 'H', user: 'UDANA' });
+  assert.ok(v.kind === 'home' && v.rules === true && v.writes === true);
+});
+
+test('the ⚙️ Session card shows the session\'s id and its owner with the rules on, and nothing new without them', async () => {
+  const panel = (key: string) => press('session_panel', JSON.stringify({ key, channel: 'C_THREAD', threadTs: '1.0' }));
+  for (const rules of [false, true]) {
+    const t = setup({ flag: false, rules });
+    t.store.patchChat('thread:1.0', 'atlas', { sessionId: 's1', owner: 'slack:U0OWEN' });
+    t.store.patchChat('cron:r1:atlas', 'atlas', { sessionId: 's2' }); // a routine's session: nobody's
+    await t.core.actions.session_panel(panel('thread:1.0'), t.d);
+    await t.core.actions.session_panel(panel('cron:r1:atlas'), t.d);
+    await t.core.actions.session_panel(panel('thread:2.0'), t.d); // no session yet
+    const infos = t.calls.filter((c) => c.op === 'postPrivate').map((c) => (c.args[2] as Extract<PrivateView, { kind: 'sessionPanel' }>).info);
+    assert.equal(infos.length, 3);
+    if (!rules) {
+      for (const i of infos) assert.equal('session' in i, false, 'off: the card as it was');
+      continue;
+    }
+    assert.deepEqual(infos.map((i) => i.session), [{ id: 'thread:1.0', owner: 'slack:U0OWEN' }, { id: 'cron:r1:atlas' }, { id: 'thread:2.0' }]);
+  }
+});
+
+// In a channel a client workspace shares with the home one, a client person may press ⚙️ Session on a home thread:
+// the card names the session but not its home owner. On a thread of the client's own workspace, the owner is shown.
+test('the ⚙️ Session card shows the owner only to a presser of the session\'s own workspace', async () => {
+  const t = setup({ flag: false, rules: true, servedAlso: 'T0HARBOR' });
+  t.store.patchChat('thread:1.0', 'atlas', { sessionId: 's1', owner: 'slack:U0OWEN' });
+  t.store.patchChat('T0HARBOR:thread:3.0', 'atlas', { sessionId: 's3', owner: 'slack:T0HARBOR/U0MIRA' });
+  const panel = (key: string, tenant: string, user: string) => press('session_panel', JSON.stringify({ key, channel: 'C_THREAD', threadTs: '1.0' }), { tenant, user });
+  await t.core.actions.session_panel(panel('thread:1.0', 'C', 'U0EVE'), t.d); // a client person, a home thread
+  await t.core.actions.session_panel(panel('thread:1.0', 'T0HARBOR', 'U0EVE'), t.d);
+  await t.core.actions.session_panel(panel('thread:1.0', 'H', 'U0SAM'), t.d); // a home person, a home thread
+  await t.core.actions.session_panel(panel('T0HARBOR:thread:3.0', 'T0HARBOR', 'U0NORA'), t.d); // the client's own thread
+  await t.core.actions.session_panel(panel('T0HARBOR:thread:3.0', 'H', 'U0SAM'), t.d); // the home side of a client thread
+  const infos = t.calls.filter((c) => c.op === 'postPrivate').map((c) => (c.args[2] as Extract<PrivateView, { kind: 'sessionPanel' }>).info);
+  assert.deepEqual(infos.map((i) => i.session), [
+    { id: 'thread:1.0' },
+    { id: 'thread:1.0' },
+    { id: 'thread:1.0', owner: 'slack:U0OWEN' },
+    { id: 'T0HARBOR:thread:3.0', owner: 'slack:T0HARBOR/U0MIRA' },
+    { id: 'T0HARBOR:thread:3.0' },
+  ]);
+});
+
+// The owner the card names is the one the rules decide by: the authority's `owner` fact over the same store, for each
+// session the card is pressed on by its own workspace ('' there is a session nobody owns: the card names nobody).
+test('the ⚙️ Session card\'s owner is the owner the rules see', async () => {
+  const t = setup({ flag: false, rules: true, servedAlso: 'T0HARBOR' });
+  t.store.setOperators([DANA]); // RULES=1 on Slack needs a named operator (ruletable.ts namedOperatorsStop)
+  t.store.patchChat('thread:1.0', 'atlas', { sessionId: 's1', owner: 'slack:U0OWEN' });
+  t.store.patchChat('thread:2.0', 'atlas', { sessionId: 's2' }); // a thread whose record keeps no owner
+  t.store.patchChat('T0HARBOR:thread:3.0', 'atlas', { sessionId: 's3', owner: 'slack:T0HARBOR/U0MIRA' });
+  const settings: NodeSettings = { installation: 'laptop', surfaces: [{ name: 'slack', home: 'H' }], operatorControls: true };
+  const booted = rulesAtBoot(true, t.store, settings, { AVEN_DIR: mkdtempSync(join(tmpdir(), 'aven-operate-rules-')) })!;
+  const reg = { projects: [{ slug: 'atlas', repos: ['Org/atlas'] }] } as ProjectsRegistry;
+  const authority = createAuthority({ settings, registry: () => reg, state: t.store, journal: booted.journal, record: booted.record, clock: () => Date.now(), tz: 'UTC' });
+  const facts = authority.facts(Date.now());
+  for (const [key, tenant] of [['thread:1.0', 'H'], ['thread:2.0', 'H'], ['T0HARBOR:thread:3.0', 'T0HARBOR']] as const) {
+    await t.core.actions.session_panel(press('session_panel', JSON.stringify({ key, channel: 'C_THREAD', threadTs: '1.0' }), { tenant, user: 'U0SAM' }), t.d);
+    const info = (t.calls.filter((c) => c.op === 'postPrivate').at(-1)!.args[2] as Extract<PrivateView, { kind: 'sessionPanel' }>).info;
+    assert.equal(info.session?.id, key);
+    assert.equal(info.session?.owner ?? '', facts.owner({ kind: 'session', name: key }), key);
+  }
 });
 
 test('a control pressed by someone who is no longer an operator changes nothing and says so', async () => {

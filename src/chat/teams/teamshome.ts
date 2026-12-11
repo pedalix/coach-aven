@@ -6,7 +6,7 @@
 // (cards.ts renders it with mrkdwnToTeams). teamshome.test.ts keeps it in step with the Slack list.
 import { CLI_EFFORT_LEVELS, CLI_MODEL_NAMES } from '../../cliversion.js';
 
-export function teamsHomeBullets(opts: { messaging?: boolean; operatorControls?: boolean } = {}): string[] {
+export function teamsHomeBullets(opts: { messaging?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean } = {}): string[] {
   return [
     ...(opts.messaging
       ? [
@@ -42,6 +42,17 @@ export function teamsHomeBullets(opts: { messaging?: boolean; operatorControls?:
       ? [
           `• *Model and effort* — \`/model\` and \`/effort\` in a project channel show what that project's agent runs on; an operator changes it with \`/model ${CLI_MODEL_NAMES.join('|')}\` or \`/effort ${CLI_EFFORT_LEVELS.join('|')}\` (\`default\` returns to the installation's setting). It applies to conversations that start afterwards — *🔄 Restart session* brings a running one over.`,
           '• *Operators* — `/operators` lists who may run the operator commands: the people the installation\'s settings name, and those added here with `/operators add @person` (a real mention; `remove @person` takes one off). An operator\'s Home card and *⚙️ Session* card also show each project\'s model, effort and grants. _(Operators only.)_',
+        ]
+      : []),
+    // RULES=1 and CONFIG_WRITES in force, as on the Slack list (homeBullets): the same verbs and grammar, Teams' words.
+    ...(opts.rules
+      ? [
+          '• *Rules* — what people and sessions may do on this node is one table of rules. `/rules` lists those that reach this channel\'s project, `/rules node` those of the whole node. `/allow @Mira approve session:<id> for 2h` (a real mention) writes one (a session\'s id and owner are on its *⚙️ Session* card), and `/revoke teams:* write project:shop` takes one out, a derived one too. Another node\'s thing is written `<kind>:<node>/<name>`: `/allow project:vm/clientsite call tool:tracker` lets the sessions of `clientsite` on `vm` call this node\'s `tracker`. Who may: the operators, a session\'s owner for that session, and whoever a rule lets change the thing; the answer is yours alone.',
+        ]
+      : []),
+    ...(opts.writes
+      ? [
+          '• *Change a project\'s tools* — `/plug tool:tracker` plugs one of this node\'s tools into this channel\'s project, `/unplug tool:tracker` takes it out and `/undo` takes back the project\'s last change; another project is named at the end (`/unplug tool:tracker from project:shop`, `/undo project:shop`), another node\'s tool as `tool:<node>/<name>` (`/plug tool:server/monitoring`). `/add project:<slug> [in context:<org>] repo:<repo> [repo:<repo> …] [plug tool:<name> …]` adds a project. A change the rules let you make is made at once; any other waits as a *🛠 Proposed change* card in the conversation until somebody who may make it presses *Apply* (or *Dismiss*; it expires after seven days) — except on another node\'s project (`project:<node>/<slug>`), where that node decides at once. Either way the answer is yours alone.',
         ]
       : []),
     '• *Connected sources* — projects with linked mail, chat or calendar archives are pulled regularly and scrubbed before anything reaches me; ask me about a conversation or a meeting and I cite the original.',

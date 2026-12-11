@@ -11,7 +11,7 @@ export const WEB_LACKS: Record<string, string> = {
   autofix: 'the autofix watcher posts its Fix button to Slack or Teams only (web-chat-driver 5.1)',
 };
 
-export function webHomeBullets(opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean } = {}): string[] {
+export function webHomeBullets(opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean } = {}): string[] {
   return [
     '• *Start a task* — post in a project\'s room: every top-level post starts a thread, no mention needed. Reply in the thread to continue; I remember the conversation.',
     '• *Ask privately* — each project has a 🔒 private conversation in the sidebar that only you see. Or type `/<your question>` anywhere: I answer where you are, for you alone.',
@@ -35,6 +35,18 @@ export function webHomeBullets(opts: { messaging?: boolean; outboundFiles?: bool
       ? [
           `• *Model and effort* — \`/model\` and \`/effort\` in a project's room show what its agent runs on; an operator changes it with \`/model ${CLI_MODEL_NAMES.join('|')}\` or \`/effort ${CLI_EFFORT_LEVELS.join('|')}\` (\`default\` returns to the installation's setting). It applies to threads that start afterwards — *🔄 Restart session* brings a running one over.`,
           '• *Operators* — `/operators` lists who may run the operator commands. Here they are the people the installation\'s settings name. An operator\'s Home and *⚙️ Session* card also show each project\'s model, effort and grants. _(Operators.)_',
+        ]
+      : []),
+    // RULES=1 and CONFIG_WRITES in force, as on the Slack list (homeBullets): the same verbs and grammar. Nobody is
+    // mentioned here, so the rules' example names a session and everyone signed in (`web:*`), never one person.
+    ...(opts.rules
+      ? [
+          '• *Rules* — what people and sessions may do on this node is one table of rules. `/rules` lists those that reach this room\'s project, `/rules node` those of the whole node. `/allow session:<id> call tool:sources for 30m` writes one (a session\'s id and owner are on its *⚙️ Session* card), and `/revoke web:* write project:shop` takes one out, a derived one too. Another node\'s thing is written `<kind>:<node>/<name>`: `/allow project:vm/clientsite call tool:tracker` lets the sessions of `clientsite` on `vm` call this node\'s `tracker`. Who may: the operators, a session\'s owner for that session, and whoever a rule lets change the thing; the answer is yours alone.',
+        ]
+      : []),
+    ...(opts.writes
+      ? [
+          '• *Change a project\'s tools* — `/plug tool:tracker` plugs one of this node\'s tools into this room\'s project, `/unplug tool:tracker` takes it out and `/undo` takes back the project\'s last change; another project is named at the end (`/unplug tool:tracker from project:shop`, `/undo project:shop`), another node\'s tool as `tool:<node>/<name>` (`/plug tool:server/monitoring`). `/add project:<slug> [in context:<org>] repo:<repo> [repo:<repo> …] [plug tool:<name> …]` adds a project. A change the rules let you make is made at once; any other waits as a *🛠 Proposed change* card in the room until somebody who may make it presses *Apply* (or *Dismiss*; it expires after seven days) — except on another node\'s project (`project:<node>/<slug>`), where that node decides at once. Either way the answer is yours alone.',
         ]
       : []),
     ...(opts.messaging

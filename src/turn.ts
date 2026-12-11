@@ -618,6 +618,12 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       authority.record({ id: call.id, from: node, session: { id: call.session, project: '' }, act: 'call', on: call.tool, ...(speaker ? { speaker } : {}) }, { ok: false }, 'session', why);
       return { ok: false, why };
     };
+    // The route is the session's, built when it opened: a tool its holder marked risky since has no approval to wait
+    // for here (the CLI gives up on this route's call long before a person answers), and the authority would only
+    // say nobody approved. So the call is refused with what helps: a conversation started now waits for the approval.
+    if (!route.risky && authority.facts(Date.now()).risky(call.tool)) {
+      return refused(`not approved: \`${formatThing(call.tool)}\` waits for an approval since this conversation started; start a new conversation to call it`);
+    }
     if (route.risky) {
       const pre = beforeApproval(authority, call, remote);
       if (pre !== undefined) return pre;

@@ -72,9 +72,10 @@ refused, and a rule that names an organisation lasts as long as the node's stay 
 | `approve` | approve a risky call in a session |
 | `watch` | watch a session; kept, and asked by nothing yet |
 
-`open` decides less than its name says: which of the node's agents a member node is shown, and which open tasks a
-`revoke` ends. Who starts a conversation is still the chat's gates' to say, and who gives an agent a task
-`messaging.accept`'s: a rule admits no task.
+`open` decides less than its name says: which of the node's agents a member node is shown, which open tasks a
+`revoke` ends, and whether a person's own client is let in at a project's path of the people's endpoint
+([`agent-messaging.md`](agent-messaging.md#a-persons-own-client-at-a-projects-path)). Who starts a conversation is
+still the chat's gates' to say, and who gives an agent a task `messaging.accept`'s: a rule admits no task.
 
 ### What
 

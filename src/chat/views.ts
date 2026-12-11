@@ -264,6 +264,9 @@ export interface SessionPanelInfo {
   operator?: OperatorProject;
   // The outcome of an operator control just pressed on this card: the card is redrawn whole, with this on top.
   note?: string;
+  // With RULES=1 only (session-authority 4.7): the session as the rules name it — its id, the conversation key a rule
+  // writes as `session:<id>`, and its owner as the rules name a person (`slack:U0OWEN`); no owner: nobody's session.
+  session?: { id: string; owner?: string };
 }
 
 // The `/aven status` report.
@@ -328,4 +331,7 @@ export type DialogView =
 // `prefix` is that tenant's channel-name wildcard. No projects → the onboarding view.
 // `messaging`: some project has a `messaging` block — the cheat-sheet explains agents asking agents (D17).
 // `outboundFiles`: the installation posts the agent's outbox (OUTBOUND_FILES=1) — the sheet says files can come back.
-export type HomeView = { kind: 'home'; projects: ProjectConfig[]; prefix: string; messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; operator?: OperatorPart; notice?: string } | { kind: 'onboarding' };
+// `rules`: the rules are on (RULES=1) — the sheet teaches `rules`, `allow` and `revoke` (session-authority 4.7).
+// `writes`: the bot may change its configuration (CONFIG_WRITES in force) — `plug`, `unplug`, `undo`, `add` and the
+// proposal card (chat-write-path 4.7). Each is set exactly when the commands' router answers those verbs.
+export type HomeView = { kind: 'home'; projects: ProjectConfig[]; prefix: string; messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean; operator?: OperatorPart; notice?: string } | { kind: 'onboarding' };

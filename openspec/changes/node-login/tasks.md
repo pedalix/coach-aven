@@ -154,7 +154,7 @@ tests, and group 6 plugs the real ones in.
   member node's context at once (30 s each), one table with a reason for every node that gave none;
   verify in a new `src/picture.test.ts` with the scenarios of *The picture across the
   organisation*. [needs: inventory.document (agent-inventory 1.6)] [provides: ask.remote]
-- [ ] 7.3 Teach `<kind>:<node>/<name>` in the Home tab (`homeBlocks` in `src/chat/slack/blocks.ts`), the
+- [x] 7.3 Teach `<kind>:<node>/<name>` in the Home tab (`homeBlocks` in `src/chat/slack/blocks.ts`), the
   Teams list (`src/chat/teams/teamshome.ts`) and the web list (`src/chat/web/webhome.ts`), and
   re-render `docs/commands.md` and the snapshots on purpose with `UPDATE_SNAPSHOTS=1`; verify with
   their tests and `src/commandsdoc.test.ts`.

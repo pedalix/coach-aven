@@ -218,7 +218,8 @@ environment — whether or not a bot runs (OpenSpec `agent-inventory`; the docum
 
 - `orch inventory` — the table: per project, in the registry's order, its repositories and git flow, the sandbox
   options, the CLI pin, every MCP entry (its kind, where it points, which credential references it takes and whether
-  each is set), the tools the bot serves it (`host`, `sources`), who can reach it (the workspaces that see it and who
+  each is set), the tools the bot serves it (`host`, `sources`; on `host` also `propose_change` where the bot may
+  write its configuration, [below](#changes-from-the-chat-config_writes)), who can reach it (the workspaces that see it and who
   may drive there, the operators, what `messaging.accept` admits, the people's MCP endpoint), the model and the effort
   a new conversation starts with and where each comes from, the active grants and the routines. The header counts
   projects, MCP entries, unset references and active grants; the line before the last says whether the config on disk

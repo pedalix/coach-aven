@@ -835,6 +835,8 @@ export function sessionPanelBlocks(info: SessionPanelInfo, value: string): any[]
     `*Repos:* ${repos}`,
     `*Tools (MCP):* ${mcp}`,
     `*Session:* ${session}`,
+    // With RULES=1 only: the id a rule names the session by (`session:<id>`) and its owner, as `allow` writes a person.
+    ...(info.session ? [`*Session id:* ${code(info.session.id)}`, `*Owner:* ${info.session.owner !== undefined ? code(info.session.owner) : '_nobody_'}`] : []),
     `*Turn running:* ${info.turnInFlight ? 'yes' : 'no'}`,
     info.prCreated ? `*PR:* opened from this thread` : '',
   ]
@@ -926,7 +928,7 @@ export function packSections(bullets: string[], max = 2900): string[] {
 
 // The "How to use me" cheat-sheet, one bullet per entry (CLAUDE.md: every user-facing change
 // lands here). Exported so the Home-tab packing test can assert nothing is dropped or split.
-export function homeBullets(opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean } = {}): string[] {
+export function homeBullets(opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean } = {}): string[] {
   return [
     ...(opts.messaging
       ? [
@@ -966,6 +968,19 @@ export function homeBullets(opts: { messaging?: boolean; outboundFiles?: boolean
           `• *Operators* — \`${CMD} operators\` lists who may run the operator commands; \`${CMD} operators add @person\` / \`remove @person\` change the list. While nobody is named, everyone in the home workspace is an operator; the first \`add\` makes it a list, the person who ran it included. An operator also gets a *🛠 Operator* section at the bottom of this tab — who the operators are, *🔄 Reload config*, and per project its model, effort and grants with controls to change them — and the same controls for the thread's project on the *⚙️ Session* card. _(Operators only.)_`,
         ]
       : []),
+    // RULES=1 (OpenSpec session-authority) and CONFIG_WRITES in force (chat-write-path): each line exists only where the
+    // router answers its verbs. The grammar is rulescommands.ts' and changes.ts' parseChange — every example here parses
+    // there (blocks.test.ts); `<kind>:<node>/<name>` is the rules' own way to name another node's thing (node-login 7.3).
+    ...(opts.rules
+      ? [
+          `• *Rules* — what people and sessions may do on this node is one table of rules. \`${CMD} rules\` lists those that reach this channel's project, \`${CMD} rules node\` those of the whole node. \`${CMD} allow @Mira approve session:<id> for 2h\` writes one (a session's id and owner are on its *⚙️ Session* card), and \`${CMD} revoke slack:* write project:shop\` takes one out, a derived one too. Another node's thing is written \`<kind>:<node>/<name>\`: \`${CMD} allow project:vm/clientsite call tool:tracker\` lets the sessions of \`clientsite\` on \`vm\` call this node's \`tracker\`. Who may: the node's operators, a session's owner for that session, and whoever a rule lets change the thing; the answer is yours alone.`,
+        ]
+      : []),
+    ...(opts.writes
+      ? [
+          `• *Change a project's tools* — \`${CMD} plug tool:tracker\` plugs one of this node's tools into this channel's project, \`${CMD} unplug tool:tracker\` takes it out and \`${CMD} undo\` takes back the project's last change; another project is named at the end (\`${CMD} unplug tool:tracker from project:shop\`, \`${CMD} undo project:shop\`), another node's tool as \`tool:<node>/<name>\` (\`${CMD} plug tool:server/monitoring\`). \`${CMD} add project:<slug> [in context:<org>] repo:<repo> [repo:<repo> …] [plug tool:<name> …]\` adds a project. A change the rules let you make is made at once; any other waits as a *🛠 Proposed change* card in the conversation until somebody who may make it presses *Apply* (or *Dismiss*; it expires after seven days) — except on another node's project (\`project:<node>/<slug>\`), where that node decides at once. Either way the answer is yours alone.`,
+        ]
+      : []),
     '• *Connected sources* — projects with linked mail, chat or calendar archives are pulled every 15 minutes on the bot host and scrubbed before anything reaches me; ask me about a thread or a meeting and I cite the original.',
     '• *Pasted secrets stay here* — passwords, tokens, API keys and connection strings in what you type are redacted to `[REDACTED:…]` before the model sees them (same secret → same tag, so I can still tell them apart). Prefer linking to a vault entry over pasting a credential; if I ask for one, give me a *reference*, not the value.',
   ];
@@ -976,7 +991,7 @@ export function homeBullets(opts: { messaging?: boolean; outboundFiles?: boolean
 // registry — a client workspace must not see the fleet. The empty subset renders
 // onboardingHomeBlocks instead (see events.ts).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack block union
-export function homeBlocks(projects: ProjectConfig[], prefix: string, opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; operator?: OperatorPart; notice?: string } = {}): any[] {
+export function homeBlocks(projects: ProjectConfig[], prefix: string, opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean; operator?: OperatorPart; notice?: string } = {}): any[] {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const blocks: any[] = [
     { type: 'header', text: { type: 'plain_text', text: '🧭 CoachAven' } },
@@ -1004,7 +1019,13 @@ export function homeBlocks(projects: ProjectConfig[], prefix: string, opts: { me
   // list grew (and `CMD` can be longer than `/aven` on a dev install: every occurrence
   // widens the text), at which point views.publish rejected the whole view and the Home
   // tab spun forever for everyone — so the layout is computed, not assumed.
-  const bullets = homeBullets({ ...(opts.messaging ? { messaging: true } : {}), ...(opts.outboundFiles ? { outboundFiles: true } : {}), ...(opts.operatorControls ? { operatorControls: true } : {}) });
+  const bullets = homeBullets({
+    ...(opts.messaging ? { messaging: true } : {}),
+    ...(opts.outboundFiles ? { outboundFiles: true } : {}),
+    ...(opts.operatorControls ? { operatorControls: true } : {}),
+    ...(opts.rules ? { rules: true } : {}),
+    ...(opts.writes ? { writes: true } : {}),
+  });
   blocks.push(
     { type: 'divider' },
     { type: 'section', text: { type: 'mrkdwn', text: '*How to use me*' } },

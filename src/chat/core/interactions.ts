@@ -14,7 +14,7 @@ import { DEFAULT_GRANT_MS, type CapabilityName } from '../../grants.js';
 import type { Config } from '../../config.js';
 import type { Store } from '../../state.js';
 import { resolveBySlug, teamProjects, type ProjectConfig, type RegistryRef } from '../../projects.js';
-import { normalizeTenant } from '../../teamkeys.js';
+import { normalizeTenant, splitTeam } from '../../teamkeys.js';
 import { personOf } from '../../ruletable.js';
 import { keyFor } from '../surfaces.js';
 import type { ChatDriverName } from '../drivers.js';
@@ -200,6 +200,12 @@ export function createInteractions(deps: InteractionDeps): Interactions {
         prCreated: !!chat?.prCreated,
         ...(cfg.operatorControls && deps.operate?.isOperator(who) ? { operator: deps.operate.project(project.slug) } : {}),
         ...(note ? { note } : {}),
+        // With RULES=1: the id a rule names this session by, and its owner as kept on the record (session-authority D5).
+        // The owner only to a presser of the key's own workspace: a client person pressing ⚙️ Session on a home thread
+        // of a shared channel must not learn a home person's id (session_panel checks only that the presser is served).
+        ...(deps.rules
+          ? { session: { id: key, ...(chat?.owner && normalizeTenant(splitTeam(key).tenantId, homeTeamId) === normalizeTenant(who.tenant, homeTeamId) ? { owner: chat.owner } : {}) } }
+          : {}),
       },
       value,
     };
@@ -620,6 +626,10 @@ export function createInteractions(deps: InteractionDeps): Interactions {
           ...(deps.reg.current.projects.some((p) => p.messaging !== undefined) ? { messaging: true } : {}),
           ...(cfg.outboundFiles ? { outboundFiles: true } : {}),
           ...(cfg.operatorControls ? { operatorControls: true } : {}),
+          // The sheet teaches a verb exactly where the commands' router answers it: the router's own deps say so
+          // (`rules` with RULES=1; `changes` where CONFIG_WRITES is in force, config.ts configWritesEnv).
+          ...(deps.rules ? { rules: true } : {}),
+          ...(deps.changes ? { writes: true } : {}),
           ...(operatorPartFor(who, note)),
         }
       : { kind: 'onboarding' };

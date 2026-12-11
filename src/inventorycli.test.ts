@@ -237,6 +237,19 @@ test('the config part through the command: in force against the recorded load, p
   assert.match(r.stderr, /^EACCES: permission denied, open '.*caldora\.md'\n$/);
 });
 
+test('the command names `propose_change` on `host` exactly where the bot may write its configuration: CONFIG_WRITES=1 with RULES=1, the registry inside the installation directory', async () => {
+  const dir = installation({ 'projects.config.json': REGISTRY });
+  const served = async (env: Record<string, string>) => {
+    const r = await orch(['inventory', '--json'], { AVEN_DIR: dir, ...env });
+    assert.equal(r.status, 0, r.stderr);
+    return (JSON.parse(r.stdout) as { projects: { served: { server: string; proposes?: true }[] }[] }).projects.map((p) => p.served[0]!.proposes === true);
+  };
+  assert.ok((await served({ CONFIG_WRITES: '1', RULES: '1' })).every(Boolean));
+  for (const off of [{}, { CONFIG_WRITES: '1' }, { RULES: '1' }] as Record<string, string>[]) assert.ok((await served(off)).every((x) => !x), JSON.stringify(off));
+  assert.match((await orch(['inventory'], { AVEN_DIR: dir, CONFIG_WRITES: '1', RULES: '1' })).stdout, /host — brain_history; propose_change/);
+  assert.doesNotMatch((await orch(['inventory'], { AVEN_DIR: dir })).stdout, /propose_change/);
+});
+
 test('inventorySettings — names and switches from the environment, never a credential', () => {
   assert.deepEqual(inventorySettings({}), { operatorControls: false, homeTenants: [], configuredOperators: [], slack: false, endpoint: false });
   const s = inventorySettings({

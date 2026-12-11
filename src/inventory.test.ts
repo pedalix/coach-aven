@@ -181,6 +181,15 @@ test('Scenario: A messaging project that may not send — host lists the messagi
   assert.deepEqual(served.booking, [{ server: 'host', brain: true, messaging: 'receive-only' }, { server: 'sources', kinds: ['youtrack', 'jira'], daemon: true }], 'kinds in SOURCE_KINDS order');
   assert.deepEqual(served.caldora, [{ server: 'host', declared: true }, { server: 'sources', declared: true }], "a project's own entry of either name");
   assert.deepEqual(served.clientsite, [{ server: 'host', brain: true }], 'no messaging block: brain_history alone');
+  // Where the bot may write its configuration, a session's `host` has `propose_change` too: the bot's own server only.
+  const writing = inventory(reg, stateWith(), hasOf({}), settings({ writes: true }), NOW);
+  const proposes = Object.fromEntries(writing.projects.map((p) => [p.slug, p.served[0]]));
+  assert.deepEqual(proposes.clientsite, { server: 'host', brain: true, proposes: true });
+  assert.deepEqual(proposes.shop, { server: 'host', brain: true, proposes: true, messaging: 'send' });
+  assert.deepEqual(proposes.caldora, { server: 'host', declared: true }, "the project's own `host` entry serves, and the bot's tool is not there");
+  assert.match(inventoryText(writing), /served {4}host — brain_history; propose_change; messaging, may send\n/);
+  assert.match(inventoryText(writing), /served {4}host — brain_history; propose_change\n/);
+  assert.doesNotMatch(inventoryText(doc), /propose_change/, 'and nowhere without it');
   const text = inventoryText(doc);
   assert.match(text, /served {4}host — brain_history; messaging, receive-only\n {12}sources — youtrack, jira; the data is with a daemon/);
   assert.match(text, /served {4}host — the project's own entry\n {12}sources — the project's own entry/);

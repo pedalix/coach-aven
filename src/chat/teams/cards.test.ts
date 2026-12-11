@@ -169,3 +169,21 @@ test('the proposal card is pinned: Apply and Dismiss carry the proposal’s id a
   const foot = renderMessageView(CARDS.newTool!, () => 'S*m [x](https://evil.example)').card!.body.at(-1).text as string;
   assert.ok(foot.includes(String.raw`@S\*m \[x\]\(https://evil.example\)`), `a name writes no markdown of its own: ${foot}`);
 });
+
+// session-authority 4.7, chat-write-path 4.7: the Home card with the rules on and writes let, and the ⚙️ Session card
+// with the session's id and owner — a golden file of their own (cards.json above stays today's); re-snapshot on
+// purpose with UPDATE_SNAPSHOTS=1.
+test('the Home card with the rules on and writes let; the Session card with the session’s id and owner', () => {
+  const SNAP = new URL('../../fixtures/chat/rules/teams.json', import.meta.url).pathname;
+  const info = { slug: 'shop', repos: ['bluefin/shop'], mcp: ['tracker'], hasSession: true, sessionSince: '2026-12-10T09:30:00Z', turnInFlight: false, prCreated: false };
+  const got = {
+    home: renderHomeView({ ...homes.home!, rules: true, writes: true } as HomeView),
+    sessionPanel: renderPrivateView({ kind: 'sessionPanel', info: { ...info, session: { id: 'thread:m1', owner: 'teams:29:1owen' } }, value: '{}' }),
+    sessionPanelNobody: renderPrivateView({ kind: 'sessionPanel', info: { ...info, session: { id: 'cron:r1:shop' } }, value: '{}' }),
+  };
+  if (UPDATE || !existsSync(SNAP)) writeFileSync(SNAP, JSON.stringify(got, null, 2) + '\n');
+  assert.deepEqual(got, JSON.parse(readFileSync(SNAP, 'utf8')));
+  assert.deepEqual(renderHomeView({ ...homes.home!, rules: false, writes: false } as HomeView), renderHomeView(homes.home!), 'off: today’s Home card');
+  assert.deepEqual(renderPrivateView({ kind: 'sessionPanel', info, value: '{}' }), renderPrivateView({ kind: 'sessionPanel', info: { ...info }, value: '{}' }));
+  assert.doesNotMatch(JSON.stringify(renderPrivateView({ kind: 'sessionPanel', info, value: '{}' })), /session id|owner/);
+});

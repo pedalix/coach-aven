@@ -152,3 +152,21 @@ test('driver golden: the proposal card — Apply and Dismiss carry the proposal�
   assert.deepEqual(actions('newTool'), [['proposal_apply', 'a1'.repeat(12)], ['proposal_dismiss', 'a1'.repeat(12)]]);
   for (const k of ['applied', 'dismissed', 'expired']) assert.deepEqual(actions(k), [], `${k}: no controls`);
 });
+
+// session-authority 4.7, chat-write-path 4.7: the Home with the rules on and writes let, and the ⚙️ Session card with the
+// session's id and owner — pinned in a golden file of their own; re-snapshot on purpose with UPDATE_SNAPSHOTS=1. With
+// both off the Home is today's, block for block (and the recorded Home scenarios in src/fixtures/chat/interactions/ pin it).
+test('driver golden: the Home with the rules on and writes let; the Session card with the session’s id and owner', async () => {
+  const { renderHomeView, renderPrivateView } = await import('./driver.js');
+  const SNAP = new URL('../../fixtures/chat/rules/slack.json', import.meta.url).pathname;
+  const home = { kind: 'home' as const, projects: [{ slug: 'shop', repos: ['bluefin/shop'] }] as never, prefix: 'aven-' };
+  const info = { slug: 'shop', repos: ['bluefin/shop'], mcp: ['tracker'], hasSession: true, sessionSince: '2026-12-10T09:30:00.000Z', turnInFlight: false, prCreated: false };
+  const got = {
+    home: renderHomeView({ ...home, rules: true, writes: true }),
+    sessionPanel: renderPrivateView({ kind: 'sessionPanel', info: { ...info, session: { id: 'thread:1733832000.1234', owner: 'slack:U0OWEN' } }, value: '{}' }),
+    sessionPanelNobody: renderPrivateView({ kind: 'sessionPanel', info: { ...info, session: { id: 'cron:r1:shop' } }, value: '{}' }),
+  };
+  if (process.env.UPDATE_SNAPSHOTS === '1' || !existsSync(SNAP)) writeFileSync(SNAP, JSON.stringify(got, null, 2) + '\n');
+  assert.deepEqual(got, JSON.parse(readFileSync(SNAP, 'utf8')));
+  assert.deepEqual(renderHomeView({ ...home, rules: false, writes: false }), renderHomeView(home), 'off: today’s Home');
+});

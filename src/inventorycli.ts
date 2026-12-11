@@ -15,7 +15,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import type { Command } from 'commander';
 import { parseCatalogue } from './catalogue.js';
 import { endpointEnv } from './messaging/config.js';
-import { operatorControlsEnv, rulesEnv, webConfigFrom, type WebConfig } from './config.js';
+import { configWritesEnv, operatorControlsEnv, rulesEnv, webConfigFrom, type WebConfig } from './config.js';
 import { configFingerprint, inventory, inventoryText, onlyProject, type HasSecret, type InventorySettings, type KeptAnswer } from './inventory.js';
 import { readContexts } from './org/node.js';
 import { cataloguePath, installDir, projectsConfigDefault, settingPath, statePath } from './paths.js';
@@ -127,7 +127,9 @@ export async function runInventory(args: { slug?: string; json?: boolean }, io: 
     io.err(message(e));
     return 1;
   }
-  const doc = inventory(reg, store, has, inventorySettings(io.env), io.now?.() ?? new Date(), fingerprint, { hasSecret: secretIsSet(io.env), kept });
+  // Whether the bot may write its configuration here, judged as the bot judges it (config.ts): then a session's `host` has `propose_change`.
+  const writes = configWritesEnv(io.env, path).on;
+  const doc = inventory(reg, store, has, { ...inventorySettings(io.env), ...(writes ? { writes } : {}) }, io.now?.() ?? new Date(), fingerprint, { hasSecret: secretIsSet(io.env), kept });
   const shown = args.slug !== undefined ? onlyProject(doc, args.slug)! : doc;
   io.out(args.json ? `${JSON.stringify(shown, null, 2)}\n` : `${inventoryText(shown)}\n`);
   return 0;

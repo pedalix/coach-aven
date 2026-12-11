@@ -265,7 +265,10 @@ export function renderPrivateView(v: PrivateView): TeamsMessage {
       const lines =
         (i.note ? `${mrkdwnToTeams(i.note)}\n\n` : '') +
         `⚙️ **Session — ${i.slug}**\n\n- repos: ${i.repos.join(', ')}\n\n- tools: ${i.mcp?.join(', ') || 'none'}\n\n` +
-        `- session: ${i.hasSession ? `since ${i.sessionSince ?? '?'}` : 'none yet'}\n\n- turn: ${i.turnInFlight ? 'running' : 'idle'}\n\n- PR: ${i.prCreated ? 'created' : 'none'}` +
+        `- session: ${i.hasSession ? `since ${i.sessionSince ?? '?'}` : 'none yet'}\n\n` +
+        // With RULES=1 only: the id a rule names the session by (`session:<id>`) and its owner, escaped as the proposal card's names are.
+        (i.session ? `- session id: \`${teamsEsc(i.session.id)}\`\n\n- owner: ${i.session.owner !== undefined ? `\`${teamsEsc(i.session.owner)}\`` : 'nobody'}\n\n` : '') +
+        `- turn: ${i.turnInFlight ? 'running' : 'idle'}\n\n- PR: ${i.prCreated ? 'created' : 'none'}` +
         // Only an operator's card carries it (operator-controls): the read-out; changing is the commands' here.
         (i.operator ? `\n\n🛠 **Operator** — ${mrkdwnToTeams(i.operator.line)}\n\n_Change with \`/model\`, \`/effort\`, \`/grant\` in the project's channel._` : '');
       // Restart only when there is a session to forget (as on Slack); the value is the panel's own.
@@ -345,7 +348,7 @@ export function renderHomeView(v: HomeView): TeamsMessage {
   if (v.kind === 'onboarding') return { text: "👋 I'm CoachAven. This installation serves no projects yet — ask your operator to bind a channel." };
   const projects = v.projects.map((p: ProjectConfig) => `- **${p.slug}** — ${p.repos.join(', ')}${p.teamsChannel ? '' : ' _(no Teams channel bound yet)_'}`);
   // Teams' own cheat-sheet (teamshome.ts): mentions and reply chains, the 1:1 chat, files through Graph — no Slack words.
-  const bullets = teamsHomeBullets({ ...(v.messaging ? { messaging: true } : {}), ...(v.operatorControls ? { operatorControls: true } : {}) }).map(mrkdwnToTeams);
+  const bullets = teamsHomeBullets({ ...(v.messaging ? { messaging: true } : {}), ...(v.operatorControls ? { operatorControls: true } : {}), ...(v.rules ? { rules: true } : {}), ...(v.writes ? { writes: true } : {}) }).map(mrkdwnToTeams);
   // The operator's section (operator-controls): a read-out; on Teams the changes are typed (`/model`, `/effort`, `/grant`, `/reload`).
   const op = v.operator
     ? `\n\n**🛠 Operator** — only operators see this\n\n${v.operator.note ? `${mrkdwnToTeams(v.operator.note)}\n\n` : ''}` +

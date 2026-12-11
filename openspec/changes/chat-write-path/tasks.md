@@ -112,7 +112,7 @@
       makes a proposal, and answers an unknown name with what can be plugged into its own project. Tests: an agent's proposal names the turn's speaker or nobody; the tool
       is absent in a shadow conversation and when off; `host-tools`' *The proposal tool beside the brain's*,
       *Nothing is registered without the gate* and *A proposal changes nothing* [needs: rules.session (session-authority 3.2)]
-- [ ] 4.7 The Home tab (`homeBullets` in `src/chat/slack/blocks.ts`), `src/chat/teams/teamshome.ts`,
+- [x] 4.7 The Home tab (`homeBullets` in `src/chat/slack/blocks.ts`), `src/chat/teams/teamshome.ts`,
       `src/chat/web/webhome.ts` and `docs/commands.md`: `plug`, `unplug`, `undo` and `add` with its form, and the
       proposal card, shown only when writes are let. `src/chat/slack/blocks.test.ts`,
       `src/chat/teams/teamshome.test.ts` and `src/chat/web/webhome.test.ts`: unchanged when off, the verbs listed
