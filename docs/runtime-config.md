@@ -854,6 +854,107 @@ calls `rulesAtBoot`, `RULES=1` changes nothing.
 | --- | --- | --- |
 | `RULES` | unset (off) | exactly `1` turns on the journal (`rules.jsonl`), the record (`record/`) and the boot check above |
 
+## Changes from the chat (`CONFIG_WRITES`)
+
+Off by default. OpenSpec `chat-write-path`: the edits are `src/changes.ts` (pure), the store and its history
+`src/confighistory.ts`, the one function every way in calls `src/changeconfig.ts`, the command line
+`src/changescli.ts` and `src/secretscli.ts` (all tested). The node changes its own `projects.config.json` when somebody
+asks: a tool plugged into a project or taken out, a project's last change undone, a new tool defined together with
+its plug.
+
+**The switch.** `CONFIG_WRITES=1` in `.env`, read once at boot. It is in force only together with `RULES=1` — the
+rules decide who may change what — and only while `projects.config.json` lies in the installation directory, where
+every file the bot writes lies. "In the installation directory" is judged on real paths: a config reached through a
+directory link that leads outside is outside, and a `projects.config.json` that is itself a link (into an ops
+checkout, say) keeps the switch off wherever it points, since the bot's rename would replace the link with a file.
+Set without either, or over such a link, it is off and the boot logs one warning that says why (for a config
+outside, both paths; for a link, the link and its target). Off, nothing below exists: no `orch plug`, `unplug` or
+`undo`, no history, and the bot reads and writes no file of its configuration beyond what a start and `/aven
+reload` read; the store and the start's completion look at the switch themselves too, so nothing writes the file
+with it off. It is an installation's own setting, never a rule: whether the process may rewrite the machine's file
+at all is the `.env`'s to say.
+
+**One function.** The chat, a proposal's Apply, the command line and another node all call `changeConfig(asks,
+via)`. The asks of one change are one person's, from one node, in one organisation, and a definition is always
+followed by the plug of its name: anything else is the caller's error, refused before anything is read or
+recorded. In order: the files on disk must be the ones in force (below); each ask is checked by the node's rules,
+with no record line yet — one ask not allowed refuses the whole change; each must fit (`changes.ts` `fits`),
+against the state the asks before it leave; then the store writes them; LAST, each ask's one record line. A
+change that was made gives each ask a `done` line; a refused one gives each ask a `refused` line — with no
+sentence for an ask the rules refused, and with the change's reason for one they let through (another ask not
+allowed, the misfit, the loader's message, the store's failure). So the `done` lines are exactly the history's
+lines, under the same ask ids. A refusal because the files are not in force is nobody's ask and has no line. By
+way of the link the ask's one line is the link's, and `changeConfig` writes none. A new tool is two asks, `change
+node` with the definition and `change project:<slug>` with its plug: both must be allowed for the same person,
+and they are written together.
+
+**The store is the same file.** The change's candidate is checked by the loader's own checks, those of the boot
+and `/aven reload` (`parseRegistry`), and a candidate that fails is refused with the loader's message and nothing is
+written. The bot writes the file's value, never the loaded registry: every field the change does not name stays as
+written — no prompt from `projects.d/` folded in, no default filled in. The file is two-space JSON with a final
+newline (the first change reformats a hand-formatted file once), written under a
+temporary name in its directory and renamed over it, with its mode kept. Right before the rename the files on disk
+are compared with the configuration in force once more, so a hand edit that landed while the change was being made
+is never overwritten (the change is refused with the reload sentence below). After the rename the registry is
+loaded from the file as a reload loads it; should that load fail on a file beside it (a prompt of `projects.d/`
+that cannot be read), the file is put back as it was, the lines taken out and the change refused, so the next
+boot loads what this one did.
+
+**Files changed since they were loaded.** While the fingerprint of `projects.config.json` and `projects.d/*.md` on
+disk differs from the one the bot recorded at its start or last reload (the inventory's `configFingerprint` and
+`configLoaded` in `state.json`), a change is refused, before anybody's ask is decided:
+
+> the configuration on disk is not the one in force: run /aven reload first
+
+A state with no recorded load counts as such a difference.
+
+**The history.** `projects.history.jsonl` beside the configuration: one JSON line per ask — `at`, `ask` (the id
+its record line carries), `on` (`project:<slug>` or `node`), for an add and its undo `project`, `edit`, and
+`before` and `after`: the project's `tools`, the tool's definition, or the added project, `null` for none. The
+lines of one change share their `at`. Who asked and who applied is the record's, under the same ask id, never
+repeated here. A change appends its lines and flushes them, then writes the file; if the write fails the lines are
+taken back out, never an earlier line. A torn last line is dropped. At start, before the registry is loaded and so
+before any turn or poller, the history's last change is checked against the file. In force: nothing happens. A
+definition as the last line: the append was cut short before its plug's line, so that change was not made and the
+line goes. Otherwise the change is completed only when the bot stopped between its lines and the file, which the
+loaded-config record tells: a change records its own load at its time, so a stop leaves the record of the load
+before it, earlier than the change and with the fingerprint of the files still on disk. A reload since (a later
+time) or a hand edit since (another fingerprint) is the operators', even one that put back exactly what the change
+replaced, and the file is left alone; a project the bot added and the operators removed in the files stays
+removed. A stop's change that cannot be written now (or would fail the checks) is not made: its lines go, with a
+warning, and the boot goes on. An unreadable history is logged and the boot goes on. `undo` restores the `before`
+of the project's last line, as a new change with its own line, so a second undo redoes; it is refused when the
+project's `tools` are no longer what that line left, and it never takes a definition away. A change completed at
+start has no record line: its ask was never answered, since the stop came before the record.
+
+**Where a change reaches.** As far as `/aven reload` does: the registry in force becomes what the file now loads to,
+and the loaded-config record names the change's time and the person who made it. Conversations started from then
+on have the change; a running conversation keeps the tools it registered at its start until it restarts, which
+the answer says, naming *Restart session*.
+
+**The command line.** `orch plug tool:<name> into project:<slug>`, `orch unplug tool:<name> from project:<slug>`,
+`orch undo project:<slug>`, and a new tool with its plug as `orch plug --define tracker.json into project:shop` (a
+JSON object: `name`, an `https` `url`, `headers` naming credentials as `${secret:NAME}`). The command writes no file
+of the configuration: it leaves a request in `control/` of the installation directory and prints the running bot's
+answer; the bot makes the change as one of the node's operators (`cli`), by way of `cli` in the record. Exit 0
+changed, 1 refused, 2 a text it cannot read or a bot that is not running (nothing is changed then or later).
+
+**A tool's secrets.** `orch secret set <tool> <NAME>` puts the value of the tool's `${secret:NAME}` on this machine,
+as `secrets/<tool>/<NAME>` in the installation directory (directories 0700, the file 0600): typed at a prompt that
+does not echo it, or piped in, its final line break stripped. It needs `RULES=1` and no running bot, and takes only
+a tool `projects.config.json` defines; the bot reads the value at each call of that tool, so it counts from the
+next one. `orch secret unset <tool> <NAME>` removes it, for any name. A new tool whose name still has values under
+`secrets/` — an earlier tool's — is refused until they are unset. A value is never printed, logged, recorded or
+written into the history; a definition that carries one is refused, saying to treat it as exposed.
+
+**Status.** Built: the switch, the edits, the store, the history and its completion at start, the one function,
+the command line and the secrets. The chat's verbs, proposals and the agent's tool, changes asked across nodes, and
+`deploy.sh`'s import and export of the history come with the change's later tasks.
+
+| Env | Default | Meaning |
+| --- | --- | --- |
+| `CONFIG_WRITES` | unset (off) | exactly `1`, with `RULES=1` and the config in the installation directory, lets the bot write its projects config when asked |
+
 ## Repo skills (`REPO_SKILLS`)
 
 A multi-repo project's sessions start in the project folder, where no repo's `.claude/skills` is visible. With

@@ -8,7 +8,7 @@
 // order in which modules load cannot matter, and a test can point them anywhere. Only the bot's own assets
 // (fixtures, static files, workers) are located beside the code: they ARE the code — `src/paths.test.ts`
 // guards the distinction.
-import { isAbsolute, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 /** Where the code is: one level up from src/. The default installation directory. */
 export const PACKAGE_ROOT = new URL('../', import.meta.url).pathname.replace(/\/$/, '');
@@ -60,6 +60,12 @@ export const secretsDir = (env?: Env): string => installPath('secrets', env);
 export const rulesPath = (env?: Env): string => installPath('rules.jsonl', env);
 /** `record/<YYYY-MM>.jsonl`: one line per ask the node decided, with `RULES=1` only (OpenSpec `session-authority` D10, record.ts). */
 export const recordDir = (env?: Env): string => installPath('record', env);
+/**
+ * `projects.history.jsonl`: one line per change the bot made to the projects config, BESIDE it (OpenSpec
+ * `chat-write-path` D6, confighistory.ts). The bot writes the config only when it lies in the installation
+ * directory (config.ts configWritesEnv), so the history does too.
+ */
+export const historyPath = (projectsConfigPath: string): string => join(dirname(projectsConfigPath), 'projects.history.jsonl');
 /** The projects config default: `projects.config.json` in the installation directory (`PROJECTS_CONFIG_PATH` wins). */
 export const projectsConfigDefault = (env?: Env): string => installPath('projects.config.json', env);
 /** `data/` in the installation directory unless `AVEN_DATA_DIR` (absolute, or relative to the installation directory) says otherwise. */

@@ -40,9 +40,9 @@
 - [x] 2.1 `src/projects.ts`: split `loadProjects` into `parseRegistry(json, path, env)` and the file read; boot and
       `reload` behave as before. `src/projects.test.ts` passes unchanged, plus one test that a candidate failing a
       check is refused with the loader's message
-- [ ] 2.2 Refuse an edit while the fingerprint of the files on disk differs from the configuration in force.
+- [x] 2.2 Refuse an edit while the fingerprint of the files on disk differs from the configuration in force.
       Test: a hand edit without a reload refuses the next change [needs: inventory.loaded-config (agent-inventory 3.3)]
-- [ ] 2.3 `src/confighistory.ts`: append the lines and flush, write the file (temporary name, rename, mode kept,
+- [x] 2.3 `src/confighistory.ts`: append the lines and flush, write the file (temporary name, rename, mode kept,
       two-space JSON), swap the registry, record `by` in the loaded-configuration record; `projects.history.jsonl`
       beside the configuration (`src/paths.ts`). Tests on one node, over the node's own tool `tracker`, defined on
       `server` in the fixture: plugging it into `shop` gives one line, the file and the registry; a torn last line
@@ -51,7 +51,7 @@
 - [ ] 2.4 At start, complete a last line whose `after` is missing from the file, before turns and pollers start.
       Test: a line without its file write is in force after a restart; a hand edit since is left alone
       [provides: change.store]
-- [ ] 2.5 The history of an add and its undo (design D6): a line on `node` that names the project, with
+- [x] 2.5 The history of an add and its undo (design D6): a line on `node` that names the project, with
       `before` `null` and `after` the project as the file has it, or the reverse; the start completes such a last
       line like any other. Tests in `src/confighistory.test.ts`: an add stopped before the file write is in force
       after a restart; an undone add leaves no project; *An added project*
@@ -61,11 +61,11 @@
 - [ ] 3.1 `src/config.ts`: `CONFIG_WRITES`, effective only with `RULES=1` and the configuration inside the
       installation directory; one boot warning otherwise. `src/config.test.ts`: unset is off; set without `RULES`
       or with an outside path warns once and stays off
-- [ ] 3.2 `changeConfig(asks, via)` in `src/changeconfig.ts` (`src/changes.ts` stays pure): `allowed` on each ask, `fits` on each against the state the
+- [x] 3.2 `changeConfig(asks, via)` in `src/changeconfig.ts` (`src/changes.ts` stays pure): `allowed` on each ask, `fits` on each against the state the
       earlier ones leave, the store, then a record line per ask. Tests: a refusal writes nothing and is recorded;
       a new tool and its plug give one write, two history lines and two record lines; a person who may change
       the project but not the node gets both refused [needs: rules.check (session-authority 1.2)] [needs: rules.record (session-authority 6.1)]
-- [ ] 3.3 The story tests in `src/changes.test.ts`, over block 3's `allowed`, in a version on one node:
+- [x] 3.3 The story tests in `src/changes.test.ts`, over block 3's `allowed`, in a version on one node:
       `writeAndUndoTest` and `addNeedsAnApplierTest` with `server`'s own new tool `tracker` (*A new tool*) in place
       of `laptop/notes`, and *Undone* likewise. The stories as written, and `addNeedsAnOpenToolTest`, which needs
       another node's tool, are 6.1's [needs: rules.check (session-authority 1.2)]
@@ -73,7 +73,7 @@
       answers to `orch` until `node-login` adds the name `aven`), as a `control/` request with an answer, handled
       by `changeConfig` with `via: cli`. Tests: the answer comes back; with the bot stopped the command exits 2
       [needs: rules.commands (session-authority 4.6)]
-- [ ] 3.5 `docs/runtime-config.md`: the switch, the store, the history, the refusal over unloaded files, and where
+- [x] 3.5 `docs/runtime-config.md`: the switch, the store, the history, the refusal over unloaded files, and where
       a change reaches; checked against the tests above
 - [ ] 3.6 `add` through `changeConfig` and `aven add` in `src/cli.ts`: one ask on `node`, one write, one history
       line and one record line whatever the plugs; the answer says where the project is reached (design D16: the
