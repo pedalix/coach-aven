@@ -175,8 +175,13 @@ off; an agent message waits in the outbox as today. *Rejected:* retries with the
 receiver would have to keep every answer to repeat it.
 
 **D11. Answers say little.** `done` carries `ok` with a result, or `refused` with one of `not a
-member`, `not allowed`, `too large`. A missing thing and a missing rule are both `not allowed`, so
-nobody maps a node by asking. Content over 256 KiB (`MAX_TEXT`) is refused before sealing and
+member`, `not allowed`, `too large`, and for a call `not approved` (the holder holds the tool risky and the
+ask names nobody who approved: `shared-tools` D11). A missing thing and a missing rule are both `not allowed`, so
+nobody maps a node by asking. A refusal by the act itself, after the check let the ask through, may add one
+sentence for the asker (`why`, at most 500 characters: a change that no longer fits, `chat-write-path` D15),
+kept in the record too; a refusal before the check, or by it, says nothing more. What an ask carries beyond its
+thing (`input`: a call's function and arguments, a project to add, which the kernel has no edit for) is read by
+the act alone. Content over 256 KiB (`MAX_TEXT`) is refused before sealing and
 dropped on arrival. The asker uses an answer only from a member node. *Rejected:* telling `no such thing`
 apart.
 

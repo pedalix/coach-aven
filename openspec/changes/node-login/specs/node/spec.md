@@ -439,7 +439,8 @@ on the node that sent it.
 ### Requirement: Every ask gets one answer or none
 
 A node SHALL answer an ask it opened at most once: `ok` with its result, or `refused` with a reason
-that does not tell whether the thing exists. An answer to a member node SHALL carry the answerer's
+that does not tell whether the thing exists. Only to an asker its check let through MAY it add one
+sentence saying why the ask was not carried out. An answer to a member node SHALL carry the answerer's
 proof, and an asker SHALL use only an answer from a member node. The link SHALL retry nothing and SHALL
 NOT send content over 256 KiB.
 
@@ -453,6 +454,11 @@ NOT send content over 256 KiB.
 
 - **WHEN** Owen asks `server` about a project that does not exist, and about one he has no rule for
 - **THEN** both answers are `refused` with the same reason
+
+#### Scenario: Why a change was not made
+
+- **WHEN** a rule on `vm` lets Owen change its node, and Owen asks from `laptop` to add a project whose slug `vm` already has
+- **THEN** `vm` answers `refused: not allowed` with one sentence saying that the slug is not available there, and Sam, whom no rule lets change `vm`, gets `refused: not allowed` and nothing more for the same ask
 
 #### Scenario: An answer from a node that is no member node
 

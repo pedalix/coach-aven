@@ -208,8 +208,11 @@ repo:bluefin/clientsite plug tool:server/monitoring` asks `vm`, and `vm`'s answe
 proposal. A new tool is `--define <file.json>`. *Rejected:* the command writing the file itself:
 two writers, no swap, no record.
 
-**D11. From another node: the link's order, then the same function.** Block 4's envelope carries a plug, unplug,
-undo or add in `edit`, never a `define`. The node that has the project, or will have it for an `add`, runs block
+**D11. From another node: the link's order, then the same function.** Block 4's envelope carries a plug, unplug
+or undo in `edit` (the kernel's `addTool`, `removeTool`, `undoLast`) and an add beside it, in `input` (the kernel
+has no edit for a project), never a `define`. The link's check says who may change the thing, `changeConfig` whether
+the edit fits, and its refusal travels back as `not allowed` with its one sentence (`node` D11); the link writes
+the ask's one record line, so `changeConfig` writes none for `via: link`. The node that has the project, or will have it for an `add`, runs block
 4's checks, including the name's first key, and then `changeConfig` with `via: link`. From afar a node's own
 operator is nobody special there (block 3): Owen, who runs `vm`, adds a project there from `laptop` only after he
 wrote on `vm` a rule such as `bluefin:owen@bluefin.example change node` (D15). A leave takes rules back (`organisation`, `rules`) and leaves
