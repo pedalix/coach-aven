@@ -373,8 +373,8 @@ as today; `allow` and `revoke` SHALL refuse a rule about such a tool, saying whe
 
 A tool SHALL be risky only where its holder's definition says so; what the tool says of itself SHALL NOT count. A
 risky call SHALL wait for an approval, in the session's conversation, by somebody who may approve for the session.
-It SHALL be refused on a refusal, after 10 minutes, after a restart of the bot, and in a session with no
-conversation.
+It SHALL be refused on a refusal, after 10 minutes, after a restart of the bot, in a session with no conversation,
+and in a session that opened before the tool was marked risky.
 
 #### Scenario: The owner approves
 
@@ -402,6 +402,13 @@ conversation.
 
 - **WHEN** a session answering another agent's task calls a risky tool
 - **THEN** the call is refused at once
+
+#### Scenario: Marked risky while a session runs
+
+- **WHEN** the holder marks a tool risky while Sam's session, which called it before, is open, and the session
+  calls it again
+- **THEN** the call is refused, nobody is asked, and the agent reads that a new conversation waits for the
+  approval: this session's calls of the tool have no time to wait for a person
 
 ### Requirement: An approval shows what it approves
 
