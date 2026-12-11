@@ -224,6 +224,46 @@ log. The two logs are not: deleting `brain/<slug>/` forgets what was answered. N
 check and the `/aven memory open` / `unchecked` forms. Implemented in `src/brain/` (pure parts tested apart;
 `night.ts` runs one project's tidy), `src/memjournal.ts`, `src/pollers.ts` and `src/hostrouter.ts`.
 
+## Reading another project's memory
+
+A project's agent can read what a neighbouring project's agent recorded: each project's memory is a tool of its node,
+`memory-<slug>` (OpenSpec `shared-tools`; `src/brain/memorytool.ts`). It needs `RULES=1`
+([`runtime-config.md`](runtime-config.md#node-tools-tools)). Two steps, both the node's operators':
+
+1. **Plug it in.** In `projects.config.json`, the reading project names the memory in its `tools` field. Here `ops`
+   reads `caldora`'s:
+
+   ```json
+   {
+     "projects": [
+       { "slug": "caldora", "repos": ["Bluefin/caldora"] },
+       { "slug": "ops", "repos": ["Bluefin/ops"], "tools": ["memory-caldora"] }
+     ]
+   }
+   ```
+
+   `/aven reload`; the next new session of `ops` has the server `memory-caldora`.
+2. **Write the rule.** Plugging it in lets nobody read it: the node's operators' own sessions may, everyone else's
+   needs a rule ([`rules.md`](rules.md)):
+
+   ```
+   aven allow project:ops call tool:memory-caldora
+   ```
+
+**What is returned.** Two functions. `records` lists each record: its file name, `kind`, `status`, `ticket`, its
+provenance and when its content last changed. `record` with a file name (`refunds.md`) returns that record's index
+line and its text. Both read the host's copy (`memory/<slug>/` and `brain/<slug>/index.json`) as the last turn that
+ended left it: a call starts no turn and wakes no sandbox, and nothing is written. A project that wrote no record lists
+none; a name that is not a record is a tool error naming it; a result over 256 KiB is `too large`.
+
+**What is not.** The answer log and the use log (`answers.jsonl`, `uses.jsonl`): what people asked in the project's
+conversations, and which conversations used a record. The record's provenance is the only trace of them.
+
+**Its organisation.** A memory of an organisation's project belongs to that organisation: only a project of that
+organisation, or of none, may plug it in, and nothing asked in another organisation's name reaches it. A project's own
+sessions read their memory in their sandbox as before; `brain_history` is unchanged. Every call leaves a line in the
+record ([`security.md`](security.md#tools-of-the-node)).
+
 ## Deferred / future
 
 - **Editing the prompt from Slack** → [runtime config](runtime-config.md). The read-only

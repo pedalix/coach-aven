@@ -32,6 +32,80 @@ tokens on the host and hands only those to a sandbox.
 
 Nothing goes to this project: an installation has **no telemetry**.
 
+## Calls checked per session (`RULES=1`)
+
+With `RULES=1` ([`rules.md`](rules.md)) the bot checks each call a session makes of a tool it serves the session:
+`host`, `sources`, and each tool the project plugs in, a project's memory included. The call is asked in the session
+owner's name: whoever spoke the turn may write into the session, the tool is plugged into the project, a risky call
+was approved, and the owner owns the tool or a rule covers the session. Each call leaves one line in the record.
+
+What a sandbox uses directly stays with the whole project, whoever's session it is: the project's `mcp` entries and
+their credentials or gateway token, the GitHub token and its grants, the model credit, the network. A rule cannot
+narrow those; taking an entry out of the project does.
+
+## Tools of the node
+
+A tool of the node (the registry's `tools` list, [`runtime-config.md`](runtime-config.md#node-tools-tools)) is an MCP server
+the bot calls itself, from its own host. **Its credential stays with the bot, never in a sandbox**, in one of three
+places:
+
+- the bot's environment, named `${NAME}` in a header: `.env`, which `deploy.sh` also keeps in the ops checkout, out of
+  git;
+- `secrets/<tool>/<NAME>` in the installation directory, named `${secret:NAME}`, put there with `aven secret set`
+  (directories 0700, the file 0600);
+- for a gateway route (`oauth`), a token the bot mints with the installation's client pair and keeps in memory.
+
+The loader also takes a value written literally in `headers`; that value is then in `projects.config.json`, and so in
+the ops repository: name it instead.
+
+The credential never reaches a sandbox, a chat or another node, and no log, record line or history line holds it: a
+session, a chat and another node see the function's name, its arguments and its result. A result in which the
+server repeats a credential carries `[redacted]` in its place. A tool whose `oauth` request is the one a project's
+gateway entry makes fails the load, because that token is in the project's sandbox every turn. `secrets/` is not in
+the ops repository, and `deploy.sh` `export` and `import` never carry it.
+
+**An exposed value.** A credential that was typed into a chat, a proposal, a sandbox or a log is exposed: revoke or
+rotate it at its issuer, then put the new value on the machine with `aven secret set <tool> <NAME>`. A definition the
+bot is asked to write (with `CONFIG_WRITES=1`) that carries a value instead of a `${secret:NAME}` name is refused, and
+the answer says to treat the value as exposed. The web chat keeps such a typed line in its history without the
+definition's JSON; Slack keeps no slash command, unless `AVEN_EVENT_LOG=full` is set: then the raw envelope of the
+command is in `events/`, with whatever was pasted into it.
+
+**Who may add a project.** A rule that lets somebody `change node` lets them add a project, and so choose which
+repositories the node clones with its own GitHub access and which of the node's tools the project plugs in. Give it
+as you would give the files themselves.
+
+**Who may call it.** Plugging a tool into a project lets nobody call it: the node's operators may, and anyone else
+needs a `call` rule. From another node the holder decides every call, and the rule's who says how much it trusts:
+
+| Who | What the holder relies on |
+| --- | --- |
+| `<org>:group:<g>`, `<org>:<e-mail>` | the owner's own sign-in on the calling node, proved in the ask. A session whose owner has no sign-in there is not covered |
+| `nodes:<org>` | the calling node's word about who asks and what was approved. For reading |
+| `project:<node>/<slug>` | the calling node's word that the session is in that project. Covers its routines |
+| `session:<node>/<id>` | one session, a grant, at most four hours |
+
+A careful holder opens a risky tool to a group, or to one session by a grant, never to `nodes:`. A rule on an
+organisation's context (`context:`) covers no tool: a tool belongs to its node.
+
+**What a refused call reads.** A call that brings no result is a tool error with one of these reasons:
+
+| Where it stops | The agent reads |
+| --- | --- |
+| the tool is not plugged into the project (a reload took it out) | `not plugged in` |
+| the approval was refused or timed out, or the bot restarted before it; the holder holds the tool risky and the ask named no approver | `not approved` |
+| the holder's check, or a tool the holder no longer has | `not allowed` |
+| the same, and the session's owner has no sign-in in the organisation on this node | `not allowed; <owner> is not signed in to <org> on this node`, with how to sign in |
+| the holder is no member node, or does not count the sender as one | `not a member` |
+| every sign-in of this node in the organisation ended | `this node's sign-in in <org> has ended` |
+| no answer by the deadline (two minutes) | `no answer` |
+| input or result over 256 KiB | `too large` |
+| the bot restarted after the call was sent | `outcome unknown; not sent again` |
+
+**A project's memory** is one tool of its node, `memory-<slug>` ([`memory.md`](memory.md#reading-another-projects-memory)).
+Its node's operators open it, by a `call` rule; whoever the rule covers reads it record by record, from the host's
+copy. A memory of an organisation's project is never opened in another organisation's name.
+
 ## Retention
 
 | What | Where | Kept |
@@ -47,8 +121,21 @@ Nothing goes to this project: an installation has **no telemetry**.
 | Project memory | `memory/<slug>/` (a git repository) | until you delete it |
 | Company brain | `brain/<slug>/` — an index and a lint report derived from project memory (no record text), the nightly tidy's counts, a use log (record names per turn, no text) and an answer log: for turns about an investigation, the question as the sandbox received it and the answer as posted, with the asker's user id (never for a direct message). Answers are not scrubbed, so the log can hold what an answer held | until you delete it; the index and lint are rebuilt at the next turn, the logs are not |
 | Sources | `<data dir>/<slug>/` | until you delete them |
+| Written rules and revokes, each with who wrote it and when (`RULES=1`) | `rules.jsonl` | until you delete it; appended, never rewritten |
+| The record: one line per ask the node decided — when, the way it came, the node, the person, session, speaker and approver, the verb, the thing, the answer and the rule that allowed it; never a message's text, a tool's input or its result (`RULES=1`) | `record/<YYYY-MM>.jsonl` | until you delete a month's file |
+| Requests from the command line to the running bot, and its answers | `control/` | a request until the bot takes it (five seconds); an answer until it is read or its deadline passes |
+| The organisations the node joined: each entry, where it came from, when, and who signed in to join | `orgs.json` | until `aven logout <organisation>` |
+| Sign-ins: the provider's ID tokens, the refresh token and the end, one file each (directory 0700, file 0600) | `signins/<org>/` | until `aven logout <organisation>` |
+| The node's key pair, which every sign-in is bound to; `aven login` writes it on a machine without one (file 0600) | `hub-key.json`, or the file `HUB_KEY_PATH` names | until you delete it; without it the node signs in again |
+| What other nodes open to this one, with their tools' functions (`RULES=1`, and a project that plugs in another node's tool) | `catalogue.json` | until you delete it; a cache, asked again at start and at `/aven reload` |
+| Calls of another node's tool still waiting for their answer: a key each (the call's request id or a digest), never the call's content | `calls.json` | until the answer comes, or the session stops waiting for it |
+| Tools' credentials (directories 0700, files 0600) | `secrets/<tool>/` | until `aven secret unset <tool> <NAME>` |
+| Changes the bot made to its configuration: a project's tools, a tool's definition or an added project, before and after (`CONFIG_WRITES=1`) | `projects.history.jsonl`, beside `projects.config.json` | until you delete it |
 
-Back up `state.json` and the directories above together; delete a project's directories to forget it.
+Back up `state.json` and the directories above together; delete a project's directories to forget it. `orgs.json`,
+`signins/`, the key file and `secrets/` are not in the ops repository and `deploy.sh` does not carry them: a node
+rebuilt from its ops repository joins its organisations again (`aven login`) and gets its tools' values again
+(`aven secret set`).
 
 ## Accepted risks
 
@@ -79,6 +166,19 @@ Back up `state.json` and the directories above together; delete a project's dire
   the usage records.
 - **The web chat's sign-in link** (`WEB_AUTH=link`, the quickstart) is in the bot's log until the next restart; anyone
   who can read that log can sign in. A shared host uses OIDC.
+- **The sessions of one project share a sandbox** (`RULES=1`). They run as one UNIX user in one container, so one
+  session can write into another's control channel, and the bot charges the call to the other session, in its owner's
+  name. What still holds: only the tools plugged into the project are reachable, and a risky call waits for a person
+  in the other session's thread.
+- **A sign-in renews for as long as the provider lets it.** A node renews a person's sign-in in an organisation at half
+  its lifetime, for as long as the provider lets the refresh token live (days or months, per provider), not only for the
+  entry's `signInHours`. A node gone rogue can keep a sign-in it holds alive that long. The organisation bounds it at
+  its provider: the refresh token's lifetime, the sign-in frequency, revoking the person's sessions. CoachAven adds no
+  second clock.
+- **Removing a person rests on the provider.** A removed person's sign-ins stop renewing only when the provider refuses
+  a refresh for the disabled account; each then lapses at its end, within the entry's `signInHours`. Cognito documents
+  that disabling a user revokes its refresh tokens; check what your provider does. To take a node out of an organisation, revoke the sessions of whoever
+  signed in on it, at the provider.
 
 ## Before you adopt it
 

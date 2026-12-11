@@ -130,3 +130,15 @@ test('Scenario: A directory that changes the groups claim — roles where Bluefi
 test('Scenario: A changed entry is another organisation — signInHours 12 to 4 gives another id (its proofs: proof.test.ts)', async () => {
   assert.notEqual(await orgId(parseOrgEntry({ ...bluefin, signInHours: 4 })), await orgId(full));
 });
+
+test('docs: the entry runtime-config.md documents under *Organisations* parses, and the words its table says no name may be are RULE_WORDS', () => {
+  const md = readFileSync(new URL('../../docs/runtime-config.md', import.meta.url), 'utf8');
+  const section = md.slice(md.indexOf('\n## Organisations ('));
+  const block = /```json\n([\s\S]*?)```/.exec(section.slice(section.indexOf('**The entry**')));
+  assert.ok(block, 'a json block after **The entry**');
+  const e = parseOrgEntry(JSON.parse(block[1]!));
+  assert.deepEqual(e, { name: 'bluefin', issuer: 'https://id.bluefin.example', clientId: 'aven-nodes', operators: 'aven-operators', groupsClaim: 'groups', signInHours: 12 });
+  const row = /^\| `name` \|(.*)$/m.exec(section);
+  assert.ok(row, 'the table row of `name`');
+  assert.deepEqual([...row[1]!.matchAll(/`([a-z]+)`/g)].map((m) => m[1]).sort(), Object.keys(RULE_WORDS).sort());
+});

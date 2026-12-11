@@ -4,7 +4,7 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { WebConfig } from '../../config.js';
@@ -84,7 +84,7 @@ function harness(over: Partial<WebConfig> = {}, oidc: Oidc | undefined = fakeOid
   const cfg: WebConfig = { port: 0, bind: '127.0.0.1', baseUrl: 'http://127.0.0.1:0', auth: oidc ? 'oidc' : 'none', org: 'corp.example', operators: [], allow: ['ann@corp.example', 'group:staff'], sessionSecret: SECRET, maxFileMb: 20, ...over };
   allowLocalFiles(join(dir, 'web'));
   const server = createWebServer({ cfg, store, reg, history, driver, core: rec.core, messages: rec.messages, commands: rec.commands, filesRoot: join(dir, 'web'), ...(oidc ? { oidc } : {}), ids: () => `p${++seq}` });
-  return { server, store, history, driver, rec, cfg, oidc };
+  return { server, store, history, driver, rec, cfg, oidc, dir };
 }
 
 // A signed-in person (on the allow-list through the `staff` group, as a login would have checked).
@@ -417,6 +417,36 @@ test('files: a too-large upload is refused naming the file, an unsupported type 
   assert.equal((await get(`/files/alpha/../../etc`, { cookie })).status, 404);
   const page = await get('/r/alpha/t/' + id, { cookie });
   assert.match(await page.text(), new RegExp(`href="/files/alpha/${up.id}">📎 notes_v1.md</a>`));
+});
+
+// OpenSpec config-writes, *A token in the chat*, on the web: the typed line is this surface's own history record.
+test('a tool\'s definition typed as a command is not kept: the router reads it as typed, and no file under the data directory holds its JSON', async () => {
+  const cookie = sessionCookie('u1', 'Ann');
+  const token = csrf('u1', cookie);
+  const MARK = 'not-a-real-token-marker';
+  const typed = `/aven plug {"name":"tracker2","url":"https://tracker.example/mcp","headers":{"Authorization":"Bearer ${MARK}"}} into project:alpha`;
+  const r = await post('/post', { conv: 'room:alpha', text: typed }, { cookie, 'x-csrf': token });
+  assert.equal(r.status, 200);
+  await new Promise((rs) => setImmediate(rs));
+  const { id } = (await r.json()) as { id: string };
+  // The router decides the line as it was typed (it refuses a literal credential itself, with its own sentence).
+  assert.deepEqual(h.rec.calls.at(-1), { kind: 'command', args: { text: typed.slice('/aven '.length), conv: 'room:alpha', thread: id } });
+  const line = h.history.conversation('room:alpha').message(id)!;
+  assert.deepEqual([line.text, line.cmd, line.visibleTo], ['/aven plug {definition not kept}', true, 'u1']);
+  const walk = (d: string): string[] => readdirSync(d).flatMap((n) => (statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : [join(d, n)]));
+  const files = walk(h.dir);
+  assert.ok(files.length > 0);
+  for (const f of files) assert.equal(readFileSync(f, 'utf8').includes(MARK), false, `${f} holds the typed credential`);
+  // The page the typist sees shows the line without it too.
+  assert.equal((await (await get(`/r/alpha/t/${id}`, { cookie })).text()).includes(MARK), false);
+  // An add that carries a definition is refused by the router the same way, and kept the same way.
+  const add = await post('/post', { conv: 'room:alpha', text: `/add project:beta repo:corp/beta plug {"name":"x","headers":{"A":"Bearer ${MARK}"}}` }, { cookie, 'x-csrf': token });
+  const addId = ((await add.json()) as { id: string }).id;
+  assert.equal(h.history.conversation('room:alpha').message(addId)!.text, '/add project:beta repo:corp/beta plug {definition not kept}');
+  // Any other command, and a plug of a named tool, are kept as typed.
+  const plain = await post('/post', { conv: 'room:alpha', text: '/aven plug tool:tracker into project:alpha' }, { cookie, 'x-csrf': token });
+  assert.equal(h.history.conversation('room:alpha').message(((await plain.json()) as { id: string }).id)!.text, '/aven plug tool:tracker into project:alpha');
+  for (const f of walk(h.dir)) assert.equal(readFileSync(f, 'utf8').includes(MARK), false, `${f} holds the typed credential`);
 });
 
 test('/help shows the Home cheat-sheet to the caller; the composer gets the verbs and the file limit', async () => {

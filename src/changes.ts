@@ -156,6 +156,18 @@ export function sameTools(a: readonly string[], b: unknown): boolean {
   return Array.isArray(b) && new Set(b).size === s.size && b.every((x) => s.has(x));
 }
 
+/**
+ * The node's tools whose definition is the one an ask wrote (task 5.3, design, Risks): those the file defines exactly
+ * as the `after` of the history's last line on `node` that defined them, compared as JSON values (key order counts
+ * for nothing). A definition edited by hand since is the operator's, who may point it anywhere; a tool the history
+ * never defined is not one. The bot's call connects to these outside the network only (nodetools.ts' `byAsk`): the
+ * ask's check saw a literal address alone (D4).
+ */
+export function writtenByAsk(config: ConfigJson, history: readonly HistoryLine[]): Set<string> {
+  const defines = (l: HistoryLine, name: string): boolean => l.on === 'node' && !!l.edit && typeof l.edit === 'object' && 'define' in l.edit && l.edit.define?.name === name;
+  return new Set((config.tools ?? []).filter((t) => isDeepStrictEqual(t, history.findLast((l) => defines(l, t.name))?.after)).map((t) => t.name));
+}
+
 // ── the text form ────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -402,12 +414,16 @@ export function fits(edit: ConfigEdit, on: Thing, config: ConfigJson, history: r
   return OK;
 }
 
-/** Literal addresses of this machine or a private network: loopback, "this host", RFC 1918 and unique local, link-local, and the shared range (carrier NAT, Tailscale). */
+/**
+ * Literal addresses of this machine or a private network: loopback, "this host", RFC 1918 and unique local, link-local,
+ * and the shared range (carrier NAT, Tailscale); a NAT64 address of one of them, as the call's check (mcpprobe.ts) has it.
+ */
 const INSIDE = new BlockList();
 for (const [net, bits] of [['0.0.0.0', 8], ['127.0.0.0', 8], ['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['169.254.0.0', 16], ['100.64.0.0', 10]] as const) {
   INSIDE.addSubnet(net, bits, 'ipv4');
+  INSIDE.addSubnet(`64:ff9b::${net}`, 96 + bits, 'ipv6');
 }
-for (const [net, bits] of [['::', 128], ['::1', 128], ['fe80::', 10], ['fc00::', 7]] as const) INSIDE.addSubnet(net, bits, 'ipv6');
+for (const [net, bits] of [['::', 128], ['::1', 128], ['fe80::', 10], ['fc00::', 7], ['64:ff9b:1::', 48]] as const) INSIDE.addSubnet(net, bits, 'ipv6');
 
 /**
  * Why the address may not be a definition's, or nothing. A literal host is judged; so is a name that only this

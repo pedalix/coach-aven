@@ -27,18 +27,23 @@ import { readFileSync } from 'node:fs';
 import type { Config } from './config.js';
 import { serve } from './control.js';
 import { createAuthority, type Authority, type Link, type Organisations, type ToolEdits } from './authority.js';
-import { createChange, createChangeConfig, type Change, type ChangeConfig, type FitsFacts, type Opens, type RemoteChanges } from './changeconfig.js';
+import { createChange, createChangeConfig, reachedText, type Change, type ChangeConfig, type FitsFacts, type Opens, type RemoteChanges } from './changeconfig.js';
 import { createRemoteCalls } from './remotecall.js';
+import { writtenByAsk, type ConfigJson } from './changes.js';
+import { configFingerprint } from './inventory.js';
+import { commandLineHelps, endpointGroups } from './messaging/projectpath.js';
+import { endpointEnv } from './messaging/config.js';
+import { isLoopback, parseListen } from './mcphttp.js';
 import { createRemoteChanges, receiveChanges } from './remotechange.js';
-import { createConfigStore, type ConfigStore } from './confighistory.js';
+import { createConfigStore, readHistory, type ConfigStore } from './confighistory.js';
 import { log } from './log.js';
 import { KEY_FILE } from './messaging/join.js';
 import { createNodeLink, proofOnFiles, type NodeLink, type ProofOf } from './messaging/nodelink.js';
 import type { KeyFile } from './messaging/seal.js';
 import { createNodeToolTokens, type NodeToolDeps } from './nodetools.js';
 import { keysOf } from './org/keys.js';
-import { commandLineSigner, readContexts, renewSignIns, type Context } from './org/node.js';
-import { installDir, installPath, settingPath } from './paths.js';
+import { commandLineSigner, readContexts, renewSignIns, signInsOf, type Context } from './org/node.js';
+import { historyPath, installDir, installPath, settingPath } from './paths.js';
 import { unjoined, type RegistryRef } from './projects.js';
 import type { RecordLog } from './record.js';
 import { personOf, rulesAtBoot, staysOf, type NodeSettings, type RuleJournal, type Surface } from './ruletable.js';
@@ -175,7 +180,26 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
   // Another node's tools: nothing until the part that calls them plugs itself in.
   let remote: RemoteListing | undefined;
   // One token cache for the node's own tools, whoever calls them: a session here (the tool server) or a member node (the link).
-  const credentials: NodeToolDeps = { env, secretValue: (tool, name) => secretValue(tool, name, env), tokens: createNodeToolTokens(env) };
+  /**
+   * Whether an ask wrote the tool's definition in force (chat-write-path 5.3): such a tool is called only at an
+   * address outside the node's own network. Read at each call, whatever CONFIG_WRITES says now: the history stays when
+   * the switch goes off. A tool no ask ever defined is the operators', who may point it anywhere. While the files on
+   * disk are not the ones in force, or anything here cannot be read, a tool an ask once defined counts as still its.
+   */
+  const byAsk = (tool: string): boolean => {
+    try {
+      const path = cfg.projectsConfigPath;
+      if (!path) return false; // no file an ask could have written
+      const history = readHistory(historyPath(path));
+      const defined = history.some((l) => l?.on === 'node' && typeof l.edit === 'object' && l.edit !== null && 'define' in l.edit && l.edit.define?.name === tool);
+      if (!defined) return false;
+      if (store.getConfigLoaded()?.fingerprint !== configFingerprint(path)) return true;
+      return writtenByAsk(JSON.parse(readFileSync(path, 'utf8')) as ConfigJson, history).has(tool);
+    } catch {
+      return true;
+    }
+  };
+  const credentials: NodeToolDeps = { env, secretValue: (tool, name) => secretValue(tool, name, env), tokens: createNodeToolTokens(env), byAsk };
   const tools = createToolServer({
     registry: () => reg.current,
     credentials,
@@ -206,6 +230,8 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
     clock,
     tz: deps.tz,
     organisations: organisationsOf(reg, node, () => contexts),
+    // The people's endpoint's word about its person's groups (`mcp:group:<g>`), while it decides that person's request.
+    people: endpointGroups,
     link: deps.link ?? link,
     remote: { risky: (t) => remote?.riskyTool?.(t) ?? false },
     // Whether the bot itself changed a project's tools: what `undo` may take back.
@@ -217,6 +243,9 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
   });
   const decided = authority;
   let opens: Opens | undefined;
+  // The people's endpoint on this machine alone (agent-mcp-endpoint): what makes its person the machine's own (D18).
+  const listens = endpointEnv(env).endpoint?.listen;
+  const endpointOnLoopback = listens !== undefined && isLoopback(parseListen(listens).host);
   // Another node's tool, both ways (shared-tools D9, D10): a session's call here is sent to its holder as the ask the
   // seam decided, and a member node's call of this node's tool is acted on once the link's check let it through.
   const calls = createRemoteCalls({
@@ -228,6 +257,8 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
       const c = contexts.find((x) => x.name === org);
       return !!c && proofOf(c, person, clock())?.person !== undefined;
     },
+    // Whether `aven login <org>` at this machine's command line could help the endpoint's person a holder refused (D10, D18).
+    commandLine: (org) => commandLineHelps(endpointOnLoopback, signInsOf(org, { dir }), clock()),
     // A holder that refused for want of an approval is asked again what it opens: the next call waits at the seam.
     reask: (n, org) => void opens?.(n, org),
     journal: installPath('calls.json', env),
@@ -237,17 +268,20 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
   const changes = ((): Plane['changes'] => {
     if (!configStore) return undefined;
     const facts = (): FitsFacts => ({ node, held: contexts.map((c) => c.name), sandboxes: store.projectSlugs() });
-    const base = { authority: decided, store: configStore, facts, env, clock };
+    // Where an added project is reached, as this node's own surfaces bind a conversation to a project (D16).
+    const reached = (slug: string): string =>
+      reachedText(slug, node, { surfaces: deps.surfaces.map((s) => s.name), slackPrefix: env.SLACK_CHANNEL_PREFIX || 'aven-', workspaces: reg.current.workspaces !== undefined });
+    const base = { authority: decided, store: configStore, facts, env, clock, reached };
     const changeConfig = createChangeConfig(base);
     const change = createChange({ ...base, opens: async (holder, org) => opens?.(holder, org) });
     // A change may plug a tool in: its functions are listed again, as at a reload, before a session wants them.
     const listed = <O>(outcome: O): O => (void tools.refresh(), outcome);
-    const made: Change = async (asks, via, by) => listed(await change(asks, via, by));
+    const made: Change = async (asks, via, by, expect) => listed(await change(asks, via, by, expect));
     // A change asked by a member node is decided here, through the same way in (chat-write-path D17).
     receiveChanges(link, { change: made, registry: () => reg.current, env });
     return {
       store: configStore,
-      changeConfig: (asks, via) => listed(changeConfig(asks, via)),
+      changeConfig: (asks, via, expect) => listed(changeConfig(asks, via, expect)),
       change: made,
       // A change of another node's project is that node's to decide: sent as the asker's own ask, one record line here.
       remote: { chat: createRemoteChanges({ link, record: rules.record, via: 'chat' }), cli: createRemoteChanges({ link, record: rules.record, via: 'cli' }) },

@@ -470,8 +470,13 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     if (!text && !files.length) return void res.status(400).json({ error: 'empty message' });
     const id = ids();
     const isCmd = text.startsWith('/');
+    const line = isCmd ? text.slice(1).replace(CMD_WORD, '') : '';
+    // A tool's definition typed in the chat (`/aven plug {…}`) may hold a literal credential: the router refuses it and
+    // no file the bot writes may keep it (config-writes, *A token in the chat*), so the history keeps the line without
+    // its JSON. The router still reads the line as typed.
+    const kept = isCmd && /^(?:plug|add)\b[^{]*\{/i.test(line) ? `${text.slice(0, text.indexOf('{'))}{definition not kept}` : text;
     const meta: FileMeta[] = files.map((f) => ({ id: f.id, name: f.name, size: f.size }));
-    c.append({ t: 'post', id, ...(thread ? { thread } : {}), by: { id: s.user, ...(s.name ? { name: s.name } : {}) }, text, ...(isCmd ? { cmd: true as const, visibleTo: s.user } : {}), ...(meta.length ? { files: meta } : {}) });
+    c.append({ t: 'post', id, ...(thread ? { thread } : {}), by: { id: s.user, ...(s.name ? { name: s.name } : {}) }, text: kept, ...(isCmd ? { cmd: true as const, visibleTo: s.user } : {}), ...(meta.length ? { files: meta } : {}) });
     const actor = { tenant: cfg.org, user: s.user };
     if (isCmd) {
       // A command typed at a room's top level is its own thread: the typed line is the root and the router's private
@@ -480,7 +485,6 @@ export function createWebServer(deps: WebServerDeps): WebServer {
       // replies stay where the command was typed.
       const replyThread = thread ?? (parsed.kind === 'room' ? id : undefined);
       const ctx: WebCtx = { conv, ...(replyThread ? { thread: replyThread } : {}), user: s.user };
-      const line = text.slice(1).replace(CMD_WORD, '');
       // `/help`: the web's own — the Home cheat-sheet, as a dialog on this page (the router knows no help verb).
       if (/^help\b/i.test(line)) void core.home({ ...actor, user: s.user }, driver).catch(reported('help', conv, replyThread));
       else void commands.run({ text: line, conv, actor, ctx }, driver).catch(reported('command', conv, replyThread));

@@ -1277,7 +1277,8 @@ export function proposalBlocks(v: ProposalView): any[] {
     );
   } else {
     const outcome = v.state === 'expired' ? 'Expired after seven days — nothing was changed' : `${v.state === 'applied' ? 'Applied' : 'Dismissed'}${v.by ? ` by <@${v.by}>` : ''}`;
-    blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `${asked} · ${outcome}${v.note ? ` — ${v.note}` : ''}` }] });
+    // The note may be another node's answer, written there: escaped, so it links and mentions nobody.
+    blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `${asked} · ${outcome}${v.note ? ` — ${slackEsc(v.note)}` : ''}` }] });
   }
   return blocks;
 }

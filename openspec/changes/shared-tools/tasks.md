@@ -38,7 +38,7 @@
 - [x] 2.4 The call of the node's own tool: `tools/call` on that route through `session-authority`'s seam, then
       2.1 with the tool's credential. Done when `src/hostrouter.test.ts` has *Plugged is not allowed* and *A rule
       for the other nodes* [needs: rules.calls (session-authority 5.3)]
-- [ ] 2.5 `docs/runtime-config.md`: a section *Node tools* (the `tools` list, a project's `tools` field, where
+- [x] 2.5 `docs/runtime-config.md`: a section *Node tools* (the `tools` list, a project's `tools` field, where
       the credential lives, `RULES=1`), and the `host-tools` delta's split noted under *Host tools*. Done when the
       section's example loads in `src/projects.test.ts`
 
@@ -106,7 +106,7 @@
 
 ## 6. A person's own client
 
-- [ ] 6.1 `src/messaging/endpoint.ts`: the path `/mcp/<slug>` per D14, taken only while a project has a `tools` field
+- [x] 6.1 `src/messaging/endpoint.ts`: the path `/mcp/<slug>` per D14, taken only while a project has a `tools` field
       (today's 404 before the bearer otherwise); in it the bearer first, before anything that depends on the slug;
       a request with no usable person answered with an empty list and, for a call, the error naming the missing
       identity, whatever the slug; otherwise an `open` on `project:<slug>` by `mcp:<e-mail>` with the header's
@@ -114,13 +114,13 @@
       field answered 404 with no body. Done when `src/messaging/endpoint.test.ts` has *Owen's client*, *An unknown
       project and a refusal look the same*, *Acceptance withdrawn*, *Identity missing*, *Without the bearer* and
       *A client that holds the bearer* [needs: rules.table (session-authority 4.2)]
-- [ ] 6.2 The session per D15: the id `mcp:<e-mail>:<slug>` with the e-mail lower-cased, its owner read from the
+- [x] 6.2 The session per D15: the id `mcp:<e-mail>:<slug>` with the e-mail lower-cased, its owner read from the
       id by `Facts.sessionOwner` (`src/rules.ts`), the owner as every request's speaker; no `ChatRecord`, queue
       line, usage record or sandbox; the record's lines: the handshake as `open`, each call as `call`, a refused
       admission as a refused `open`, and no line for a later admission that passes. Done when
       `src/messaging/endpoint.test.ts` has *One session for two terminals* and *Nothing kept but the record*, and
       `src/rules.test.ts` has *Never nobody's* [needs: rules.session (session-authority 3.2), rules.record (session-authority 6.1)]
-- [ ] 6.3 What a project's path lists, per D16: for each tool of the project's `tools` field that is not risky,
+- [x] 6.3 What a project's path lists, per D16: for each tool of the project's `tools` field that is not risky,
       the functions 2.3 and 3.3 serve the project's sessions, named `<tool>_<function>`, and a call's name looked
       up among the names built for the list; a name two tools produce, or one outside `[A-Za-z0-9_-]{1,64}`, listed
       for neither and its call refused naming neither tool; nothing of `host`, `sources` or the `mcp` entries.
@@ -157,7 +157,7 @@
       `docs/security.md` say to connect a project whose tools' holders one trusts as one trusts a local MCP server.
       Done when `src/messaging/endpoint.test.ts` sends the example's address and headers and lists the example's
       functions
-- [ ] 6.6 Default-preserving: with the endpoint off nothing listens, and where no project has a `tools` field
+- [x] 6.6 Default-preserving: with the endpoint off nothing listens, and where no project has a `tools` field
       every path answers byte for byte as today (`/mcp`'s handshake, list and calls; `/mcp/<slug>` 404 with no
       body, before the bearer). Done when `src/messaging/runtime.test.ts` passes unchanged and
       `src/messaging/endpoint.test.ts` has *Today's installation*, with no bearer, a wrong one, and the right one
@@ -186,7 +186,7 @@
       `src/messaging/endpoint.test.ts` has *A neighbour's memory* (6.3's list), and the test over two nodes of 8.2
       has *From another node*
       [needs: rules.record (session-authority 6.1), ask.link (node-login 5.3)]
-- [ ] 7.4 `docs/memory.md`: reading another project's memory (plug it in, write the rule, what is returned and
+- [x] 7.4 `docs/memory.md`: reading another project's memory (plug it in, write the rule, what is returned and
       what is not) and `docs/security.md`: that a memory is opened by its node's operators, record by record
       to whoever the rule covers. Done when the page's example loads in `src/projects.test.ts`, and a registry
       without a `tools` field registers no memory route (the default-shape test of 2.3), and the inventory's golden

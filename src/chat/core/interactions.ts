@@ -33,6 +33,7 @@ import type { Actor, ChatAction, ChatDriver, DialogSubmit } from '../driver.js';
 import type { ActorGate } from './gates.js';
 import type { Messaging } from '../../messaging/service.js';
 import type { HomeView, MessageView, PrivateView } from '../views.js';
+import { applyProposal, CHANGES_OFF, dismissProposal, type ChangesChat, type Decided } from './changecommands.js';
 
 export interface InteractionDeps {
   cfg: Config;
@@ -56,6 +57,9 @@ export interface InteractionDeps {
   // With RULES=1 only: this surface's own name, as the rules name its people (`slack:U0MIRA`) — who pressed a risky
   // call's Approve or Refuse (session-authority D7). Absent: no call ever waits for an approval.
   rules?: { surface: ChatDriverName };
+  // A proposal card's Apply and Dismiss (OpenSpec chat-write-path D8; changecommands.ts): built only where the
+  // installation lets the bot write its configuration. Absent: a press answers that changes are off.
+  changes?: ChangesChat;
 }
 
 export type ActionHandler = (a: ChatAction, d: ChatDriver) => Promise<void>;
@@ -158,6 +162,28 @@ export function createInteractions(deps: InteractionDeps): Interactions {
     if (a.msg) await d.update(a.msg, { kind: 'text', text: '⌛ Proposals were retired — nothing was sent' }).catch(() => {});
   };
 
+  // A change of the configuration's card (chat-write-path D8): Apply and Dismiss are decided by changecommands.ts —
+  // who may is the node's authority's, not the drive gate's, as for an approval. A refusal is the presser's alone;
+  // a decision marks the proposal's own card, where it was posted: not the message pressed, which a re-posted card
+  // or a web client's request names (the value is the id alone, D8).
+  const decideProposal =
+    (applied: boolean): ActionHandler =>
+    async (a, d) => {
+      if (!servedTenant(a.actor.tenant)) return;
+      const user = a.actor.user;
+      if (!user || !a.value) return;
+      const changes = deps.changes;
+      const r: Decided = !changes
+        ? { reply: CHANGES_OFF }
+        : await (async () => {
+            const who = { user, ...(a.actor.tenant ? { tenant: a.actor.tenant } : {}), ...(homeTeamId ? { home: homeTeamId } : {}) };
+            return applied ? applyProposal(a.value, who, changes) : dismissProposal(a.value, who, changes);
+          })();
+      const at = r.at ?? a.msg;
+      if (r.card && at) await d.update(at, r.card).catch((e) => log.error(`proposal ${a.value}: card update: ${e instanceof Error ? e.message : String(e)}`));
+      if (r.reply) await d.reply(a, { kind: 'text', text: r.reply }, { replace: false }).catch(() => {});
+    };
+
   // The ⚙️ Session card of a conversation, for this person: an operator's carries the project's controls
   // (operator-controls); `note` is the outcome of a control just pressed on it.
   const sessionPanel = (key: string, project: ProjectConfig, who: Pick<Actor, 'tenant' | 'user'>, value: string, note?: string): Extract<PrivateView, { kind: 'sessionPanel' }> => {
@@ -184,6 +210,8 @@ export function createInteractions(deps: InteractionDeps): Interactions {
     held_dismiss: decideHeld(false),
     dispatch_send: retiredProposal,
     dispatch_dismiss: retiredProposal,
+    proposal_apply: decideProposal(true),
+    proposal_dismiss: decideProposal(false),
 
     // ✖ Cancel → abort that turn (the queued next one then starts). Steering → gated.
     cancel_turn: async (a, d) => {

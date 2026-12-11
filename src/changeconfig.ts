@@ -26,12 +26,14 @@
 //
 // THE ANSWER (D7) says what changed, that new sessions have it and that a running conversation keeps the tools it
 // started with until it restarts, and for a new tool which of its secrets are not set on this machine yet: names,
-// never a value.
+// never a value. For an added project it also says where the project is reached, or that nothing reaches it yet
+// (D16, `reachedText`): the add wrote the file and built nothing.
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Authority } from './authority.js';
-import { apply, fits, undoAsk, type ConfigEdit, type FitsContext, type HistoryLine, type ToolDefinition } from './changes.js';
+import type { ChatDriverName } from './chat/drivers.js';
+import { apply, fits, undoAsk, type ConfigEdit, type ConfigJson, type FitsContext, type HistoryLine, type ToolDefinition } from './changes.js';
 import type { ConfigStore } from './confighistory.js';
 import { TOOL_NAME } from './nodetools.js';
 import { secretsDir } from './paths.js';
@@ -56,10 +58,22 @@ export interface ChangeConfigDeps {
   /** The environment that names the installation directory: where `secrets/` is. */
   env: Env;
   clock?: () => number;
+  /**
+   * Where a project an add made is reached on this node's own surfaces (D16: `reachedText` over them), said after
+   * the answer of a change that added one. Absent: the answer says what changed, as for every other edit.
+   */
+  reached?: (slug: string) => string;
 }
 
 export type ChangeOutcome = { ok: true; lines: HistoryLine[]; text: string } | { ok: false; why: string };
-export type ChangeConfig = (asks: readonly ConfigAsk[], via: Via) => ChangeOutcome;
+/**
+ * What the asker agreed to, judged on the file in force at the write (D8: Apply of the session's own project, whose
+ * card showed its tools): why this is no longer the change agreed to, or nothing. Read right after the store's `read`
+ * and in the same synchronous step as the write, so a change made meanwhile — while a holder answers — cannot slip
+ * between the two; like that read's refusal it is nobody's decision on the ask, and has no record line.
+ */
+export type Expect = (config: ConfigJson) => string | undefined;
+export type ChangeConfig = (asks: readonly ConfigAsk[], via: Via, expect?: Expect) => ChangeOutcome;
 
 /**
  * What a holder opens to an organisation, asked afresh for this change (shared-tools `askCatalogue`, D2): the tools
@@ -72,9 +86,10 @@ export type Opens = (holder: string, org: string) => Promise<readonly { name: st
  * `changeConfig`, after what the change needs of other nodes was asked. A plug of `<node>/<tool>`, alone or in an
  * add, asks that node what it opens to the project's organisation; the answer, or its absence, is what `fits`
  * reads. `authority`: the one an ask from another node is checked with (the node's authority as that ask's proof
- * shows it, `authority.proving`); absent, the node's own.
+ * shows it, `authority.proving`); absent, the node's own. `expect`: what the asker agreed to, judged with the write
+ * (`Expect`), after the holders answered.
  */
-export type Change = (asks: readonly ConfigAsk[], via: Via, authority?: Pick<Authority, 'check' | 'record'>) => Promise<ChangeOutcome>;
+export type Change = (asks: readonly ConfigAsk[], via: Via, authority?: Pick<Authority, 'check' | 'record'>, expect?: Expect) => Promise<ChangeOutcome>;
 
 /**
  * A change of ANOTHER node's configuration (D11, D19): the asker's own ask, sent over the link to the node that has
@@ -153,7 +168,11 @@ const NO: Verdict = { ok: false };
 /** The answer to a change that was made (D7, and a new tool's secrets by name). */
 export function answerText(lines: readonly HistoryLine[], node: string, unset: readonly { tool: string; name: string }[] = []): string {
   const out = [`Done: ${lines.map((l) => said(l, node)).join('; ')}.`];
-  out.push('Conversations started from now on have it; a conversation already running keeps the tools it started with until it restarts (Restart session).');
+  // Only a change of a project's tools has a running conversation to speak of: a project just added has none, and one
+  // taken out has no conversation to start.
+  if (lines.some((l) => l.on !== 'node')) {
+    out.push('Conversations started from now on have it; a conversation already running keeps the tools it started with until it restarts (Restart session).');
+  }
   for (const s of unset) out.push(`Calls of \`${s.tool}\` will fail until somebody runs \`aven secret set ${s.tool} ${s.name}\` on \`${node}\`.`);
   return out.join('\n');
 }
@@ -177,12 +196,14 @@ export function createChangeConfig(deps: ChangeConfigDeps): ChangeConfig {
     }
   };
 
-  return (asks, via) => {
+  return (asks, via, expect) => {
     if (asks.length === 0) return { ok: false, why: 'a change needs at least one ask' };
     const shape = shapeProblem(asks);
     if (shape) return { ok: false, why: shape };
     const now = store.read();
     if (!now.ok) return now;
+    const changed = expect?.(now.config);
+    if (changed !== undefined) return { ok: false, why: changed };
     // An undo is routed by the DECIDING node's own history (D17, D19): an asker on another node, or a proposal made
     // before the project's last change, cannot know that the project's last line is its add, which is undone as a
     // change of the node. Decided before the check, since the thing an ask is on says whose rule counts.
@@ -229,8 +250,39 @@ export function createChangeConfig(deps: ChangeConfigDeps): ChangeConfig {
       const tool = l.edit.define.name;
       for (const name of secretNames(l.edit.define)) if (!isSet(tool, name)) unset.push({ tool, name });
     }
-    return recorded({ ok: true, lines, text: answerText(lines, deps.facts(asks[0]!).node, unset) });
+    // D16: an add built nothing, and its answer says where the project is reached, as this node's surfaces reach it.
+    const reach = deps.reached ? lines.flatMap((l) => ('add' in l.edit ? [deps.reached!(l.edit.add.slug)] : [])) : [];
+    return recorded({ ok: true, lines, text: [answerText(lines, deps.facts(asks[0]!).node, unset), ...reach].join('\n') });
   };
+}
+
+/** What `reachedText` knows of the node: the chat surfaces it runs, Slack's channel prefix, and whether a `workspaces` block lists each workspace's projects. */
+export interface Reach {
+  surfaces: readonly ChatDriverName[];
+  /** `SLACK_CHANNEL_PREFIX` (channels.ts: `aven-` unless set). */
+  slackPrefix: string;
+  workspaces: boolean;
+}
+
+/**
+ * Where an added project is reached (D16), as the deciding node's own surfaces bind a conversation to a project (the
+ * answer names that node: the asker may read it on another):
+ * Slack by the channel's name `<prefix><slug>`, which a person creates and invites the bot to; the web by its room
+ * `#<slug>`; Teams only by a channel's id in the files, so never by an add. A `workspaces` block lists each
+ * workspace's projects, and an add writes only the project, so then no surface reaches it until it is listed. And
+ * that nothing was built: the first message in its conversation builds the sandbox and clones the repositories.
+ */
+export function reachedText(slug: string, node: string, r: Reach): string {
+  const operators = `\`${node}\`'s operators`;
+  const built = 'Nothing was built for it: the first message in its conversation builds its sandbox and clones its repositories.';
+  if (r.workspaces) return `No channel reaches \`${slug}\` until ${operators} list it in the \`workspaces\` block of the files. ${built}`;
+  const where = [
+    ...(r.surfaces.includes('slack') ? [`the Slack channel \`#${r.slackPrefix}${slug}\` once somebody creates it and invites the bot`] : []),
+    ...(r.surfaces.includes('web') ? [`the web room \`#${slug}\``] : []),
+  ];
+  const teams = r.surfaces.includes('teams');
+  if (!where.length) return `No channel reaches \`${slug}\` until ${operators} bind one in the files. ${built}`;
+  return `\`${slug}\` is reached on \`${node}\` in ${where.join(' and in ')}${teams ? `; on Teams no channel reaches it until ${operators} bind one in the files` : ''}. ${built}`;
 }
 
 /** `<node>/<name>`: the holder a plug names, when it is another node's tool. */
@@ -246,7 +298,7 @@ const holderOf = (entry: string, node: string): string | undefined => {
  * `opens` (a node that asks no other node) such a plug reads as not answered.
  */
 export function createChange(deps: ChangeConfigDeps & { opens?: Opens }): Change {
-  return async (asks, via, authority) => {
+  return async (asks, via, authority, expect) => {
     /** `<holder> <org>` → the tools it opens; absent: not asked, or no answer. */
     const answers = new Map<string, readonly { name: string }[]>();
     /** What an ask's plugs need: the holders and the organisation they are asked for. */
@@ -283,6 +335,6 @@ export function createChange(deps: ChangeConfigDeps & { opens?: Opens }): Change
       const { catalogue: _, ...rest } = base;
       return catalogue ? { ...rest, catalogue } : rest;
     };
-    return createChangeConfig({ ...deps, facts, ...(authority ? { authority } : {}) })(asks, via);
+    return createChangeConfig({ ...deps, facts, ...(authority ? { authority } : {}) })(asks, via, expect);
   };
 }

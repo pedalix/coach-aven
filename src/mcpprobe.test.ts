@@ -1,9 +1,13 @@
 // The MCP client over streamable HTTP (agent-inventory 5.1, shared-tools 2.1) against a fake `fetch`: the
 // exchange's order and headers, both answer forms, the failures and their reasons, the one time limit, and
-// that no reason ever carries what the server sent back.
+// that no reason ever carries what the server sent back. Then `outsideOnly` (shared-tools 2.1, chat-write-path
+// D4): the address checked is the address connected to, against servers on this machine and a resolver of the test's.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { callTool, headerValues, listTools, MAX_ANSWER_BYTES, probeTools, PROBE_TIMEOUT_MS, REDACTED } from './mcpprobe.js';
+import dc from 'node:diagnostics_channel';
+import { createServer, type IncomingHttpHeaders } from 'node:http';
+import { isIP, type AddressInfo, type LookupFunction, type Socket } from 'node:net';
+import { callTool, fetchThrough, headerValues, insideNetwork, listTools, MAX_ANSWER_BYTES, outsideLookup, probeTools, PROBE_TIMEOUT_MS, REDACTED, type Resolve } from './mcpprobe.js';
 import { MCP_PROTOCOL_VERSION, type JsonRpc } from './hosttools.js';
 
 const URL_ = 'https://gw.example/gw/shop/mcp';
@@ -302,4 +306,225 @@ test('callTool: the time limit — a call that does not end in time is a tool er
   const r = await callTool(URL_, AUTH, 'f', {}, { timeoutMs: 300, fetchFn: s.fetchFn });
   assert.deepEqual(r, { content: [{ type: 'text', text: 'the server did not answer within 1 s' }], isError: true });
   assert.ok(Date.now() - t0 < 1000);
+});
+
+// ── outside the network only (shared-tools 2.1, chat-write-path D4) ─────────────────────────────────────
+// The servers are on this machine and the names are resolved by the test's own resolver: nothing here leaves the
+// machine. A guarded exchange never touches `fetchFn`; without the option the same name is called as today, by a
+// `fetch` that takes it to the server here (as the system's resolver would for a name that resolves to it).
+
+const HOST = 'tools.bluefin.example';
+
+/** An MCP server on 127.0.0.1 that keeps every request that reaches it; `hold` leaves tools/call unanswered (or open, as an event stream, after its answer). */
+async function local(hold?: 'silent' | 'open') {
+  const seen: { method?: string; headers: IncomingHttpHeaders; body: string; closed: Promise<void> }[] = [];
+  const srv = createServer((req, res) => {
+    let body = '';
+    const closed = new Promise<void>((ok) => res.on('close', () => ok()));
+    req.on('data', (c: Buffer) => (body += c));
+    req.on('end', () => {
+      const m = JSON.parse(body) as JsonRpc;
+      seen.push({ method: m.method, headers: req.headers, body, closed });
+      if (m.method === 'notifications/initialized') return void res.writeHead(202).end();
+      if (m.method === 'tools/call' && hold === 'silent') return;
+      const result = m.method === 'initialize' ? { protocolVersion: '2025-06-18' } : m.method === 'tools/list' ? { tools: [{ name: 'error_rate' }] } : { content: [{ type: 'text', text: 'ok' }] };
+      if (m.method === 'tools/call' && hold === 'open') {
+        res.writeHead(200, { 'content-type': 'text/event-stream' }).write(`data: ${JSON.stringify({ jsonrpc: '2.0', id: m.id, result })}\n\n`);
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'sess-local' }).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }));
+    });
+  });
+  await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok));
+  const port = (srv.address() as AddressInfo).port;
+  return {
+    url: `http://${HOST}:${port}/mcp`,
+    port,
+    seen,
+    close: () => new Promise<void>((ok) => (srv.closeAllConnections(), srv.close(() => ok()))),
+  };
+}
+
+/** The test's resolver: `answers` in turn (the last one again after them), and the names it was asked. */
+function resolver(...answers: string[][]) {
+  const asked: string[] = [];
+  const resolve: Resolve = async (h) => {
+    const a = answers[Math.min(asked.length, answers.length - 1)]!;
+    asked.push(h);
+    return a.map((address) => ({ address, family: isIP(address) }));
+  };
+  return { asked, resolve };
+}
+
+/** `fetch` as the system would have it for HOST: the name taken to the server on 127.0.0.1. */
+const toHere = ((url: string | URL, init?: RequestInit) => fetch(String(url).replace(HOST, '127.0.0.1'), init)) as typeof fetch;
+/** A `fetchFn` that must not be used. */
+const untouched = () => {
+  let n = 0;
+  return { fetchFn: (async () => (n++, new Response('', { status: 500 }))) as typeof fetch, calls: () => n };
+};
+
+const refusal = (host: string, address: string) =>
+  `the server's host \`${host}\` resolves to an address inside the network (\`${address}\`): a tool an ask defined is never connected there, and nothing was sent; a tool that must reach it is written by hand`;
+
+test('insideNetwork: loopback, this host, RFC 1918, link-local, the shared range and unique local, IPv4 or IPv6, an IPv4-mapped address as its IPv4 one, a NAT64 address of the well-known prefix by its IPv4 one and the local-use prefix whole; a public address is not; what is no address counts as inside', () => {
+  const inside = ['127.0.0.1', '127.8.9.10', '0.0.0.0', '10.0.0.5', '172.16.0.1', '172.31.255.255', '192.168.1.1', '169.254.169.254', '100.64.0.1', '::1', '::', 'fe80::1', 'fd00:ec2::254', 'fc00::1', '::ffff:10.0.0.5', '::ffff:127.0.0.1', '::ffff:a9fe:a9fe',
+    '64:ff9b::a00:5', '64:ff9b::7f00:1', '64:ff9b::10.0.0.5', '64:ff9b::a9fe:a9fe', '64:ff9b::c0a8:101', '64:ff9b:1::a00:5', '64:ff9b:1:ffff::cb00:710a', 'not-an-address', ''];
+  const outside = ['203.0.113.10', '198.51.100.7', '172.32.0.1', '100.128.0.1', '2001:db8::1', '::ffff:203.0.113.10', '233.252.0.1', '64:ff9b::cb00:710a', '64:ff9b::203.0.113.10', '64:ff9b:2::a00:5'];
+  for (const a of inside) assert.equal(insideNetwork(a), true, a);
+  for (const a of outside) assert.equal(insideNetwork(a), false, a);
+});
+
+test('a host name that resolves to 127.0.0.1, 10.0.0.5, 169.254.169.254, ::1, an fc00::/7 address or ::ffff:10.0.0.5: refused with the option, naming the host and the address, nothing sent; called without it', async () => {
+  const s = await local();
+  try {
+    for (const address of ['127.0.0.1', '10.0.0.5', '169.254.169.254', '::1', 'fd00:ec2::254', '::ffff:10.0.0.5']) {
+      const r = resolver([address]);
+      const f = untouched();
+      const listed = await listTools(s.url, AUTH, { timeoutMs: 2000, fetchFn: f.fetchFn, outsideOnly: { resolve: r.resolve } });
+      assert.deepEqual(listed, { ok: false, reason: refusal(HOST, address) }, address);
+      const called = await callTool(s.url, AUTH, 'error_rate', {}, { timeoutMs: 2000, outsideOnly: { resolve: r.resolve } });
+      assert.deepEqual(called, { content: [{ type: 'text', text: refusal(HOST, address) }], isError: true }, address);
+      assert.ok(!JSON.stringify([listed, called]).includes(MARK), 'never the credential');
+      assert.deepEqual(r.asked, [HOST, HOST], 'once per exchange: the first connection is refused');
+      assert.equal(f.calls(), 0, 'the injected fetch is not the way out');
+      assert.equal(s.seen.length, 0, `${address}: nothing reached the server`);
+      // Without the option: today's client, `fetch` with the name.
+      assert.deepEqual(await callTool(s.url, AUTH, 'error_rate', {}, { timeoutMs: 2000, fetchFn: toHere }), { content: [{ type: 'text', text: 'ok' }] }, address);
+      assert.deepEqual(s.seen.splice(0).map((x) => x.method), ['initialize', 'notifications/initialized', 'tools/call']);
+    }
+  } finally {
+    await s.close();
+  }
+});
+
+test('one answer inside among outside ones is refused: the socket may try every answer', async () => {
+  const s = await local();
+  try {
+    const r = resolver(['203.0.113.10', '127.0.0.1']);
+    assert.deepEqual(await listTools(s.url, {}, { timeoutMs: 2000, outsideOnly: { resolve: r.resolve } }), { ok: false, reason: refusal(HOST, '127.0.0.1') });
+    assert.equal(s.seen.length, 0);
+  } finally {
+    await s.close();
+  }
+});
+
+test('a name that resolves to an outside address first and to 127.0.0.1 the second time never reaches 127.0.0.1: the connection goes to the address checked', async () => {
+  // 233.252.0.1 (MCAST-TEST-NET) is outside by the check, and this machine's TCP refuses to connect to a multicast
+  // address before any packet leaves: the connection to the address checked fails here, and the name is not asked again.
+  // Every socket's connection attempts are watched: a build that checked the name and let the connection resolve it
+  // again (the system's resolver, which knows no `.example` name) would fail too, but would attempt no connection
+  // to the address checked.
+  const s = await local();
+  const attempts: string[] = [];
+  const see = (m: unknown): void => void (m as { socket: Socket }).socket.on('connectionAttempt', (ip: string) => attempts.push(ip));
+  dc.subscribe('net.client.socket', see);
+  try {
+    const r = resolver(['233.252.0.1'], ['127.0.0.1']);
+    const listed = await listTools(s.url, {}, { timeoutMs: 2000, outsideOnly: { resolve: r.resolve } });
+    // `(Error)`, the socket's own: never fetch's `(TypeError)`, which is no connection of this transport.
+    assert.match(listed.ok ? '' : listed.reason, /^the server (could not be reached \(Error\)|did not answer within 2 s)$/, 'the address checked, not reached; not the refusal of the second answer');
+    assert.deepEqual(attempts, ['233.252.0.1'], 'connected to the address checked, and to nothing else');
+    assert.deepEqual(r.asked, [HOST], 'resolved once, for the one connection made');
+    assert.equal(s.seen.length, 0, 'nothing reached the address of the second answer');
+  } finally {
+    dc.unsubscribe('net.client.socket', see);
+    await s.close();
+  }
+});
+
+test('outsideLookup: each lookup resolves once and hands back exactly the answers it checked — a name that answers otherwise the next time is checked again, and refused', async () => {
+  const r = resolver(['203.0.113.10', '2001:db8::1'], ['10.0.0.5']);
+  const look = outsideLookup(r.resolve);
+  const ask = (all: boolean) =>
+    new Promise<{ err: Error | null; address: unknown; family?: number }>((ok) => look(HOST, { all }, (err, address, family) => ok({ err, address, family })));
+  assert.deepEqual(await ask(true), { err: null, address: [{ address: '203.0.113.10', family: 4 }, { address: '2001:db8::1', family: 6 }], family: undefined });
+  const second = await ask(false);
+  assert.equal(second.err?.message, refusal(HOST, '10.0.0.5'));
+  assert.deepEqual(r.asked, [HOST, HOST]);
+  const one = outsideLookup(resolver(['203.0.113.10']).resolve);
+  assert.deepEqual(await new Promise((ok) => one(HOST, {}, (err, address, family) => ok([err, address, family]))), [null, '203.0.113.10', 4], 'one address, as `net` asks without `all`');
+  const none = await new Promise<Error | null>((ok) => outsideLookup(async () => [])(HOST, { all: true }, (e) => ok(e)));
+  assert.equal((none as NodeJS.ErrnoException | null)?.code, 'ENOTFOUND', 'no answer is no address, not a pass');
+});
+
+test('a literal address inside the network is refused with the option, without asking the resolver; nothing reaches the server', async () => {
+  const s = await local();
+  try {
+    const r = resolver(['203.0.113.10']);
+    for (const [url, shown] of [
+      [`http://127.0.0.1:${s.port}/mcp`, '127.0.0.1'],
+      [`http://10.0.0.5:${s.port}/mcp`, '10.0.0.5'],
+      [`http://[::ffff:127.0.0.1]:${s.port}/mcp`, '::ffff:7f00:1'], // the URL's own form of it
+      [`https://169.254.169.254/mcp`, '169.254.169.254'],
+    ] as const) {
+      const reason = `the server's address \`${shown}\` is inside the network: a tool an ask defined is never connected there, and nothing was sent; a tool that must reach it is written by hand`;
+      assert.deepEqual(await listTools(url, AUTH, { timeoutMs: 2000, outsideOnly: { resolve: r.resolve } }), { ok: false, reason }, url);
+    }
+    assert.deepEqual(r.asked, []);
+    assert.equal(s.seen.length, 0);
+    assert.deepEqual(await listTools(`http://127.0.0.1:${s.port}/mcp`, {}, { timeoutMs: 2000 }), { ok: true, tools: [{ name: 'error_rate' }] }, 'without it, called');
+  } finally {
+    await s.close();
+  }
+});
+
+// The transport the option uses, through the `fetchFn` seam with a lookup that takes the name to this machine (the
+// option's own lookup would refuse it): the exchange as `fetch` makes it, every connection where `lookup` says.
+
+const hereLookup = () => {
+  const asked: string[] = [];
+  const lookup: LookupFunction = (h, o, cb) => (asked.push(h), o.all ? cb(null, [{ address: '127.0.0.1', family: 4 }]) : cb(null, '127.0.0.1', 4));
+  return { asked, lookup };
+};
+
+test('fetchThrough: the exchange over node:http — the session, the headers as fetch sends them, the body\'s length, the name in Host, one lookup per request', async () => {
+  const s = await local();
+  try {
+    const l = hereLookup();
+    const r = await callTool(s.url, { Authorization: ` Bearer ${MARK} ` }, 'error_rate', { since: '24h' }, { timeoutMs: 2000, fetchFn: fetchThrough(l.lookup) });
+    assert.deepEqual(r, { content: [{ type: 'text', text: 'ok' }] });
+    assert.deepEqual(s.seen.map((x) => x.method), ['initialize', 'notifications/initialized', 'tools/call']);
+    for (const x of s.seen) {
+      assert.equal(x.headers.host, `${HOST}:${s.port}`);
+      assert.equal(x.headers.authorization, `Bearer ${MARK}`);
+      assert.equal(x.headers['content-length'], String(Buffer.byteLength(x.body)));
+      assert.equal(x.headers.accept, 'application/json, text/event-stream');
+    }
+    assert.equal(s.seen[2]!.headers['mcp-session-id'], 'sess-local');
+    assert.equal(s.seen[2]!.headers['mcp-protocol-version'], '2025-06-18');
+    assert.deepEqual(JSON.parse(s.seen[2]!.body).params, { name: 'error_rate', arguments: { since: '24h' } });
+    assert.deepEqual(l.asked, [HOST, HOST, HOST]);
+  } finally {
+    await s.close();
+  }
+});
+
+test('fetchThrough: an event stream left open after the answer comes back at once and its connection is closed; a server that never answers ends at the time limit, its connection closed too', async () => {
+  for (const hold of ['open', 'silent'] as const) {
+    const s = await local(hold);
+    try {
+      const t0 = Date.now();
+      const r = await callTool(s.url, {}, 'f', {}, { timeoutMs: hold === 'open' ? 2000 : 200, fetchFn: fetchThrough(hereLookup().lookup) });
+      assert.deepEqual(r, hold === 'open' ? { content: [{ type: 'text', text: 'ok' }] } : { content: [{ type: 'text', text: 'the server did not answer within 1 s' }], isError: true });
+      assert.ok(Date.now() - t0 < 1500, `${hold}: ${Date.now() - t0} ms`);
+      await s.seen.find((x) => x.method === 'tools/call')!.closed; // the test would hang here if it were held
+    } finally {
+      await s.close();
+    }
+  }
+});
+
+test('fetchThrough: a status is passed as it is — 401 is the refused credential, 502 a status, nothing of either body', async () => {
+  for (const [status, reason] of [[401, 'the server refused the credential (HTTP 401)'], [502, 'the server answered HTTP 502']] as const) {
+    const srv = createServer((req, res) => req.resume().on('end', () => res.writeHead(status, { 'www-authenticate': `Bearer ${MARK}` }).end(`echo ${MARK}`)));
+    await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok));
+    try {
+      const url = `http://${HOST}:${(srv.address() as AddressInfo).port}/mcp`;
+      assert.deepEqual(await listTools(url, AUTH, { timeoutMs: 2000, fetchFn: fetchThrough(hereLookup().lookup) }), { ok: false, reason });
+    } finally {
+      srv.closeAllConnections();
+      await new Promise<void>((ok) => srv.close(() => ok()));
+    }
+  }
 });

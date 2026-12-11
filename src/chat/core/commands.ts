@@ -37,6 +37,7 @@ import type { PrivateView, ProjectStatus, StatusReport } from '../views.js';
 import { applyOperatorsCmd, isOperatorNow, operatorsListText, parseOperatorsCmd, parseSettingCmd } from '../../operators.js';
 import { createOperate, type Operate } from './operate.js';
 import { chatRules, isRulesVerb, type RulesChat } from './rulescommands.js';
+import { chatChange, isChangeVerb, type ChangesChat } from './changecommands.js';
 import { log } from '../../log.js';
 
 const THINKING = ':hourglass_flowing_sand: thinking…';
@@ -78,6 +79,9 @@ export interface CommandDeps {
   // `/aven allow|revoke|rules` (OpenSpec session-authority): the node's authority, built with RULES=1 only. Absent,
   // the three verbs take today's road — a question to the agent.
   rules?: RulesChat;
+  // `/aven plug|unplug|undo|add` (OpenSpec chat-write-path D8): built only where the installation lets the bot write its
+  // configuration (CONFIG_WRITES in force). Absent, the four verbs take today's road — a question to the agent.
+  changes?: ChangesChat;
 }
 
 // Read a file from a project's Claude Code auto-memory dir (the sandbox copy). By default
@@ -390,6 +394,17 @@ export function createCommands(deps: CommandDeps) {
       const project = verb === 'rules' ? (await channels.pickProject(d, cmd.conv, '', tenant)).project : undefined;
       const caller = { user: cmd.actor.user, ...(tenant ? { tenant } : {}), home: homeTeamId, ...(project ? { project: project.slug } : {}) };
       await say(chatRules(verb, cmdText.slice(verb.length), caller, deps.rules, { tz: ROUTINE_TZ, cmd: CMD }).text);
+      return;
+    }
+
+    // `/aven plug|unplug|undo|add` (chat-write-path 4.1, 4.8; changecommands.ts): with CONFIG_WRITES in force only. Made
+    // at once for somebody the node's rules let make it, else a proposal card in this conversation; the answer is the
+    // typist's alone. As for the rules' verbs, who may is the authority's to decide, not the drive gate's.
+    if (deps.changes && isChangeVerb(verb)) {
+      const { project } = await channels.pickProject(d, cmd.conv, '', tenant);
+      const conversation = keyFor(surface, tenant, homeTeamId, `cmd:${cmd.actor.user}:${project?.slug ?? ''}`);
+      const caller = { user: cmd.actor.user, ...(tenant ? { tenant } : {}), home: homeTeamId, ...(project ? { project: project.slug } : {}), conversation };
+      await say(await chatChange(cmdText, caller, deps.changes, (view) => d.post({ conv: cmd.conv }, view)));
       return;
     }
 

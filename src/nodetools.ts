@@ -19,6 +19,12 @@
 // the agent or to another node. The mint counts against the call's time limit, and a failed mint is told by
 // its own messages or its error's class only: an exception of `fetch` can quote the whole token URL.
 //
+// A tool whose definition an ask wrote (`byAsk`: changes.ts' `writtenByAsk` over the file and its history) is
+// connected to outside the network only (mcpprobe.ts' `outsideOnly`; shared-tools D2, chat-write-path D4): the
+// ask's check saw a literal address alone, and a name may resolve to this machine or the private network. Its
+// refusal is a tool error naming the host and the address. A definition an operator wrote, or edited since, may
+// point anywhere, and is called as before.
+//
 // Plugging a tool in (`"tools": ["notes", "server/monitoring"]`) writes no rule (D4): whether a session may
 // call it is the rules' (src/rules.ts), decided per call. The bot serves each plugged tool as an MCP server
 // named after it (D3), so a name the session already has — an `mcp` entry, `host`, `sources`, another
@@ -35,7 +41,7 @@
 // organisation or a thing of the asking node — the model's `available`, its second half. It names the tool, the
 // holder's risky mark and the functions, never the rule or who may call: a call can still be refused.
 import { createTokenCache, INSTALLATION_OAUTH_ENV, oauthMint, resolveOAuthCredentials, validateGatewayOAuth, type GatewayOAuth, type GatewayProjectView } from './gwtoken.js';
-import { callTool, errorClass, headerValues, listTools, redact, REDACTED, toolError, type McpTool, type ToolResult } from './mcpprobe.js';
+import { callTool, errorClass, headerValues, listTools, redact, REDACTED, toolError, type McpClientOptions, type McpTool, type Resolve, type ToolResult } from './mcpprobe.js';
 import { inForce, opensTo, within, type Facts, type Rule, type Thing, type Verb } from './rules.js';
 import { SOURCES_SERVER_NAME } from './sources/mcp.js';
 
@@ -315,6 +321,10 @@ export interface NodeToolDeps {
   tokens: NodeToolTokens;
   fetchFn?: typeof fetch;
   now?: () => number;
+  /** Whether the tool's definition is the one an ask wrote (changes.ts' `writtenByAsk`): connected to outside the network only. Absent: none is. */
+  byAsk?: (tool: string) => boolean;
+  /** The resolver that check asks: the system's when absent (a test's own). */
+  resolve?: Resolve;
 }
 
 /** What a header's value may name: `${NAME}` (the bot's environment) or `${secret:NAME}` (the tool's own). Anything else is sent as written. */
@@ -378,6 +388,13 @@ export async function toolCredentials(tool: NodeTool, d: NodeToolDeps, timeoutMs
   return { headers, values: [...new Set([...values, ...headerValues(headers)])] };
 }
 
+/** The client's options for one exchange with `tool`'s server: the time left, the `fetch` injected, and for a tool an ask defined, outside the network only. */
+const clientOptions = (tool: NodeTool, timeoutMs: number, d: NodeToolDeps): McpClientOptions => ({
+  timeoutMs,
+  ...(d.fetchFn ? { fetchFn: d.fetchFn } : {}),
+  ...(d.byAsk?.(tool.name) ? { outsideOnly: d.resolve ? { resolve: d.resolve } : {} } : {}),
+});
+
 /**
  * The bot's call of one of its node's tools (D9: the holder runs the call; its own sessions call the same
  * way, without the link): the credential resolved now, `tools/call` within `timeoutMs` (the credential's
@@ -389,7 +406,7 @@ export async function callNodeTool(tool: NodeTool, fn: string, args: unknown, ti
   const cred = await toolCredentials(tool, d, timeoutMs);
   if ('error' in cred) return toolError(cred.error);
   const left = Math.max(1, timeoutMs - (now() - start));
-  return redact(await callTool(tool.url, cred.headers, fn, args, { timeoutMs: left, ...(d.fetchFn ? { fetchFn: d.fetchFn } : {}) }), cred.values);
+  return redact(await callTool(tool.url, cred.headers, fn, args, clientOptions(tool, left, d)), cred.values);
 }
 
 /** The functions one of the node's tools lists to its credential (what a plugged tool's route shows, D3), redacted as a call's answer is. */
@@ -399,6 +416,6 @@ export async function listNodeTool(tool: NodeTool, timeoutMs: number, d: NodeToo
   const cred = await toolCredentials(tool, d, timeoutMs);
   if ('error' in cred) return { ok: false, reason: cred.error };
   const left = Math.max(1, timeoutMs - (now() - start));
-  const listed = await listTools(tool.url, cred.headers, { timeoutMs: left, ...(d.fetchFn ? { fetchFn: d.fetchFn } : {}) });
+  const listed = await listTools(tool.url, cred.headers, clientOptions(tool, left, d));
   return listed.ok ? { ok: true, functions: redact(listed.tools, cred.values) } : listed;
 }

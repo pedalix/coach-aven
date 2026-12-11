@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { createAuthority, type Authority } from './authority.js';
-import { asksFor, createChange, createChangeConfig, type ChangeConfig, type ConfigAsk, type FitsFacts, type Opens } from './changeconfig.js';
+import { asksFor, createChange, createChangeConfig, reachedText, type ChangeConfig, type ConfigAsk, type FitsFacts, type Opens } from './changeconfig.js';
 import type { ConfigEdit, ConfigJson, HistoryLine, ToolDefinition } from './changes.js';
 import { configText, createConfigStore, readHistory, type ConfigStore } from './confighistory.js';
 import { configFingerprint } from './inventory.js';
@@ -483,6 +483,24 @@ test('nobody is asked for a change that names no other node\'s tool, nor for a p
   assert.deepEqual(toolsOf(a.n, 'shop'), ['server/monitoring', 'laptop/notes']);
 });
 
+test('`expect` is judged on the file in force at the write, after the holder answered: a change made meanwhile refuses the change with its sentence, nothing written and no record line; met, the change is made', async () => {
+  let release!: () => void;
+  const answered = new Promise<void>((r) => (release = r));
+  const a = asking(async () => (await answered, [{ name: 'monitoring' }]));
+  const empty = (c: ConfigJson) => ((c.projects.find((p) => p.slug === 'clientsite')?.tools ?? []).length ? 'clientsite changed since' : undefined);
+  const pending = a.change([{ id: 'e-1', from: 'vm', person: CLI_PERSON, on: { kind: 'project', name: 'clientsite' }, edit: { plug: 'server/monitoring' } }], 'cli', undefined, empty);
+  // While `server` answers, the command line plugs vm's memory of ops into clientsite.
+  assert.ok(a.n.changeConfig([{ id: 'e-2', from: 'vm', person: CLI_PERSON, on: { kind: 'project', name: 'clientsite' }, edit: { plug: 'memory-ops' } }], 'cli').ok);
+  release();
+  assert.deepEqual(await pending, { ok: false, why: 'clientsite changed since' });
+  assert.deepEqual(toolsOf(a.n, 'clientsite'), ['memory-ops']);
+  assert.deepEqual(a.n.history().map((l) => l.ask), ['e-2']);
+  assert.deepEqual(a.n.records().map((l) => [l.ask, l.answer]), [['e-2', 'done']]);
+  const met = await a.change([{ id: 'e-3', from: 'vm', person: CLI_PERSON, on: { kind: 'project', name: 'clientsite' }, edit: { plug: 'server/monitoring' } }], 'cli', undefined, () => undefined);
+  assert.ok(met.ok, met.ok ? '' : met.why);
+  assert.deepEqual(toolsOf(a.n, 'clientsite'), ['memory-ops', 'server/monitoring']);
+});
+
 test('the way in for an ask from another node: checked with the authority given (that ask\'s view), and no record line written here', async () => {
   const a = asking(undefined);
   const seen: string[] = [];
@@ -537,4 +555,24 @@ test('asksFor: a definition is two asks, on the node and the project; an undo wh
   assert.deepEqual(asksFor({ edit: { undo: true }, project: { kind: 'project', name: 'clientsite' } }, { from: 'vm', person: CLI_PERSON }, [added], id), [
     { from: 'vm', person: CLI_PERSON, id: 'x-4', on: { kind: 'node', name: '' }, edit: { undo: true, project: 'clientsite' } },
   ]);
+});
+
+test('reachedText (D16): the Slack channel `<prefix><slug>`, the web room `#<slug>`, both; nothing on Teams alone or under a `workspaces` block; and that nothing was built', () => {
+  const built = 'Nothing was built for it: the first message in its conversation builds its sandbox and clones its repositories.';
+  assert.equal(reachedText('clientsite', 'vm', { surfaces: ['slack'], slackPrefix: 'aven-', workspaces: false }), `\`clientsite\` is reached on \`vm\` in the Slack channel \`#aven-clientsite\` once somebody creates it and invites the bot. ${built}`);
+  assert.equal(reachedText('clientsite', 'vm', { surfaces: ['web'], slackPrefix: 'aven-', workspaces: false }), `\`clientsite\` is reached on \`vm\` in the web room \`#clientsite\`. ${built}`);
+  assert.equal(
+    reachedText('clientsite', 'vm', { surfaces: ['slack', 'web', 'teams'], slackPrefix: 'bf-', workspaces: false }),
+    `\`clientsite\` is reached on \`vm\` in the Slack channel \`#bf-clientsite\` once somebody creates it and invites the bot and in the web room \`#clientsite\`; on Teams no channel reaches it until \`vm\`'s operators bind one in the files. ${built}`,
+  );
+  assert.equal(reachedText('clientsite', 'vm', { surfaces: ['teams'], slackPrefix: 'aven-', workspaces: false }), `No channel reaches \`clientsite\` until \`vm\`'s operators bind one in the files. ${built}`);
+  assert.equal(reachedText('clientsite', 'vm', { surfaces: ['slack', 'web'], slackPrefix: 'aven-', workspaces: true }), `No channel reaches \`clientsite\` until \`vm\`'s operators list it in the \`workspaces\` block of the files. ${built}`);
+});
+
+test('without `reached` an add\'s answer is today\'s: what changed, and nothing about where it is reached', () => {
+  const n = node(VM, settingsOf('vm', 'U0OWEN'), { held: ['bluefin'] });
+  const r = n.changeConfig(asksFor({ edit: { add: { slug: 'clientsite', organisation: 'bluefin', repos: ['bluefin/clientsite'] } }, project: { kind: 'project', name: 'clientsite' } }, { from: 'vm', person: CLI_PERSON }, []), 'cli');
+  assert.ok(r.ok, r.ok ? '' : r.why);
+  // An added project has no running conversation: the answer says nothing about one.
+  assert.equal(r.text, 'Done: added `clientsite` to `vm`.');
 });

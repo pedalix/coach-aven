@@ -1,18 +1,26 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { createAuthority } from './authority.js';
 import { brainAfterTurn } from './brain/store.js';
+import { createChange, type RemoteChanges } from './changeconfig.js';
+import type { ConfigJson } from './changes.js';
+import { agentProposals, type ChangesChat } from './chat/core/changecommands.js';
+import type { MessageView } from './chat/views.js';
+import { configText, createConfigStore } from './confighistory.js';
+import { configFingerprint } from './inventory.js';
 import { initializeFrame } from './claudeSession.js';
 import { createHostRouter, daemonRoute, declares, servedServers, sourcesRoute, sourcesWorker, TOOL_TIMEOUT_MS, type SourcesCall } from './hostrouter.js';
 import { buildMcpServers } from './mcp.js';
 import { memoryRepoDir, mirrorMemory, type MirrorExec } from './memjournal.js';
 import { createNodeToolTokens, parseNodeTools, REDACTED, type NodeToolDeps } from './nodetools.js';
-import type { ProjectConfig, ProjectsRegistry } from './projects.js';
-import type { NodeSettings } from './ruletable.js';
+import { loadProjects, type ProjectConfig, type ProjectsRegistry } from './projects.js';
+import { rulesAtBoot, type NodeSettings } from './ruletable.js';
+import { Store, type ChangeProposal } from './state.js';
 import { createToolServer, type RemoteTools } from './toolserve.js';
 import { APPROVAL_MS, type HostCaller, type HostServerRoute, type JsonRpc } from './hosttools.js';
 import { asRecorded, recordedPath, sessionsOf, SHAPES } from './fixtures/hostroutes/today.js';
@@ -547,4 +555,138 @@ test('Scenario: A running session — `server/monitoring` plugged into caldora b
   const next = 'thread:1733832000.0009';
   await node.turn(next, plugged, async () => 'Done.', { asker: 'U0OWEN', thread: next.slice('thread:'.length) });
   assert.deepEqual(node.routes(next).map((r) => r.name), ['host', 'notes', 'monitoring']);
+});
+
+// ── `propose_change` (OpenSpec chat-write-path, tasks 4.6 and 4.9; host-tools) ──────────────────────────────────────
+// A scratch `laptop` with CONFIG_WRITES in force: Bluefin's `caldora`, Harbor's `harborsite`, its own tools `notes` and
+// `tickets`, Owen its operator; `vm` one of Bluefin's nodes. The seam is changecommands.ts' `agentProposals` over the
+// node's real authority, store and one function; the card goes to whatever shows it in the session's conversation.
+const LAPTOP_FILE: ConfigJson = {
+  projects: [
+    { slug: 'caldora', organisation: 'bluefin', repos: ['Bluefin/caldora'] },
+    { slug: 'harborsite', organisation: 'harbor', repos: ['Harbor/site'], tools: ['tickets'] },
+  ],
+  tools: [{ name: 'notes', url: 'https://notes.example/mcp' }, { name: 'tickets', url: 'https://tickets.example/mcp' }],
+};
+const OWEN_THREAD = 'thread:1733832000.0001';
+const ROUTINE = 'cron:r1:caldora';
+
+function writesOn(o: { remote?: RemoteChanges; kept?: (org: string) => readonly string[] } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'hostrouter-writes-'));
+  const path = join(dir, 'projects.config.json');
+  writeFileSync(path, configText(LAPTOP_FILE));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ projects: {}, operators: [{ user: 'U0OWEN', by: 'U0OWEN', at: '2026-12-01T10:00:00.000Z' }] }));
+  const env = { AVEN_DIR: dir, RULES: '1', CONFIG_WRITES: '1' };
+  const state = new Store(join(dir, 'state.json'));
+  const reg = { current: loadProjects(path, env) };
+  state.setConfigLoaded({ fingerprint: configFingerprint(path), at: '2026-12-10T08:00:00.000Z' });
+  const booted = rulesAtBoot(true, state, LAPTOP, env)!;
+  const authority = createAuthority({ settings: LAPTOP, registry: () => reg.current, state, journal: booted.journal, record: booted.record, clock: Date.now, tz: 'UTC' });
+  const config = createConfigStore({ path, env, registry: reg, state });
+  const change = createChange({ authority, store: config, env, facts: () => ({ node: 'laptop', held: ['bluefin', 'harbor'], sandboxes: state.projectSlugs() }) });
+  // `vm` is a member node: one of Bluefin's nodes, as the link knows them.
+  const members = { check: authority.check, facts: (t: number) => ({ ...authority.facts(t), nodes: [...authority.facts(t).nodes, 'vm'] }) };
+  const changes: ChangesChat = { node: 'laptop', surface: 'slack', authority: members, change, config, proposals: state, sandboxes: () => state.projectSlugs(), secretSet: () => false, ...(o.remote ? { remote: o.remote } : {}), ...(o.kept ? { kept: o.kept } : {}) };
+  const cards: { key: string; view: MessageView }[] = [];
+  const proposals = agentProposals(changes, {
+    speaker: (key) => (key === OWEN_THREAD ? 'U0OWEN' : undefined), // a routine's session: nobody spoke
+    post: async (key, view) => (cards.push({ key, view }), { conv: 'C0CALDORA', id: `m${cards.length}`, thread: key.slice('thread:'.length) }),
+  });
+  const router = createHostRouter({ replicaPath: () => missing, sources: noSources, laterTurns: () => ({ count: 0 }), proposals });
+  const caldora = reg.current.projects.find((p) => p.slug === 'caldora')!;
+  /** The agent of caldora calls `propose_change` in the session `key`: what it reads. */
+  const propose = async (args: Record<string, unknown>, key = OWEN_THREAD): Promise<{ text: string; isError: boolean }> => {
+    const host = router.routesFor({ slug: 'caldora', conversationKey: key }, caldora).find((r) => r.name === 'host')!;
+    const r = (await host.handle({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'propose_change', arguments: args } })) as { result: { content: { text: string }[]; isError: boolean } };
+    return { text: r.result.content[0]!.text, isError: r.result.isError };
+  };
+  const stored = (): ChangeProposal[] => Object.values((JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')) as { changeProposals?: Record<string, ChangeProposal> }).changeProposals ?? {});
+  return { dir, path, router, caldora, cards, propose, stored };
+}
+const PROPOSED_ANSWER = { text: 'proposed: it waits for a person', isError: false };
+
+test('Scenario: The proposal tool beside the brain\'s (host-tools) — writes let and no messaging: `host` lists `brain_history` and `propose_change` and nothing else; a shadow conversation lists no `propose_change`', async () => {
+  const w = writesOn();
+  assert.deepEqual(await toolNames(w.router, { slug: 'caldora', conversationKey: OWEN_THREAD }, w.caldora), ['brain_history', 'propose_change']);
+  assert.deepEqual(await toolNames(w.router, { slug: 'caldora', conversationKey: ROUTINE }, w.caldora), ['brain_history', 'propose_change'], 'a routine\'s session too: its card names nobody');
+  const shadow: HostCaller = { slug: 'caldora', conversationKey: `a2a:home:${'a'.repeat(24)}:caldora` };
+  assert.equal(await toolNames(w.router, shadow, w.caldora), undefined, 'Scenario: Another agent\'s task — no `host` tool at all');
+  const withMessaging = createHostRouter({ replicaPath: () => missing, sources: noSources, messaging: () => fakeMessaging, proposals: async () => assert.fail('never called') });
+  assert.deepEqual(await toolNames(withMessaging, shadow, answerOnly), ['request_input'], 'a shadow conversation of a messaging project: no `propose_change` either');
+  assert.deepEqual(await toolNames(withMessaging, { slug: 'owen-ops', conversationKey: OWEN_THREAD }, sender), ['send_message', 'get_task', 'cancel_task', 'agents', 'brain_history', 'propose_change']);
+});
+
+test('Scenario: Nothing is registered without the gate (host-tools) — without the proposals, writes not let, `host` lists what it lists today and `propose_change` is nowhere', async () => {
+  const off = createHostRouter({ replicaPath: () => missing, sources: noSources, laterTurns: () => ({ count: 0 }) });
+  assert.deepEqual(await toolNames(off, caller('plain'), plain), ['brain_history']);
+  assert.deepEqual(off.routesFor(caller('bluefin-ops'), bluefin).map((r) => r.name), ['host', 'sources']);
+});
+
+test('Scenario: A proposal changes nothing (host-tools) — the call puts a card in the session\'s conversation and the proposal waits in state.json; no file of the configuration, history or record is written', async () => {
+  const w = writesOn();
+  const before = readFileSync(w.path);
+  assert.deepEqual(await w.propose({ plug: 'notes' }), PROPOSED_ANSWER);
+  assert.deepEqual(readFileSync(w.path), before);
+  assert.deepEqual(readdirSync(w.dir).sort(), ['projects.config.json', 'state.json']);
+  const [p] = w.stored();
+  assert.deepEqual([p!.project, p!.asks, p!.shown, p!.state, p!.card], ['caldora', [{ on: { kind: 'project', name: 'caldora' }, edit: { plug: 'notes' } }], { before: [], after: ['notes'] }, 'pending', { conv: 'C0CALDORA', id: 'm1', thread: '1733832000.0001' }]);
+  assert.deepEqual(w.cards.map((c) => c.key), [OWEN_THREAD]);
+});
+
+test('an agent\'s proposal names the turn\'s speaker as the asker, and nobody in a routine\'s session', async () => {
+  const w = writesOn();
+  await w.propose({ plug: 'notes' });
+  await w.propose({ plug: 'tickets' }, ROUTINE);
+  assert.deepEqual(w.stored().map((p) => [p.conversation, p.asker]), [[OWEN_THREAD, 'U0OWEN'], [ROUTINE, undefined]]);
+  assert.deepEqual(w.cards.map((c) => (c.view.kind === 'proposal' ? c.view.proposal.asker : '')), ['U0OWEN', undefined]);
+});
+
+test('Scenario: Another organisation\'s project on the same node — caldora\'s agent proposes plugging `notes` into Harbor\'s `harborsite`: the card shows `laptop`, `harborsite` and `plug notes`, and neither the card nor the answer names a tool harborsite has or could plug in', async () => {
+  const w = writesOn();
+  assert.deepEqual(await w.propose({ project: 'harborsite', plug: 'notes' }), PROPOSED_ANSWER);
+  const card = w.cards[0]!.view;
+  assert.ok(card.kind === 'proposal');
+  assert.deepEqual([card.proposal.node, card.proposal.project, card.proposal.edits, card.proposal.tools], ['laptop', 'harborsite', [{ plug: 'notes' }], undefined]);
+  assert.doesNotMatch(JSON.stringify(card), /tickets|memory-/);
+  // An unknown name is answered only for the session's own project: for another, the proposal is made, nothing read.
+  assert.deepEqual(await w.propose({ project: 'harborsite', plug: 'nope' }), PROPOSED_ANSWER);
+  const own = await w.propose({ plug: 'nope' });
+  assert.equal(own.isError, true);
+  assert.equal(own.text, "`nope` is not one of `laptop`'s tools: a project plugs in a tool its node's `tools` list defines, the memory of one of its node's projects (`memory-<slug>`) of the same organisation or of none, or `<node>/<name>` that the tool's node opens to the project's organisation. `caldora` can plug in `notes`, `tickets`, `memory-caldora`, or `<node>/<name>`: a tool another node opens to its organisation");
+  assert.equal(w.stored().length, 2, 'the refused call kept nothing');
+});
+
+test('D9 — an unknown name for the session\'s own project also lists what the kept catalogue says other nodes open to its organisation, read here with no question; another project\'s proposal reads none of it', async () => {
+  const asked: string[] = [];
+  const w = writesOn({ kept: (org) => (asked.push(org), org === 'bluefin' ? ['vm/monitoring', 'server/orders'] : ['vm/secret-harbor-tool']) });
+  const own = await w.propose({ plug: 'nope' });
+  assert.equal(own.isError, true);
+  assert.match(own.text, /`caldora` can plug in `notes`, `tickets`, `memory-caldora`, `vm\/monitoring`, `server\/orders`, or `<node>\/<name>`: a tool another node opens to its organisation$/);
+  assert.deepEqual(await w.propose({ project: 'harborsite', plug: 'nope' }), PROPOSED_ANSWER);
+  assert.deepEqual(asked, ['bluefin'], 'the kept answers of caldora\'s organisation alone, and only for its own project');
+  assert.doesNotMatch(JSON.stringify(w.cards), /secret-harbor-tool/);
+});
+
+test('Scenario: A project on another node — Owen asks caldora\'s agent to add `clientsite` on `vm` with server\'s monitoring: the card in his thread shows `vm`, `clientsite` in Bluefin\'s context, its repository and `server/monitoring`, and nothing reaches `vm` until a person presses Apply', async () => {
+  const sent: unknown[] = [];
+  const w = writesOn({ remote: { change: async (...a) => (sent.push(a), { ok: true, answer: '' }) } });
+  assert.deepEqual(await w.propose({ add: { node: 'vm', slug: 'clientsite', organisation: 'bluefin', repos: ['bluefin/clientsite'], plug: ['server/monitoring'] } }), PROPOSED_ANSWER);
+  const [c] = w.cards;
+  assert.equal(c!.key, OWEN_THREAD);
+  assert.ok(c!.view.kind === 'proposal');
+  assert.deepEqual([c!.view.proposal.node, c!.view.proposal.project, c!.view.proposal.edits, c!.view.proposal.asker], ['vm', 'clientsite', [{ add: { slug: 'clientsite', organisation: 'bluefin', repos: ['bluefin/clientsite'], plug: ['server/monitoring'] } }], 'U0OWEN']);
+  assert.equal(sent.length, 0);
+  assert.deepEqual(w.stored().map((p) => [p.node, p.project, p.shown]), [['vm', 'clientsite', undefined]]);
+});
+
+test('a call wrong in itself is refused saying what is wrong, and nothing is kept: a malformed slug, a node that is no member node, a definition for another node, two edits at once', async () => {
+  const w = writesOn();
+  const add = { slug: 'Client Site', organisation: 'bluefin', repos: ['bluefin/clientsite'] };
+  assert.deepEqual(await w.propose({ add }), { text: "`Client Site` is not a slug: a project's slug is 1 to 63 of a-z, 0-9 and -, the first a letter or a digit", isError: true });
+  assert.deepEqual(await w.propose({ add: { ...add, node: 'vm' } }), { text: "`Client Site` is not a slug: a project's slug is 1 to 63 of a-z, 0-9 and -, the first a letter or a digit", isError: true });
+  assert.deepEqual(await w.propose({ add: { ...add, slug: 'clientsite', node: 'stray' } }), { text: '`stray` is no member node: a change is proposed for this node, or for a node of the organisations it holds', isError: true });
+  assert.match((await w.propose({ project: 'vm/clientsite', define: { name: 'tracker', url: 'https://tracker.example/mcp' } })).text, /^A new tool is defined on the node that will hold its credential/);
+  assert.match((await w.propose({ plug: 'notes', unplug: 'notes' })).text, /^propose_change takes exactly one of/);
+  assert.match((await w.propose({ add: { ...add, slug: 'clientsite', repos: ['bluefin/clientsite;rm -rf /'] } })).text, /is not a repository/);
+  assert.deepEqual([w.stored(), w.cards], [[], []]);
 });

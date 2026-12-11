@@ -147,7 +147,7 @@ const keyOf = (node: string, name: string, fn: string, args: unknown): string =>
  * What the seam hands down (hosttools.ts `SentCall`), and the CLI's request id of the call where the route passes it on
  * (`CallContext.requestId`): the same when a restarted bot serves the call again, so it is the key of choice.
  */
-export type CarriedCall = SentCall & { requestId?: string };
+export type CarriedCall = SentCall;
 
 /**
  * The journal of the calls this process sent and waits on, and of those the previous process left (read on first use,

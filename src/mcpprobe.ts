@@ -22,6 +22,20 @@
 //
 // One exchange per call, no session kept: a call is rare next to a turn, and a kept MCP session would need
 // a lifecycle (expiry, a server restart, a reload) for a handshake that costs two small round trips.
+//
+// OUTSIDE THE NETWORK ONLY (`outsideOnly`; shared-tools D2, chat-write-path D4 and its first risk). The check a
+// definition from the chat passes sees a literal address only, and a public name may resolve to this machine, a
+// cloud's metadata address or a service on the private network. For a tool whose definition an ask wrote, the
+// exchange goes over node:http(s) with a `lookup` that resolves the name once for each connection, refuses when any
+// answer is inside, and hands the socket the very answers it checked: checking a name and then letting the
+// connection resolve it again would let a name that answers differently the second time through. Node's `fetch` takes no lookup without
+// a dependency (its dispatcher is its own), hence a second transport, used for that option alone; without it
+// nothing changes: `fetch`, or the `fetchFn` injected.
+import { ADDRCONFIG, lookup as systemLookup, type LookupAddress } from 'node:dns';
+import { request as httpRequest, type IncomingMessage } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { BlockList, isIP, type LookupFunction } from 'node:net';
+import { Readable } from 'node:stream';
 import { MCP_PROTOCOL_VERSION, type JsonRpc } from './hosttools.js';
 
 /** What `tools/list` says of one tool: the three fields a catalogue keeps (shared-tools D7). A server's own hints are dropped (D1, D11). */
@@ -42,6 +56,12 @@ export interface McpClientOptions {
   /** The limit for the whole exchange, handshake included. */
   timeoutMs: number;
   fetchFn?: typeof fetch;
+  /**
+   * Connect only outside the network (see the head of this file): set for a tool whose definition an ask wrote.
+   * The exchange then goes through `fetchThrough(outsideLookup(resolve))`, never through `fetchFn`; `resolve` is
+   * the resolver checked, the system's when absent.
+   */
+  outsideOnly?: { resolve?: Resolve };
 }
 
 /** The inventory's limit per probed entry. */
@@ -50,7 +70,7 @@ export const PROBE_TIMEOUT_MS = 10_000;
 /** The most one answer's body may hold; past it the read stops and the exchange fails. */
 export const MAX_ANSWER_BYTES = 4 << 20;
 
-/** A failure whose reason is safe to show anywhere: it holds nothing the server or the caller supplied. */
+/** A failure whose reason is safe to show anywhere: it holds nothing the server sent, and of the caller's input the address's host alone. */
 class Failure extends Error {}
 
 const CLIENT_INFO = { name: 'coach-aven', version: '1' };
@@ -133,12 +153,106 @@ export function headerValues(headers: Record<string, string>): string[] {
   });
 }
 
+// ── Outside the network only (see the head of this file) ───────────────────────────────────────────
+
+/** A host name's addresses, as `dns.lookup` with `all` answers them. */
+export type Resolve = (hostname: string) => Promise<readonly LookupAddress[]>;
+
+/** The system's resolver, asked as `net` asks it (`ADDRCONFIG`: no IPv6 answer where the machine has no IPv6 address). */
+const resolveBySystem: Resolve = (hostname) => new Promise((ok, fail) => systemLookup(hostname, { all: true, hints: ADDRCONFIG }, (e, a) => (e ? fail(e) : ok(a))));
+
+/**
+ * Inside the network: loopback, "this host", RFC 1918 and unique local, link-local (a cloud's metadata address among
+ * them) and the shared range (carrier NAT, Tailscale) — the ranges the chat's check refuses as a literal (changes.ts).
+ * BlockList applies the IPv4 ranges to an IPv4-mapped IPv6 address, so `::ffff:10.0.0.5` is judged as `10.0.0.5`.
+ * A NAT64 address is one IPv4 address too, and a gateway may deliver it inside (a cloud's NAT gateway reaches its
+ * private network): in the well-known prefix (`64:ff9b::/96`, RFC 6052) the IPv4 ranges are judged in its last 32
+ * bits, so a public address behind DNS64 still passes; the local-use prefix (`64:ff9b:1::/48`, RFC 8215) places the
+ * IPv4 address where its operator chose, and is inside whole.
+ */
+const INSIDE = new BlockList();
+for (const [net, bits] of [['0.0.0.0', 8], ['127.0.0.0', 8], ['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['169.254.0.0', 16], ['100.64.0.0', 10]] as const) {
+  INSIDE.addSubnet(net, bits, 'ipv4');
+  INSIDE.addSubnet(`64:ff9b::${net}`, 96 + bits, 'ipv6');
+}
+for (const [net, bits] of [['::', 128], ['::1', 128], ['fe80::', 10], ['fc00::', 7], ['64:ff9b:1::', 48]] as const) INSIDE.addSubnet(net, bits, 'ipv6');
+
+/** Whether an address is inside the network. What is no address cannot be judged, and counts as inside. */
+export function insideNetwork(address: string): boolean {
+  const v = isIP(address);
+  return v === 0 || INSIDE.check(address, v === 4 ? 'ipv4' : 'ipv6');
+}
+
+/** The refusal: the host, and the address inside the network it gave; never anything else of the call. */
+const insideRefusal = (host: string, address: string): Failure =>
+  new Failure(
+    `${host === address ? `the server's address \`${host}\` is inside the network` : `the server's host \`${host}\` resolves to an address inside the network (\`${address}\`)`}: ` +
+      'a tool an ask defined is never connected there, and nothing was sent; a tool that must reach it is written by hand',
+  );
+
+/**
+ * A `lookup` for node:http(s) that lets a connection go outside the network only: it resolves the name once,
+ * refuses when ANY answer is inside (the socket may try each), and hands back exactly the answers it checked —
+ * the addresses the socket then connects to. A literal address is its own answer.
+ */
+export function outsideLookup(resolve: Resolve = resolveBySystem): LookupFunction {
+  return (hostname, options, callback) => {
+    const v = isIP(hostname);
+    (v ? Promise.resolve([{ address: hostname, family: v }]) : resolve(hostname)).then(
+      (answers) => {
+        const inside = answers.find((a) => insideNetwork(a.address));
+        if (inside) return callback(insideRefusal(hostname, inside.address), []);
+        const first = answers[0];
+        if (!first) return callback(Object.assign(new Error('no address'), { code: 'ENOTFOUND' }), []);
+        return options.all ? callback(null, [...answers]) : callback(null, first.address, first.family);
+      },
+      (e: unknown) => callback(e instanceof Error ? e : new Error('the lookup failed'), []),
+    );
+  };
+}
+
+/**
+ * `fetch` as the exchange uses it (a POST with a string body, no redirect followed) over node:http(s), every
+ * connection to an address `lookup` hands back. `net` looks no literal address up, so one in the URL is put to
+ * `lookup` first. Headers go as `fetch` sends them (through `Headers`: names lower-cased, values trimmed), with
+ * the body's length; each request on a connection of its own (`agent: false`), shared with nothing this check
+ * did not make.
+ */
+export function fetchThrough(lookup: LookupFunction): typeof fetch {
+  return (async (input: string | URL, init: RequestInit = {}) => {
+    const url = new URL(input);
+    const host = url.hostname.replace(/^\[|\]$/g, '');
+    if (isIP(host)) await new Promise<void>((ok, fail) => lookup(host, { all: true }, (e) => (e ? fail(e) : ok())));
+    const body = typeof init.body === 'string' ? init.body : '';
+    const options = {
+      method: init.method ?? 'GET',
+      headers: { ...Object.fromEntries(new Headers(init.headers)), 'content-length': String(Buffer.byteLength(body)) },
+      lookup,
+      agent: false as const,
+      ...(init.signal ? { signal: init.signal } : {}),
+    };
+    const res = await new Promise<IncomingMessage>((ok, fail) => {
+      const req = url.protocol === 'https:' ? httpsRequest(url, options, ok) : httpRequest(url, options, ok);
+      req.on('error', fail); // left on: the exchange's abort after the answer is no unhandled error
+      req.end(body);
+    });
+    const headers = new Headers();
+    for (const [k, v] of Object.entries(res.headers)) for (const x of [v ?? []].flat()) headers.append(k, x);
+    const status = res.statusCode ?? 0;
+    if (status === 204 || status === 205 || status === 304) {
+      res.resume(); // no body by definition, and a Response takes none
+      return new Response(null, { status, headers });
+    }
+    return new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>, { status, headers });
+  }) as typeof fetch;
+}
+
 /**
  * One exchange with one server under one time limit: the handshake, then `run(request)` for the requests the
  * caller makes. Every failure is a `Failure` with a safe reason.
  */
 async function exchange<T>(url: string, headers: Record<string, string>, o: McpClientOptions, run: (request: (method: string, params: Record<string, unknown>) => Promise<JsonRpc>) => Promise<T>): Promise<T> {
-  const fetchFn = o.fetchFn ?? fetch;
+  const fetchFn = o.outsideOnly ? fetchThrough(outsideLookup(o.outsideOnly.resolve)) : (o.fetchFn ?? fetch);
   const ac = new AbortController();
   const late = (): Failure => new Failure(`the server did not answer within ${Math.ceil(o.timeoutMs / 1000)} s`);
   const expired = new Promise<never>((_, reject) => ac.signal.addEventListener('abort', () => reject(late())));
@@ -163,7 +277,8 @@ async function exchange<T>(url: string, headers: Record<string, string>, o: McpC
         redirect: 'manual',
         signal: ac.signal,
       }).catch((e: unknown) => {
-        throw ac.signal.aborted ? late() : new Failure(`the server could not be reached (${errorClass(e)})`);
+        // A Failure here is `outsideLookup`'s refusal: `fetch` and a `fetchFn` cannot make one.
+        throw e instanceof Failure ? e : ac.signal.aborted ? late() : new Failure(`the server could not be reached (${errorClass(e)})`);
       }),
       expired,
     ]);

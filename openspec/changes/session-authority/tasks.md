@@ -90,7 +90,7 @@
       `src/chat/web/webhome.ts`: one bullet for `rules`, `allow`, `revoke` when `RULES` is on; the ⚙️ Session card
       shows the session's id and owner. Done when: snapshots updated on purpose with `UPDATE_SNAPSHOTS=1`,
       `docs/commands.md` regenerated, and with `RULES` off the Home and the card are what they were
-- [ ] 4.8 `docs/rules.md` (new): the text form, the two sources, the commands, the two-line recipe for fewer rights,
+- [x] 4.8 `docs/rules.md` (new): the text form, the two sources, the commands, the two-line recipe for fewer rights,
       naming the node's operators before `RULES=1`, what is not checked per call, that `/aven users allow` is a
       client workspace's list and not a rule, and that a chat person is covered on this node only. Done when: each
       documented command runs as written against a scratch installation
@@ -110,7 +110,7 @@
       session with no conversation refuses at once; a routine's risky call waits for a person a rule lets approve
       for its session; the route's timeout raised only for a server with a risky tool. Tests: each scenario of "A
       risky call waits for an approval" [provides: rules.calls]
-- [ ] 5.4 `docs/security.md`: R3 among the accepted risks, and which calls are checked per session and which stay
+- [x] 5.4 `docs/security.md`: R3 among the accepted risks, and which calls are checked per session and which stay
       with the whole project
 
 ## 6. The record (`RULES=1`)
@@ -119,7 +119,7 @@
       decided in the chat, on the command line and at the per-call seam writes one line, a chat message included.
       Tests: a done line, a refused line, a reply in one's own thread, and a marker put in a message and in a tool
       answer appears in no line [provides: rules.record]
-- [ ] 6.2 `docs/security.md`, retention table: `record/<YYYY-MM>.jsonl`, kept until you delete a month's file;
+- [x] 6.2 `docs/security.md`, retention table: `record/<YYYY-MM>.jsonl`, kept until you delete a month's file;
       `infra/deploy/ops.example/.gitignore` names `rules.jsonl`, `record/` and `control/`
 
 ## 7. The gates call the check (bucket 2, no flag; a second release)

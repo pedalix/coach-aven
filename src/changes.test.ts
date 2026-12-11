@@ -3,12 +3,15 @@
 // scenario also needs the store, the record or the chat, the test proves the part these pure functions decide.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import dc from 'node:diagnostics_channel';
 import { readFileSync } from 'node:fs';
+import type { Socket } from 'node:net';
 import { gunzipSync } from 'node:zlib';
 import {
-  TOOL_NAME_MAX, apply, fits, formatChange, parseChange, sameTools, undoAsk,
+  TOOL_NAME_MAX, apply, fits, formatChange, parseChange, sameTools, undoAsk, writtenByAsk,
   type AddProject, type ChangeText, type ConfigEdit, type ConfigJson, type Fit, type FitsContext, type HistoryLine, type ProjectJson, type ToolDefinition,
 } from './changes.js';
+import { callNodeTool, createNodeToolTokens, listNodeTool, parseNodeTools, type NodeToolDeps } from './nodetools.js';
 import { parseRegistry } from './projects.js';
 import { fits as kernelFits, type Thing } from './rules.js';
 import {
@@ -434,6 +437,7 @@ test("fits: 'An address inside' — http://127.0.0.1:8080/mcp is refused, and su
     'localhost', 'LOCALHOST.', 'tracker.localhost', '127.0.0.1', '127.1', '0x7f000001', '2130706433', '0.0.0.0',
     '10.1.2.3', '172.16.0.1', '172.31.255.254', '192.168.1.10', '169.254.169.254', '100.64.0.1',
     '[::1]', '[::]', '[fe80::1]', '[fd00::1]', '[::ffff:127.0.0.1]', '[::ffff:10.0.0.1]',
+    '[64:ff9b::10.0.0.5]', '[64:ff9b::a9fe:a9fe]', '[64:ff9b:1::a00:5]', // NAT64: the well-known prefix by its IPv4 address, the local-use one whole
   ]) {
     refusedDefinition({ url: `https://${host}:8080/mcp` }, /^its address points at this machine( or a private network)? \(`[^`]+`\): such a tool is written by hand$/);
   }
@@ -445,7 +449,7 @@ test("fits: 'An address inside' — http://127.0.0.1:8080/mcp is refused, and su
   ]) {
     refusedDefinition({ url: `https://${host}/mcp` }, /^its address is a name inside this machine or a private network \(`[^`]+`\): such a tool is written by hand$/);
   }
-  for (const host of ['172.32.0.1', '100.128.0.1', '198.51.100.1', '[2001:db8::1]', 'tracker.example', 'internal.example', 'local.tracker.example']) {
+  for (const host of ['172.32.0.1', '100.128.0.1', '198.51.100.1', '[2001:db8::1]', '[64:ff9b::198.51.100.1]', 'tracker.example', 'internal.example', 'local.tracker.example']) {
     assert.deepEqual(define({ url: `https://${host}/mcp` }), { ok: true }, host);
   }
 });
@@ -998,4 +1002,73 @@ test("fits: 'A token in the chat' — the answer says to define the tool naming 
   }
   // The bot's own setting in a header is answered with the same two steps, in the same order.
   assert.match(why(define({ headers: { Authorization: 'Bearer ${SLACK_BOT_TOKEN}' } })), / — define the tool with the credential named `\$\{secret:NAME\}` in a header, then put its value on `server` with `aven secret set tracker NAME`$/);
+});
+
+// ── 5.3 the tools whose definition an ask wrote ──────────────────────────────────────────────────
+
+test('writtenByAsk: a tool an ask defined, while the file holds the `after` of its line; not one edited by hand since; one redefined by a later ask, by the later line; never one no ask defined', () => {
+  const withTracker = (c: ConfigJson, d: ToolDefinition): ConfigJson => ({ ...c, tools: (c.tools ?? []).map((t) => (t.name === 'tracker' ? d : t)) });
+  // `A new tool`: tracker defined on server and plugged into shop; monitoring and orders are in the file by hand.
+  let s: State = { config: SERVER, history: [] };
+  s = step(s, { define: TRACKER }, NODE, at('server'));
+  s = step(s, { plug: 'tracker' }, project('shop'), at('server'));
+  assert.deepEqual(writtenByAsk(s.config, s.history), new Set(['tracker']));
+  assert.deepEqual(writtenByAsk(withTracker(s.config, { headers: TRACKER.headers, url: TRACKER.url, name: 'tracker' }), s.history), new Set(['tracker']), 'the key order counts for nothing');
+  // Edited by hand since: the operator's, whatever it now points at.
+  assert.deepEqual(writtenByAsk(withTracker(s.config, { ...TRACKER, url: 'https://tracker.internal.example/mcp' }), s.history), new Set());
+  assert.deepEqual(writtenByAsk(withTracker(s.config, { ...TRACKER, risky: false }), s.history), new Set(), 'any field added by hand');
+  // Taken out by hand, then defined again by a later ask at another address: the later line decides.
+  const out: ConfigJson = { ...s.config, tools: s.config.tools!.filter((t) => t.name !== 'tracker') };
+  const later = { ...TRACKER, url: 'https://tracker-v2.example/mcp' };
+  const again = step({ config: out, history: s.history }, { define: later }, NODE, at('server'));
+  assert.deepEqual(writtenByAsk(again.config, again.history), new Set(['tracker']));
+  assert.deepEqual(writtenByAsk(withTracker(again.config, TRACKER), again.history), new Set(), 'the first ask\'s definition put back by hand is not the last line\'s');
+  // Never defined by an ask: a tool the history names nowhere, or only on a project's line.
+  assert.deepEqual(writtenByAsk(s.config, []), new Set());
+  assert.deepEqual(writtenByAsk(withTracker(s.config, TRACKER), s.history.filter((l) => l.on !== 'node')), new Set(), 'a plug is no definition');
+  assert.deepEqual(writtenByAsk(LAPTOP, s.history), new Set(), 'notes, written by hand on laptop');
+});
+
+test('writtenByAsk from the ask to the call — a tool an ask defined (fits, apply) whose host name resolves to 127.0.0.1 is refused at its first call and at its listing, no connection attempted; the same host edited in by hand into another ask\'s definition is called', async () => {
+  const host = 'tracker.bluefin.example';
+  let s: State = { config: SERVER, history: [] };
+  s = step(s, { define: { ...TRACKER, url: `https://${host}/mcp` } }, NODE, at('server'));
+  s = step(s, { define: { ...TRACKER, name: 'wiki', url: 'https://wiki.example/mcp' } }, NODE, at('server'));
+  // The operator points `wiki` at the same host by hand: from then on the definition is theirs.
+  const file: ConfigJson = { ...s.config, tools: s.config.tools!.map((t) => (t.name === 'wiki' ? { ...t, url: `https://${host}/mcp` } : t)) };
+  const asks = writtenByAsk(file, s.history);
+  assert.deepEqual(asks, new Set(['tracker']));
+  const tools = parseNodeTools(file.tools);
+  const [tracker, wiki] = (['tracker', 'wiki'] as const).map((n) => tools.find((t) => t.name === n)!);
+  const sent: string[] = []; // what the injected `fetch` carried: the way the hand-written one goes
+  const fetchFn = (async (u: string | URL | Request, init?: RequestInit) => {
+    const m = JSON.parse(String(init?.body)) as { id?: number; method: string };
+    sent.push(`${String(u)} ${m.method}`);
+    if (m.method === 'notifications/initialized') return new Response(null, { status: 202 });
+    return Response.json({ jsonrpc: '2.0', id: m.id, result: m.method === 'initialize' ? {} : m.method === 'tools/list' ? { tools: [{ name: 'search' }] } : { content: [{ type: 'text', text: 'found' }] } });
+  }) as typeof fetch;
+  const asked: string[] = [];
+  const d: NodeToolDeps = {
+    env: {},
+    secretValue: () => TOKEN,
+    tokens: createNodeToolTokens({}),
+    fetchFn,
+    resolve: async (h) => (asked.push(h), [{ address: '127.0.0.1', family: 4 }]), // as the system's would have it
+    byAsk: (t) => asks.has(t),
+  };
+  const attempts: string[] = [];
+  const see = (m: unknown): void => void (m as { socket: Socket }).socket.on('connectionAttempt', (ip: string) => attempts.push(ip));
+  dc.subscribe('net.client.socket', see);
+  try {
+    const why = `the server's host \`${host}\` resolves to an address inside the network (\`127.0.0.1\`): a tool an ask defined is never connected there, and nothing was sent; a tool that must reach it is written by hand`;
+    const refused = [await callNodeTool(tracker!, 'search', {}, 5000, d), await listNodeTool(tracker!, 5000, d)];
+    assert.deepEqual(refused, [{ content: [{ type: 'text', text: why }], isError: true }, { ok: false, reason: why }]);
+    assert.ok(!JSON.stringify(refused).includes(TOKEN), 'never the credential');
+    assert.deepEqual([attempts, sent, asked], [[], [], [host, host]], 'resolved and refused: no connection attempted, nothing sent');
+    assert.deepEqual(await callNodeTool(wiki!, 'search', {}, 5000, d), { content: [{ type: 'text', text: 'found' }] });
+    assert.deepEqual(sent, ['initialize', 'notifications/initialized', 'tools/call'].map((m) => `https://${host}/mcp ${m}`));
+    assert.deepEqual(asked, [host, host], 'the hand-written one is not checked');
+  } finally {
+    dc.unsubscribe('net.client.socket', see);
+  }
 });

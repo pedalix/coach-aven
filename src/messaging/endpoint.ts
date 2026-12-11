@@ -14,9 +14,15 @@
 // Stateless streamable HTTP, like `orch sources serve` (the shared shell is src/mcphttp.ts): no session,
 // no event stream. A long answer is not pushed: `send_message` and `get_task` take `waitSeconds` and the
 // call is held until the task has something to read, at most MAX_WAIT_MS — then the client asks again.
+//
+// A project's path (OpenSpec shared-tools D14): `/mcp/<slug>` serves a person's own client the tools that project
+// plugs in (projectpath.ts), behind the same bearer and headers. Taken only where the composition hands in its deps
+// (RULES=1) and while some project has a `tools` field; otherwise it is the 404 of every other path, before the
+// bearer is read, as it always was.
 import type { Server } from 'node:http';
 import { mcpServer, type HostToolDef, type JsonRpc, type ToolResult } from '../hosttools.js';
 import { gate, isLoopback, listenHttp, MCP_PATH, parseListen, parseRpc, rpcReply, type Headers, type HttpReply } from '../mcphttp.js';
+import { handleProjectPath, projectSlugOf, servesProjects, type ProjectPathDeps } from './projectpath.js';
 import type { Person } from './protocol.js';
 import { MAX_WAIT_MS, type Messaging, type ToolReply } from './service.js';
 
@@ -33,6 +39,10 @@ export interface EndpointDeps {
   token: string;
   /** The service once it has started; undefined before. */
   messaging: () => PeopleService | undefined;
+  /** A project's path (shared-tools D14), with the rules; absent: `/mcp/<slug>` is not served. */
+  projects?: ProjectPathDeps;
+  /** The listener is on a loopback address (`startEndpoint` sets it): the machine's own endpoint (shared-tools D18). */
+  loopback?: boolean;
 }
 
 /** The caller of a request: the two identity headers, as sent. The service decides whether the address is usable. */
@@ -101,7 +111,11 @@ export function peopleTools(person: Person, m: PeopleService): HostToolDef[] {
 export async function handleEndpoint(method: string, url: string, headers: Headers, body: string, d: EndpointDeps): Promise<HttpReply> {
   const path = url.split('?')[0] ?? url;
   if (path === '/health' && method === 'GET') return { status: 200, body: JSON.stringify({ ok: true }), headers: { 'content-type': 'application/json' } };
-  if (path !== MCP_PATH) return { status: 404, body: '', headers: {} };
+  if (path !== MCP_PATH) {
+    const slug = d.projects ? projectSlugOf(path) : undefined;
+    if (slug !== undefined && servesProjects(d.projects!)) return handleProjectPath(method, slug, headers, body, personOf(headers), { ...d.projects!, token: d.token, loopback: d.loopback === true });
+    return { status: 404, body: '', headers: {} };
+  }
   const refused = gate(method, headers, d.token);
   if (refused) return refused;
   const m = d.messaging();
@@ -123,14 +137,15 @@ export interface EndpointSettings {
 }
 
 /** Start the listener; resolves with the server once bound. A non-loopback bind is the operator's choice and is said out loud. */
-export async function startEndpoint(s: EndpointSettings, d: Omit<EndpointDeps, 'token'>, log: { info(line: string): void; warn(line: string): void; error(line: string): void }): Promise<Server> {
+export async function startEndpoint(s: EndpointSettings, d: Omit<EndpointDeps, 'token' | 'loopback'>, log: { info(line: string): void; warn(line: string): void; error(line: string): void }): Promise<Server> {
   const { host } = parseListen(s.listen);
-  const server = await listenHttp(s.listen, (method, url, headers, body) => handleEndpoint(method, url, headers, body, { ...d, token: s.token }), (e) => log.error(`agents MCP endpoint: ${e instanceof Error ? e.message : String(e)}`));
+  const loopback = isLoopback(host);
+  const server = await listenHttp(s.listen, (method, url, headers, body) => handleEndpoint(method, url, headers, body, { ...d, token: s.token, loopback }), (e) => log.error(`agents MCP endpoint: ${e instanceof Error ? e.message : String(e)}`));
   // A held call (waitSeconds) outlives Node's default keep-alive window on purpose; nothing else is slow here.
   server.requestTimeout = MAX_WAIT_MS + 30_000;
   const addr = server.address();
   const port = addr && typeof addr === 'object' ? addr.port : 0;
   log.info(`agents MCP endpoint: http://${host}:${port}${MCP_PATH} — people named by the gateway (${USER_HEADER}, ${GROUPS_HEADER})`);
-  if (!isLoopback(host)) log.warn(`agents MCP endpoint: bound to ${host}, not loopback — whoever reaches this port with the bearer names any person; only the gateway may`);
+  if (!loopback) log.warn(`agents MCP endpoint: bound to ${host}, not loopback — whoever reaches this port with the bearer names any person; only the gateway may`);
   return server;
 }

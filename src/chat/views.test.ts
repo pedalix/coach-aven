@@ -240,3 +240,39 @@ test('Another organisation\'s project on the same node: the card shows the node,
     assert.doesNotMatch(out, /Tools of/, `${surface}: nothing of harborsite's tools`);
   }
 });
+
+// D8: for an edit another node decides, each tool is named with its holder as that node will read it — a bare name as
+// that node's own, `server/monitoring` as written — so a reader on `server` does not take `vm`'s `tracker` for its own.
+test('a card for an add on `vm` names `vm` and `vm`\'s `tracker` on every surface; another node\'s tool as written', () => {
+  const p: ChangeProposal = {
+    ...STORED.addProject,
+    asks: [{ on: { kind: 'node', name: '', node: 'vm' }, edit: { add: { slug: 'clientsite', organisation: 'bluefin', repos: ['bluefin/clientsite'], plug: ['tracker', 'server/monitoring'] } } }],
+  };
+  const card = proposalCard(p, NODE, secretSet);
+  assert.equal(card.node, 'vm');
+  assert.deepEqual(card.edits, [{ add: { slug: 'clientsite', organisation: 'bluefin', repos: ['bluefin/clientsite'], plug: ['vm/tracker', 'server/monitoring'] } }]);
+  const v: MessageView = { kind: 'proposal', proposal: card, state: 'pending' };
+  for (const [surface, out] of Object.entries(surfacesOf(v))) {
+    assert.ok(out.includes('vm/tracker'), `${surface} names vm's tracker`);
+    assert.ok(out.includes('server/monitoring'), `${surface} names server's monitoring as written`);
+  }
+  // A plug or unplug of `vm/clientsite`: the same; this node's own proposals keep a bare name bare.
+  const plug = proposalCard({ ...STORED.otherNode, asks: [{ on: { kind: 'project', name: 'clientsite', node: 'vm' }, edit: { unplug: 'tracker' } }] }, NODE, secretSet);
+  assert.deepEqual(plug.edits, [{ unplug: 'vm/tracker' }]);
+  assert.deepEqual(proposalCard({ ...STORED.otherNode, node: NODE }, NODE, secretSet).edits, [{ plug: 'server/monitoring' }]);
+  assert.deepEqual(proposalCard(STORED.newTool, NODE, secretSet).edits[1], { plug: 'tracker' });
+});
+
+// The note of a decided card may be another node's answer, written there: on no surface does it link or mention anybody.
+test('a decided card\'s note writes no mention, link or markup of its own on any surface; the local answers read as before', () => {
+  const card = proposalCard(STORED.otherNode, NODE, secretSet);
+  const note = 'Done <!channel> <@U0ALL> <https://evil.example|click> [click](https://evil.example) *bold*';
+  const v: MessageView = { kind: 'proposal', proposal: card, state: 'applied', by: 'U0OWEN', note };
+  const foot = slackTexts(v).at(-1)!;
+  assert.equal(foot, 'Asked by <@U0OWEN> · Applied by <@U0OWEN> — Done &lt;!channel&gt; &lt;@U0ALL&gt; &lt;https://evil.example|click&gt; [click](https://evil.example) *bold*');
+  const teamsFoot = teams(v).card!.body.at(-1)!.text as string;
+  assert.ok(teamsFoot.endsWith(' — Done \\<!channel\\> \\<@U0ALL\\> \\<https://evil.example|click\\> \\[click\\]\\(https://evil.example\\) \\*bold\\*_'), teamsFoot);
+  assert.doesNotMatch(web(v, {}).html.html, /<a\b|<strong>bold/);
+  const local = 'Done: plugged `server/orders` into `clientsite` (its tools: `server/orders`).';
+  assert.ok(slackTexts({ ...v, note: local }).at(-1)!.endsWith(` — ${local}`), 'Slack: a local answer as it was');
+});

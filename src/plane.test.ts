@@ -2,10 +2,14 @@
 // authority over the registry in force, and the organisations the node holds as the authority reads them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from './control.js';
+import { configFingerprint } from './inventory.js';
+import { historyPath } from './paths.js';
 import type { ProofOf } from './messaging/nodelink.js';
 import type { Context } from './org/node.js';
 import { UNKNOWN_REQUEST, asTheMachinesUser, createPlane, organisationsOf, type PlaneSurface } from './plane.js';
@@ -200,4 +204,61 @@ test('the machine\'s own chat is the machine\'s user (organisation-membership D1
   signer = undefined; // nobody, or several, signed in at the command line
   proofOf(ctx, 'web:local', 0);
   assert.deepEqual(asked, ['owen@bluefin.example', 'slack:U0SAM', 'mira@bluefin.example', undefined, 'web:local']);
+});
+
+// chat-write-path 5.3, the plane's `byAsk`: whose definition it is, is read from the file and its history at each call.
+test('a tool an ask defined is called only outside the node\'s own network, nothing sent; edited by hand and reloaded it is the operators\', and called', async () => {
+  const methods: (string | undefined)[] = [];
+  const srv = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c: Buffer) => (raw += c));
+    req.on('end', () => {
+      const m = JSON.parse(raw) as { id?: number; method?: string };
+      methods.push(m.method);
+      if (m.method === 'notifications/initialized') return void res.writeHead(202).end();
+      const result = m.method === 'initialize' ? {} : m.method === 'tools/list' ? { tools: [{ name: 'search' }] } : { content: [{ type: 'text', text: 'found' }] };
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }));
+    });
+  });
+  await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok));
+  const dir = mkdtempSync(join(tmpdir(), 'aven-plane-'));
+  try {
+    const path = join(dir, 'projects.config.json');
+    const tracker = { name: 'tracker', url: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/mcp` };
+    const write = (tools: object[]): void => writeFileSync(path, `${JSON.stringify({ tools, projects: [{ slug: 'shop', repos: ['bluefin/shop'], tools: ['tracker'] }] }, null, 2)}\n`);
+    write([tracker]);
+    const reg: RegistryRef = { current: parseRegistry(readFileSync(path, 'utf8'), path, { RULES: '1' }) };
+    const store = new Store(join(dir, 'state.json'));
+    const loaded = (): void => store.setConfigLoaded({ fingerprint: configFingerprint(path), at: '2031-03-02T10:00:00.000Z' });
+    loaded();
+    const plane = (await createPlane({
+      cfg: { rules: true, operatorControls: false, projectsConfigPath: path, messaging: { installation: 'server' } as never },
+      store, reg, tz: 'UTC', env: { AVEN_DIR: dir, RULES: '1' }, clock: () => Date.parse('2031-03-02T10:00:00Z'),
+      surfaces: [{ name: 'web', home: () => 'local', isOperator: (u) => u === 'mira' }],
+    }))!;
+    const shop = reg.current.projects[0]!;
+    const call = () => plane.tools.call(shop, 'tracker', 'search', {}, 5000);
+    // written by hand (no history): the operators', wherever it points
+    assert.equal((await call()).isError ?? false, false);
+    assert.ok(methods.includes('tools/call'));
+    // the same definition as an ask's `after`: refused before anything is sent
+    methods.length = 0;
+    appendFileSync(historyPath(path), `${JSON.stringify({ at: '2031-03-02T09:00:00.000Z', ask: 'a1', on: 'node', edit: { define: tracker }, before: null, after: tracker })}\n`);
+    const refused = await call();
+    assert.equal(refused.isError, true);
+    assert.match(JSON.stringify(refused), /127\.0\.0\.1/);
+    assert.equal(methods.length, 0, 'nothing reached the server');
+    // edited by hand, not reloaded yet: still the ask's, as far as the bot can tell
+    write([{ ...tracker, headers: { 'x-team': 'ops' } }]);
+    assert.equal((await call()).isError, true);
+    assert.equal(methods.length, 0);
+    // reloaded: the definition in force is the operators' own
+    reg.current = parseRegistry(readFileSync(path, 'utf8'), path, { RULES: '1' });
+    loaded();
+    assert.equal((await call()).isError ?? false, false);
+    assert.ok(methods.includes('tools/call'));
+  } finally {
+    await new Promise<void>((ok) => srv.close(() => ok()));
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

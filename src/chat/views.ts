@@ -39,7 +39,8 @@ export interface ToolShown {
   secrets: { name: string; set: boolean }[];
 }
 /**
- * One edit as the card names it: a tool as the project's `tools` write it (`<name>`, `<node>/<name>`), a new tool,
+ * One edit as the card names it: a tool as the project's `tools` write it (`<name>`, `<node>/<name>`; another node's
+ * own tool, in an edit that node decides, with its holder), a new tool,
  * a project's last change undone, or a project added with its slug, organisation (none: a local one), repositories
  * and the tools it plugs in (D8), and the undo of an add, which takes it out of the node.
  */
@@ -73,11 +74,12 @@ export type SecretSet = (tool: string, name: string) => boolean;
  * `shownText`: the asker wrote it, and the person who applies must read every line as it is.
  */
 export function proposalCard(p: ChangeProposal, node: string, secretSet: SecretSet): ProposalCard {
+  const far = p.node !== undefined && p.node !== node ? p.node : undefined;
   return {
     id: p.id,
     node: shownText(p.node ?? node),
     project: shownText(p.project),
-    edits: p.asks.map((a) => proposalEdit(a.edit, secretSet)),
+    edits: p.asks.map((a) => proposalEdit(a.edit, secretSet, far)),
     ...(p.shown ? { tools: { before: p.shown.before.map(shownText), after: p.shown.after.map(shownText) } } : {}),
     ...(p.asker ? { asker: p.asker } : {}),
   };
@@ -104,14 +106,20 @@ export function shownText(s: string): string {
 const HEADER_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const headerShown = (h: string): string => shownText(HEADER_TOKEN.test(h) ? h : JSON.stringify(h));
 
-function proposalEdit(e: ConfigEdit, secretSet: SecretSet): ProposalEdit {
+/**
+ * One edit as the card names it. `far`: the node that decides it when that is not this one (D8): a bare tool name
+ * there is that node's own, so the card names it with its holder (`vm/tracker`) and a reader here does not take it
+ * for this node's `tracker`; `server/monitoring` is shown as written.
+ */
+function proposalEdit(e: ConfigEdit, secretSet: SecretSet, far?: string): ProposalEdit {
+  const held = (entry: string): string => shownText(far !== undefined && !entry.includes('/') ? `${far}/${entry}` : entry);
   if ('define' in e) return { define: toolShown(e.define, secretSet) };
-  if ('plug' in e) return { plug: shownText(e.plug) };
-  if ('unplug' in e) return { unplug: shownText(e.unplug) };
+  if ('plug' in e) return { plug: held(e.plug) };
+  if ('unplug' in e) return { unplug: held(e.unplug) };
   if ('undo' in e) return 'project' in e ? { undo: true, project: shownText(e.project) } : { undo: true };
   if ('add' in e) {
     const a = e.add;
-    return { add: { slug: shownText(a.slug), ...(a.organisation !== undefined ? { organisation: shownText(a.organisation) } : {}), repos: a.repos.map(shownText), plug: (a.plug ?? []).map(shownText) } };
+    return { add: { slug: shownText(a.slug), ...(a.organisation !== undefined ? { organisation: shownText(a.organisation) } : {}), repos: a.repos.map(shownText), plug: (a.plug ?? []).map(held) } };
   }
   const unknown: never = e; // a new kind of edit is shown on purpose, never as one of these
   return unknown;

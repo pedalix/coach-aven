@@ -562,11 +562,89 @@ inside a project's sandbox.
   from the replica on the bot host's disk on a worker thread (`src/sources/worker.mjs` — a heavy
   `unanswered` over a 200 MB personal store takes about a second and must not stall Slack acks).
   The sandbox holds no copy of the server and mounts nothing for it. See `docs/sources.md`.
+- **Plugged tools** — for a project with a `tools` field (`RULES=1`, *Node tools* below): after `host` and
+  `sources`, one more server per tool, named after it. The sandbox's MCP configuration stays as it was.
+- **Three kinds.** The bot's own host tools read its state (`agents`, `get_task`, `brain_history`), exchange task
+  messages with another agent (`send_message`, `request_input`, `cancel_task`), or, where the bot writes its
+  configuration (`CONFIG_WRITES=1`), put a change before a person (`propose_change`). A plugged tool's server is no
+  host tool: what its calls do is its holder's. With `RULES=1` every call of a served server, host tools included, is
+  checked for the session that makes it ([`rules.md`](rules.md#what-is-checked-per-call-and-what-is-not)).
 - **A project's own server wins.** A project that declares an MCP server named `host` or `sources`
   keeps it; the bot registers nothing under that name.
 - **Restarts.** A reattached session keeps its registration (the CLI process is the same); a call the
   old bot never answered is answered by the new one. Every stdin write of a session is serialised —
   a tool answer can be tens of KB and two writes over `PIPE_BUF` to one FIFO could interleave.
+
+## Node tools (`tools`)
+
+A tool the node holds for its projects: an MCP server the bot reaches over HTTP and calls itself, from its own host,
+with a credential that stays on that host. Define it once in the registry's top-level `tools` list, then plug it into
+a project with the project's `tools` field. The bot serves each plugged tool to the project's new sessions as an MCP
+server named after it (*Host tools* above); the sandbox's MCP configuration does not change, and no credential goes
+into the sandbox. OpenSpec `shared-tools`; the parts are `src/nodetools.ts` and `src/toolserve.ts`.
+
+```json
+{
+  "tools": [
+    { "name": "monitoring", "url": "https://grafana.example/mcp", "headers": { "Authorization": "Bearer ${secret:MONITORING_TOKEN}" } },
+    { "name": "orders", "url": "https://gw.example/gw/orders/mcp", "oauth": { "tokenUrl": "https://id.example/oauth2/token", "scope": "gw/orders" }, "risky": true }
+  ],
+  "projects": [
+    { "slug": "shop", "repos": ["Bluefin/shop"], "tools": ["monitoring", "orders"] }
+  ]
+}
+```
+
+| Field of a `tools` entry | What |
+| --- | --- |
+| `name` | letters, digits, `-` and `_`; unique on the node; not beginning with `memory-` |
+| `url` | the `http(s)` address of the MCP server; no user or password in it |
+| `headers` | header values, naming credentials as `${NAME}` or `${secret:NAME}` |
+| `oauth` | instead of `headers`: a gateway route, as a project's `mcp` entry's (*The `oauth` object* above) |
+| `risky` | `true`: every call waits for a person's *Approve* in the conversation (ten minutes) |
+
+The load refuses an entry with a `command` (a command runs only in a sandbox, as a project's `mcp` entry), an unknown
+field, both `headers` and `oauth`, and a name used twice. It also refuses a tool whose `oauth` request is the one a
+project's `gateway-m2m` entry makes with the installation's client: that token is in the project's sandbox every turn.
+
+**A project's `tools` field.** `"<name>"` plugs in one of the node's own tools, `"<node>/<name>"` another node's, which
+only a project with an `organisation` may (*Organisations* below). The load refuses a name the node does not define, a
+name of the project's `mcp` entries, `host` or `sources`, and two tools of one name. Every project's memory is a tool
+of the node too, `memory-<slug>`: see [`memory.md`](memory.md#reading-another-projects-memory). A reload reaches new
+sessions; a running one keeps the servers it registered at its start, and a call of a tool the reload took out is
+refused `not plugged in`. The bot asks each plugged tool's server for its functions at start and at `/aven reload`,
+and again while it has none. Another node's tool lists the functions that node last said it opens to this one (kept in
+`catalogue.json`), and each of its calls is sent to that node, which decides it
+([`security.md`](security.md#tools-of-the-node)).
+
+**Where the credential lives.** At each call the bot resolves the headers on its own machine: `${NAME}` from its
+environment (`.env`), `${secret:NAME}` from the tool's own secret, `secrets/<tool>/<NAME>` in the installation
+directory. Put that one there on the machine that holds the tool:
+
+```
+orch secret set monitoring MONITORING_TOKEN
+```
+
+It asks for the value without echoing it (or reads it piped in); `orch secret unset monitoring MONITORING_TOKEN`
+takes it off (*A tool's secrets* below). An `oauth` tool's token is minted with the installation's pair
+(`GATEWAY_OAUTH_ID`/`_SECRET`) and kept in memory. A header whose value is not set fails the call before anything is
+sent, naming the reference. Whatever the server answers is passed on with every credential value taken out
+(`[redacted]`). See [`security.md`](security.md#tools-of-the-node).
+
+**`RULES=1`.** Both the list and the field load only with the rules on; otherwise the load fails, naming the field
+(here the list; a project's field alone reads `project "shop" "tools"`):
+
+> /srv/aven/projects.config.json: the registry's "tools" list loads only with RULES=1 — whether a session may call a
+> tool is decided by the rules, and they are off
+
+Plugging a tool in lets nobody call it. The node's operators may; for everyone else whose sessions should, an
+operator writes one rule ([`rules.md`](rules.md)):
+
+```
+aven allow project:shop call tool:monitoring
+```
+
+With `CONFIG_WRITES=1` the bot can also plug a tool in or take it out when asked (*Changes from the chat* below).
 
 ## Sources daemon (`SOURCES_DAEMON`, `sources.daemon`)
 
@@ -803,10 +881,12 @@ Off by default. OpenSpec `session-authority`; the kernel is `src/rules.ts`, the 
 `src/ruletable.ts`, the record `src/record.ts` (all pure or file-local, tested). With `RULES` unset nothing below is
 read, written or created, and every gate answers as it does today.
 
-**The table.** Every answer of the node — who may see, open, write into, change or call what — comes from one table of
-rules, `<who> <verb> <what>`. Most of it is **derived**: computed at each check from what already decides today,
-never stored, so it cannot drift from its source — a grant's rule ends with the grant, a reload's change counts at
-the next ask:
+**The table.** With `RULES=1` the node answers from one table of rules, `<who> <verb> <what>`: who may call a tool the
+bot serves, approve a risky call, read the rules, change them or the configuration, and what another node may ask of
+this one. Who may drive the agent, see a project or give an agent a task is still answered by the chat's gates and
+`messaging.accept`, as without the flag. Most of the table is **derived**: computed at each check from what already
+decides today, never stored, so it cannot drift from its source — a grant's rule ends with the grant, a reload's
+change counts at the next ask:
 
 | Source | Rules |
 | --- | --- |
@@ -846,13 +926,100 @@ workspace without `OPERATOR_CONTROLS=1` and a named operator — does not start 
 
 A driver that names its operators (`TEAMS_OPERATORS`, `WEB_OPERATORS`, the web chat's local sign-in link) starts.
 
-**Status.** Built: the table, the journal, the record line and the boot check (`rulesAtBoot`). The `allow`/`revoke`/
-`rules` commands, the per-call check and approvals come with the change's later tasks; until the composition root
-calls `rulesAtBoot`, `RULES=1` changes nothing.
+**The commands and the check.** `allow`, `revoke` and `rules` in the chat and on the command line, the check of each
+call a session makes of a tool the bot serves it, approvals of risky calls, and the recipe for fewer rights than an
+operator: [`rules.md`](rules.md). Who may drive the agent is still answered by the chat's gates, as without the flag.
 
 | Env | Default | Meaning |
 | --- | --- | --- |
-| `RULES` | unset (off) | exactly `1` turns on the journal (`rules.jsonl`), the record (`record/`) and the boot check above |
+| `RULES` | unset (off) | exactly `1` turns on the table, its commands and the per-call check, the journal (`rules.jsonl`), the record (`record/`) and the boot check above |
+
+## Organisations (`orgs.json`, `signins/`)
+
+A node joins an organisation so that the organisation's people and other nodes count here: a rule can name them
+(`bluefin:group:staff`, `nodes:bluefin`; [`rules.md`](rules.md#who)) and a project can belong to it. OpenSpec
+`organisation-membership`; the parts are `src/org/` and `src/avencli.ts`. It needs `RULES=1`; with the rules off the
+node counts none of the organisations it holds, and deletes nothing.
+
+**Joining.** On the node's machine:
+
+```
+aven login bluefin --entry bluefin.json
+```
+
+The command shows the organisation's entry (from the file, or from a hub's directory with `--hub <url>` or the hub of
+`HUB_URL`), asks you to confirm it, prints the provider's sign-in address (open it in a browser on this machine), and
+keeps the organisation once your sign-in verifies. On an organisation the node already holds it adds your sign-in.
+On a machine without a key file it first writes one, `hub-key.json` or the file `HUB_KEY_PATH` names, and where
+`.env` has no `HUB_KEY_PATH` yet it adds that line: every sign-in is bound to that key. With `--hub` on a node that is
+on no hub yet, it also claims the node's name at that hub and writes `INSTALLATION_ID` and `HUB_URL` into `.env`. No
+running bot is needed; a running one reads the organisations again. `aven status` shows each organisation with its
+id, who is signed in and until when; `aven logout bluefin` deletes the node's sign-ins there, then the organisation.
+
+**The entry** is six fields, written by the organisation:
+
+```json
+{
+  "name": "bluefin",
+  "issuer": "https://id.bluefin.example",
+  "clientId": "aven-nodes",
+  "operators": "aven-operators",
+  "groupsClaim": "groups",
+  "signInHours": 12
+}
+```
+
+| Field | What |
+| --- | --- |
+| `name` | 1 to 32 of `a-z`, `0-9` and `-`; not a word a rule begins with (`slack`, `teams`, `web`, `mcp`, `nodes`, `tool`, `session`, `project`, `context`, `node`) |
+| `issuer` | the provider's `https` issuer, without user, query or fragment |
+| `clientId` | the organisation's public client for nodes |
+| `operators` | the group whose members are the organisation's operators |
+| `groupsClaim` | the ID token's claim with a person's groups; default `groups` |
+| `signInHours` | how long a sign-in counts, 1 to 24; default 12 |
+
+The whole entry is the organisation's id (`aven status` shows it): an entry with any field changed is another
+organisation, which every node has to join again.
+
+**The node's own state.** `orgs.json` in the installation directory holds the organisations the node joined: each
+entry, where it came from, when and by whom. Only `aven login` and `aven logout` write it. `signins/<org>/` holds one
+file per sign-in (directory 0700, file 0600). Neither is in the ops repository, and `deploy.sh` `export` and `import`
+carry neither: they are true of this machine and its key only, so a rebuilt box joins again with `aven login`.
+
+**Signing in.** The sign-in is the authorization code with PKCE against the entry's issuer, a fresh login each time,
+asking for `openid email`, and `offline_access` where the provider's discovery document lists it. The code comes back
+to `http://localhost:8735/signin` (the port is fixed: `SIGNIN_PORT` in `src/org/node.ts`), which listens on loopback
+only while a sign-in waits, ten minutes at most. So the browser runs on the node's machine: the hub's sign-in page,
+for a browser elsewhere, is not built yet. On a server, forward the port from the machine your browser runs on before
+you open the address: `ssh -L 8735:localhost:8735 server.example`. Inside the quickstart's container the port cannot
+be reached from outside, so a sign-in cannot finish there yet. The node renews a sign-in at half its lifetime for as
+long as the provider renews it, and tells the operators when one made at the command line has an hour left without a
+renewal, and when it lapsed.
+
+**A project's `organisation` field** names the one organisation whose context holds the project, by the name the node
+joined it under: `"organisation": "bluefin"`. It gives nobody anything by itself. Only such a project may plug in
+another node's tool, and its memory belongs to that organisation. A project of an organisation the node has not joined
+loads, and the log of the start and of each reload says so:
+
+> project "caldora" is of the organisation "bluefin", which this node has not joined (aven login bluefin): nobody is in
+> that context here until it does
+
+**The provider's side.** The organisation registers one client for its nodes, used for nothing else: public, with no
+secret, with the redirect address `http://localhost:8735/signin` registered exactly as written (providers such as
+Cognito match it exactly). The ID token must carry a verified
+e-mail (an absent `email_verified` counts, `false` does not), `auth_time`, and the groups as a list of strings in the
+entry's `groupsClaim`. A provider that sends no `auth_time` gives no sign-in. What is known of each provider, read
+from its documentation and not tried here:
+
+| Provider | `groupsClaim` | `auth_time` | Note |
+| --- | --- | --- | --- |
+| Amazon Cognito | `cognito:groups` | sent | disabling a user revokes its refresh tokens |
+| Microsoft Entra ID | `groups` (object ids) | the optional claim `auth_time`, to add | over 200 groups the claim moves elsewhere, and the sign-in is refused: assign the client only the groups it needs; a refresh token needs `offline_access`; sends no `email_verified` |
+| Okta | `groups`, once configured | not known here: check that the ID token carries it | |
+| Keycloak | the claim you set up | not known here: check that the ID token carries it | |
+| Auth0 | a namespaced claim, set by an Action | not known here: check that the ID token carries it | |
+
+Google is not among them: its ID token carries no groups, and it wants a client secret even for an installed app.
 
 ## Changes from the chat (`CONFIG_WRITES`)
 
@@ -947,9 +1114,37 @@ next one. `orch secret unset <tool> <NAME>` removes it, for any name. A new tool
 `secrets/` — an earlier tool's — is refused until they are unset. A value is never printed, logged, recorded or
 written into the history; a definition that carries one is refused, saying to treat it as exposed.
 
-**Status.** Built: the switch, the edits, the store, the history and its completion at start, the one function,
-the command line and the secrets. The chat's verbs, proposals and the agent's tool, changes asked across nodes, and
-`deploy.sh`'s import and export of the history come with the change's later tasks.
+**In the chat.** `/aven plug tool:<name> [into project:<slug>]`, `/aven unplug tool:<name> [from project:<slug>]`,
+`/aven undo [project:<slug>]` (the project is the conversation's unless named), `/aven add project:<slug> [in
+context:<org>] repo:<owner>/<name> … [plug tool:<name> …]`, and a new tool with its plug as `/aven plug {…}` (the
+JSON object of the command line's `--define`). A change the typist may make is made at once and answered to them
+alone. Otherwise it becomes a *Proposed change* card in the conversation: what is asked, the project's tools before
+and after, who asked. Nothing changes until somebody presses **Apply**; the change is then that person's own ask,
+decided and recorded like any other, with the asker as its speaker. A refusal goes to the presser alone.
+**Dismiss** is the asker's, or anybody's who could apply it. A card waits seven days. With the switch off the four
+verbs are unknown commands, as today.
+
+**The agent proposes.** Where the switch is on, a session's `host` server has `propose_change`: the same edits, in
+the name of whoever spoke the turn. It only ever makes a card, even when the speaker could make the change, and the
+agent reads only that the proposal waits for a person. A shadow conversation has no such tool.
+
+**An added project** is a new entry of `projects.config.json` and nothing else: no sandbox, no clone, no channel.
+Its first message builds the sandbox and clones the repositories. The answer says where that message can be
+written: the Slack channel `<prefix><slug>` once somebody creates it and invites the bot, the web room `#<slug>`,
+no Teams channel until an operator binds one in the files, and nothing at all under a `workspaces` block until the
+project is listed there. Adding is a change of `node`, never of a project: a rule on a project lets nobody add one.
+`undo project:<slug>` takes an added project out again while it is as the add left it and has no sandbox yet.
+
+**Another node's project** is written `project:<node>/<slug>`, in each verb and in an add (`aven add
+project:server/caldora in context:bluefin repo:bluefin/caldora plug tool:monitoring`). The ask goes to that node
+over the link between member nodes, in the asker's name as the organisation's provider signed them in; that node's
+rules decide, its history and record keep the change, and this node records one line with the answer. A refusal
+reads `not allowed on <node>`. A typed change of another node's project is never a proposal here; an agent's
+`propose_change` for one is, and Apply sends the presser's own ask. A new tool is never defined from afar: its
+credential is put on the machine that will hold it, by somebody there.
+
+**Status.** Built: all of the above. Not built: `deploy.sh`'s import and export of the history (`projects.history.jsonl`
+stays on the machine with the configuration the bot writes).
 
 | Env | Default | Meaning |
 | --- | --- | --- |

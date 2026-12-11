@@ -1,0 +1,466 @@
+// The chat's changes of a node's configuration (OpenSpec `chat-write-path`, tasks 4.1, 4.5, 4.8, 4.9, 6.3, 6.5;
+// design D8, D9, D18, D19), platform-neutral: `/aven plug|unplug|undo|add` typed in a conversation, a proposal
+// card's Apply and Dismiss, and the agent's `propose_change`. The router (commands.ts), the buttons
+// (interactions.ts) and the host router (hostrouter.ts) each hold a few lines; what is decided is decided here. Only
+// with CONFIG_WRITES in force: the composition root builds `ChangesChat` then, and nothing else.
+//
+// TYPED (D8). The project is the one the text names, or the conversation's; an add names its own. For this node the
+// change is made at once — the one function, `change(asks, 'chat')` — when the node's authority lets the typist make
+// every ask it needs, and is a proposal otherwise. For another node's project (`project:<node>/<slug>`) it is the
+// typist's own ask to that node (`RemoteChanges`), whose answer, a refusal included, is the typist's, and never a
+// proposal (D10). With nothing to carry it there the answer is `not reachable yet`, and nothing is asked.
+//
+// A PROPOSAL (D8, D19) is kept in state.json as its asks, verbatim, so what it holds is judged BEFORE it is kept: a
+// definition carrying a token leaves no trace in any file. For the conversation's own project the change is judged as
+// Apply would judge it — `fits` on each ask, on the state the asks before it leave, a plug of another node's tool as
+// if that node opens it (it is asked at Apply, for that change: D2) — and the card keeps the project's tools before
+// and after (`shown`). For any other project — another of this node, another node's, one to add — nothing of that
+// project is read: only what the edit is in itself (a slug's form, a definition's content, a plug's form), and the
+// deciding node's own checks have the last word at Apply. Making a proposal asks nobody and writes no record line.
+//
+// APPLY is the presser's own asks with the asker as their speaker: through `change` on this node, once the session's
+// own project is found as its card showed it; to the node that decides through `RemoteChanges` for another node's. A
+// refusal is the presser's alone and the card stays; a change made marks the card with the answer. DISMISS is the
+// asker's, or that of a presser who could apply it; for a proposal another node decides, which this node cannot
+// judge, the asker's or one of this node's operators'. After seven days a proposal expires: a press then says so and
+// marks the card. An applied, dismissed or expired proposal never applies.
+import { randomUUID } from 'node:crypto';
+import type { Authority } from '../../authority.js';
+import { asksFor, type Change, type ConfigAsk, type RemoteChanges } from '../../changeconfig.js';
+import { apply, fits, parseChange, sameTools, type ChangeText, type ConfigEdit, type ConfigJson, type Fit, type FitsContext, type ToolDefinition } from '../../changes.js';
+import type { ConfigStore } from '../../confighistory.js';
+import { NOT_REACHABLE, type HostCaller, type Propose, type ToolResult } from '../../hosttools.js';
+import { log } from '../../log.js';
+import { TOOL_NAME } from '../../nodetools.js';
+import { personOf } from '../../ruletable.js';
+import { parseThing, type Ask, type Thing } from '../../rules.js';
+import { proposalExpired, type ChangeProposal, type ProposalState, type Store } from '../../state.js';
+import { splitTeam } from '../../teamkeys.js';
+import type { MsgRef } from '../driver.js';
+import type { ChatDriverName } from '../drivers.js';
+import { driverForKey, type DriverFor } from '../surfaces.js';
+import { proposalCard, type MessageView, type SecretSet } from '../views.js';
+
+/** The four verbs (D8, D15): with CONFIG_WRITES in force the router hands them here; without, they are unknown words as today. */
+export const CHANGE_VERBS: readonly string[] = ['plug', 'unplug', 'undo', 'add'];
+export const isChangeVerb = (verb: string | undefined): boolean => verb !== undefined && CHANGE_VERBS.includes(verb);
+
+/** What a press of Apply or Dismiss answers where the installation does not let the bot write its configuration. */
+export const CHANGES_OFF = 'Changes of the configuration are off on this installation: nothing was changed.';
+/** What the typist reads once the proposal's card is in the conversation. */
+export const PROPOSED = 'Proposed: the card waits in this conversation until somebody who may make this change presses Apply.';
+/** What the agent reads once its proposal's card is in the conversation (D9). */
+export const AGENT_PROPOSED = 'proposed: it waits for a person';
+
+export interface ChangesChat {
+  /** This node: where the chat's asks come from, and the one that decides a change of its own projects. */
+  node: string;
+  /** This surface's own name, as the rules name its people (`slack:U0SAM`). */
+  surface: ChatDriverName;
+  /** The check without a record line (who may make every ask at once, who could apply), and the node's operators. */
+  authority: Pick<Authority, 'check' | 'facts'>;
+  /** The one way in (changeconfig.ts `createChange`): it checks, judges, writes and records. */
+  change: Change;
+  /** The configuration and its history in force: a proposal of the conversation's own project is judged on them. */
+  config: Pick<ConfigStore, 'read'>;
+  proposals: Pick<Store, 'addProposal' | 'getProposal' | 'patchProposal'>;
+  /** The slugs state.json has a sandbox for: the undo of an add is judged knowing them. */
+  sandboxes: () => readonly string[];
+  /** Whether a tool's secret has a value on this machine, for the card. A yes or a no, never the value. */
+  secretSet: SecretSet;
+  /** A change of another node's project: the asker's own ask, sent there. Absent: `not reachable yet`. */
+  remote?: RemoteChanges;
+  /**
+   * What other nodes open to an organisation as the kept catalogue says (shared-tools' `catalogue.json`), as
+   * `<holder>/<name>`: a local read, no question. Named in the agent's answer to an unknown tool (D9). Absent: none.
+   */
+  kept?: (org: string) => readonly string[];
+  clock?: () => number;
+  newId?: () => string;
+}
+
+/** A person of this surface: the platform's user id, in their workspace (none: home). */
+export interface Who {
+  user: string;
+  tenant?: string;
+  home?: string;
+}
+
+/** Shows a proposal's card; the reference kept to mark it later, or undefined when it could not be shown. */
+export type Post = (view: MessageView) => Promise<MsgRef | undefined>;
+
+type Out = { ok: true; text: string } | { ok: false; why: string };
+const OK: Fit = { ok: true };
+const no = (why: string): { ok: false; why: string } => ({ ok: false, why });
+
+const now = (deps: Pick<ChangesChat, 'clock'>): number => (deps.clock ?? Date.now)();
+const idOf = (deps: Pick<ChangesChat, 'newId'>): string => (deps.newId ?? randomUUID)();
+
+/** A user of a conversation key as the rules name a chat person: the key's surface, else this one (turn.ts `personOfKey`). */
+function personAt(key: string, user: string, surface: ChatDriverName): string {
+  const { surface: s, tenantId } = splitTeam(key); // the key's tenant is already none at home
+  return `${s ?? surface}:${tenantId ? `${tenantId}/` : ''}${user}`;
+}
+
+/** The kernel's ask of a config ask, as the check reads it (changeconfig.ts does the same). */
+const kernelAsk = ({ edit: _, ...rest }: ConfigAsk): Ask => ({ ...rest, act: 'change' });
+
+/** A thing as the node it is on names it: its own things carry no node. */
+function there(t: Thing): Thing {
+  const { node: _, ...rest } = t;
+  return rest;
+}
+
+/** The node another node's thing is on; none for this node's. */
+const farNode = (t: Thing | undefined, node: string): string | undefined => (t?.node !== undefined && t.node !== node ? t.node : undefined);
+
+/**
+ * A change of another node's project (D10, D19): each ask as that node takes it — its own things name no node —
+ * sent through `remote`, in order, until one is refused; that node's answers, or its refusal. Without `remote`
+ * nothing is asked. The seam failing (the transport, a bug) is no answer: the asker is told so, never left with none.
+ */
+export async function askThere(remote: RemoteChanges | undefined, node: string, asks: readonly ConfigAsk[]): Promise<Out> {
+  if (!remote) return no(`${NOT_REACHABLE}: nothing was asked of \`${node}\``);
+  const answers: string[] = [];
+  for (const a of asks) {
+    let r: Awaited<ReturnType<RemoteChanges['change']>>;
+    try {
+      r = await remote.change(node, { ...a, on: there(a.on) });
+    } catch (e) {
+      log.error(`change asked of ${node}: ${e instanceof Error ? e.message : String(e)}`);
+      return no(`no answer from \`${node}\`: nothing was changed there that this node knows of`);
+    }
+    if (!r.ok) return r;
+    answers.push(r.answer);
+  }
+  return { ok: true, text: answers.join('\n') };
+}
+
+/** `<name>` or `<node>/<name>`, as a project's `tools` write a tool (the agent's words are not parsed text). */
+function isEntry(x: unknown): x is string {
+  if (typeof x !== 'string') return false;
+  const m = /^(?:([^/]+)\/)?([^/]+)$/.exec(x);
+  return !!m && TOOL_NAME.test(m[2]!) && (m[1] === undefined || !('error' in parseThing(`node:${m[1]}`)));
+}
+const ENTRY_FORM = "a tool as a project's `tools` write it: `<name>`, or `<node>/<name>` for another node's";
+
+/**
+ * What an edit is in itself, whatever any project has (D19): a plug's form, and an add's slug, repositories,
+ * organisation and plugs, judged by the deciding node's own `fits` against a configuration with no project. A
+ * definition is judged against the node's tools, by the caller.
+ */
+function inItself(e: ConfigEdit, node: string): Fit {
+  if ('plug' in e) return isEntry(e.plug) ? OK : no(`\`${String(e.plug)}\` is not ${ENTRY_FORM}`);
+  if ('unplug' in e) return isEntry(e.unplug) ? OK : no(`\`${String(e.unplug)}\` is not ${ENTRY_FORM}`);
+  if (!('add' in e)) return OK;
+  const { plug, organisation, ...rest } = e.add;
+  if (organisation !== undefined && typeof organisation !== 'string') return no('an add names its organisation by its name');
+  if (plug !== undefined && !(Array.isArray(plug) && plug.every(isEntry))) return no(`an add plugs in tools, each ${ENTRY_FORM}`);
+  const add = { ...rest, ...(organisation !== undefined ? { organisation } : {}) };
+  // Whether the node holds the organisation, has the slug or a sandbox of it is the deciding node's to say at Apply.
+  return fits({ add }, { kind: 'node', name: '', node }, { projects: [] }, [], { node, from: node, sandboxes: [], held: organisation !== undefined ? [organisation] : [] });
+}
+
+/** A plug of another node's tool, judged as if that node opens it: whether it does is asked at Apply, for that change (D2). */
+function assumedOpen(e: ConfigEdit, node: string): Pick<FitsContext, 'catalogue'> {
+  const m = 'plug' in e ? /^([^/]+)\/([^/]+)$/.exec(e.plug) : null;
+  return m && m[1] !== node ? { catalogue: [{ name: m[2]! }] } : {};
+}
+
+/** A proposal as it is made: the asks Apply will make, where they are decided, and where it waits. */
+interface Draft {
+  asks: readonly ConfigAsk[];
+  /** Another node that decides it; none: this one. */
+  node?: string;
+  /** The project's slug: the one changed, or the one added. */
+  project: string;
+  /** The conversation's own project on this node: judged whole, its tools shown before and after. */
+  own: boolean;
+  conversation: string;
+  /** The platform's user id of who asked; none: nobody. */
+  asker?: string;
+}
+
+/** The proposal judged before it is kept (see the head of this file); for the conversation's own project, its tools before and after. */
+function judged(d: Draft, deps: ChangesChat): { ok: true; shown?: { before: string[]; after: string[] } } | { ok: false; why: string } {
+  const node = d.node ?? deps.node;
+  for (const a of d.asks) {
+    const f = inItself(a.edit, node);
+    if (!f.ok) return f;
+  }
+  if (d.node !== undefined) return { ok: true };
+  const read = deps.config.read();
+  if (!read.ok) return read;
+  let { config, history } = read;
+  const sandboxes = deps.sandboxes();
+  for (const a of d.asks) {
+    // Of another project nothing is read: a definition is the node's, and is judged against its tools alone.
+    if (!d.own && !('define' in a.edit)) continue;
+    const f = fits(a.edit, a.on, config, history, { node, from: node, sandboxes, ...assumedOpen(a.edit, node) });
+    if (!f.ok) return f;
+    const done = apply(a.edit, a.on, config, history);
+    config = done.config;
+    history = [...history, { at: '', ask: a.id, ...done.line }];
+  }
+  if (!d.own) return { ok: true };
+  const after = config.projects.find((p) => p.slug === d.project);
+  // The undo of an add takes the project out: nothing of it is left to show, and its undo is judged on the add's line.
+  if (!after) return { ok: true };
+  const before = read.config.projects.find((p) => p.slug === d.project)?.tools ?? [];
+  return { ok: true, shown: { before: [...before], after: [...(after.tools ?? [])] } };
+}
+
+const cardView = (p: ChangeProposal, deps: ChangesChat, state: ProposalState, by?: string, note?: string): MessageView => ({
+  kind: 'proposal',
+  proposal: proposalCard(p, deps.node, deps.secretSet),
+  state,
+  ...(by ? { by } : {}),
+  ...(note ? { note } : {}),
+});
+
+/** Judged, kept, shown, and its card remembered; nothing changed and nobody asked. */
+async function propose(d: Draft, deps: ChangesChat, post: Post): Promise<{ ok: true; id: string } | { ok: false; why: string }> {
+  const j = judged(d, deps);
+  if (!j.ok) return j;
+  const p = deps.proposals.addProposal(
+    {
+      ...(d.node !== undefined ? { node: d.node } : {}),
+      project: d.project,
+      conversation: d.conversation,
+      asks: d.asks.map((a) => ({ on: a.on, edit: a.edit })),
+      ...(j.shown ? { shown: j.shown } : {}),
+      ...(d.asker ? { asker: d.asker } : {}),
+    },
+    now(deps),
+  );
+  const ref = await post(cardView(p, deps, 'pending')).catch(() => undefined);
+  if (!ref) {
+    // A card nobody can press is no proposal: it never applies.
+    deps.proposals.patchProposal(p.id, { state: 'dismissed' });
+    return no('the proposal could not be shown in this conversation, so nothing was proposed');
+  }
+  deps.proposals.patchProposal(p.id, { card: { conv: ref.conv, id: ref.id, ...(ref.thread ? { thread: ref.thread } : {}), ...(ref.marked ? { marked: true as const } : {}) } });
+  return { ok: true, id: p.id };
+}
+
+// ── typed: `/aven plug|unplug|undo|add …` ────────────────────────────────────────────────────────────────────────
+
+/** Who typed, and where: the conversation's project, and the key a proposal waits in. */
+export interface ChangeCaller extends Who {
+  /** The conversation's project on this node, when it has one: the project of a change that names none. */
+  project?: string;
+  /** The conversation key a proposal waits in (its tenant and surface included). */
+  conversation: string;
+}
+
+/** A typed change (see the head of this file): the typist's answer. A proposal's card is shown through `post`. */
+export async function chatChange(text: string, caller: ChangeCaller, deps: ChangesChat, post: Post): Promise<string> {
+  const c = parseChange(text);
+  if ('error' in c) return c.error;
+  const project: Thing | undefined = c.project ?? (caller.project !== undefined ? { kind: 'project', name: caller.project } : undefined);
+  if (!project) return 'This conversation has no project: name it, as in `plug tool:<name> into project:<slug>`.';
+  const typist = personOf(deps.surface, caller.tenant, caller.user, caller.home);
+  const who = { from: deps.node, person: typist, speaker: typist, conversation: caller.conversation };
+  const far = farNode(project, deps.node);
+  if (far !== undefined) {
+    const r = await askThere(deps.remote, far, asksFor({ edit: c.edit, project }, who, [], deps.newId));
+    return r.ok ? r.text : r.why;
+  }
+  const here = there(project);
+  const read = deps.config.read();
+  if (!read.ok) return read.why;
+  const asks = asksFor({ edit: c.edit, project: here }, who, read.history, deps.newId);
+  if (asks.every((a) => deps.authority.check(kernelAsk(a), 'chat').ok)) {
+    const r = await deps.change(asks, 'chat');
+    return r.ok ? r.text : r.why;
+  }
+  const own = !('add' in c.edit) && here.name === caller.project;
+  const made = await propose({ asks, project: here.name, own, conversation: caller.conversation, asker: caller.user }, deps, post);
+  return made.ok ? PROPOSED : made.why;
+}
+
+// ── a card's Apply and Dismiss ───────────────────────────────────────────────────────────────────────────────────
+
+/** What a press does: said to the presser alone, and the card as it now stands, where it was posted. */
+export interface Decided {
+  reply?: string;
+  card?: MessageView;
+  at?: MsgRef;
+}
+
+/** Proposals whose Apply is running: a second press meanwhile does not make the change twice. */
+const applying = new Set<string>();
+
+/** Why a proposal can no longer be decided; one that has just expired is marked so, with its card. */
+function undecidable(p: ChangeProposal | undefined, deps: ChangesChat): Decided | undefined {
+  if (!p) return { reply: 'This proposal is no longer kept: nothing was changed.' };
+  if (applying.has(p.id)) return { reply: 'This proposal is being applied just now.' };
+  if (p.state !== 'pending') return { reply: `This proposal was ${p.state === 'applied' ? 'already applied' : p.state}: nothing was changed.` };
+  if (!proposalExpired(p, now(deps))) return undefined;
+  deps.proposals.patchProposal(p.id, { state: 'expired' });
+  return { reply: 'This proposal has expired: a proposal waits seven days. Nothing was changed; ask again if it is still wanted.', card: cardView(p, deps, 'expired'), ...(p.card ? { at: p.card } : {}) };
+}
+
+/** Apply (D8, D19): the presser's own asks, the asker as their speaker (see the head of this file). */
+export async function applyProposal(id: string, presser: Who, deps: ChangesChat): Promise<Decided> {
+  const p = deps.proposals.getProposal(id);
+  const stop = undecidable(p, deps);
+  if (stop || !p) return stop!;
+  const person = personOf(deps.surface, presser.tenant, presser.user, presser.home);
+  const speaker = p.asker ? personAt(p.conversation, p.asker, deps.surface) : undefined;
+  const asks: ConfigAsk[] = p.asks.map((a) => ({ id: idOf(deps), from: deps.node, person, ...(speaker ? { speaker } : {}), conversation: p.conversation, on: a.on, edit: a.edit }));
+  const far = p.node !== undefined && p.node !== deps.node ? p.node : undefined;
+  applying.add(p.id);
+  let out: Out;
+  try {
+    if (far !== undefined) out = await askThere(deps.remote, far, asks);
+    else {
+      // Whoever applies agrees to what the card shows (D8): a project changed since is asked about again. Judged with
+      // the write, on the file in force then (changeconfig.ts `Expect`), so a change made while a holder answers is seen.
+      const shown = p.shown;
+      const changed = `\`${p.project}\` changed since this proposal: its tools are not what the card shows, so nothing was written. Ask again.`;
+      const expect = shown ? (c: ConfigJson) => (sameTools(shown.before, c.projects.find((x) => x.slug === p.project)?.tools ?? []) ? undefined : changed) : undefined;
+      const r = await deps.change(asks, 'chat', undefined, expect);
+      out = r.ok ? { ok: true, text: r.text } : r;
+    }
+  } finally {
+    applying.delete(p.id);
+  }
+  if (!out.ok) return { reply: out.why };
+  deps.proposals.patchProposal(p.id, { state: 'applied' });
+  return { card: cardView(p, deps, 'applied', presser.user, out.text), ...(p.card ? { at: p.card } : {}) };
+}
+
+/** Dismiss (D8): the asker's, or a presser's who could apply it; for another node's proposal, the asker's or an operator's of this node. */
+export function dismissProposal(id: string, presser: Who, deps: ChangesChat): Decided {
+  const p = deps.proposals.getProposal(id);
+  const stop = undecidable(p, deps);
+  if (stop || !p) return stop!;
+  const person = personOf(deps.surface, presser.tenant, presser.user, presser.home);
+  const far = p.node !== undefined && p.node !== deps.node;
+  const asked = p.asker !== undefined && personAt(p.conversation, p.asker, deps.surface) === person;
+  const couldApply = (): boolean => p.asks.every((a) => deps.authority.check(kernelAsk({ id: idOf(deps), from: deps.node, person, conversation: p.conversation, on: a.on, edit: a.edit }), 'chat').ok);
+  if (!asked && !(far ? deps.authority.facts(now(deps)).operator(person) : couldApply())) {
+    return { reply: far ? "Only the asker, or one of this node's operators, may dismiss a proposal another node decides: it is still waiting." : 'Only the asker, or somebody who could apply it, may dismiss this proposal: it is still waiting.' };
+  }
+  deps.proposals.patchProposal(p.id, { state: 'dismissed' });
+  return { card: cardView(p, deps, 'dismissed', presser.user), ...(p.card ? { at: p.card } : {}) };
+}
+
+// ── the agent's `propose_change` (D9, D18, D19) ──────────────────────────────────────────────────────────────────
+
+const EDITS = ['plug', 'unplug', 'undo', 'define', 'add'] as const;
+const DEFINED_THERE = 'A new tool is defined on the node that will hold its credential, by a person there: `define` is for a project of this node.';
+
+/**
+ * The call's words as a change (D9, D18): exactly one edit, and `project` naming another project of this node or a
+ * member node's, or `add` naming its own. What is given is not parsed text: a value of the wrong kind is said here,
+ * the rest — a slug's form, a definition's content — by `fits`, as for any proposal.
+ */
+export function agentChange(args: Record<string, unknown>): ChangeText | { error: string } {
+  const given = EDITS.filter((k) => args[k] !== undefined);
+  if (given.length !== 1) return { error: 'propose_change takes exactly one of `plug`, `unplug`, `undo`, `define` and `add`' };
+  const k = given[0]!;
+  const v = args[k];
+  if (k === 'add') {
+    if (args.project !== undefined) return { error: "an add names its project in `add`: its `slug`, and its `node` when it is a member node's, not in `project`" };
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return { error: '`add` is the project to add: `{"slug", "repos"}`, and `"node"`, `"organisation"`, `"plug"` when wanted' };
+    const a = v as Record<string, unknown>;
+    const node = a.node === undefined ? undefined : typeof a.node === 'string' ? parseThing(`node:${a.node}`) : { error: '' };
+    if (node && 'error' in node) return { error: '`add.node` names a member node by its name' };
+    const add = { slug: a.slug as string, ...(a.organisation !== undefined ? { organisation: a.organisation as string } : {}), repos: a.repos as string[], ...(a.plug !== undefined ? { plug: a.plug as string[] } : {}) };
+    return { edit: { add }, project: { kind: 'project', name: String(a.slug), ...(node?.node !== undefined ? { node: node.node } : {}) } };
+  }
+  let project: Thing | undefined;
+  if (args.project !== undefined) {
+    const t = typeof args.project === 'string' && !/\s/.test(args.project) ? parseThing(`project:${args.project}`) : undefined;
+    if (!t || 'error' in t || t.kind !== 'project') return { error: '`project` names a project: `<slug>` on this node, `<node>/<slug>` on a member node' };
+    project = t;
+  }
+  const withProject = (edit: ConfigEdit): ChangeText => (project ? { edit, project } : { edit });
+  if (k === 'plug' || k === 'unplug') {
+    if (!isEntry(v)) return { error: `\`${k}\` is ${ENTRY_FORM}` };
+    return withProject(k === 'plug' ? { plug: v } : { unplug: v });
+  }
+  if (k === 'undo') return v === true ? withProject({ undo: true }) : { error: "`undo` is `true`: the project's last change undone" };
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return { error: '`define` is a new tool\'s definition: an object with its "name", its https "url" and its "headers"' };
+  return withProject({ define: v as ToolDefinition });
+}
+
+/** The session's side the agent's proposals need: who spoke its turn, and where its conversation shows a card. */
+export interface AgentProposalDeps {
+  /** Who spoke the running turn of a conversation: the platform's user id (turn.ts `turnOn(key)?.speaker`); none: nobody. */
+  speaker: (conversationKey: string) => string | undefined;
+  /** Shows a card in a session's conversation (`sessionCardPoster`); undefined: it has nowhere to show one. */
+  post: (conversationKey: string, view: MessageView) => Promise<MsgRef | undefined>;
+}
+
+const refused = (text: string): ToolResult => ({ text, isError: true });
+
+/**
+ * `propose_change`'s seam (hosttools.ts `Propose`): always a proposal, never a change, even when the speaker could
+ * make it. The asker is the turn's speaker, or nobody in a session nobody owns. For another project the answer is
+ * only whether the proposal was made (D19); for the session's own, a plug refused says what the project can plug in.
+ */
+export function agentProposals(deps: ChangesChat, session: AgentProposalDeps): Propose {
+  return async (caller: HostCaller, args) => {
+    const c = agentChange(args);
+    if ('error' in c) return refused(c.error);
+    const far = farNode(c.project, deps.node);
+    if (far !== undefined && 'define' in c.edit) return refused(DEFINED_THERE);
+    if (far !== undefined && !deps.authority.facts(now(deps)).nodes.includes(far)) {
+      return refused(`\`${far}\` is no member node: a change is proposed for this node, or for a node of the organisations it holds`);
+    }
+    const project: Thing = c.project ? (far !== undefined ? c.project : there(c.project)) : { kind: 'project', name: caller.slug };
+    const own = far === undefined && !('add' in c.edit) && project.name === caller.slug;
+    // Only the session's own project's history routes its undo here: of another project nothing is read, and the
+    // node that decides routes the undo by its own history at Apply (changeconfig.ts).
+    const read = own ? deps.config.read() : undefined;
+    if (read && !read.ok) return refused(read.why);
+    const asks = asksFor({ edit: c.edit, project }, { from: deps.node }, read?.ok ? read.history : [], deps.newId);
+    const asker = session.speaker(caller.conversationKey);
+    const made = await propose(
+      { asks, ...(far !== undefined ? { node: far } : {}), project: project.name, own, conversation: caller.conversationKey, ...(asker ? { asker } : {}) },
+      deps,
+      (view) => session.post(caller.conversationKey, view),
+    );
+    if (made.ok) return { text: AGENT_PROPOSED };
+    return refused(own && 'plug' in c.edit ? withPluggable(made.why, c.edit.plug, project.name, deps) : made.why);
+  };
+}
+
+/**
+ * For the session's own project only (D9, D19): a refused plug, and what the project can plug in: this node's tools
+ * it may have, and for a project of an organisation what the kept catalogue says other nodes open to it.
+ */
+function withPluggable(why: string, entry: string, slug: string, deps: ChangesChat): string {
+  const read = deps.config.read();
+  if (!read.ok) return why;
+  const p = read.config.projects.find((x) => x.slug === slug);
+  if (!p || (p.tools ?? []).includes(entry)) return why;
+  const candidates = [...(read.config.tools ?? []).map((t) => t.name), ...read.config.projects.map((x) => `memory-${x.slug}`)];
+  const opened = typeof p.organisation === 'string' && deps.kept ? deps.kept(p.organisation) : [];
+  const can = [
+    ...candidates.filter((t) => fits({ plug: t }, { kind: 'project', name: slug }, read.config, read.history, { node: deps.node, from: deps.node }).ok),
+    ...opened.filter((t) => !(p.tools ?? []).includes(t)),
+  ];
+  const own = can.length ? can.map((t) => `\`${t}\``).join(', ') : "none of this node's tools";
+  return `${why}. \`${slug}\` can plug in ${own}, or \`<node>/<name>\`: a tool another node opens to its organisation`;
+}
+
+/**
+ * Where a session's conversation shows a card: the running turn's own place (its status message's channel and
+ * thread), or a direct message's channel, on the conversation's own surface; marked when the conversation holds
+ * another domain's data (agent-messaging D14). Undefined for a conversation with neither.
+ */
+export function sessionCardPoster(store: Pick<Store, 'getChat' | 'getMarks'>, driverFor: DriverFor): AgentProposalDeps['post'] {
+  return async (key, view) => {
+    const inflight = store.getChat(key)?.inflight;
+    const conv = inflight?.channel ?? /^dm:([^:]+):/.exec(splitTeam(key).base)?.[1];
+    if (!conv) return undefined;
+    const thread = inflight?.msgThreadTs;
+    const marked = Object.keys(store.getMarks(key)).length ? ({ marked: true } as const) : {};
+    const ref = await driverForKey(driverFor, key).post({ conv, ...(thread ? { thread } : {}), ...marked }, view);
+    return { ...ref, ...(thread ? { thread } : {}) };
+  };
+}

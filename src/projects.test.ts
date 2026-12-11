@@ -660,3 +660,25 @@ test('a tool asking the token a project\'s gateway entry gets from the installat
     assert.equal(loadProjects(cfg, pair).tools?.length, 2, 'another request, another token');
   });
 });
+
+test('docs: the *Node tools* example of runtime-config.md and the memory example of memory.md load with RULES=1, and the first not without', () => {
+  // The first ```json block under the page's heading (a list item's block may be indented).
+  const example = (page: string, heading: string): unknown => {
+    const md = readFileSync(new URL(`../docs/${page}`, import.meta.url), 'utf8');
+    const at = md.indexOf(`\n${heading}\n`);
+    assert.ok(at >= 0, `docs/${page} has the heading ${heading}`);
+    const block = /^[ \t]*```json\n([\s\S]*?)^[ \t]*```/m.exec(md.slice(at));
+    assert.ok(block, `docs/${page}: a json block under ${heading}`);
+    return JSON.parse(block[1]!);
+  };
+  withConfigDir((_dir, cfg) => {
+    writeFileSync(cfg, JSON.stringify(example('runtime-config.md', '## Node tools (`tools`)')));
+    const reg = loadProjects(cfg, { RULES: '1' });
+    assert.deepEqual(reg.tools?.map((t) => [t.name, t.risky]), [['monitoring', false], ['orders', true]]);
+    assert.deepEqual(reg.projects.find((p) => p.slug === 'shop')?.tools, ['monitoring', 'orders']);
+    // the sentence the page quotes, after the file's path
+    assert.throws(() => loadProjects(cfg, {}), (e: Error) => e.message === `${cfg}: the registry's "tools" list loads only with RULES=1 — whether a session may call a tool is decided by the rules, and they are off`);
+    writeFileSync(cfg, JSON.stringify(example('memory.md', "## Reading another project's memory")));
+    assert.deepEqual(loadProjects(cfg, { RULES: '1' }).projects.find((p) => p.slug === 'ops')?.tools, ['memory-caldora']);
+  });
+});

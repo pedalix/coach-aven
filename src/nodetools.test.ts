@@ -440,7 +440,8 @@ test('Scenario: A gateway route as a tool — the bot mints the route\'s token w
 test('the call path reaches no file and no sandbox: nodetools.ts and mcpprobe.ts import neither the file system nor a sandbox driver', () => {
   const imports = (f: string) => [...readFileSync(new URL(f, import.meta.url), 'utf8').matchAll(/^import .* from '([^']+)';$/gm)].map((m) => m[1]);
   assert.deepEqual(imports('./nodetools.ts'), ['./gwtoken.js', './mcpprobe.js', './rules.js', './sources/mcp.js']);
-  assert.deepEqual(imports('./mcpprobe.ts'), ['./hosttools.js']);
+  // The network alone: the resolver, node:http(s) and the address check of `outsideOnly`.
+  assert.deepEqual(imports('./mcpprobe.ts'), ['node:dns', 'node:http', 'node:https', 'node:net', 'node:stream', './hosttools.js']);
   assert.deepEqual(imports('./rules.ts'), [], 'the kernel (what is opened to a member node) imports nothing');
   assert.ok(!/from 'node:/.test(readFileSync(new URL('./gwtoken.ts', import.meta.url), 'utf8')), 'the mint writes nothing either');
 });
@@ -665,5 +666,53 @@ test('one tool\'s call never carries another\'s secret: two tools naming `${secr
     assert.match(text(none), /tool "crm" cannot be called/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a defined tool whose host name resolves to 127.0.0.1 is refused at its first call and at its listing, nothing sent, when an ask wrote its definition; the same address written or edited in by hand is called', async () => {
+  const methods: (string | undefined)[] = [];
+  const srv = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c: Buffer) => (raw += c));
+    req.on('end', () => {
+      const m = JSON.parse(raw) as JsonRpc;
+      methods.push(m.method);
+      if (m.method === 'notifications/initialized') return void res.writeHead(202).end();
+      const result = m.method === 'initialize' ? {} : m.method === 'tools/list' ? { tools: [{ name: 'search' }] } : { content: [{ type: 'text', text: 'found' }] };
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }));
+    });
+  });
+  await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok));
+  try {
+    const host = 'tracker.bluefin.example';
+    const url = `http://${host}:${(srv.address() as AddressInfo).port}/mcp`;
+    const [tracker, wiki] = parseNodeTools([
+      { name: 'tracker', url, headers: { authorization: 'Bearer ${secret:TOKEN}' } }, // the ask's
+      { name: 'wiki', url }, // an operator's, at the same address
+    ]);
+    const asked: string[] = [];
+    const d: NodeToolDeps = {
+      env: {},
+      secretValue: () => MARK,
+      tokens: createNodeToolTokens({}),
+      // As the system's resolver would have it, for `fetch` and for the check alike: the name is this machine.
+      fetchFn: ((u: string | URL, init?: RequestInit) => fetch(String(u).replace(host, '127.0.0.1'), init)) as typeof fetch,
+      resolve: async (h) => (asked.push(h), [{ address: '127.0.0.1', family: 4 }]),
+      byAsk: (t) => t === 'tracker',
+    };
+    const why = `the server's host \`${host}\` resolves to an address inside the network (\`127.0.0.1\`): a tool an ask defined is never connected there, and nothing was sent; a tool that must reach it is written by hand`;
+    const refused = [await callNodeTool(tracker!, 'search', { q: 'x' }, 5000, d), await listNodeTool(tracker!, 5000, d)];
+    assert.deepEqual(refused, [{ content: [{ type: 'text', text: why }], isError: true }, { ok: false, reason: why }]);
+    assert.ok(!JSON.stringify(refused).includes(MARK));
+    assert.deepEqual(methods, [], 'nothing reached the server');
+    assert.deepEqual(asked, [host, host]);
+    assert.deepEqual(await callNodeTool(wiki!, 'search', {}, 5000, d), { content: [{ type: 'text', text: 'found' }] }, 'the hand-written one at the same address');
+    assert.deepEqual(await callNodeTool(tracker!, 'search', {}, 5000, { ...d, byAsk: () => false }), { content: [{ type: 'text', text: 'found' }] }, 'the definition edited in by hand');
+    assert.deepEqual(await listNodeTool(tracker!, 5000, { ...d, byAsk: undefined }), { ok: true, functions: [{ name: 'search' }] }, 'no predicate: no definition is an ask\'s');
+    assert.deepEqual(asked, [host, host], 'the check is made for the ask\'s alone');
+    assert.deepEqual(methods.filter((m) => m === 'initialize').length, 3);
+  } finally {
+    srv.closeAllConnections();
+    srv.close();
   }
 });

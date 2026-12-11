@@ -8,8 +8,9 @@
 // SESSION — its project and conversation come from the channel, never from a field in the input.
 // claudeSession.ts speaks the framing; hostrouter.ts composes the per-session routes; this module
 // is the pure part — the JSON-RPC server over a tool table. The `host` tools themselves are agent
-// messaging's (messaging/tools.ts); the dispatch primitive's propose/registry were retired
-// (OpenSpec `retire-agent-dispatch`).
+// messaging's (messaging/tools.ts), the brain's, and, where the bot may write its configuration,
+// `propose_change` (below; OpenSpec chat-write-path D9), which only ever puts a change before a person;
+// the dispatch primitive's propose/registry were retired (OpenSpec `retire-agent-dispatch`).
 //
 // With the rules on (OpenSpec session-authority D6, D7) every route a session registers is wrapped at
 // turn.ts' `sessionFor` by `checkedRoute`: a tools/call is put to the node's check before the route sees
@@ -77,6 +78,8 @@ export interface CallContext {
 export interface SentCall {
   ask: Ask;
   org: string;
+  /** The CLI's request id of the call (`CallContext.requestId`): the same when a restarted bot serves it again, so the carrier's key across a restart. */
+  requestId?: string;
 }
 /**
  * The reason a call of another node's tool reads when nothing carries calls between nodes yet (toolserve.ts
@@ -215,6 +218,61 @@ export function checkedRoute(route: HostServerRoute, check: (fn: string, args: u
       v.answered?.(answer);
       return answer;
     },
+  };
+}
+
+// ── the agent's one tool to propose a change of the configuration (OpenSpec chat-write-path D9, D18, D19) ──────────
+
+export const PROPOSE_CHANGE = 'propose_change';
+
+/**
+ * What makes a proposal of the agent's call (src/chat/core/changecommands.ts `agentProposals`): the call's words as
+ * the agent wrote them, judged there, and the session that made it, which names the project unless the call names
+ * another and whose conversation the card waits in. The answer is what the agent reads. Nothing is ever applied.
+ */
+export type Propose = (caller: HostCaller, args: Record<string, unknown>) => Promise<ToolResult>;
+
+const TOOL_ENTRY = { type: 'string', description: "A tool as a project's `tools` write it: `<name>`, this node's own, or `<node>/<name>`, one that node opens to the project's organisation." };
+
+/**
+ * `propose_change` on `host` (D9): always a proposal, which waits in this conversation for a person who may make the
+ * change to press Apply, even when the person who spoke could make it. The router gives it to a session only where
+ * the installation lets the bot write its configuration, and never in a shadow conversation.
+ */
+export function proposeChangeTool(caller: HostCaller, propose: Propose): HostToolDef {
+  return {
+    name: PROPOSE_CHANGE,
+    description:
+      "Propose a change of this node's configuration: a tool plugged into a project or taken out of it, a project's last change undone, a new tool of this node defined with its plug, or a project added. " +
+      'It changes nothing: a card waits in this conversation until somebody who may make the change presses Apply. ' +
+      'Give exactly one of `plug`, `unplug`, `undo`, `define` and `add`. The project is this session\'s own unless `project` names another of this node (`<slug>`) or a member node\'s (`<node>/<slug>`). ' +
+      'An add names its own project in `add`: for a project on ANOTHER node give `add.node`, or it is added to this node.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: "Another project than this session's own: `<slug>` on this node, `<node>/<slug>` on a member node. Not with `add`." },
+        plug: TOOL_ENTRY,
+        unplug: TOOL_ENTRY,
+        undo: { type: 'boolean', description: "true: the project's last change undone (its tools as they were before it)." },
+        define: {
+          type: 'object',
+          description: "A new tool of this node, plugged into the project: {\"name\", \"url\": its https address, \"headers\"}. A credential is named `${secret:NAME}` in a header, never written: its value is put on this machine with `aven secret set <tool> <NAME>`. Never for another node's project.",
+        },
+        add: {
+          type: 'object',
+          description: 'A project to add. It is added to THIS node unless `node` names the member node that will hold it. Nothing is built until its first conversation.',
+          properties: {
+            node: { type: 'string', description: 'The member node that will hold the project, by its name (when the person asks for a project "on <node>"). Absent: this node.' },
+            slug: { type: 'string', description: '1 to 63 of a-z, 0-9 and -, the first a letter or a digit.' },
+            organisation: { type: 'string', description: 'The organisation whose context holds it; absent: a local project.' },
+            repos: { type: 'array', items: { type: 'string' }, description: '`<owner>/<name>` or `bitbucket.org/<workspace>/<name>`, the primary one first.' },
+            plug: { type: 'array', items: TOOL_ENTRY, description: 'The tools it plugs in.' },
+          },
+          required: ['slug', 'repos'],
+        },
+      },
+    },
+    call: (args) => propose(caller, args),
   };
 }
 

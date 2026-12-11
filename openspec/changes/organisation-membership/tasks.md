@@ -88,7 +88,7 @@
 - [x] 5.6 `proofFor(org, person?)`: the proof an envelope carries, of the person it names when they are signed in
       on this node, otherwise of any sign-in in force there → tests: Sam's ask carries Sam's proof; a routine's ask
       carries some proof and names nobody; after Sam's `signOut` his asks carry none of his
-- [ ] 5.7 `docs/security.md`: `orgs.json` and the sign-in files in the *Retention* table; among the accepted risks,
+- [x] 5.7 `docs/security.md`: `orgs.json` and the sign-in files in the *Retention* table; among the accepted risks,
       R2 with renewal and how an organisation bounds it at its provider, and R4 resting on the provider's refusal
       of a refresh → read against `src/org/node.ts`
 

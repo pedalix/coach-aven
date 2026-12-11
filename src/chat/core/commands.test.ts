@@ -10,21 +10,28 @@
 // the agent — or the drive gate's denial for somebody who may not drive —, and no journal or record file appears.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAuthority, type Authority } from '../../authority.js';
+import { createChange, reachedText, type ConfigAsk, type RemoteChanges } from '../../changeconfig.js';
+import type { ConfigJson } from '../../changes.js';
 import { createChannels } from '../../channels.js';
 import type { Config } from '../../config.js';
+import { configText, createConfigStore } from '../../confighistory.js';
+import { configFingerprint } from '../../inventory.js';
+import { historyPath } from '../../paths.js';
 import type { Pollers } from '../../pollers.js';
-import type { ProjectsRegistry } from '../../projects.js';
+import { loadProjects, type ProjectsRegistry } from '../../projects.js';
 import type { RecordLine } from '../../record.js';
 import { parseRule, type Thing } from '../../rules.js';
 import { rulesAtBoot, type NodeSettings } from '../../ruletable.js';
-import { Store } from '../../state.js';
+import { Store, type ChangeProposal } from '../../state.js';
 import type { TurnEngine } from '../../turn.js';
 import type { ChatDriver } from '../driver.js';
 import type { ChatDriverName } from '../drivers.js';
+import type { MessageView } from '../views.js';
+import { PROPOSED, type ChangesChat } from './changecommands.js';
 import { createCommands } from './commands.js';
 
 const T0 = Date.parse('2026-12-10T14:00:00Z');
@@ -446,4 +453,184 @@ test('without the authority, somebody who may not drive gets the drive gate\'s d
   assert.equal(denial, "🔒 You're not on this workspace's allowlist for driving the agent — ask <@U0EVE> to run `/aven users allow @you`.");
   for (const text of ['rules', 'allow slack:U0SAM write project:shop', 'revoke slack:* write project:shop']) assert.equal(await harbor(text), denial, text);
   assert.deepEqual(n.questions, []);
+});
+
+// ── `/aven plug|unplug|undo|add` (OpenSpec `chat-write-path`, tasks 4.1, 4.8 and 6.3) ──────────────────────────────
+// A scratch node with CONFIG_WRITES in force: its configuration file in the installation directory, its authority, its
+// store and the one function (`createChange`), as the composition root builds them; `server` (Mira and Owen its
+// operators, Sam one of its people) holds Bluefin's `shop` and a local `ops`, its own tools `monitoring`, `orders` and
+// `tracker`; `vm` holds Owen's `ops` and runs the web chat. The answer is the typist's alone; a proposal's card is the
+// one other thing the driver is asked for.
+
+const TRACKER = { name: 'tracker', url: 'https://tracker.example/mcp', headers: { Authorization: 'Bearer ${secret:TOKEN}' } };
+const SERVER_FILE: ConfigJson = {
+  projects: [
+    { slug: 'shop', organisation: 'bluefin', repos: ['Bluefin/shop'], slackChannel: 'C0SHOP', tools: ['monitoring', 'orders'] },
+    { slug: 'ops', repos: ['Bluefin/ops'], slackChannel: 'C0OPS', tools: ['monitoring'] },
+  ],
+  tools: [{ name: 'monitoring', url: 'https://grafana.example/mcp' }, { name: 'orders', url: 'https://orders.example/mcp', risky: true }, TRACKER],
+};
+const VM_FILE: ConfigJson = { projects: [{ slug: 'ops', repos: ['Owen-example/ops'] }] };
+const ROOM = 'room:';
+
+function writable(o: { node?: string; file?: ConfigJson; surface?: ChatDriverName; remote?: RemoteChanges } = {}) {
+  const name = o.node ?? 'server';
+  const surface = o.surface ?? 'slack';
+  const dir = mkdtempSync(join(tmpdir(), 'aven-changes-cmd-'));
+  const path = join(dir, 'projects.config.json');
+  writeFileSync(path, configText(o.file ?? SERVER_FILE));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ projects: {}, operators: [operator('U0OWEN'), operator('U0MIRA')] }));
+  const env = { AVEN_DIR: dir, RULES: '1', CONFIG_WRITES: '1' };
+  const settings: NodeSettings = { installation: name, surfaces: [{ name: surface, home: HOME }], operatorControls: true };
+  const store = new Store(join(dir, 'state.json'));
+  const reg = { current: loadProjects(path, env) };
+  store.setConfigLoaded({ fingerprint: configFingerprint(path), at: '2026-12-10T08:00:00.000Z' });
+  const booted = rulesAtBoot(true, store, settings, env)!;
+  const clock = { now: T0 };
+  const authority = createAuthority({ settings, registry: () => reg.current, state: store, journal: booted.journal, record: booted.record, clock: () => clock.now, tz: 'UTC' });
+  const config = createConfigStore({ path, env, registry: reg, state: store });
+  const reach = { surfaces: [surface], slackPrefix: 'aven-', workspaces: false };
+  const change = createChange({ authority, store: config, env, clock: () => clock.now, facts: () => ({ node: name, held: ['bluefin'], sandboxes: store.projectSlugs() }), reached: (slug) => reachedText(slug, name, reach) });
+  const changes: ChangesChat = { node: name, surface, authority, change, config, proposals: store, sandboxes: () => store.projectSlugs(), secretSet: () => false, clock: () => clock.now, ...(o.remote ? { remote: o.remote } : {}) };
+  const questions: string[] = [];
+  const engine = {
+    liveTurn: async (_d: unknown, _c: string, _m: unknown, _t: unknown, _k: string, _p: unknown, question: string) => void questions.push(question),
+    runAsk: async (_k: string, _p: unknown, question: string) => (questions.push(question), 'ok'),
+  } as unknown as TurnEngine;
+  const cfg = { operatorControls: true, sandbox: { namePrefix: 'proj-', workDir: '/w', autoStopMinutes: 1 }, projectsConfigPath: path } as unknown as Config;
+  // The web's rooms are its projects' (`room:<slug>` here); Slack binds shop and ops by their channel ids.
+  const channels = createChannels(reg, () => HOME, { projectOf: (c) => (c.startsWith(ROOM) ? c.slice(ROOM.length) : undefined) });
+  const commands = createCommands({ cfg, store, reg, engine, channels, pollers: {} as Pollers, homeTeamId: HOME, rules: { authority, surface, clock: () => clock.now }, changes });
+  const replies: { to: string; text: string }[] = [];
+  const posts: { conv: string; view: MessageView }[] = [];
+  const others: string[] = [];
+  const driver = new Proxy({} as ChatDriver, {
+    get(_t, prop: string | symbol) {
+      const method = String(prop);
+      if (method === 'reply') return async (cmd: { actor: { user: string } }, v: { kind: string; text?: string }) => void replies.push({ to: cmd.actor.user, text: v.kind === 'text' ? v.text! : JSON.stringify(v) });
+      if (method === 'post') return async (to: { conv: string }, view: MessageView) => (posts.push({ conv: to.conv, view }), { conv: to.conv, id: `m${posts.length}` });
+      if (method === 'conversationName' || method === 'openDirect') return async () => undefined;
+      if (method === 'then') return undefined;
+      return async () => void others.push(method);
+    },
+  });
+  async function type(who: Who, text: string, conv = 'C0SHOP'): Promise<string> {
+    const before = replies.length;
+    await commands.run({ text, conv, actor: { tenant: HOME, user: who }, ctx: {} }, driver);
+    const mine = replies.slice(before);
+    assert.ok(mine.every((r) => r.to === who), 'every answer goes to the person who typed the command');
+    assert.deepEqual(others, [], 'nothing but a private reply and a card');
+    return mine.map((r) => r.text).join('\n');
+  }
+  const read = (p: string): string[] => (existsSync(p) ? readFileSync(p, 'utf8').split('\n').filter(Boolean) : []);
+  return {
+    dir, path, store, reg, clock, questions, posts, type,
+    tools: (slug: string) => reg.current.projects.find((p) => p.slug === slug)?.tools,
+    proposals: () => Object.values((JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')) as { changeProposals?: Record<string, ChangeProposal> }).changeProposals ?? {}),
+    history: () => read(historyPath(path)),
+    records: (): RecordLine[] => {
+      const r = join(dir, 'record');
+      return existsSync(r) ? readdirSync(r).sort().flatMap((f) => read(join(r, f)).map((l) => JSON.parse(l) as RecordLine)) : [];
+    },
+  };
+}
+
+test('Scenario: Not let — without CONFIG_WRITES `/aven plug`, `unplug`, `undo` and `add` are unknown commands as today, questions to the agent, and no file of the configuration is written', async () => {
+  const n = node();
+  const words = ['plug tool:notes', 'unplug tool:monitoring', 'undo', 'add project:clientsite repo:bluefin/clientsite'];
+  for (const text of words) await n.type('U0OWEN', text);
+  assert.deepEqual(n.questions, words);
+  assert.deepEqual(readdirSync(n.dir), ['state.json']);
+});
+
+test('at once for an operator — Mira types `/aven plug tool:tracker` in shop\'s channel: plugged in, the answer hers alone, one record line naming her, and no card', async () => {
+  const n = writable();
+  const answer = await n.type('U0MIRA', 'plug tool:tracker');
+  assert.match(answer, /^Done: plugged `tracker` into `shop` \(its tools: `monitoring`, `orders`, `tracker`\)\.\n/);
+  assert.deepEqual(n.tools('shop'), ['monitoring', 'orders', 'tracker']);
+  assert.deepEqual(n.posts, []);
+  assert.deepEqual(n.records().map((l) => [l.via, l.person, l.speaker, l.act, l.on, l.answer]), [['chat', 'slack:U0MIRA', 'slack:U0MIRA', 'change', 'project:shop', 'done']]);
+  assert.deepEqual(n.proposals(), []);
+});
+
+test('a proposal for Sam — the same words from Sam: a card in shop\'s channel naming him and shop\'s tools before and after; nothing is changed, asked or recorded', async () => {
+  const n = writable();
+  const before = readFileSync(n.path);
+  assert.equal(await n.type('U0SAM', 'plug tool:tracker'), PROPOSED);
+  assert.deepEqual(readFileSync(n.path), before);
+  assert.deepEqual([n.history(), n.records()], [[], []]);
+  const [p] = n.proposals();
+  assert.ok(p);
+  assert.deepEqual(
+    { ...p, id: '', at: '' },
+    { id: '', at: '', project: 'shop', conversation: 'cmd:U0SAM:shop', asks: [{ on: { kind: 'project', name: 'shop' }, edit: { plug: 'tracker' } }], shown: { before: ['monitoring', 'orders'], after: ['monitoring', 'orders', 'tracker'] }, asker: 'U0SAM', state: 'pending', card: { conv: 'C0SHOP', id: 'm1' } },
+  );
+  assert.deepEqual(n.posts, [{ conv: 'C0SHOP', view: { kind: 'proposal', proposal: { id: p.id, node: 'server', project: 'shop', edits: [{ plug: 'tracker' }], tools: { before: ['monitoring', 'orders'], after: ['monitoring', 'orders', 'tracker'] }, asker: 'U0SAM' }, state: 'pending' } }]);
+});
+
+test('Scenario: A rule on a project is not enough — a rule lets Sam change `shop` and nothing more: his plug into shop is made at once, his `/aven add project:clientsite in context:bluefin repo:bluefin/clientsite` becomes a proposal', async () => {
+  const n = writable();
+  assert.match(await n.type('U0MIRA', 'allow slack:U0SAM change project:shop'), /^Kept: `slack:U0SAM change project:shop`/);
+  assert.match(await n.type('U0SAM', 'plug tool:tracker'), /^Done: plugged `tracker` into `shop`/);
+  assert.equal(await n.type('U0SAM', 'add project:clientsite in context:bluefin repo:bluefin/clientsite'), PROPOSED);
+  assert.ok(!n.reg.current.projects.some((p) => p.slug === 'clientsite'));
+  const card = n.posts.at(-1)!.view;
+  assert.ok(card.kind === 'proposal');
+  assert.deepEqual([card.proposal.node, card.proposal.project, card.proposal.edits, card.proposal.tools], ['server', 'clientsite', [{ add: { slug: 'clientsite', organisation: 'bluefin', repos: ['bluefin/clientsite'], plug: [] } }], undefined]);
+  assert.deepEqual(n.proposals().map((p) => p.asks), [[{ on: { kind: 'node', name: '' }, edit: { add: { slug: 'clientsite', organisation: 'bluefin', repos: ['bluefin/clientsite'] } } }]]);
+});
+
+test('Scenario: Nothing is built when a project is added — Owen adds `clientsite` to `vm` in its web chat: the file has it, and no channel, sandbox, clone or turn; the answer says it is reached in the web room', async () => {
+  const n = writable({ node: 'vm', file: VM_FILE, surface: 'web' });
+  const answer = await n.type('U0OWEN', 'add project:clientsite in context:bluefin repo:bluefin/clientsite', `${ROOM}ops`);
+  assert.match(answer, /^Done: added `clientsite` to `vm`\.\n/);
+  assert.match(answer, /`clientsite` is reached on `vm` in the web room `#clientsite`\. Nothing was built for it/);
+  assert.ok(n.reg.current.projects.some((p) => p.slug === 'clientsite'));
+  assert.deepEqual([n.store.projectSlugs(), n.posts, n.questions], [[], [], []], 'no sandbox record, no message, no turn');
+});
+
+test('Scenario: Asked as a change of the project — a rule lets Sam change `clientsite` and nothing more; its last line is its add; his `/aven undo` in the room `#clientsite` becomes a proposal, as the undo of the add, on the node', async () => {
+  const n = writable({ node: 'vm', file: VM_FILE, surface: 'web' });
+  assert.match(await n.type('U0OWEN', 'add project:clientsite in context:bluefin repo:bluefin/clientsite', `${ROOM}ops`), /^Done: added/);
+  assert.match(await n.type('U0OWEN', 'allow web:U0SAM change project:clientsite', `${ROOM}clientsite`), /^Kept: /);
+  assert.equal(await n.type('U0SAM', 'undo', `${ROOM}clientsite`), PROPOSED);
+  assert.ok(n.reg.current.projects.some((p) => p.slug === 'clientsite'), 'still there');
+  assert.deepEqual(n.proposals().map((p) => [p.project, p.asks, p.shown]), [['clientsite', [{ on: { kind: 'node', name: '' }, edit: { undo: true, project: 'clientsite' } }], undefined]]);
+  const card = n.posts.at(-1)!;
+  assert.equal(card.conv, `${ROOM}clientsite`);
+  assert.ok(card.view.kind === 'proposal');
+  assert.deepEqual(card.view.proposal.edits, [{ undo: true, project: 'clientsite' }]);
+});
+
+test('Scenario: A token in the chat — Sam proposes a new tool whose `Authorization` holds a literal token: refused, naming the header and how to name it, and the token is in no file the bot writes', async () => {
+  const n = writable();
+  const token = `tok_${'Zq8vX2'.repeat(6)}`;
+  const answer = await n.type('U0SAM', `plug {"name":"tracker2","url":"https://tracker2.example/mcp","headers":{"Authorization":"Bearer ${token}"}}`);
+  assert.match(answer, /^header `Authorization` holds a credential: treat it as exposed \(revoke or rotate it\), and define the tool with the credential named `\$\{secret:NAME\}`/);
+  assert.ok(!answer.includes(token), 'the answer does not repeat it');
+  assert.deepEqual([n.proposals(), n.posts, n.history(), n.records()], [[], [], [], []]);
+  for (const f of readdirSync(n.dir, { recursive: true }).map(String)) {
+    const p = join(n.dir, f);
+    if (statSync(p).isFile()) assert.ok(!readFileSync(p, 'utf8').includes(token), f);
+  }
+});
+
+test('Scenario: Typed for another node — Sam\'s `/aven plug tool:laptop/notes into project:vm/clientsite` in shop\'s channel is his own ask to `vm`: vm answers `not allowed`, Sam reads it, and no proposal is made', async () => {
+  const sent: [string, ConfigAsk][] = [];
+  const n = writable({ remote: { change: async (node, ask) => (sent.push([node, ask]), { ok: false, why: 'not allowed' }) } });
+  assert.equal(await n.type('U0SAM', 'plug tool:laptop/notes into project:vm/clientsite'), 'not allowed');
+  assert.deepEqual(sent.map(([node, a]) => [node, a.from, a.person, a.speaker, a.on, a.edit]), [['vm', 'server', 'slack:U0SAM', 'slack:U0SAM', { kind: 'project', name: 'clientsite' }, { plug: 'laptop/notes' }]]);
+  assert.deepEqual([n.proposals(), n.posts, n.records()], [[], [], []]);
+  // An operator of this node is nobody special there: her ask goes the same way, never made here.
+  assert.equal(await n.type('U0MIRA', 'undo project:vm/clientsite'), 'not allowed');
+  const [to, last] = sent.at(-1)!;
+  assert.deepEqual([to, last.person, last.on, last.edit], ['vm', 'slack:U0MIRA', { kind: 'project', name: 'clientsite' }, { undo: true }]);
+});
+
+test('another node\'s project with nothing to carry the ask: each verb answers `not reachable yet`, and nothing is asked, proposed or written', async () => {
+  const n = writable();
+  for (const text of ['plug tool:laptop/notes into project:vm/clientsite', 'unplug tool:server/orders from project:vm/clientsite', 'undo project:vm/clientsite', 'add project:vm/clientsite in context:bluefin repo:bluefin/clientsite']) {
+    assert.equal(await n.type('U0MIRA', text), 'not reachable yet: nothing was asked of `vm`', text);
+  }
+  assert.deepEqual([n.proposals(), n.posts, n.records(), n.history()], [[], [], [], []]);
 });

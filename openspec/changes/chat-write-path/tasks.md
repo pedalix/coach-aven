@@ -75,7 +75,7 @@
       [needs: rules.commands (session-authority 4.6)]
 - [x] 3.5 `docs/runtime-config.md`: the switch, the store, the history, the refusal over unloaded files, and where
       a change reaches; checked against the tests above
-- [ ] 3.6 `add` through `changeConfig` and `aven add` in `src/cli.ts`: one ask on `node`, one write, one history
+- [x] 3.6 `add` through `changeConfig` and `aven add` in `src/cli.ts`: one ask on `node`, one write, one history
       line and one record line whatever the plugs; the answer says where the project is reached (design D16: the
       Slack channel `<prefix><slug>`, the web room, or nowhere yet on Teams or under a `workspaces` block). Tests:
       *On the new machine*; *A rule on a project is not enough*; *An added project's repositories*; the three
@@ -86,7 +86,7 @@
 
 ## 4. The chat
 
-- [ ] 4.1 `src/chat/core/commands.ts`: `/aven plug`, `/aven unplug` and `/aven undo`, the project defaulting to the
+- [x] 4.1 `src/chat/core/commands.ts`: `/aven plug`, `/aven unplug` and `/aven undo`, the project defaulting to the
       conversation's; made at once when the typist may make every ask, otherwise a proposal. Only when writes are
       let. Tests in `src/chat/core/commands.test.ts`: an unknown command when off; at once for an operator; a
       proposal for Sam [needs: rules.commands (session-authority 4.6)]
@@ -98,7 +98,7 @@
       where the value lives. A golden test of the view model
 - [x] 4.4 The `proposal` view's renderers in the Slack, Teams and web drivers. `src/fixtures/chat/` snapshots for
       each
-- [ ] 4.5 `proposal_apply` and `proposal_dismiss` in `src/chat/core/interactions.ts`: for the session's own
+- [x] 4.5 `proposal_apply` and `proposal_dismiss` in `src/chat/core/interactions.ts`: for the session's own
       project Apply is refused when the project's `tools` differ from those the proposal showed; Apply runs
       `changeConfig` with the presser as person and the asker as speaker; a refusal goes to the presser alone;
       Dismiss by the asker or a presser who could apply, and for a proposal another node decides by the asker or
@@ -107,7 +107,7 @@
       (`writeAndUndoTest`'s chat half); Sam's own Apply is refused (`addNeedsAnApplierTest`); a stale Apply;
       *Changed in between*. Their versions with `laptop/notes` are 6.1's
       [needs: rules.session (session-authority 3.2)] [provides: change.chat]
-- [ ] 4.6 `propose_change` on the `host` server (`src/hostrouter.ts`, `src/hosttools.ts`): for the session's own
+- [x] 4.6 `propose_change` on the `host` server (`src/hostrouter.ts`, `src/hosttools.ts`): for the session's own
       project (4.9 adds the others), served only when writes are let and never in a shadow conversation, always
       makes a proposal, and answers an unknown name with what can be plugged into its own project. Tests: an agent's proposal names the turn's speaker or nobody; the tool
       is absent in a shadow conversation and when off; `host-tools`' *The proposal tool beside the brain's*,
@@ -117,14 +117,14 @@
       proposal card, shown only when writes are let. `src/chat/slack/blocks.test.ts`,
       `src/chat/teams/teamshome.test.ts` and `src/chat/web/webhome.test.ts`: unchanged when off, the verbs listed
       when on
-- [ ] 4.8 `/aven add` in `src/chat/core/commands.ts`, made at once or a proposal as the other verbs are; the
+- [x] 4.8 `/aven add` in `src/chat/core/commands.ts`, made at once or a proposal as the other verbs are; the
       `proposal` view shows the node, the project and the edits: for an add its slug, organisation, repositories
       and plugs, and, for an edit another node decides, each tool with its holder (`vm`'s `tracker`,
       `server/monitoring`). Tests in `src/chat/core/commands.test.ts` and the view's golden test: Sam's add becomes
       a proposal (*A rule on a project is not enough*); *Asked as a change of the project*; a card for an add on
       `vm` names `vm` and `vm`'s `tracker`; *Nothing is built when a project is added*
       [needs: rules.commands (session-authority 4.6)]
-- [ ] 4.9 `propose_change` names another project of its node, a member node's `<node>/<slug>`, or a project to add
+- [x] 4.9 `propose_change` names another project of its node, a member node's `<node>/<slug>`, or a project to add
       (design D18, D19); without either, its own project as in 4.6. For another project it reads nothing of it:
       the card shows the node, the project and the edits, the tool answers only whether the proposal was made, and
       an unknown tool name is answered only for its own project. It refuses a call wrong in itself: a slug not of
@@ -142,7 +142,7 @@
 - [x] 5.2 `aven secret set <tool> <NAME>` (no echo on a terminal, standard input when piped) and `aven secret
       unset <tool> <NAME>` in `src/cli.ts` (under `orch` until `node-login` adds the name `aven`), with or without
       a running bot. Test: a piped value lands in the file and is printed nowhere
-- [ ] 5.3 The bot's call of a node's tool resolves `${secret:NAME}` through `secretValue` for that tool, and
+- [x] 5.3 The bot's call of a node's tool resolves `${secret:NAME}` through `secretValue` for that tool, and
       `${NAME}` from the environment as before; and it names to `shared-tools`' connect-time check the tools whose
       definition an ask wrote (the file's definition equals the `after` of the last history line on `node` that
       wrote it). Test: a value set after the definition is carried by the next call and appears in no sandbox file;
@@ -150,7 +150,7 @@
       refused at its first call and nothing is sent, and the same address edited in by hand is called [needs: tools.call (shared-tools 4.4)]
 - [x] 5.4 The picture lists each tool's credential names and marks a secret with no value. Test in the inventory's
       tests: a name in `secrets/<tool>/` counts as set; the value never appears [needs: inventory.document (agent-inventory 1.6)]
-- [ ] 5.5 `infra/deploy/ops.example/.gitignore` names `secrets/`. `docs/security.md`: where a value lives, that it
+- [x] 5.5 `infra/deploy/ops.example/.gitignore` names `secrets/`. `docs/security.md`: where a value lives, that it
       never reaches a sandbox, a chat or another node, and what an exposed value needs. Checked by
       `scripts/public-guard.sh` and a read of the page
 
@@ -165,7 +165,7 @@
 - [x] 6.2 The receiving side: an envelope's plug, unplug or undo goes through `changeConfig` with `via: link`, and a
       `define` is refused. Tests: the changes in `remoteOperatorTest` and `wholeNodeRuleTest`, the refused plug in
       `leaveTakesItsRulesTest`; a leave leaves the file as it was [needs: ask.link (node-login 5.3)] [needs: who.context (organisation-membership 6.4)]
-- [ ] 6.3 `project:<node>/<slug>` in the chat verbs and on the command line sends the ask over the link, as the
+- [x] 6.3 `project:<node>/<slug>` in the chat verbs and on the command line sends the ask over the link, as the
       typist's own ask and never a proposal. Tests: *Typed for another node*: the answer `not allowed` reaches the
       person and no proposal is made [needs: ask.remote (node-login 7.2)]
 - [x] 6.4 An envelope's `add`, or its undo, goes through `changeConfig` with `via: link` on the node that will have
@@ -173,7 +173,7 @@
       add made once a rule lets the asker change `vm`'s node, and never in Harbor's context as in
       `wholeNodeRuleTest`; *A project added from afar*; *Added from afar, its secret not set*
       [needs: ask.link (node-login 5.3)] [needs: who.context (organisation-membership 6.4)]
-- [ ] 6.5 Apply for another node's project sends the presser's own asks and relays that node's answer (design D19):
+- [x] 6.5 Apply for another node's project sends the presser's own asks and relays that node's answer (design D19):
       no `see` before the proposal, no `before` in the edits, a refusal to the presser alone. Tests with a stub
       link: *Another node's project changed in between*, *The slug taken in between*, no answer by the deadline
       [needs: ask.remote (node-login 7.2)]

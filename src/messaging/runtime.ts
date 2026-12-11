@@ -33,6 +33,7 @@ import { droppedPeers, endTasksWithPeer, loadPeers, peersPath, type Peers } from
 import type { KeyFile } from './seal.js';
 import { createMessaging, type MemberNodes, type Messaging } from './service.js';
 import { startEndpoint } from './endpoint.js';
+import type { ProjectPathDeps } from './projectpath.js';
 import { asksList, asksTranscript, type AskRow } from './audit.js';
 import { UsageLog } from '../metering.js';
 import { FactStore } from '../facts.js';
@@ -75,6 +76,8 @@ export function messagingRuntime(o: {
   link?: NodeLink;
   /** The node's member nodes, for the question the service answers and asks (`memberNodes` of service.ts), with `RULES=1`. */
   nodes?: MemberNodes;
+  /** A project's path on the people's endpoint (`/mcp/<slug>`, shared-tools D14), with `RULES=1`: absent, that path stays today's 404. */
+  projects?: ProjectPathDeps;
   /** Tests: the hub client's socket. */
   socket?: SocketFactory;
   /** Tests: nodes in one process, without a hub: their local transports by name, and this node's key file. */
@@ -157,7 +160,7 @@ export function messagingRuntime(o: {
       // the chat keeps working.
       if (env.endpointProblem) log.error(`agents MCP endpoint: ${env.endpointProblem} — no listener opens`);
       if (env.endpoint) {
-        void startEndpoint(env.endpoint, { messaging: () => ref.current }, log).then(
+        void startEndpoint(env.endpoint, { messaging: () => ref.current, ...(o.projects ? { projects: o.projects } : {}) }, log).then(
           (server) => {
             if (stopped) server.close();
             else endpoint = server;

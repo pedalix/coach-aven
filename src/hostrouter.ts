@@ -6,6 +6,8 @@
 //                 send_message, get_task, cancel_task, agents with `send`, request_input in a shadow
 //                 conversation. Nothing without the block (the dispatch primitive's propose/registry,
 //                 once served here behind DISPATCH, are retired: OpenSpec `retire-agent-dispatch`).
+//                 `brain_history` outside a shadow conversation, and there too `propose_change` where the
+//                 installation lets the bot write its configuration (`proposals`, chat-write-path D9).
 //                 Registered when the session opens: an open session gets new tools after a restart.
 //   • `sources` — a project with a `sources` block: the sources tool table over the replica on this
 //                 disk, answered on a worker thread (sources/worker.mjs). Bucket 2: only sources
@@ -27,7 +29,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { ProjectConfig } from './projects.js';
-import { APPROVAL_MS, mcpServer, relayServer, type HostCaller, type HostServerRoute, type JsonRpc } from './hosttools.js';
+import { APPROVAL_MS, mcpServer, proposeChangeTool, relayServer, type HostCaller, type HostServerRoute, type JsonRpc, type Propose } from './hosttools.js';
 import { DO_MS } from './messaging/link.js';
 import { entryOf, type ToolServer } from './toolserve.js';
 import { sourcesTimezone, SOURCES_SERVER_NAME } from './sources/mcp.js';
@@ -73,6 +75,12 @@ export interface HostRouterDeps {
   laterTurns?: LaterTurns;
   /** The projects' plugged tools (toolserve.ts): built with the rules only, beside the engine's authority. Absent → no plugged route. */
   tools?: ToolServer;
+  /**
+   * The agent's proposals (chat-write-path D9; chat/core/changecommands.ts `agentProposals`): given only where the
+   * installation lets the bot write its configuration (CONFIG_WRITES in force). Absent → no `propose_change`, and
+   * every session's routes are today's.
+   */
+  proposals?: Propose;
 }
 
 // "What followed": the turns the usage log holds for that conversation after the answer. One read per call.
@@ -120,6 +128,8 @@ export function createHostRouter(d: HostRouterDeps): HostRouter {
           ...(m ? messagingTools(caller, m, { send: project.messaging!.send === true, shadow }) : []),
           // Not in a shadow conversation: its asker is another domain's agent, and the history is this project's.
           ...(!shadow ? brainTools(caller, (later ??= d.laterTurns ?? laterFromUsage())) : []),
+          // Not there either: no person reads a shadow conversation, so nobody would see the proposal (D9).
+          ...(!shadow && d.proposals ? [proposeChangeTool(caller, d.proposals)] : []),
         ];
         if (tools.length) routes.push({ name: HOST_SERVER_NAME, timeoutMs: HOST_TIMEOUT_MS, handle: mcpServer(HOST_SERVER_NAME, tools) });
       }
@@ -153,7 +163,7 @@ function pluggedRoute(project: ProjectConfig, entry: string, tools: ToolServer):
     ...(node !== undefined ? { node } : {}),
     ...(risky ? { risky: true as const } : {}),
     plugged: true,
-    handle: relayServer(name, () => tools.functions(project, entry), (fn, args, ctx) => tools.call(project, entry, fn, args, TOOL_CALL_MS, ctx?.sent)),
+    handle: relayServer(name, () => tools.functions(project, entry), (fn, args, ctx) => tools.call(project, entry, fn, args, TOOL_CALL_MS, ctx?.sent && { ...ctx.sent, ...(ctx.requestId ? { requestId: ctx.requestId } : {}) })),
   };
 }
 

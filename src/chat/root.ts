@@ -23,12 +23,15 @@ import { loadedFingerprint, recordLoad } from './core/operate.js';
 import { messagingRuntime, type MessagingRuntime } from '../messaging/runtime.js';
 import { memberNodes } from '../messaging/service.js';
 import { createCatalogue } from '../catalogue.js';
-import { cataloguePath } from '../paths.js';
+import { cataloguePath, installDir } from '../paths.js';
+import { signInsOf } from '../org/node.js';
 import { UsageLog } from '../metering.js';
 import { createPlane, type Plane } from '../plane.js';
 import { CONTEXTS_OP, handleContextsRequest } from '../avencli.js';
 import { RULES_OP, handleRulesRequest } from '../rulescli.js';
 import { openTasksOf } from './core/rulescommands.js';
+import { agentProposals, sessionCardPoster, type ChangesChat } from './core/changecommands.js';
+import { secretIsSet } from '../inventorycli.js';
 import { log } from '../log.js';
 import type { ChatDriver } from './driver.js';
 import type { ChatDriverName } from './drivers.js';
@@ -50,6 +53,8 @@ export interface SharedDeps {
   surface?: ChatDriverName;
   /** The control plane (src/plane.ts): present only with `RULES=1`. */
   plane?: Plane;
+  /** The chat's changes of the configuration on this surface (core/changecommands.ts): present only where the bot may write its file (`CONFIG_WRITES`). */
+  changes?: ChangesChat;
 }
 
 /** A surface after its handlers are wired: how to open and close it. */
@@ -157,6 +162,9 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
     cfg, store, reg, home: () => def.homeTenantId(), platform: defaultName,
     // With the plane: the link, and the member nodes whose question the service answers (what this node opens) and asks.
     ...(plane ? { link: plane.link, nodes: memberNodes({ link: plane.link, state: store, contexts: () => plane.contexts(), node: plane.node, functions: (t) => plane.tools.ownFunctions(t.name) }) } : {}),
+    // A person's own client at a project's path of the people's endpoint (shared-tools D14): the project's plugged tools,
+    // each call decided by the node's authority as that person's session of the project.
+    ...(plane ? { projects: { registry: () => reg.current, authority: plane.authority, tools: plane.tools, signIns: (org: string) => signInsOf(org, { dir: installDir(options.env ?? process.env) }) } } : {}),
   });
   // What the organisations' other nodes open to this one, kept per holder (shared-tools D6): asked at start, at a
   // reload, and afresh for a change that plugs another node's tool in; another node's plugged tool lists what the
@@ -198,11 +206,28 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
     });
     plane.onRequest(RULES_OP, (body) => handleRulesRequest(body, plane.authority, { tz: ROUTINE_TZ, tasks: openTasksOf(runtime.messaging, store) }));
     const changes = plane.changes;
-    if (changes) plane.onRequest(CHANGE_OP, (body) => handleChangeRequest(body, { changeConfig: changes.changeConfig, history: () => changes.store.history(), node: plane.node }));
+    if (changes) plane.onRequest(CHANGE_OP, (body) => handleChangeRequest(body, { change: changes.change, history: () => changes.store.history(), node: plane.node, remote: changes.remote.cli }));
   }
-  const hostRoutes = createHostRouter({ tz: ROUTINE_TZ, messaging: messaging.messaging, ...(plane ? { tools: plane.tools } : {}) });
+  // The chat's changes of the configuration (CONFIG_WRITES): one composition per surface over the plane's one way in.
+  const changesFor = (surface: ChatDriverName): ChangesChat | undefined =>
+    plane?.changes
+      ? {
+          node: plane.node, surface, authority: plane.authority, change: plane.changes.change, config: plane.changes.store, proposals: store,
+          sandboxes: () => store.projectSlugs(), secretSet: secretIsSet(options.env ?? process.env), remote: plane.changes.remote.chat,
+          // What the organisation's other nodes open, as kept: no question is asked for it.
+          ...(catalogue ? { kept: (org: string) => plane.authority.facts(Date.now()).nodes.flatMap((h) => (catalogue.kept(h, org)?.tools ?? []).map((t) => `${h}/${t.name}`)) } : {}),
+        }
+      : undefined;
+  // The agent's `propose_change`: a card in the session's conversation, asked in the name of whoever spoke the turn.
+  const agentChanges = changesFor(defaultName);
+  const turns: { engine?: TurnEngine } = {};
+  const hostRoutes = createHostRouter({
+    tz: ROUTINE_TZ, messaging: messaging.messaging, ...(plane ? { tools: plane.tools } : {}),
+    ...(agentChanges ? { proposals: agentProposals(agentChanges, { speaker: (key) => turns.engine?.turnOn(key)?.speaker, post: sessionCardPoster(store, (ref) => driverFor(ref)) }) } : {}),
+  });
   // The default surface names a session's owner when its key names none (session-authority D5).
   const engine = createTurnEngine(cfg, store, reg, { hostRoutes, shadow: messaging.turnDeps, surface: defaultName, ...(plane ? { authority: plane.authority } : {}) });
+  turns.engine = engine;
   // One channel directory per surface: each reads its own driver's binding of a project.
   const channelsOf = new Map<ChatDriverName, Channels>();
   for (const [name, s] of surfaces) channelsOf.set(name, createChannels(reg, () => s.homeTenantId(), { ...(s.channelsOptions ?? {}), binding: name }));
@@ -226,7 +251,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
 
   const wired = new Map<ChatDriverName, WiredSurface>();
   for (const [name, s] of surfaces) {
-    wired.set(name, await s.wire({ cfg, store, reg, engine, channels: channelsOf.get(name)!, pollers, messaging, driverFor, ...(name === defaultName ? {} : { surface: name }), ...(plane ? { plane } : {}) }));
+    wired.set(name, await s.wire({ cfg, store, reg, engine, channels: channelsOf.get(name)!, pollers, messaging, driverFor, ...(name === defaultName ? {} : { surface: name }), ...(plane ? { plane } : {}), ...(changesFor(name) ? { changes: changesFor(name)! } : {}) }));
   }
 
   // Recovery order matters: reattach the turns that were RUNNING first, then replay the journaled
