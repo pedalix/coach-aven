@@ -61,6 +61,12 @@ export const rulesPath = (env?: Env): string => installPath('rules.jsonl', env);
 /** `record/<YYYY-MM>.jsonl`: one line per ask the node decided, with `RULES=1` only (OpenSpec `session-authority` D10, record.ts). */
 export const recordDir = (env?: Env): string => installPath('record', env);
 /**
+ * `catalogue.json`: what the node's member nodes answered they open to it, per node and organisation, with its time
+ * (OpenSpec `shared-tools` D7, catalogue.ts). A cache beside state.json: deleting it loses only the functions shown
+ * until the next answer. Written only when a project plugs in another node's tool.
+ */
+export const cataloguePath = (env?: Env): string => installPath('catalogue.json', env);
+/**
  * `projects.history.jsonl`: one line per change the bot made to the projects config, BESIDE it (OpenSpec
  * `chat-write-path` D6, confighistory.ts). The bot writes the config only when it lies in the installation
  * directory (config.ts configWritesEnv), so the history does too.

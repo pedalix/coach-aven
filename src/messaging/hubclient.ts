@@ -147,8 +147,9 @@ export class HubClient implements PeerTransport {
     const peer = parseAddress(env.to)?.installation;
     const keys = peer ? validKeys(pinnedKeys(this.o.peers(), peer), new Date()) : [];
     let box = keys[0]?.box;
-    // A member node that is no pinned peer: sealed to the box it proved, with what every envelope to it carries.
-    if (peer && !box && this.inOrg() && payload && parseAddress(env.from)) {
+    // A member node that is no pinned peer, or any envelope made in an organisation (a member's question, also to a
+    // node that is pinned as well): sealed to the box the link names, with what every envelope to a member carries.
+    if (peer && (!box || payload?.org !== undefined) && this.inOrg() && payload && parseAddress(env.from)) {
       const out = this.o.link!.outbound(env, payload);
       if ('rejected' in out) return out;
       ({ box, payload } = out);

@@ -6,14 +6,21 @@
 // settings the inventory does not need (a model credit, SANDBOX_IMAGE) and, under WEB_AUTH=link, writes a session
 // secret into the installation directory. The `.env` is in the environment all the same — config.ts loads it when
 // the CLI starts, as for every `orch` command — and only the settings below are read from it, names and switches.
-// The environment reaches the document as presence only: `has(name)`, never a value (design D2).
+// The environment reaches the document as presence only: `has(name)`, never a value (design D2). So does a node's
+// tool's secret (chat-write-path D12): `secretIsSet` reads `secrets/<tool>/<NAME>` as the bot reads it at a call
+// (secrets.ts `secretValue`) — into this command's memory, as the environment already is — and keeps only whether
+// it has a value, so the picture and the call cannot disagree on an empty file or one the process cannot read.
 
+import { existsSync, readFileSync } from 'node:fs';
 import type { Command } from 'commander';
+import { parseCatalogue } from './catalogue.js';
 import { endpointEnv } from './messaging/config.js';
-import { operatorControlsEnv, webConfigFrom, type WebConfig } from './config.js';
-import { configFingerprint, inventory, inventoryText, onlyProject, type InventorySettings } from './inventory.js';
-import { projectsConfigDefault, settingPath, statePath } from './paths.js';
+import { operatorControlsEnv, rulesEnv, webConfigFrom, type WebConfig } from './config.js';
+import { configFingerprint, inventory, inventoryText, onlyProject, type HasSecret, type InventorySettings, type KeptAnswer } from './inventory.js';
+import { readContexts } from './org/node.js';
+import { cataloguePath, installDir, projectsConfigDefault, settingPath, statePath } from './paths.js';
 import { loadProjects } from './projects.js';
+import { secretValue } from './secrets.js';
 import { Store } from './state.js';
 
 type Env = Record<string, string | undefined>;
@@ -58,6 +65,21 @@ export function inventorySettings(env: Env): InventorySettings {
   };
 }
 
+/**
+ * Whether a tool's secret has a value on this machine, by the bot's own rule (secrets.ts `secretValue`, what a call
+ * reads): no file, an empty one or one of white space alone has none; a file the process cannot read (its mode,
+ * another owner, a directory) fails the call, so it counts as none too. Only the boolean leaves this function.
+ */
+export function secretIsSet(env: Env): HasSecret {
+  return (tool, name) => {
+    try {
+      return secretValue(tool, name, env) !== undefined;
+    } catch {
+      return false;
+    }
+  };
+}
+
 // loadProjects and the Store log through console.log — standard output — (a retired block, legacy records): while
 // they read, such a line goes to standard error, so the JSON form stays one document a program can parse.
 function quietly<T>(err: (s: string) => void, f: () => T): T {
@@ -71,7 +93,7 @@ function quietly<T>(err: (s: string) => void, f: () => T): T {
 }
 
 /** One run; the exit status: 0, 2 for a slug the registry does not list, 1 when the registry (or a file beside it) or the state does not load. */
-export function runInventory(args: { slug?: string; json?: boolean }, io: InventoryIo): number {
+export async function runInventory(args: { slug?: string; json?: boolean }, io: InventoryIo): Promise<number> {
   const message = (e: unknown) => `${e instanceof Error ? e.message : String(e)}\n`;
   let path: string;
   let reg: ReturnType<typeof loadProjects>;
@@ -98,10 +120,34 @@ export function runInventory(args: { slug?: string; json?: boolean }, io: Invent
     return 1;
   }
   const has = (name: string) => (io.env[name] ?? '') !== '';
-  const doc = inventory(reg, store, has, inventorySettings(io.env), io.now?.() ?? new Date(), fingerprint);
+  let kept: KeptAnswer[];
+  try {
+    kept = await keptAnswers(io);
+  } catch (e) {
+    io.err(message(e));
+    return 1;
+  }
+  const doc = inventory(reg, store, has, inventorySettings(io.env), io.now?.() ?? new Date(), fingerprint, { hasSecret: secretIsSet(io.env), kept });
   const shown = args.slug !== undefined ? onlyProject(doc, args.slug)! : doc;
   io.out(args.json ? `${JSON.stringify(shown, null, 2)}\n` : `${inventoryText(shown)}\n`);
   return 0;
+}
+
+/**
+ * What other nodes open to this one, as the bot last kept it (`catalogue.json`, catalogue.ts): read, never asked
+ * afresh. The file keys an answer by the organisation's id, a KeptAnswer by its name (a project's `organisation`):
+ * each id is mapped through the organisations the node joined (org/node.ts `readContexts`: files only), and an
+ * answer of an organisation the node is no longer in is left out.
+ */
+async function keptAnswers(io: InventoryIo): Promise<KeptAnswer[]> {
+  const path = cataloguePath(io.env);
+  if (!existsSync(path)) return [];
+  const say = (text: string): void => io.err(`${text}\n`);
+  const orgs = await readContexts({ dir: installDir(io.env), rules: rulesEnv(io.env.RULES), log: { info: say, warn: say } });
+  const names = new Map(orgs.map((o) => [o.id, o.name]));
+  return Object.entries(parseCatalogue(readFileSync(path, 'utf8'))).flatMap(([holder, byId]) =>
+    Object.entries(byId).flatMap(([id, k]) => (names.has(id) ? [{ holder, organisation: names.get(id)!, at: k.at, tools: k.tools }] : [])),
+  );
 }
 
 export function registerInventoryCommand(program: Command, io: InventoryIo = processIo()): void {
@@ -109,8 +155,8 @@ export function registerInventoryCommand(program: Command, io: InventoryIo = pro
     .command('inventory [slug]')
     .description("What each project's agent can reach and who can reach it, from this installation's files — no secret values, nothing written (docs/runtime-config.md → Inventory)")
     .option('--json', 'one JSON document (schema 1) instead of the table')
-    .action((slug: string | undefined, opts: { json?: boolean }) => {
-      const status = runInventory({ ...(slug !== undefined ? { slug } : {}), json: opts.json === true }, io);
+    .action(async (slug: string | undefined, opts: { json?: boolean }) => {
+      const status = await runInventory({ ...(slug !== undefined ? { slug } : {}), json: opts.json === true }, io);
       if (status !== 0) io.exit(status);
     });
 }

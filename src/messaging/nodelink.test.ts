@@ -565,7 +565,7 @@ describe('the running link: introductions, deadlines, answers, the operators tol
     const w = await world();
     const cards = [{ node: 'server', projects: ['shop'] }];
     const asked: { from: string; org: string; person: string }[] = [];
-    w.server.link.onAsk('agents', (q, _authority, proven) => (asked.push({ from: q.from, org: q.org, person: proven.signIn.person }), cards));
+    w.server.link.onAsk('agents', (q, _authority, proven) => (asked.push({ from: q.from, org: q.org, person: proven.signIn.person }), { cards }));
     const owens = proofOnFiles(w.laptop.n.dir)(w.laptop.n.contexts[0]!, OWEN, t)!.proof;
     const q = inOrg(w.laptop.n, w.server.n, 'agents', w.bluefin, owens, { deadline: t + 30_000 });
     assert.deepEqual(await w.server.link.inbound(q), { handled: true });

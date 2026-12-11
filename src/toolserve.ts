@@ -54,6 +54,8 @@ export interface ToolServerDeps {
 export interface ToolServer {
   /** The MCP functions of one entry of the project's `tools` field; none when they cannot be had now. */
   functions(project: ProjectConfig, entry: string): Promise<readonly McpTool[]>;
+  /** The MCP functions of one of THIS node's tools, by name, whatever project plugs it: what the node tells a member node that asks what it opens. */
+  ownFunctions(name: string): Promise<readonly McpTool[]>;
   /** Whether the entry's holder holds the tool risky: its definition (or the kept answer), never the server's hints. */
   risky(project: ProjectConfig, entry: string): boolean;
   /** One call of one function: always an MCP result, redacted; a failure is a tool error. `sent`: for another node's tool, to its carrier. */
@@ -111,15 +113,20 @@ export function createToolServer(d: ToolServerDeps): ToolServer {
     return asked;
   }
 
+  async function ownFunctions(name: string): Promise<readonly McpTool[]> {
+    const t = own(name);
+    if (!t) return [];
+    return t.kind === 'memory' ? MEMORY_FUNCTIONS : functionsOf(t.tool);
+  }
+
   return {
     async functions(project, entry) {
       const { node, name } = entryOf(entry);
       if (node !== undefined) return d.remote ? d.remote.functions(node, name, project) : [];
-      const t = own(name);
-      if (!t) return [];
-      if (t.kind === 'memory') return MEMORY_FUNCTIONS;
-      return functionsOf(t.tool);
+      return ownFunctions(name);
     },
+
+    ownFunctions,
 
     risky(project, entry) {
       const { node, name } = entryOf(entry);

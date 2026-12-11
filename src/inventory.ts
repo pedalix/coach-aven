@@ -22,6 +22,20 @@
 // fingerprints the files on disk now; `config` compares the two — in force, a reload pending, or unknown when the
 // state holds no record, which is never read as in force. `configFingerprint` is the one function that reads files
 // here: the bot, the command and the fleet view's checkout comparison (D9) all hash the same way.
+//
+// THE TOOLS (OpenSpec `shared-tools` D2, D3, D7; `chat-write-path` D12), fields added within version 1, and only
+// where a registry has a `tools` list or a project a `tools` field: without either the document and the table are
+// what they were, byte for byte — the new fields are absent, not empty. With one: `tools`, the node's own tools as an
+// MCP entry is shown (a header by its key and the names it references, never a value), each with its risky mark;
+// `kept`, the answers other nodes gave to `node`'s question, as this node keeps them (catalogue.json), with their
+// time; and on every project `tools`, what it plugs in — this node's own by name, another node's with its holder and
+// whether that holder's kept answer in the project's organisation (`organisation`, beside it) lists it. One project
+// named keeps the node's own tools (a defined tool is the node's, D19) and, of the kept answers, only those its
+// plugged tools read: another organisation's holder is not part of that project's entry. A tool the holder no
+// longer opens loads (a holder that is away must not break a reload, D7) and every call of it is refused there: the
+// picture is where an operator sees that. A tool's `${secret:NAME}` arrives as `hasSecret(tool, name)` — whether it
+// has a value on this machine, by the bot's own rule — never as a value, as the environment arrives as `has`. The
+// kept answers are data the command hands in, each by its organisation's name.
 
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -29,8 +43,9 @@ import { basename, dirname, join } from 'node:path';
 import { effectiveAccess, type TeamAccess } from './access.js';
 import { defaultEffortFor } from './cliversion.js';
 import { activeGrants } from './grants.js';
-import { INSTALLATION_OAUTH_ENV, oauthEnvNames, resolveOAuthCredentials } from './gwtoken.js';
+import { INSTALLATION_OAUTH_ENV, oauthEnvNames, resolveOAuthCredentials, type GatewayOAuth } from './gwtoken.js';
 import { HOST_SERVER_NAME, servedServers } from './hostrouter.js';
+import { MEMORY_PREFIX, type NodeTool } from './nodetools.js';
 import { everyoneRule, type OperatorEntry } from './operators.js';
 import { sharingTenants, type GitFlow, type McpServerSpec, type ProjectConfig, type ProjectsRegistry } from './projects.js';
 import { resolveSandboxOptions, type Mount } from './sandboxopts.js';
@@ -42,6 +57,26 @@ export const INVENTORY_SCHEMA = 1;
 
 /** Whether the environment the command runs in sets a name to a non-empty value. Never the value (D2). */
 export type Has = (name: string) => boolean;
+
+/** Whether this machine holds a value for the tool's secret `${secret:NAME}` (secrets.ts: `secrets/<tool>/<NAME>`). Never the value. */
+export type HasSecret = (tool: string, name: string) => boolean;
+
+/**
+ * One answer another node gave to `node`'s question and this node keeps (shared-tools D7, catalogue.json): what
+ * `holder` opens to this node in `organisation` (by the name a project's `organisation` field uses), as of `at`.
+ */
+export interface KeptAnswer {
+  holder: string;
+  organisation: string;
+  at: string; // ISO
+  tools: readonly { name: string; risky?: boolean }[];
+}
+
+/** What the tool part reads besides the registry; the command gives both. */
+export interface ToolInputs {
+  hasSecret?: HasSecret; // absent: no secret has a value here — never a value claimed that may not be there
+  kept?: readonly KeptAnswer[]; // absent: none kept
+}
 
 /** What the inventory reads of state.json. `Store` satisfies it; nothing here writes. */
 export type InventoryState = Pick<Store, 'getTeamAccess' | 'installerOf' | 'listOperators' | 'getProjectSettings' | 'listGrants' | 'listRoutines' | 'getConfigLoaded'>;
@@ -66,7 +101,37 @@ export interface InventoryDocument {
   at: string; // ISO, when the document was produced
   config?: ConfigPart; // the files on disk against the bot's last load; `orch inventory` always gives it
   totals: InventoryTotals; // over the projects of this document
+  // The tool part (head comment): both present, or neither, together with every project's `tools`.
+  tools?: NodeToolEntry[]; // the node's own tools, the registry's `tools` list in its order; [] when it has none
+  kept?: KeptEntry[]; // the answers other nodes gave, as kept; [] when none is
   projects: ProjectInventory[]; // in the registry's order
+}
+
+/** One of the node's own tools (shared-tools D2), shown as an MCP entry is: no credential's value. */
+export interface NodeToolEntry {
+  name: string;
+  kind: 'remote' | 'gateway'; // headers, or a gateway route whose token is minted with the installation's pair
+  url: string; // without user info, query string or fragment
+  risky: boolean; // every call waits for an approval
+  headers?: KeyRefs[]; // remote: in definition order; a `${secret:NAME}` is a ref with `secret: true`
+  token?: TokenRequest; // gateway: `client.pair` is only ever the installation's
+}
+
+/** A kept answer: what `holder` opens to this node in `organisation`, as it answered at `at`. */
+export interface KeptEntry {
+  holder: string;
+  organisation: string;
+  at: string;
+  tools: { name: string; risky: boolean }[];
+}
+
+/** A tool a project plugs in (shared-tools D3). */
+export interface PluggedEntry {
+  name: string; // its name on its holder, as `tool:<name>` names it there
+  holder?: string; // another node's tool: the node that holds it; absent: this node's own (a defined tool, or `memory-<slug>`)
+  /** Another node's tool: its holder's kept answer in the project's organisation — when it came, and whether it lists
+   *  the tool (`false`: the holder no longer opens it to this node, and refuses its calls). Absent: no answer kept. */
+  kept?: { at: string; lists: boolean };
 }
 
 /**
@@ -94,6 +159,8 @@ export interface ProjectInventory {
   sandbox: { privileged: boolean; dind: boolean; mounts: Mount[]; image?: string }; // no image: the installation's
   cli?: { version: string; source: 'project' | 'installation' }; // absent: no pin, the image's own CLI
   mcp: McpEntry[]; // the project's declared entries, in config order; [] when it declares none
+  organisation?: string; // with the tool part only, when the project names one: where its other nodes' tools are read
+  tools?: PluggedEntry[]; // with the tool part only: its `tools` field, in its order; [] when it plugs nothing
   served: ServedServer[]; // the bot's own servers a new conversation gets
   reach: Reach;
   settings: { model: InForce; effort: InForce };
@@ -114,7 +181,8 @@ export interface McpEntry {
 /** A header or environment entry: its key and the references in its value — or `literal`, a value without one. */
 export interface KeyRefs {
   key: string;
-  refs: { name: string; set: boolean }[];
+  /** `secret`: a node's tool's `${secret:NAME}`, set when the machine holds its file; otherwise an environment name. */
+  refs: { name: string; set: boolean; secret?: true }[];
   literal?: true;
 }
 
@@ -162,6 +230,8 @@ export interface InForce {
 
 // The references buildMcpServers resolves (src/mcp.ts): anything else in a value is sent as written.
 const REF = /\$\{([A-Z0-9_]+)\}/g;
+// A node's tool's headers also name `${secret:NAME}`, that tool's own secret (nodetools.ts resolves both forms).
+const TOOL_REF = /\$\{(secret:)?([A-Z0-9_]+)\}/g;
 
 /** A URL without user info, query string or fragment; anything but http(s) is not shown at all. */
 export function bareUrl(raw: string): string {
@@ -174,13 +244,24 @@ export function bareUrl(raw: string): string {
   }
 }
 
-function keyRefs(values: Record<string, string> | undefined, has: Has): KeyRefs[] | undefined {
+/** `secret`: a node's tool's own secrets, whose `${secret:NAME}` is a reference too; without it, an MCP entry's rule. */
+function keyRefs(values: Record<string, string> | undefined, has: Has, secret?: (name: string) => boolean): KeyRefs[] | undefined {
   if (!values) return undefined;
   return Object.entries(values).map(([key, v]) => {
-    const names = [...new Set([...String(v).matchAll(REF)].map((m) => m[1]!))];
-    return names.length ? { key, refs: names.map((name) => ({ name, set: has(name) })) } : { key, refs: [], literal: true as const };
+    const names = [...new Set([...String(v).matchAll(secret ? TOOL_REF : REF)].map((m) => (secret ? `${m[1] ?? ''}${m[2]!}` : m[1]!)))];
+    const refs = names.map((n) => (n.startsWith('secret:') ? { name: n.slice('secret:'.length), set: secret!(n.slice('secret:'.length)), secret: true as const } : { name: n, set: has(n) }));
+    return refs.length ? { key, refs } : { key, refs: [], literal: true as const };
   });
 }
+
+/** A gateway route's token request as shown: the token server bare, what it asks for, and the client pair. */
+const tokenRequest = (o: GatewayOAuth, client: TokenRequest['client']): TokenRequest => ({
+  url: bareUrl(o.tokenUrl),
+  ...(o.scope ? { scope: o.scope } : {}),
+  ...(o.audience ? { audience: o.audience } : {}),
+  ...(o.resource ? { resource: o.resource } : {}),
+  client,
+});
 
 /** Which client pair the project's gateway token would be minted with — the mint's own rule, over presence only. */
 function clientPair(slug: string, has: Has): TokenRequest['client'] {
@@ -198,24 +279,47 @@ export function mcpEntry(slug: string, s: McpServerSpec, has: Has): McpEntry {
   }
   const headers = keyRefs(s.headers, has);
   const gateway = s.auth === 'gateway-m2m';
-  const o = s.oauth;
   return {
     name: s.name,
     kind: gateway ? 'gateway' : 'remote',
     url: bareUrl(s.url),
     ...(headers ? { headers } : {}),
-    ...(gateway && o
-      ? {
-          token: {
-            url: bareUrl(o.tokenUrl),
-            ...(o.scope ? { scope: o.scope } : {}),
-            ...(o.audience ? { audience: o.audience } : {}),
-            ...(o.resource ? { resource: o.resource } : {}),
-            client: clientPair(slug, has),
-          },
-        }
-      : {}),
+    ...(gateway && s.oauth ? { token: tokenRequest(s.oauth, clientPair(slug, has)) } : {}),
   };
+}
+
+/**
+ * One of the node's own tools (shared-tools D2), as an MCP entry is shown: a header by its key and the names it
+ * references — `${NAME}` set in the environment, `${secret:NAME}` set when the machine holds the tool's file — and a
+ * gateway route's token with the installation's pair, the one a node's tool is minted with (nodetools.ts).
+ */
+export function nodeToolEntry(t: NodeTool, has: Has, hasSecret: HasSecret): NodeToolEntry {
+  const headers = keyRefs(t.headers, has, (name) => hasSecret(t.name, name));
+  const pair = INSTALLATION_OAUTH_ENV;
+  return {
+    name: t.name,
+    kind: t.oauth ? 'gateway' : 'remote',
+    url: bareUrl(t.url),
+    risky: t.risky,
+    ...(headers ? { headers } : {}),
+    ...(t.oauth ? { token: tokenRequest(t.oauth, has(pair.id) && has(pair.secret) ? { set: true, pair: 'installation' } : { set: false }) } : {}),
+  };
+}
+
+/**
+ * A project's `tools` field as plugged: this node's own by name; another node's (`<node>/<name>`) with its holder and
+ * the holder's kept answer in the project's organisation — the one a session's server shows its functions from
+ * (catalogue.ts): an answer in another organisation says nothing of this project.
+ */
+function pluggedOf(p: ProjectConfig, kept: readonly KeptAnswer[]): PluggedEntry[] {
+  return (p.tools ?? []).map((entry) => {
+    const slash = entry.indexOf('/');
+    if (slash < 0) return { name: entry };
+    const holder = entry.slice(0, slash);
+    const name = entry.slice(slash + 1);
+    const answer = p.organisation === undefined ? undefined : kept.find((k) => k.holder === holder && k.organisation === p.organisation);
+    return { name, holder, ...(answer ? { kept: { at: answer.at, lists: answer.tools.some((t) => t.name === name) } } : {}) };
+  });
 }
 
 /** How many unset credentials an entry has: distinct unset reference names, and a gateway route without a pair. */
@@ -281,7 +385,8 @@ function settingsOf(p: ProjectConfig, state: InventoryState, s: InventorySetting
   return { model, effort };
 }
 
-function projectInventory(reg: ProjectsRegistry, p: ProjectConfig, state: InventoryState, has: Has, s: InventorySettings, now: number): ProjectInventory {
+/** `kept`: the kept answers when the document has a tool part, undefined when it has none. */
+function projectInventory(reg: ProjectsRegistry, p: ProjectConfig, state: InventoryState, has: Has, s: InventorySettings, now: number, kept: readonly KeptAnswer[] | undefined): ProjectInventory {
   const box = resolveSandboxOptions(p.sandbox);
   const cli = p.cliVersion ? { version: p.cliVersion, source: 'project' as const } : s.cliVersion ? { version: s.cliVersion, source: 'installation' as const } : undefined;
   return {
@@ -291,6 +396,7 @@ function projectInventory(reg: ProjectsRegistry, p: ProjectConfig, state: Invent
     sandbox: { privileged: box.privileged, dind: box.dind, mounts: box.mounts, ...(box.image ? { image: box.image } : {}) },
     ...(cli ? { cli } : {}),
     mcp: (p.mcp ?? []).map((m) => mcpEntry(p.slug, m, has)),
+    ...(kept ? { ...(p.organisation ? { organisation: p.organisation } : {}), tools: pluggedOf(p, kept) } : {}),
     served: servedOf(p),
     reach: reachOf(reg, p, state, s),
     settings: settingsOf(p, state, s),
@@ -345,24 +451,49 @@ export function configPart(diskFingerprint: string, loaded: ConfigLoaded | undef
 /**
  * The inventory document of an installation, at `now`. `diskFingerprint`: configFingerprint of the registry the
  * document is built from, which the command reads; without it (a registry that is not on disk) the document has no
- * config part.
+ * config part. `tools`: what the tool part reads besides the registry (a tool's secrets, the kept answers); the
+ * document has that part only where the registry has a `tools` list or a project a `tools` field.
  */
-export function inventory(reg: ProjectsRegistry, state: InventoryState, has: Has, settings: InventorySettings, now: Date = new Date(), diskFingerprint?: string): InventoryDocument {
-  const projects = reg.projects.map((p) => projectInventory(reg, p, state, has, settings, now.getTime()));
+export function inventory(
+  reg: ProjectsRegistry,
+  state: InventoryState,
+  has: Has,
+  settings: InventorySettings,
+  now: Date = new Date(),
+  diskFingerprint?: string,
+  tools: ToolInputs = {},
+): InventoryDocument {
+  const withTools = reg.tools !== undefined || reg.projects.some((p) => p.tools !== undefined);
+  const kept = withTools ? (tools.kept ?? []) : undefined;
+  const hasSecret = tools.hasSecret ?? (() => false);
+  const projects = reg.projects.map((p) => projectInventory(reg, p, state, has, settings, now.getTime(), kept));
   return {
     schema: INVENTORY_SCHEMA,
     ...(settings.installation ? { installation: settings.installation } : {}),
     at: now.toISOString(),
     ...(diskFingerprint !== undefined ? { config: configPart(diskFingerprint, state.getConfigLoaded()) } : {}),
     totals: totalsOf(projects),
+    ...(kept
+      ? {
+          tools: (reg.tools ?? []).map((t) => nodeToolEntry(t, has, hasSecret)),
+          kept: kept.map((k) => ({ holder: k.holder, organisation: k.organisation, at: k.at, tools: k.tools.map((t) => ({ name: t.name, risky: t.risky === true })) })),
+        }
+      : {}),
     projects,
   };
 }
 
-/** The document of one project, its totals over that project alone; undefined when the document has no such slug. */
+/**
+ * The document of one project, its totals over that project alone; undefined when the document has no such slug.
+ * With the tool part, its kept answers are those the project's plugged tools read — of a holder it plugs from, in its
+ * organisation: a view of a Harbor project names no Bluefin holder, nor what that holder opens.
+ */
 export function onlyProject(doc: InventoryDocument, slug: string): InventoryDocument | undefined {
   const projects = doc.projects.filter((p) => p.slug === slug);
-  return projects.length ? { ...doc, totals: totalsOf(projects), projects } : undefined;
+  const p = projects[0];
+  if (!p) return undefined;
+  const kept = doc.kept && p.tools ? doc.kept.filter((k) => k.organisation === p.organisation && p.tools!.some((t) => t.holder === k.holder)) : undefined;
+  return { ...doc, totals: totalsOf(projects), ...(kept ? { kept } : {}), projects }; // overrides `doc.kept` in its place
 }
 
 // ── the text table ──────────────────────────────────────────────────────────────────────────────────────────
@@ -376,8 +507,19 @@ const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n =
 const minute = (iso: string): string => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 const LABEL = 10;
 
-function refsText(k: KeyRefs): string {
-  return k.literal ? 'literal value (not shown)' : k.refs.map((r) => `${r.name} (${r.set ? 'set' : 'UNSET'})`).join(', ');
+/** `tool`: the node's tool whose headers these are — an unset secret names the command that sets it there. */
+function refsText(k: KeyRefs, tool?: string): string {
+  if (k.literal) return 'literal value (not shown)';
+  return k.refs
+    .map((r) => (r.secret ? `secret ${r.name} (${r.set ? 'set' : `UNSET — calls fail until aven secret set ${tool} ${r.name} is run on this machine`})` : `${r.name} (${r.set ? 'set' : 'UNSET'})`))
+    .join(', ');
+}
+
+const pairNames = (n: { id: string; secret: string }) => `${n.id} + ${n.secret}`;
+
+function tokenLine(t: TokenRequest): string {
+  const asks = (['scope', 'audience', 'resource'] as const).filter((k) => t[k]).map((k) => ` · ${k} ${t[k]}`).join('');
+  return `  token from ${t.url}${asks}`;
 }
 
 function mcpLines(slug: string, e: McpEntry): string[] {
@@ -388,20 +530,44 @@ function mcpLines(slug: string, e: McpEntry): string[] {
   for (const v of e.env ?? []) lines.push(`  env ${v.key}: ${refsText(v)}`);
   if (e.token) {
     const t = e.token;
-    const asks = (['scope', 'audience', 'resource'] as const).filter((k) => t[k]).map((k) => ` · ${k} ${t[k]}`).join('');
-    lines.push(`  token from ${t.url}${asks}`);
+    lines.push(tokenLine(t));
     const own = oauthEnvNames(slug);
     const inst = INSTALLATION_OAUTH_ENV;
-    const names = (n: { id: string; secret: string }) => `${n.id} + ${n.secret}`;
     lines.push(
       t.client.set
-        ? `  client pair ${names(t.client.pair === 'project' ? own : inst)} (set, the ${t.client.pair === 'project' ? "project's" : "installation's"})`
+        ? `  client pair ${pairNames(t.client.pair === 'project' ? own : inst)} (set, the ${t.client.pair === 'project' ? "project's" : "installation's"})`
         : t.client.half
-          ? `  client pair UNSET — only one half of ${names(own)} is set, and a half pair never falls back to ${names(inst)}`
-          : `  client pair UNSET — neither ${names(own)} nor ${names(inst)}`,
+          ? `  client pair UNSET — only one half of ${pairNames(own)} is set, and a half pair never falls back to ${pairNames(inst)}`
+          : `  client pair UNSET — neither ${pairNames(own)} nor ${pairNames(inst)}`,
     );
   }
   return lines;
+}
+
+function nodeToolLines(t: NodeToolEntry): string[] {
+  const lines = [`${t.name} — ${t.kind === 'gateway' ? 'gateway route' : 'remote'} ${t.url}${t.risky ? ' · risky: every call waits for an approval' : ''}`];
+  for (const h of t.headers ?? []) lines.push(`  header ${h.key}: ${refsText(h, t.name)}`);
+  if (t.token) {
+    const inst = pairNames(INSTALLATION_OAUTH_ENV);
+    lines.push(tokenLine(t.token), t.token.client.set ? `  client pair ${inst} (set, the installation's)` : `  client pair UNSET — ${inst}, the installation's, which a node's tool is minted with`);
+  }
+  return lines;
+}
+
+function keptLine(k: KeptEntry): string {
+  const opens = k.tools.length ? `opens ${k.tools.map((t) => `${t.name}${t.risky ? ' (risky)' : ''}`).join(', ')}` : 'opens nothing';
+  return `${k.holder} in ${k.organisation}, answer of ${minute(k.at)} — ${opens}`;
+}
+
+/** A plugged tool, and for another node's what its holder's kept answer says — and what to do when it is not open. */
+function pluggedLine(t: PluggedEntry): string {
+  if (t.holder === undefined) return t.name.startsWith(MEMORY_PREFIX) ? `${t.name} — this node's: the memory of ${t.name.slice(MEMORY_PREFIX.length)}` : `${t.name} — this node's`;
+  const held = `${t.name} — held by ${t.holder}`;
+  if (!t.kept) return `${held}; no answer from ${t.holder} is kept: whether it opens the tool is unknown, and the agent sees none of its functions until ${t.holder} answers (at the bot's start or /aven reload)`;
+  const answer = `${t.holder}'s answer of ${minute(t.kept.at)}`;
+  return t.kept.lists
+    ? `${held}, open to this node (${answer})`
+    : `${held}, NOT OPEN to this node: ${answer} does not list it, so ${t.holder} refuses its calls — ask ${t.holder}'s owner to open it again, or take it out of the project's tools`;
 }
 
 function servedLine(s: ServedServer): string {
@@ -446,13 +612,22 @@ export function configLine(c: ConfigPart): string {
     : `Config: RELOAD PENDING — the registry or a prompt file changed after the bot loaded it at ${when}; /aven reload applies it to new conversations`;
 }
 
-/** The text table over a document: a header with the totals, a block per project, the config's state, and the NOT_COVERED line. */
+/**
+ * The text table over a document: a header with the totals, the node's tools and kept answers when the document has
+ * a tool part, a block per project, the config's state, and the NOT_COVERED line.
+ */
 export function inventoryText(doc: InventoryDocument): string {
   const t = doc.totals;
   const out = [
     `Inventory of ${doc.installation ?? 'this installation'} at ${minute(doc.at)} — ${plural(t.projects, 'project')}, ${plural(t.mcpEntries, 'MCP entry', 'MCP entries')}, ${plural(t.unsetReferences, 'unset reference')}, ${plural(t.activeGrants, 'active grant')}`,
   ];
   const row = (label: string, lines: string[]) => lines.forEach((l, i) => out.push(`  ${(i ? '' : label).padEnd(LABEL)}${l}`));
+  if (doc.tools && doc.kept) {
+    out.push('', 'this node');
+    row('tools', doc.tools.length ? doc.tools.flatMap(nodeToolLines) : ['none']);
+    // "for the projects shown": true of one project's view too, where answers of other organisations are left out.
+    row('kept', doc.kept.length ? doc.kept.map(keptLine) : ["none — no other node's answer is kept for the projects shown"]);
+  }
   for (const p of doc.projects) {
     out.push('', p.slug);
     row('repos', [`${p.repos.join(', ')} · git flow ${p.gitFlow}`]);
@@ -460,6 +635,7 @@ export function inventoryText(doc: InventoryDocument): string {
     row('sandbox', [box.join(' · '), ...p.sandbox.mounts.map((m) => `mount ${m.source} → ${m.target} (${m.mode})`)]);
     if (p.cli) row('cli', [`${p.cli.version} (the ${p.cli.source === 'project' ? "project's" : "installation's"} pin)`]);
     row('mcp', p.mcp.length ? p.mcp.flatMap((e) => mcpLines(p.slug, e)) : ['none']);
+    if (p.tools) row('tools', p.tools.length ? p.tools.map(pluggedLine) : ['none']);
     row('served', p.served.map(servedLine));
     row('reach', [...p.reach.workspaces.map(workspaceLine), operatorsLine(p.reach.operators), acceptLine(p.reach.accept), `people's MCP endpoint — ${p.reach.endpoint ? 'on' : 'off'}`]);
     row('model', [inForceText(p.settings.model)]);

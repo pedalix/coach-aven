@@ -44,15 +44,15 @@
 
 ## 3. The catalogue
 
-- [ ] 3.1 `src/nodetools.ts`: `opens(rules, tools, org, asker)`, the answer to a member node per D6 (a `call` rule
+- [x] 3.1 `src/nodetools.ts`: `opens(rules, tools, org, asker)`, the answer to a member node per D6 (a `call` rule
       in force on the tool or the node that names the organisation or a thing of the asker in it; names, risky,
       functions; no rule). Done when `src/nodetools.test.ts` has *What the VM is shown*, *Another organisation's
       rule*, *A grant for one session of the asker*, *Joining opens nothing* [needs: rules.table (session-authority 4.2)]
-- [ ] 3.2 `src/messaging/service.ts`: the holder adds 3.1 to its answer to `node`'s question, the tools beside
+- [x] 3.2 `src/messaging/service.ts`: the holder adds 3.1 to its answer to `node`'s question, the tools beside
       the cards. Done when `src/messaging/service.test.ts` answers a member node's question with the tools 3.1
       opens to it, beside whatever that answer carried before, and a node that is not one with `not a member`
       [needs: ask.question (node-login 8.2)]
-- [ ] 3.3 The asking side: a project's `organisation` field (`organisation-membership`) handed to 1.1's refusal,
+- [x] 3.3 The asking side: a project's `organisation` field (`organisation-membership`) handed to 1.1's refusal,
       so another node's tool loads only in a project of an organisation; `catalogue.json` (`cataloguePath` in
       `src/paths.ts`), asked at start and at `/aven reload` for each holder a project plugs, in that project's
       organisation, kept with its time, kept as it was when no answer comes; the question sent through
@@ -63,7 +63,7 @@
       answer*, *Taken back since* and *Nothing plugged from another node*, and `src/hostrouter.test.ts` serves
       another node's tool with the kept functions or none
       [needs: ask.peers (node-login 4.4), ask.link (node-login 5.3)] [needs: who.context (organisation-membership 6.4)]
-- [ ] 3.4 `askCatalogue(holder, org)` for a change: asks afresh, keeps the answer, and returns it, or "did not
+- [x] 3.4 `askCatalogue(holder, org)` for a change: asks afresh, keeps the answer, and returns it, or "did not
       answer", for `config-writes` to decide the plug-in. Done when a test over two nodes on the local transport
       has *A new machine* (`newMachineTest`) and a holder that does not answer [provides: tools.catalogue]
 
@@ -96,7 +96,7 @@
 
 ## 5. The picture
 
-- [ ] 5.1 `src/inventory.ts`: the node's tools (as an MCP entry, no credential's value), each project's plugged
+- [x] 5.1 `src/inventory.ts`: the node's tools (as an MCP entry, no credential's value), each project's plugged
       tools with their holder and whether the kept answer lists them, and the kept answers with their time, as
       fields added in version 1. Done when the inventory's golden test has *A plugged tool the holder no longer
       opens* and *A reader of version 1* [needs: inventory.document (agent-inventory 1.6)]

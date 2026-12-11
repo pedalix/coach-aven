@@ -27,7 +27,8 @@ import { readFileSync } from 'node:fs';
 import type { Config } from './config.js';
 import { serve } from './control.js';
 import { createAuthority, type Authority, type Link, type Organisations, type ToolEdits } from './authority.js';
-import { createChange, createChangeConfig, type Change, type ChangeConfig, type FitsFacts, type Opens } from './changeconfig.js';
+import { createChange, createChangeConfig, type Change, type ChangeConfig, type FitsFacts, type Opens, type RemoteChanges } from './changeconfig.js';
+import { createRemoteChanges, receiveChanges } from './remotechange.js';
 import { createConfigStore, type ConfigStore } from './confighistory.js';
 import { log } from './log.js';
 import { KEY_FILE } from './messaging/join.js';
@@ -84,15 +85,19 @@ export interface Plane {
   link: NodeLink;
   /** The tools plugged into projects, for their sessions and for a person's own client. */
   tools: ToolServer;
-  /** Another node's tools, once the part that calls them is built in: until then such a tool lists nothing and answers that it is not reachable yet. */
-  remote(tools: RemoteTools): void;
+  /**
+   * Another node's tools, once the parts that list and call them are built in: until then such a tool lists nothing
+   * and answers that it is not reachable yet. `riskyTool` is the holder's word on a tool as this node keeps it, for the
+   * authority: a call of a tool its holder holds risky waits for an approval here first.
+   */
+  remote(tools: RemoteTools & { riskyTool?(tool: { name: string; node?: string }): boolean }): void;
   /**
    * The changes of the configuration, where the installation lets the bot write it (CONFIG_WRITES in force); absent
    * otherwise, and then nothing of them exists. `change` is the way in (it asks a holder what it opens before a plug
    * of its tool is decided); `changeConfig` the same decision with no question to another node, for a caller that
    * cannot wait; `store` the file and its history.
    */
-  changes?: { store: ConfigStore; change: Change; changeConfig: ChangeConfig };
+  changes?: { store: ConfigStore; change: Change; changeConfig: ChangeConfig; remote: { chat: RemoteChanges; cli: RemoteChanges } };
   /** What another node opens, asked afresh for a change, once the part that asks is built in: until then a plug of another node's tool reads as not answered. */
   opens(ask: Opens): void;
   /** The organisations the node holds, as last read. */
@@ -164,7 +169,7 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
   const alert = deps.alert ?? ((text: string): void => log.warn(text));
   const link = createNodeLink({ node, state: store, contexts: () => contexts, authority: () => authority, dir, keysOf: keys, clock, proofOf, alert });
   // Another node's tools: nothing until the part that calls them plugs itself in.
-  let remote: RemoteTools | undefined;
+  let remote: (RemoteTools & { riskyTool?(tool: { name: string; node?: string }): boolean }) | undefined;
   const tools = createToolServer({
     registry: () => reg.current,
     credentials: { env, secretValue: (tool, name) => secretValue(tool, name, env), tokens: createNodeToolTokens(env) },
@@ -196,6 +201,7 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
     tz: deps.tz,
     organisations: organisationsOf(reg, node, () => contexts),
     link: deps.link ?? link,
+    remote: { risky: (t) => remote?.riskyTool?.(t) ?? false },
     // Whether the bot itself changed a project's tools: what `undo` may take back.
     ...(deps.toolEdits
       ? { toolEdits: deps.toolEdits }
@@ -213,10 +219,15 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
     const change = createChange({ ...base, opens: async (holder, org) => opens?.(holder, org) });
     // A change may plug a tool in: its functions are listed again, as at a reload, before a session wants them.
     const listed = <O>(outcome: O): O => (void tools.refresh(), outcome);
+    const made: Change = async (asks, via, by) => listed(await change(asks, via, by));
+    // A change asked by a member node is decided here, through the same way in (chat-write-path D17).
+    receiveChanges(link, { change: made, registry: () => reg.current, env });
     return {
       store: configStore,
       changeConfig: (asks, via) => listed(changeConfig(asks, via)),
-      change: async (asks, via, by) => listed(await change(asks, via, by)),
+      change: made,
+      // A change of another node's project is that node's to decide: sent as the asker's own ask, one record line here.
+      remote: { chat: createRemoteChanges({ link, record: rules.record, via: 'chat' }), cli: createRemoteChanges({ link, record: rules.record, via: 'cli' }) },
     };
   })();
   /**

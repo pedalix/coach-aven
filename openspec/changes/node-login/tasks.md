@@ -117,7 +117,7 @@ tests, and group 6 plugs the real ones in.
 - [x] 6.3 Plug block 3's check and record into `link.ts` (step 7); verify in
   `src/messaging/link.test.ts` that an ask covered by a rule is acted on and recorded, and the same
   ask without the rule is `refused: not allowed`. [needs: rules.check (session-authority 1.2), rules.record (session-authority 6.1)]
-- [ ] 6.4 Plug block 2's joining, sign-in and leaving into `aven login` and `aven logout`, with
+- [x] 6.4 Plug block 2's joining, sign-in and leaving into `aven login` and `aven logout`, with
   and without a running bot: confirm the entry shown, `--entry <file>` (another organisation's file
   refused), a second person on a held organisation, the result line and exit status, a running bot
   told through `control/` to read the contexts again, the listing made and withdrawn at its next
@@ -169,7 +169,7 @@ tests, and group 6 plugs the real ones in.
   the accept list; depth, skills and budget unchanged; verify in `src/messaging/service.test.ts`
   (`shop` opened, `caldora` refused until its rule, `write` refused, paired installations decided
   as today). [needs: rules.check (session-authority 1.2), rules.table (session-authority 4.2), rules.session (session-authority 3.2)]
-- [ ] 8.2 Answer a member node's question (`agents`, after steps 1 to 5 of the receiver's order) with
+- [x] 8.2 Answer a member node's question (`agents`, after steps 1 to 5 of the receiver's order) with
   a card for each project that an `open` rule in force opens to the organisation or to a thing of
   the asking node, with no check and no line in the record; list member nodes after pinned peers in
   `agents()`, each with the cards it answered; verify in `src/messaging/service.test.ts` with the

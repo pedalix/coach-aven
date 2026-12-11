@@ -148,7 +148,7 @@
       wrote it). Test: a value set after the definition is carried by the next call and appears in no sandbox file;
       one tool's call never carries another's secret; a defined tool whose host name resolves to 127.0.0.1 is
       refused at its first call and nothing is sent, and the same address edited in by hand is called [needs: tools.call (shared-tools 4.4)]
-- [ ] 5.4 The picture lists each tool's credential names and marks a secret with no value. Test in the inventory's
+- [x] 5.4 The picture lists each tool's credential names and marks a secret with no value. Test in the inventory's
       tests: a name in `secrets/<tool>/` counts as set; the value never appears [needs: inventory.document (agent-inventory 1.6)]
 - [ ] 5.5 `infra/deploy/ops.example/.gitignore` names `secrets/`. `docs/security.md`: where a value lives, that it
       never reaches a sandbox, a chat or another node, and what an exposed value needs. Checked by
@@ -156,19 +156,19 @@
 
 ## 6. Across nodes
 
-- [ ] 6.1 Plugging `<node>/<tool>` asks the holder's catalogue for this change and refuses when no answer comes by
+- [x] 6.1 Plugging `<node>/<tool>` asks the holder's catalogue for this change and refuses when no answer comes by
       the deadline. Tests with a stub link: an answer that lists the tool, one that does not, no answer; the plug
       in `newMachineTest`; and the stories as written, with `laptop/notes` plugged into Bluefin's `shop`:
       `writeAndUndoTest`, `addNeedsAnOpenToolTest`, `addNeedsAnApplierTest`, *One change, two lines*, *Undone*,
       *Asked by one, applied by another* and *Changed in between*
       [needs: tools.catalogue (shared-tools 3.4)] [needs: ask.link (node-login 5.3)]
-- [ ] 6.2 The receiving side: an envelope's plug, unplug or undo goes through `changeConfig` with `via: link`, and a
+- [x] 6.2 The receiving side: an envelope's plug, unplug or undo goes through `changeConfig` with `via: link`, and a
       `define` is refused. Tests: the changes in `remoteOperatorTest` and `wholeNodeRuleTest`, the refused plug in
       `leaveTakesItsRulesTest`; a leave leaves the file as it was [needs: ask.link (node-login 5.3)] [needs: who.context (organisation-membership 6.4)]
 - [ ] 6.3 `project:<node>/<slug>` in the chat verbs and on the command line sends the ask over the link, as the
       typist's own ask and never a proposal. Tests: *Typed for another node*: the answer `not allowed` reaches the
       person and no proposal is made [needs: ask.remote (node-login 7.2)]
-- [ ] 6.4 An envelope's `add`, or its undo, goes through `changeConfig` with `via: link` on the node that will have
+- [x] 6.4 An envelope's `add`, or its undo, goes through `changeConfig` with `via: link` on the node that will have
       the project, its plugs resolved there. Tests with a stub link: *Changing a context is not adding to it*; an
       add made once a rule lets the asker change `vm`'s node, and never in Harbor's context as in
       `wholeNodeRuleTest`; *A project added from afar*; *Added from afar, its secret not set*

@@ -12,7 +12,7 @@ import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Command } from 'commander';
 import { configFingerprint } from './inventory.js';
-import { inventorySettings, registerInventoryCommand } from './inventorycli.js';
+import { inventorySettings, registerInventoryCommand, secretIsSet } from './inventorycli.js';
 import { loadProjects } from './projects.js';
 import { PACKAGE_ROOT } from './paths.js';
 
@@ -291,4 +291,61 @@ test('docs: the documented commands run as written in a scratch installation dir
   const json = await orch(argv(cmd2.body), env);
   assert.equal(json.status, 0, json.stderr);
   assert.deepEqual(JSON.parse(json.stdout), JSON.parse(out2.body), 'the document on the page is what the command prints');
+});
+
+// chat-write-path 5.4 through the command: a node's tool's `${secret:NAME}` counts as set when `secrets/<tool>/<NAME>`
+// has a value by the bot's own rule (`secretIsSet` over secrets.ts `secretValue`, what a call reads): an empty file,
+// one of white space alone and one the process cannot read have none. Neither a file's value nor an environment value
+// reaches either form, for the whole picture or one project's.
+test('a tool\'s secret through the command — a name in secrets/<tool>/ with a value counts as set; no file, an empty, a blank or an unreadable one as not set; and no value appears', async () => {
+  const dir = installation({
+    'projects.config.json': JSON.stringify({
+      tools: [
+        {
+          name: 'tracker',
+          url: 'https://tracker.example/mcp',
+          headers: { Authorization: 'Bearer ${secret:TOKEN}', 'X-Team': '${secret:TEAM}', 'X-Key': '${TRACKER_KEY}', 'X-Empty': '${secret:EMPTY}', 'X-Blank': '${secret:WS}', 'X-Locked': '${secret:LOCKED}' },
+        },
+      ],
+      projects: [{ slug: 'shop', repos: ['Harbor/shop'], tools: ['tracker'] }],
+    }),
+    'secrets/tracker/TOKEN': `${MARKER}\n`,
+    'secrets/tracker/EMPTY': '', // `aven secret set` refuses an empty value: a call reads none
+    'secrets/tracker/WS': ' \n', // white space at its ends is not part of a value: none
+    'secrets/tracker/LOCKED': `${MARKER}\n`,
+    'secrets/notes/TEAM': `${MARKER}\n`, // another tool's secret of that name: not tracker's
+  });
+  chmodSync(join(dir, 'secrets/tracker/LOCKED'), 0o000); // a call fails on it ("its secrets could not be read")
+  const locked = process.getuid?.() !== 0; // root reads a file whatever its mode — and so would the bot run as root
+  mkdirSync(join(dir, 'secrets/tracker/OLD')); // a directory, not a value
+  const env = { AVEN_DIR: dir, RULES: '1', TRACKER_KEY: MARKER };
+  const table = await orch(['inventory'], env);
+  const json = await orch(['inventory', '--json'], env);
+  const one = await orch(['inventory', 'shop'], env);
+  const oneJson = await orch(['inventory', 'shop', '--json'], env);
+  for (const r of [table, json, one, oneJson]) {
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!r.stdout.includes(MARKER) && !r.stderr.includes(MARKER), 'no value of a secret file or of the environment');
+  }
+  const doc = JSON.parse(json.stdout) as { tools: { headers: unknown }[] };
+  assert.deepEqual(doc.tools[0]!.headers, [
+    { key: 'Authorization', refs: [{ name: 'TOKEN', set: true, secret: true }] },
+    { key: 'X-Team', refs: [{ name: 'TEAM', set: false, secret: true }] },
+    { key: 'X-Key', refs: [{ name: 'TRACKER_KEY', set: true }] },
+    { key: 'X-Empty', refs: [{ name: 'EMPTY', set: false, secret: true }] },
+    { key: 'X-Blank', refs: [{ name: 'WS', set: false, secret: true }] },
+    { key: 'X-Locked', refs: [{ name: 'LOCKED', set: !locked, secret: true }] },
+  ]);
+  assert.deepEqual((JSON.parse(oneJson.stdout) as typeof doc).tools, doc.tools, "one project's view shows the node's tools the same way");
+  const unset = (name: string) => new RegExp(`: secret ${name} \\(UNSET — calls fail until aven secret set tracker ${name} is run on this machine\\)\\n`);
+  for (const r of [table, one]) {
+    assert.match(r.stdout, /header Authorization: secret TOKEN \(set\)\n/);
+    for (const name of ['TEAM', 'EMPTY', 'WS', ...(locked ? ['LOCKED'] : [])]) assert.match(r.stdout, unset(name));
+  }
+  const isSet = secretIsSet({ AVEN_DIR: dir });
+  assert.deepEqual(
+    [isSet('tracker', 'TOKEN'), isSet('tracker', 'TEAM'), isSet('notes', 'TEAM'), isSet('tracker', 'OLD'), isSet('deploys', 'TOKEN'), isSet('tracker', 'EMPTY'), isSet('tracker', 'WS'), isSet('tracker', 'LOCKED')],
+    [true, false, true, false, false, false, false, !locked],
+  );
+  assert.equal(secretIsSet({ AVEN_DIR: installation({}) })('tracker', 'TOKEN'), false, 'no secrets directory at all');
 });

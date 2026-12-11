@@ -64,7 +64,7 @@ export interface Question {
  * (`authority.proving(proven, ask.from)`: the proof's person and groups count for this ask alone), what the proof
  * proved, and what the ask carried beyond its thing (`input`: a call's function and arguments, a project to add).
  * The link has checked who may before it and writes the ask's one record line after it: a handler never calls the
- * authority's `decide` or `record`. What it returns is the answer's result (`ok`; the question's: the cards). To
+ * authority's `decide` or `record`. What it returns is the answer's result (`ok`; the question's: the message of its `cards` answer, `{ cards, tools }`). To
  * refuse in words the answer may carry it throws `Refused`; anything else it throws is recorded refused, with the
  * message's first line as the reason, and leaves the ask without an answer.
  */
@@ -362,14 +362,14 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
     w.settle(r.outcome);
   }
 
-  /** The question of D14 from a member node, where a handler answers it: its cards, sealed back to the asker as `cards`. */
+  /** The question of D14 from a member node, where a handler answers it: its answer (`{ cards, tools }`), sealed back to the asker as the message of `cards`. */
   async function question(o: Opened, node: LinkNode, p: Proven, h: AskHandler<'agents'>, now: number): Promise<void> {
     const authority = deps.authority();
     if (!authority) return;
-    const cards = await h({ id: o.id, from: o.from, org: p.org }, authority.proving(p, o.from), p);
+    const message = await h({ id: o.id, from: o.from, org: p.org }, authority.proving(p, o.from), p);
     const m = toMember(o.from, p.org, node, now);
     if (!('carry' in m)) return;
-    reply({ nodes: node.nodes, reply: { to: o.from, box: m.box, sealed: { from: 'agents', to: o.sealed.from, method: 'cards', task: o.sealed.task, payload: { domain: deps.node, marks: {}, depth: 0, ...m.carry, message: { cards } } } } });
+    reply({ nodes: node.nodes, reply: { to: o.from, box: m.box, sealed: { from: 'agents', to: o.sealed.from, method: 'cards', task: o.sealed.task, payload: { domain: deps.node, marks: {}, depth: 0, ...m.carry, message } } } });
   }
 
   const dropped = (wire: WireEnvelope, drop: string): void => {

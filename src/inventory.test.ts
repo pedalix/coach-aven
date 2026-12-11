@@ -1,11 +1,12 @@
-// The inventory document and its table (OpenSpec agent-inventory, tasks 1.1–1.7, 3.1, 3.3). Pure: a registry built here, the
-// state as state.json holds it (a real Store over a temporary file), the environment as names that are set.
+// The inventory document and its table (OpenSpec agent-inventory, tasks 1.1–1.7, 3.1, 3.3; shared-tools 5.1 and
+// chat-write-path 5.4, the tool part, at the end). Pure: a registry built here, the state as state.json holds it (a
+// real Store over a temporary file), the environment as names that are set, a tool's secrets as names it holds.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { bareUrl, configFingerprint, configPart, inventory, inventoryText, NOT_COVERED, onlyProject, type InventorySettings } from './inventory.js';
+import { bareUrl, configFingerprint, configPart, inventory, inventoryText, NOT_COVERED, onlyProject, type InventoryDocument, type InventorySettings, type KeptAnswer } from './inventory.js';
 import { loadProjects, type ProjectConfig, type ProjectsRegistry } from './projects.js';
 import { Store } from './state.js';
 import { DEFAULT_GRANT_MS, type GrantRecord } from './grants.js';
@@ -409,4 +410,185 @@ test('Scenario: An installation that never recorded a load — unknown, not in f
   // A document built from a registry that is not on disk has no config part, and its table no config line.
   assert.equal('config' in inventory(twoProjects, stateWith(), hasOf({}), settings(), NOW), false);
   assert.ok(!inventoryText(inventory(twoProjects, stateWith(), hasOf({}), settings(), NOW)).includes('Config:'));
+});
+
+// ── the tool part (shared-tools 5.1, chat-write-path 5.4) ───────────────────────────────────────────────────
+// `vm`'s registry: two tools of its own, `clientsite` (Bluefin) plugging one of them and three of other nodes',
+// `ops` plugging a project's memory, `harborsite` plugging nothing. `server` answered in Bluefin; `laptop` only in Harbor.
+const vmRegistry = (): ProjectsRegistry => ({
+  tools: [
+    { name: 'tracker', url: 'https://tracker.example/mcp?team=bluefin', headers: { Authorization: 'Bearer ${secret:TOKEN}', 'X-Team': '${TRACKER_TEAM}' }, risky: false },
+    { name: 'deploys', url: 'https://gateway.example/gw/deploys/mcp', oauth: { tokenUrl: 'https://login.bluefin.example/oauth2/token', scope: 'gateway/deploys' }, risky: true },
+  ],
+  projects: [
+    project('clientsite', { repos: ['Bluefin/clientsite'], organisation: 'bluefin', tools: ['tracker', 'server/monitoring', 'server/notes', 'laptop/search'] }),
+    project('ops', { repos: ['Bluefin/ops'], tools: ['memory-clientsite'] }),
+    project('harborsite', { repos: ['Harbor/harborsite'], organisation: 'harbor' }),
+  ],
+});
+const KEPT: KeptAnswer[] = [
+  { holder: 'server', organisation: 'bluefin', at: '2026-03-02T08:00:00.000Z', tools: [{ name: 'notes' }, { name: 'orders', risky: true }] },
+  { holder: 'laptop', organisation: 'harbor', at: '2026-03-01T18:30:00.000Z', tools: [{ name: 'search' }] },
+];
+/** A tool's secrets as `secrets/<tool>/<NAME>` files would be there: `tool/NAME` entries. */
+const secretsOf = (...held: string[]) => (tool: string, name: string) => held.includes(`${tool}/${name}`);
+/** The same registry with no `tools` list and no `tools` field: today's registry. */
+const withoutTools = (reg: ProjectsRegistry): ProjectsRegistry => {
+  const { tools: _, ...rest } = reg;
+  return { ...rest, projects: reg.projects.map(({ tools: __, ...p }) => p) };
+};
+
+test('Scenario: A plugged tool the holder no longer opens — monitoring under clientsite, held by server, not open to it, and the text says what to do', () => {
+  const doc = inventory(vmRegistry(), stateWith(), hasOf({}), settings({ installation: 'vm' }), NOW, undefined, { kept: KEPT });
+  const clientsite = doc.projects[0]!;
+  assert.deepEqual(clientsite.tools, [
+    { name: 'tracker' },
+    { name: 'monitoring', holder: 'server', kept: { at: '2026-03-02T08:00:00.000Z', lists: false } },
+    { name: 'notes', holder: 'server', kept: { at: '2026-03-02T08:00:00.000Z', lists: true } },
+    { name: 'search', holder: 'laptop' }, // laptop answered in Harbor only: nothing kept for a Bluefin project
+  ]);
+  const block = inventoryText(doc).split('\nclientsite\n')[1]!.split('\n\n')[0]!;
+  assert.match(
+    block,
+    /^ {12}monitoring — held by server, NOT OPEN to this node: server's answer of 2026-03-02 08:00 UTC does not list it, so server refuses its calls — ask server's owner to open it again, or take it out of the project's tools$/m,
+  );
+  assert.match(block, /^ {2}tools {5}tracker — this node's$/m);
+  assert.match(block, /^ {12}notes — held by server, open to this node \(server's answer of 2026-03-02 08:00 UTC\)$/m);
+  assert.match(block, /^ {12}search — held by laptop; no answer from laptop is kept: whether it opens the tool is unknown/m);
+  // No answer kept at all: unknown, never open.
+  const none = inventory(vmRegistry(), stateWith(), hasOf({}), settings(), NOW);
+  assert.deepEqual(none.projects[0]!.tools![1], { name: 'monitoring', holder: 'server' });
+  assert.deepEqual(none.kept, []);
+  assert.match(inventoryText(none), /^ {2}kept {6}none — no other node's answer is kept for the projects shown$/m);
+});
+
+test('Scenario: A reader of version 1 — a document with tools keeps every field of version 1 with its value; on a registry without tools the new fields are absent', () => {
+  const reg = vmRegistry();
+  reg.projects[0]!.mcp = [
+    { name: 'gw', url: 'https://gateway.example/gw/clientsite/mcp', headers: { Authorization: 'Bearer ${GATEWAY_KEY}', 'X-Org': 'bluefin' } },
+    { name: 'orders', url: 'https://gateway.example/gw/orders/mcp', auth: 'gateway-m2m', oauth: { tokenUrl: 'https://login.bluefin.example/oauth2/token', scope: 'gateway/orders' } },
+  ];
+  const state = stateWith({ grants: { 'clientsite:workflows': grant({ slug: 'clientsite' }) } });
+  const s = settings({ installation: 'vm', homeTenants: ['T0BLUEFIN'] });
+  const withTools = inventory(reg, state, hasOf({ TRACKER_TEAM: 'x' }), s, NOW, 'c'.repeat(64), { hasSecret: secretsOf('tracker/TOKEN'), kept: KEPT });
+  const today = inventory(withoutTools(reg), state, hasOf({ TRACKER_TEAM: 'x' }), s, NOW, 'c'.repeat(64));
+  // A program written for version 1 reads the same document once it ignores what it does not know.
+  const parsed = JSON.parse(JSON.stringify(withTools)) as InventoryDocument;
+  assert.equal(parsed.schema, 1);
+  const { tools, kept, ...known } = parsed;
+  assert.ok(tools && kept, 'the new fields are there');
+  assert.equal(parsed.projects[0]!.organisation, 'bluefin', "a project's organisation, with the tool part");
+  assert.deepEqual({ ...known, projects: known.projects.map(({ tools: _, organisation: __, ...p }) => p) }, JSON.parse(JSON.stringify(today)), 'every field it knew, with its value');
+  // Without tools: the new fields absent, not empty — and the secrets and kept answers handed in change nothing.
+  const handedIn = inventory(withoutTools(reg), state, hasOf({ TRACKER_TEAM: 'x' }), s, NOW, 'c'.repeat(64), { hasSecret: () => true, kept: KEPT });
+  for (const doc of [today, handedIn]) {
+    assert.equal('tools' in doc, false);
+    assert.equal('kept' in doc, false);
+    assert.ok(doc.projects.every((p) => !('tools' in p) && !('organisation' in p)), "the registry's organisation is not shown without the tool part");
+    assert.equal('kept' in onlyProject(doc, 'clientsite')!, false, 'nor added by naming one project');
+  }
+  assert.equal(JSON.stringify(handedIn, null, 2), JSON.stringify(today, null, 2), 'the JSON form, byte for byte');
+  assert.equal(inventoryText(handedIn), inventoryText(today), 'the text form, byte for byte');
+  assert.ok(!inventoryText(today).includes('this node'));
+  // The totals keep their meaning: over the projects' MCP entries, not the node's tools.
+  assert.deepEqual(withTools.totals, today.totals);
+  // One project named, on a registry without tools: the same view as before the tool part.
+  assert.equal(JSON.stringify(onlyProject(handedIn, 'clientsite')), JSON.stringify(onlyProject(today, 'clientsite')));
+});
+
+test("Scenario: One project can be named — with the tool part, its view keeps the node's own tools and only the kept answers its plugged tools read: none of another organisation", () => {
+  const kept: KeptAnswer[] = [...KEPT, { holder: 'quay', organisation: 'harbor', at: '2026-03-02T08:00:00.000Z', tools: [{ name: 'tides' }] }];
+  const doc = inventory(vmRegistry(), stateWith(), hasOf({}), settings({ installation: 'vm' }), NOW, undefined, { kept });
+  const holders = (d: InventoryDocument) => d.kept!.map((k) => `${k.holder} in ${k.organisation}`);
+  assert.deepEqual(holders(doc), ['server in bluefin', 'laptop in harbor', 'quay in harbor'], 'the whole picture: every kept answer');
+  // harborsite (Harbor) plugs nothing: no kept answer is its, and its view names no other holder nor what it opens.
+  const harbor = onlyProject(doc, 'harborsite')!;
+  assert.deepEqual(harbor.kept, []);
+  assert.deepEqual(harbor.tools, doc.tools, "the node's own tools are the node's (shared-tools D19): in every project's view");
+  const text = inventoryText(harbor);
+  assert.match(text, /^ {2}kept {6}none — no other node's answer is kept for the projects shown$/m);
+  for (const other of ['server', 'laptop', 'quay', 'notes', 'orders', 'tides', ' in bluefin']) assert.ok(!text.includes(other), `${other} in: ${text}`);
+  const json = JSON.stringify(harbor);
+  for (const other of ['"holder"', ':"server"', 'laptop', 'quay', 'notes', 'orders', 'tides']) assert.ok(!json.includes(other), `${other} in: ${json}`);
+  // clientsite (Bluefin) plugs server's and laptop's tools: server's Bluefin answer alone — laptop answered in Harbor only.
+  assert.deepEqual(holders(onlyProject(doc, 'clientsite')!), ['server in bluefin']);
+  assert.match(inventoryText(onlyProject(doc, 'clientsite')!), /^ {2}kept {6}server in bluefin, answer of 2026-03-02 08:00 UTC — opens notes, orders \(risky\)$/m);
+  // A Harbor project plugging laptop's tool reads laptop's Harbor answer, not quay's: a holder it does not plug from.
+  const reg = vmRegistry();
+  reg.projects[2]!.tools = ['laptop/search'];
+  assert.deepEqual(holders(onlyProject(inventory(reg, stateWith(), hasOf({}), settings(), NOW, undefined, { kept }), 'harborsite')!), ['laptop in harbor']);
+  // ops names no organisation (it plugs a memory alone): another node's answer is never its.
+  assert.deepEqual(onlyProject(doc, 'ops')!.kept, []);
+  assert.equal('organisation' in onlyProject(doc, 'ops')!.projects[0]!, false);
+  assert.equal(onlyProject(doc, 'stray'), undefined);
+});
+
+test("the node's tools — as an MCP entry is shown: name, bare address, risky, the names its credentials reference and whether each is set", () => {
+  const doc = inventory(vmRegistry(), stateWith(), hasOf({ TRACKER_TEAM: 'x' }), settings(), NOW, undefined, { hasSecret: secretsOf('tracker/TOKEN'), kept: KEPT });
+  assert.deepEqual(doc.tools, [
+    {
+      name: 'tracker',
+      kind: 'remote',
+      url: 'https://tracker.example/mcp',
+      risky: false,
+      headers: [
+        { key: 'Authorization', refs: [{ name: 'TOKEN', set: true, secret: true }] },
+        { key: 'X-Team', refs: [{ name: 'TRACKER_TEAM', set: true }] },
+      ],
+    },
+    { name: 'deploys', kind: 'gateway', url: 'https://gateway.example/gw/deploys/mcp', risky: true, token: { url: 'https://login.bluefin.example/oauth2/token', scope: 'gateway/deploys', client: { set: false } } },
+  ]);
+  assert.deepEqual(doc.kept, [
+    { holder: 'server', organisation: 'bluefin', at: '2026-03-02T08:00:00.000Z', tools: [{ name: 'notes', risky: false }, { name: 'orders', risky: true }] },
+    { holder: 'laptop', organisation: 'harbor', at: '2026-03-01T18:30:00.000Z', tools: [{ name: 'search', risky: false }] },
+  ]);
+  // A gateway route of the node is minted with the installation's pair alone: a project's pair never counts.
+  const pair = (env: Record<string, string>) => inventory(vmRegistry(), stateWith(), hasOf(env), settings(), NOW).tools![1]!.token!.client;
+  assert.deepEqual(pair({ GATEWAY_OAUTH_ID: 'a', GATEWAY_OAUTH_SECRET: 'b' }), { set: true, pair: 'installation' });
+  assert.deepEqual(pair({ GATEWAY_OAUTH_ID: 'a' }), { set: false });
+  assert.deepEqual(pair({ GATEWAY_OAUTH_CLIENTSITE_ID: 'a', GATEWAY_OAUTH_CLIENTSITE_SECRET: 'b' }), { set: false });
+  // A secret is the tool's own: another tool's file of that name sets nothing here.
+  assert.equal(inventory(vmRegistry(), stateWith(), hasOf({}), settings(), NOW, undefined, { hasSecret: secretsOf('deploys/TOKEN') }).tools![0]!.headers![0]!.refs[0]!.set, false);
+  // Without a predicate no secret reads set: never a value claimed that may not be there.
+  assert.equal(inventory(vmRegistry(), stateWith(), hasOf({}), settings(), NOW).tools![0]!.headers![0]!.refs[0]!.set, false);
+  // An MCP entry's `${secret:NAME}` is no reference: buildMcpServers sends it as written, so it stays a literal.
+  const entry = inventory({ projects: [project('shop', { mcp: [{ name: 'gw', url: 'https://gateway.example/mcp', headers: { Authorization: 'Bearer ${secret:TOKEN}' } }] })] }, stateWith(), hasOf({}), settings(), NOW);
+  assert.deepEqual(entry.projects[0]!.mcp[0]!.headers, [{ key: 'Authorization', refs: [], literal: true }]);
+});
+
+test('Scenario: Not set yet — the picture lists a secret with no value on this machine as unset, names the command that sets it, and counts a set one as set', () => {
+  const unset = inventoryText(inventory(vmRegistry(), stateWith(), hasOf({}), settings(), NOW, undefined, { hasSecret: secretsOf() }));
+  assert.match(unset, /^ {14}header Authorization: secret TOKEN \(UNSET — calls fail until aven secret set tracker TOKEN is run on this machine\)$/m);
+  assert.match(unset, /^ {14}header X-Team: TRACKER_TEAM \(UNSET\)$/m);
+  assert.match(unset, /^ {14}client pair UNSET — GATEWAY_OAUTH_ID \+ GATEWAY_OAUTH_SECRET, the installation's, which a node's tool is minted with$/m);
+  const set = inventoryText(inventory(vmRegistry(), stateWith(), hasOf({ GATEWAY_OAUTH_ID: 'a', GATEWAY_OAUTH_SECRET: 'b' }), settings(), NOW, undefined, { hasSecret: secretsOf('tracker/TOKEN') }));
+  assert.match(set, /^ {14}header Authorization: secret TOKEN \(set\)$/m);
+  assert.match(set, /^ {14}client pair GATEWAY_OAUTH_ID \+ GATEWAY_OAUTH_SECRET \(set, the installation's\)$/m);
+});
+
+test("no secret in the tool part: a marker in every header, environment value, address and the kept answers' neighbours is in neither form", () => {
+  const M = 'ZZMARKERZZ';
+  const reg: ProjectsRegistry = {
+    tools: [
+      { name: 'tracker', url: `https://tracker.example/mcp?key=${M}#${M}`, headers: { Authorization: `Bearer \${secret:TOKEN}-${M}`, 'X-Key': `\${TRACKER_KEY}${M}`, 'X-Org': M }, risky: false },
+      { name: 'deploys', url: `https://gateway.example/gw/deploys/mcp?k=${M}`, oauth: { tokenUrl: `https://login.bluefin.example/token?x=${M}`, scope: 'gateway/deploys' }, risky: true },
+    ],
+    projects: [project('clientsite', { organisation: 'bluefin', tools: ['tracker', 'server/monitoring'] })],
+  };
+  const doc = inventory(reg, stateWith(), hasOf({ TRACKER_KEY: M, GATEWAY_OAUTH_ID: M, GATEWAY_OAUTH_SECRET: M }), settings(), NOW, undefined, { hasSecret: () => true, kept: KEPT });
+  const json = JSON.stringify(doc, null, 2);
+  const text = inventoryText(doc);
+  assert.ok(!json.includes(M), json);
+  assert.ok(!text.includes(M), text);
+  assert.match(text, /header Authorization: secret TOKEN \(set\)/, 'the names are there, the values are not');
+  assert.match(text, /header X-Org: literal value \(not shown\)/);
+});
+
+test('the text table with tools — a golden text: this node\'s tools and kept answers, then each project\'s plugged tools', () => {
+  const doc = inventory(vmRegistry(), stateWith(), hasOf({ TRACKER_TEAM: 'x' }), settings({ installation: 'vm', homeTenants: ['T0BLUEFIN'] }), NOW, undefined, { hasSecret: secretsOf(), kept: KEPT });
+  const text = inventoryText(doc);
+  const golden = new URL('./fixtures/inventory/tools.txt', import.meta.url);
+  if (process.env.UPDATE_SNAPSHOTS === '1') writeFileSync(golden, `${text}\n`);
+  assert.equal(`${text}\n`, readFileSync(golden, 'utf8'), 'the table changed — re-snapshot on purpose with UPDATE_SNAPSHOTS=1');
+  assert.equal(text.split('\n').at(-1), NOT_COVERED);
 });

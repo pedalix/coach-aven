@@ -29,8 +29,14 @@
 // wherever the node's own tools are looked up (`nodeToolsOf`), so plugging, rules, calls and the record treat it
 // as any tool of the node. What sets it apart is its organisation: it belongs to its project's, not to the node
 // at large, so a project of another organisation cannot plug it in (`inOrganisation`).
+//
+// What the node opens to a member node (D6, `opens`) is the answer to `node`'s question, read from the rules and
+// needing none of its own: each tool on which, or on whose node, a `call` rule in force names the question's
+// organisation or a thing of the asking node — the model's `available`, its second half. It names the tool, the
+// holder's risky mark and the functions, never the rule or who may call: a call can still be refused.
 import { createTokenCache, INSTALLATION_OAUTH_ENV, oauthMint, resolveOAuthCredentials, validateGatewayOAuth, type GatewayOAuth, type GatewayProjectView } from './gwtoken.js';
 import { callTool, errorClass, headerValues, listTools, redact, REDACTED, toolError, type McpTool, type ToolResult } from './mcpprobe.js';
+import { inForce, opensTo, within, type Facts, type Rule, type Thing, type Verb } from './rules.js';
 import { SOURCES_SERVER_NAME } from './sources/mcp.js';
 
 export { redact, REDACTED };
@@ -159,6 +165,57 @@ export function nodeToolsOf(reg: { tools?: readonly NodeTool[]; projects: readon
  * organisation (every defined one, a local project's memory) belongs to the node and is never held back by it.
  */
 export const inOrganisation = (t: { name: string; organisation?: string }, org: string | undefined): boolean => !t.organisation || !org || t.organisation === org;
+
+// ── What the node opens to a member node (D6) ──────────────────────────────────────────────────────
+
+/** One tool as the answer to a member node's question shows it, and as the asking node keeps it (D6, D7): no rule, nobody. */
+export interface OpenedTool {
+  name: string;
+  /** The holder's own word, from its definition (D11). */
+  risky: boolean;
+  /** What its server last listed (a memory's two). */
+  functions: readonly McpTool[];
+}
+
+/**
+ * Whether a rule in force lets `verb` on `thing`, or on what holds it, to the organisation `org` or to a thing of the
+ * node `asker`: what the check could let through from that node in that organisation's name (the model's `opensTo`,
+ * as `available` reads it). Who on that node may is not asked: the answer names things, not people.
+ */
+export const openTo = (rules: readonly Rule[], verb: Verb, thing: Thing, org: string, asker: string, f: Facts): boolean =>
+  rules.some((r) => r.may === verb && within(thing, r.on, f) && inForce(r, f) && opensTo(r.who, org, asker, f));
+
+/**
+ * The tools this node opens to the member node `asker` that asks in the organisation `org` (by name, as its rules
+ * call it), with their functions: `functions` is asked only for the tools opened, so a server nobody opened is never
+ * listed for another node. A project's memory is answered like any tool, and never in another organisation's name.
+ */
+export async function opens(
+  rules: readonly Rule[],
+  tools: readonly OwnTool[],
+  org: string,
+  asker: string,
+  f: Facts,
+  functions: (t: OwnTool) => Promise<readonly McpTool[]>,
+): Promise<OpenedTool[]> {
+  const open = tools.filter((t) => inOrganisation(t, org) && openTo(rules, 'call', { kind: 'tool', name: t.name }, org, asker, f));
+  return Promise.all(open.map(async (t) => ({ name: t.name, risky: t.risky, functions: await functions(t) })));
+}
+
+const plain = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+
+/**
+ * A tool as another node's answer carried it, or as `catalogue.json` kept it: its name a tool's name, its mark a
+ * boolean; a function without a name is dropped, not the tool, and nothing but a function's name, description and
+ * input schema is kept. Undefined for anything else: another node's word is read, never trusted for its shape.
+ */
+export function parseOpenedTool(x: unknown): OpenedTool | undefined {
+  if (!plain(x) || typeof x.name !== 'string' || !TOOL_NAME.test(x.name) || typeof x.risky !== 'boolean' || !Array.isArray(x.functions)) return undefined;
+  const functions = x.functions
+    .filter((fn): fn is Record<string, unknown> & { name: string } => plain(fn) && typeof fn.name === 'string' && fn.name !== '')
+    .map((fn): McpTool => ({ name: fn.name, ...(typeof fn.description === 'string' ? { description: fn.description } : {}), ...(fn.inputSchema !== undefined ? { inputSchema: fn.inputSchema } : {}) }));
+  return { name: x.name, risky: x.risky, functions };
+}
 
 /**
  * A project's `tools` field (absent: none): `<name>` for one of `own`, `<node>/<name>` for another node's.

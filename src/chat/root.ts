@@ -21,6 +21,10 @@ import { createPollers, ROUTINE_TZ, type Pollers } from '../pollers.js';
 import { createHostRouter } from '../hostrouter.js';
 import { loadedFingerprint, recordLoad } from './core/operate.js';
 import { messagingRuntime, type MessagingRuntime } from '../messaging/runtime.js';
+import { memberNodes } from '../messaging/service.js';
+import { createCatalogue } from '../catalogue.js';
+import { notReachable } from '../toolserve.js';
+import { cataloguePath } from '../paths.js';
 import { UsageLog } from '../metering.js';
 import { createPlane, type Plane } from '../plane.js';
 import { CONTEXTS_OP, handleContextsRequest } from '../avencli.js';
@@ -150,7 +154,22 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
   // the service is started once the engine exists. Nothing reaches it without a `messaging` block.
   // With the plane: the link between nodes rides the runtime's transport, a project's plugged tools are routes of its
   // sessions, and every call a session makes on a served route is put to the node's authority first.
-  const runtime = messagingRuntime({ cfg, store, reg, home: () => def.homeTenantId(), platform: defaultName, ...(plane ? { link: plane.link } : {}) });
+  const runtime = messagingRuntime({
+    cfg, store, reg, home: () => def.homeTenantId(), platform: defaultName,
+    // With the plane: the link, and the member nodes whose question the service answers (what this node opens) and asks.
+    ...(plane ? { link: plane.link, nodes: memberNodes({ link: plane.link, state: store, contexts: () => plane.contexts(), node: plane.node, functions: (t) => plane.tools.ownFunctions(t.name) }) } : {}),
+  });
+  // What the organisations' other nodes open to this one, kept per holder (shared-tools D6): asked at start, at a
+  // reload, and afresh for a change that plugs another node's tool in; another node's plugged tool lists what the
+  // kept answer says. Nothing is asked, and no file written, while no project plugs another node's tool.
+  const catalogue = plane
+    ? createCatalogue({ path: cataloguePath(), node: plane.node, projects: () => reg.current.projects, orgs: () => plane.contexts(), ask: async (holder, org) => (await runtime.messaging()?.question(holder, org))?.tools })
+    : undefined;
+  if (plane && catalogue) {
+    plane.opens(catalogue.askCatalogue);
+    // The listing half of another node's tools is the kept answer; the call half is sent over the link (shared-tools 4.1).
+    plane.remote({ functions: catalogue.functions, risky: catalogue.risky, riskyTool: catalogue.riskyTool, call: async (n, name) => notReachable(`${n}/${name}`) });
+  }
   // The node's organisations are read at start, at `/aven reload` and when the command line says they changed
   // (`aven login`, `aven logout`): after each read the node lists itself at the hub again, or withdraws.
   const orgsRead = async (): Promise<void> => {
@@ -164,6 +183,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
           void orgsRead().catch((e) => log.error(`organisations: ${e instanceof Error ? e.message : String(e)}`));
           // The registry in force has been swapped by now: what its plugged tools list is asked again (shared-tools D3).
           void plane.tools.refresh();
+          void catalogue?.refresh();
           return runtime.reload();
         },
       }
@@ -196,6 +216,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
     return s.driverFor(ref.tenantId);
   };
   messaging.start({ engine, driverFor, usageLog: new UsageLog(), tz: ROUTINE_TZ });
+  void catalogue?.refresh();
   const pollers = createPollers(cfg, store, reg, driverFor, engine, channelsOf.get(defaultName)!, () => def.homeTenantId(), {
     channelsFor: (name) => channelsOf.get(name),
     defaultSurface: defaultName,

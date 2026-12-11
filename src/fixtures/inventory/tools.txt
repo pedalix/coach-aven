@@ -1,0 +1,61 @@
+Inventory of vm at 2026-03-02 14:10 UTC — 3 projects, 0 MCP entries, 0 unset references, 0 active grants
+
+this node
+  tools     tracker — remote https://tracker.example/mcp
+              header Authorization: secret TOKEN (UNSET — calls fail until aven secret set tracker TOKEN is run on this machine)
+              header X-Team: TRACKER_TEAM (set)
+            deploys — gateway route https://gateway.example/gw/deploys/mcp · risky: every call waits for an approval
+              token from https://login.bluefin.example/oauth2/token · scope gateway/deploys
+              client pair UNSET — GATEWAY_OAUTH_ID + GATEWAY_OAUTH_SECRET, the installation's, which a node's tool is minted with
+  kept      server in bluefin, answer of 2026-03-02 08:00 UTC — opens notes, orders (risky)
+            laptop in harbor, answer of 2026-03-01 18:30 UTC — opens search
+
+clientsite
+  repos     Bluefin/clientsite · git flow pr
+  sandbox   plain container · the installation's image
+  mcp       none
+  tools     tracker — this node's
+            monitoring — held by server, NOT OPEN to this node: server's answer of 2026-03-02 08:00 UTC does not list it, so server refuses its calls — ask server's owner to open it again, or take it out of the project's tools
+            notes — held by server, open to this node (server's answer of 2026-03-02 08:00 UTC)
+            search — held by laptop; no answer from laptop is kept: whether it opens the tool is unknown, and the agent sees none of its functions until laptop answers (at the bot's start or /aven reload)
+  served    host — brain_history
+  reach     workspace T0BLUEFIN (home) — open
+            operators — everyone in the home workspace (nobody named)
+            accepts — no agent and no person
+            people's MCP endpoint — off
+  model     the CLI's default
+  effort    the CLI's default
+  grants    none
+  routines  none
+
+ops
+  repos     Bluefin/ops · git flow pr
+  sandbox   plain container · the installation's image
+  mcp       none
+  tools     memory-clientsite — this node's: the memory of clientsite
+  served    host — brain_history
+  reach     workspace T0BLUEFIN (home) — open
+            operators — everyone in the home workspace (nobody named)
+            accepts — no agent and no person
+            people's MCP endpoint — off
+  model     the CLI's default
+  effort    the CLI's default
+  grants    none
+  routines  none
+
+harborsite
+  repos     Harbor/harborsite · git flow pr
+  sandbox   plain container · the installation's image
+  mcp       none
+  tools     none
+  served    host — brain_history
+  reach     workspace T0BLUEFIN (home) — open
+            operators — everyone in the home workspace (nobody named)
+            accepts — no agent and no person
+            people's MCP endpoint — off
+  model     the CLI's default
+  effort    the CLI's default
+  grants    none
+  routines  none
+
+Not covered: what an agent installed or signed in to inside its sandbox, and which tools a remote entry or a gateway route offers — this is what each agent is configured with, not what it has done.

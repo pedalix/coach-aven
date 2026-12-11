@@ -19,15 +19,20 @@ import {
   listNodeTool,
   MEMORY_PREFIX,
   nodeToolsOf,
+  opens,
   parseNodeTools,
+  parseOpenedTool,
   parsePluggedTools,
   redact,
   toolCredentials,
   toolTokensInSandboxes,
   type NodeTool,
   type NodeToolDeps,
+  type OwnTool,
   type ProjectToolsView,
 } from './nodetools.js';
+import type { McpTool } from './mcpprobe.js';
+import { parseRule, type Facts, type Rule } from './rules.js';
 import { secretValue, setSecret, unsetSecret } from './secrets.js';
 import { HOST_SERVER_NAME } from './hostrouter.js';
 import { SOURCES_SERVER_NAME } from './sources/mcp.js';
@@ -200,6 +205,97 @@ test('a registry without a `tools` field and with no project plugging a memory p
   for (const p of LAPTOP.projects) assert.deepEqual(parsePluggedTools(undefined, view(p.slug, p.organisation), nodeToolsOf({ projects: LAPTOP.projects })), []);
 });
 
+// ── A holder answers what it opens to a member node (3.1) ────────────────────────────────────────
+// The holder's rules as its table holds them (written by Mira at 14:00), its facts at the time of the question; the
+// functions its servers last listed come from `listed`, which keeps who was asked.
+
+const T14 = Date.UTC(2026, 11, 10, 14, 0);
+const factsAt = (node: string, now: number): Facts => ({
+  node, nodes: [node], now, maxGrant: 4 * 3_600_000,
+  operator: () => false, sessionProject: () => '', owner: () => '', projectOrg: () => '', holds: () => true,
+  validSignIns: () => [], plugged: () => new Set(), risky: () => false, lastToolEdit: () => false, peer: () => false, localGroups: () => new Set(),
+});
+const written = (...texts: string[]): Rule[] =>
+  texts.map((text) => {
+    const r = parseRule(text, T14, 'UTC');
+    assert.ok(!('error' in r), text);
+    return { ...r, since: T14, by: 'slack:U0MIRA' };
+  });
+const FUNCTIONS: Record<string, McpTool[]> = {
+  orders: [{ name: 'place_order', description: 'Place an order', inputSchema: { type: 'object', properties: { sku: { type: 'string' } } } }],
+  monitoring: [{ name: 'error_rate' }],
+  notes: [{ name: 'search' }],
+};
+function listed(): { asked: string[]; functions: (t: OwnTool) => Promise<readonly McpTool[]> } {
+  const asked: string[] = [];
+  return { asked, functions: async (t) => (asked.push(t.name), FUNCTIONS[t.name] ?? [{ name: 'records' }, { name: 'record' }]) };
+}
+/** `server`: Bluefin's shop; monitoring, and orders, which is risky. */
+const SERVER = nodeToolsOf({ tools: [MONITORING, ORDERS], projects: [{ slug: 'shop', organisation: 'bluefin' }] });
+
+test('Scenario: What the VM is shown — `orders`, risky, with its functions, and not `monitoring`: a rule for `server`\'s own project opens nothing to `vm`', async () => {
+  const rules = written('bluefin:group:operators call tool:orders', 'project:shop call tool:monitoring');
+  const l = listed();
+  const shown = await opens(rules, SERVER, 'bluefin', 'vm', factsAt('server', T14 + 60_000), l.functions);
+  assert.deepEqual(shown, [{ name: 'orders', risky: true, functions: FUNCTIONS.orders }]);
+  assert.deepEqual(l.asked, ['orders'], 'only an opened tool\'s server is listed for another node');
+  assert.deepEqual(Object.keys(shown[0]!).sort(), ['functions', 'name', 'risky'], 'no rule, nobody');
+  // A rule on the tool's node opens it as a rule on the tool does; one written with the node's own prefix names the same tool.
+  assert.deepEqual((await opens(written('nodes:bluefin call node'), SERVER, 'bluefin', 'vm', factsAt('server', T14), l.functions)).map((t) => t.name), ['monitoring', 'orders', 'memory-shop']);
+  assert.deepEqual((await opens(written('nodes:bluefin call tool:server/monitoring'), SERVER, 'bluefin', 'vm', factsAt('server', T14), l.functions)).map((t) => t.name), ['monitoring']);
+  assert.deepEqual((await opens(written('project:vm/clientsite call tool:monitoring'), SERVER, 'bluefin', 'vm', factsAt('server', T14), l.functions)).map((t) => t.name), ['monitoring'], 'a thing of the asking node');
+});
+
+test('Scenario: Another organisation\'s rule — `laptop` holds `nodes:harbor call tool:notes`, and `server` asks in Bluefin\'s name: no `notes`', async () => {
+  const rules = written('nodes:harbor call tool:notes');
+  const f = factsAt('laptop', T14 + 60_000);
+  assert.deepEqual(await opens(rules, nodeToolsOf(LAPTOP), 'bluefin', 'server', f, listed().functions), []);
+  assert.deepEqual((await opens(rules, nodeToolsOf(LAPTOP), 'harbor', 'server', f, listed().functions)).map((t) => t.name), ['notes'], 'asked in Harbor\'s name, it is');
+});
+
+test('Scenario: A grant for one session of the asker — `session:vm/thread:1733832000.1234 call tool:orders until 16:00`, asked at 15:00: `orders` is listed; at 16:00, or to another node, it is not', async () => {
+  const rules = written('session:vm/thread:1733832000.1234 call tool:orders until 16:00');
+  const at15 = factsAt('server', Date.UTC(2026, 11, 10, 15, 0));
+  assert.deepEqual(await opens(rules, SERVER, 'bluefin', 'vm', at15, listed().functions), [{ name: 'orders', risky: true, functions: FUNCTIONS.orders }]);
+  assert.deepEqual(await opens(rules, SERVER, 'bluefin', 'laptop', at15, listed().functions), [], 'a grant for a session of vm opens nothing to laptop');
+  assert.deepEqual(await opens(rules, SERVER, 'bluefin', 'vm', factsAt('server', Date.UTC(2026, 11, 10, 16, 0)), listed().functions), [], 'no longer in force');
+});
+
+test('Scenario: Joining opens nothing — `vm` joined Bluefin, and no `call` rule on `server` names Bluefin or a thing of `vm`: no tool, and no server listed', async () => {
+  const l = listed();
+  const rules = written(
+    'project:shop call tool:monitoring', // the holder's own project
+    'slack:* call tool:orders', // its own chat's people
+    'nodes:harbor call tool:monitoring', // another organisation's nodes
+    'nodes:bluefin open project:shop', // another verb
+    'bluefin:group:staff call context:bluefin', // a context holds no tool (D5)
+  );
+  assert.deepEqual(await opens(rules, SERVER, 'bluefin', 'vm', factsAt('server', T14 + 60_000), l.functions), []);
+  assert.deepEqual(await opens([], SERVER, 'bluefin', 'vm', factsAt('server', T14), l.functions), [], 'no rule at all');
+  assert.deepEqual(l.asked, []);
+});
+
+test('Harbor\'s memory beside a Bluefin project, the answer\'s part — with `bluefin:group:staff call node`, Bluefin\'s question lists `notes`, `memory-caldora` and the local `memory-ops`, never `memory-harborsite`', async () => {
+  const shown = await opens(written('bluefin:group:staff call node'), nodeToolsOf(LAPTOP), 'bluefin', 'server', factsAt('laptop', T14), listed().functions);
+  assert.deepEqual(shown.map((t) => [t.name, t.risky, t.functions.map((x) => x.name)]), [
+    ['notes', false, ['search']],
+    ['memory-caldora', false, ['records', 'record']],
+    ['memory-ops', false, ['records', 'record']],
+  ]);
+  const harbor = await opens(written('nodes:bluefin call tool:memory-harborsite'), nodeToolsOf(LAPTOP), 'bluefin', 'server', factsAt('laptop', T14), listed().functions);
+  assert.deepEqual(harbor, [], 'not even a rule that names it opens it across organisations');
+});
+
+test('parseOpenedTool: a tool\'s name, a boolean mark and its functions\' name, description and schema; a function without a name is dropped, anything else is no tool', () => {
+  const fn = { name: 'error_rate', description: 'Errors per minute', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } };
+  assert.deepEqual(parseOpenedTool({ name: 'monitoring', risky: false, functions: [fn, { description: 'no name' }, 'x', { name: '' }] }), {
+    name: 'monitoring', risky: false, functions: [{ name: 'error_rate', description: 'Errors per minute', inputSchema: { type: 'object' } }],
+  });
+  for (const bad of [null, [], 'monitoring', { name: 'two words', risky: false, functions: [] }, { name: 'monitoring', risky: 'no', functions: [] }, { name: 'monitoring', risky: false }]) {
+    assert.equal(parseOpenedTool(bad), undefined, JSON.stringify(bad));
+  }
+});
+
 // ── The credential stays with its holder ─────────────────────────────────────────────────────────
 
 const MARK = 'MARKER-c41f';
@@ -343,8 +439,9 @@ test('Scenario: A gateway route as a tool — the bot mints the route\'s token w
 
 test('the call path reaches no file and no sandbox: nodetools.ts and mcpprobe.ts import neither the file system nor a sandbox driver', () => {
   const imports = (f: string) => [...readFileSync(new URL(f, import.meta.url), 'utf8').matchAll(/^import .* from '([^']+)';$/gm)].map((m) => m[1]);
-  assert.deepEqual(imports('./nodetools.ts'), ['./gwtoken.js', './mcpprobe.js', './sources/mcp.js']);
+  assert.deepEqual(imports('./nodetools.ts'), ['./gwtoken.js', './mcpprobe.js', './rules.js', './sources/mcp.js']);
   assert.deepEqual(imports('./mcpprobe.ts'), ['./hosttools.js']);
+  assert.deepEqual(imports('./rules.ts'), [], 'the kernel (what is opened to a member node) imports nothing');
   assert.ok(!/from 'node:/.test(readFileSync(new URL('./gwtoken.ts', import.meta.url), 'utf8')), 'the mint writes nothing either');
 });
 

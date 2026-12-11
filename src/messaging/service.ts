@@ -33,13 +33,19 @@ import { isSkillId, isTerminal, parseCard, parseMessage, parseStatus, textMessag
 import { messagingLimits, type MessagingConfig } from './config.js';
 import { emit, type EventName, type EventSink } from './events.js';
 import { domainOf, heldWhy, markArrival, markSent, mayGo } from './marks.js';
-import { accepts, acceptsPerson, isOtherHub, parseAddress, parseEmail, parseGroup, parseTarget, personSender, PROTOCOL_VERSION, senderPerson, type Address, type Envelope, type EnvelopeHeader, type Method, type Payload, type Person } from './protocol.js';
+import { accepts, acceptsPerson, domainClaimOk, isOtherHub, parseAddress, parseEmail, parseGroup, parseTarget, personSender, PROTOCOL_VERSION, senderPerson, type Address, type Envelope, type EnvelopeHeader, type Method, type Payload, type Person } from './protocol.js';
 import { acceptCountKey, isOpen, sendCountKey, type DeliveryRecord, type HeldMessage, type InTask, type OutTask, type ReplyTarget } from './records.js';
 import type { Delivery, PeerTransport } from './transport.js';
 import { exposedSkills, invokeSkill, notOursOf, type ProjectSkill } from './skills.js';
 import { wrapAnswer, wrapReply, wrapTask, type OpenTask } from './wrap.js';
 import { expireIdleTasks } from './expiry.js';
 import { isPinned } from './peers.js';
+import type { McpTool } from '../mcpprobe.js';
+import { nodeToolsOf, opens, openTo, parseOpenedTool, type OpenedTool, type OwnTool } from '../nodetools.js';
+import type { AskHandler, LinkStore, NodeLink } from './nodelink.js';
+import { isMember } from './nodes.js';
+import { MAX_CONTENT } from './link.js';
+import { log } from '../log.js';
 
 /** The turn engine as the service uses it. */
 export type MessagingEngine = Pick<TurnEngine, 'liveTurn' | 'turnOn' | 'noteInjection' | 'liveSession' | 'sessionFor' | 'isAsk' | 'cancelKey' | 'closeSession' | 'retireSession' | 'hasKey'>;
@@ -71,11 +77,62 @@ export interface MessagingDeps {
   tz?: string;
   now?: () => Date;
   sink?: EventSink;
+  /**
+   * The node's member nodes, with a link (OpenSpec `node-login` D14, `shared-tools` D6): the question this node answers
+   * and asks. Absent, as on every installation in no organisation, nothing here changes. The question leaves through
+   * `hub`, whose sending side seals it to a member node as the link says.
+   */
+  nodes?: MemberNodes;
+}
+
+/** What the service needs of the link and the plane to answer a member node's question and to put its own (`memberNodes`). */
+export interface MemberNodes {
+  /** The organisations this node holds, by name and id, each with its member nodes now (this node not among them). */
+  orgs(): readonly { name: string; id: string; nodes: readonly string[] }[];
+  /** Where the answer to a member node's question is registered: the link's `onAsk('agents', …)`. */
+  onAsk(kind: 'agents', h: AskHandler<'agents'>): void;
+  /** What a tool of this node's lists, for the answer: the tool server's kept listing. */
+  functions(t: OwnTool): Promise<readonly McpTool[]>;
+}
+
+/** A member node's answer to the question, as the asking node reads it: the cards of the projects and the tools it opens to this node. */
+export interface NodeAnswer {
+  cards: AgentCard[];
+  tools: OpenedTool[];
+}
+
+/**
+ * `MemberNodes` over the running link, the plane's contexts and the tool server: the composition root's one line. The
+ * member nodes of an organisation are the link's table now (`isMember`), read at each use.
+ */
+export function memberNodes(o: {
+  link: Pick<NodeLink, 'onAsk'>;
+  state: Pick<LinkStore, 'linkNodes'>;
+  contexts: () => readonly { name: string; id: string }[];
+  node: string;
+  functions: (t: OwnTool) => Promise<readonly McpTool[]>;
+  clock?: () => number;
+}): MemberNodes {
+  return {
+    orgs() {
+      const table = o.state.linkNodes();
+      const now = o.clock?.() ?? Date.now();
+      return o.contexts().map((c) => ({ name: c.name, id: c.id, nodes: Object.keys(table).filter((n) => n !== o.node && isMember(table, n, c.id, now)).sort() }));
+    },
+    onAsk: (kind, h) => o.link.onAsk(kind, h),
+    functions: o.functions,
+  };
 }
 
 export const MAX_DEPTH = 3;
 export const MAX_INJECTIONS = 5;
 export const AGENTS_TIMEOUT_MS = 10_000;
+/**
+ * How long the catalogue waits for a member node's answer to the question (shared-tools D7; node-login D10, a line of
+ * the picture): longer than the holder's own listing of a tool it opens but no project of its plugs, which it lists on
+ * that first question (toolserve.ts `LIST_MS`, 10 s, and a token mint before it). `agents` waits `AGENTS_TIMEOUT_MS`.
+ */
+export const QUESTION_WAIT_MS = 30_000;
 /** `<name>@<host>` is kept for addresses on other hubs (federation), not supported yet (hub-open-network). */
 const OTHER_HUB = 'addresses on other hubs (`<installation>@<host>`) are not supported — targets are "<installation>/<agent>" or "<agent>" on this hub';
 /** How far back the metered turns of a task are looked up: past the task records' 30-day retention. */
@@ -592,16 +649,23 @@ export function createMessaging(d: MessagingDeps) {
     }
     // Without an argument: every installation the caller can reach — this one, then each pinned peer
     // (asked in parallel). The agent cannot know peer names otherwise: the hub tells nobody who is on it
-    // (hub-open-network N4), so the pins are the only list, and a first call must show them.
-    const peers = d.hub ? Object.keys(d.peers()).sort() : [];
-    const all = await Promise.all([d.installation, ...peers].map((inst) => installationCards(c, inst)));
+    // (hub-open-network N4), so the pins are the only list, and a first call must show them. After them, the
+    // member nodes of the caller's organisation (node-login D14), each with the cards it answered — a pinned peer
+    // among them too: inside the organisation it is a member node, listed once, with what it opens there.
+    const members = membersFor(c.slug);
+    const peers = d.hub ? Object.keys(d.peers()).sort().filter((n) => !members.includes(n)) : [];
+    const all = await Promise.all([d.installation, ...peers, ...members].map((inst) => installationCards(c, inst)));
     return { ok: true, data: { installations: all } };
   }
   type InstallationCards = { installation: string; agents: AgentCard[] } | { installation: string; offline: true; note?: string };
   async function installationCards(c: Caller, inst: string): Promise<InstallationCards | { error: string }> {
     const me = { installation: d.installation, agent: c.slug };
     if (inst === d.installation) return { installation: inst, agents: localCards(me, domainOfKey(c.conversationKey)) };
-    if (!isPinned(d.peers(), inst) || !d.hub) return { error: `unknown installation "${inst}"; known: ${[d.installation, ...Object.keys(d.peers()).sort()].join(', ')}` };
+    if (membersFor(c.slug).includes(inst)) return memberCards(inst, project(c.slug)!.organisation!);
+    if (!isPinned(d.peers(), inst) || !d.hub) {
+      const known = [d.installation, ...Object.keys(d.peers()).sort()];
+      return { error: `unknown installation "${inst}"; known: ${[...known, ...membersFor(c.slug).filter((n) => !known.includes(n))].join(', ')}` };
+    }
     // The hub shows a peer online only when the two have pinned each other (hub-open-network, N4).
     if (!d.hub.presence().online.includes(inst)) return { installation: inst, offline: true, note: `offline, or ${inst} has not pinned ${d.installation}` };
     const req = newId();
@@ -622,6 +686,92 @@ export function createMessaging(d: MessagingDeps) {
     for (const card of cards) if (card.domain) d.store.learnDomain(card.name, card.domain);
     return { installation: inst, agents: cards };
   }
+
+  // ── a member node's question (node-login D14, shared-tools D6) ──────────────────────────────
+  // What do you open to my node in this organisation: put by the node, not by an agent, and answered from the rules
+  // in force alone — no check and no record line, because nothing is asked for and nothing changes. The link has run
+  // steps 1 to 5 of the receiver's order before the answer is made, and answers a node that is no member node
+  // `not a member` itself. The answer names things and nobody: an `open` or a `call` can still be refused.
+  /** The member nodes the agent `slug` reaches: those of its project's organisation, while this node holds it and has a link. */
+  const membersFor = (slug: string): readonly string[] => {
+    const org = project(slug)?.organisation;
+    return (org && d.hub && d.nodes?.orgs().find((o) => o.name === org)?.nodes) || [];
+  };
+  async function memberCards(node: string, org: string): Promise<InstallationCards> {
+    const a = await question(node, org, AGENTS_TIMEOUT_MS);
+    if (!a) return { installation: node, offline: true };
+    // Learned as a pinned peer's are: each card's domain names `node` itself (`nodeAnswer` drops any other claim).
+    for (const card of a.cards) d.store.learnDomain(card.name, card.domain);
+    return { installation: node, agents: a.cards };
+  }
+  /** Questions in flight, by their task id: the node asked, the organisation's id it was asked in, and what its `cards` settles. */
+  const pendingQuestions = new Map<string, { node: string; org: string; settle: (a?: NodeAnswer) => void }>();
+  /**
+   * The question to the member node `node` in the organisation `org` (by its name here): the cards and the tools it
+   * opens to this node, or undefined when no answer came within `waitMs` (or none could be sent, or what came is no
+   * answer). It leaves through the hub client, which seals it to the box `node` proved, with the organisation's id,
+   * this node's box and a proof.
+   */
+  function question(node: string, org: string, waitMs = QUESTION_WAIT_MS): Promise<NodeAnswer | undefined> {
+    const id = d.nodes?.orgs().find((o) => o.name === org)?.id;
+    const hub = d.hub;
+    if (!id || !hub || node === d.installation) return Promise.resolve(undefined);
+    const env: Envelope = { v: PROTOCOL_VERSION, id: newId(), from: `${d.installation}/agents`, to: `${node}/agents`, method: 'agents', task: newId() };
+    return new Promise((resolve) => {
+      const settle = (a?: NodeAnswer): void => {
+        clearTimeout(timer);
+        pendingQuestions.delete(env.task);
+        resolve(a);
+      };
+      const timer = setTimeout(() => settle(undefined), waitMs);
+      timer.unref?.();
+      pendingQuestions.set(env.task, { node, org: id, settle });
+      const unsent = (reason: string): void => {
+        ev('hub.rejected', { from: env.from, to: env.to, method: env.method, reason });
+        settle(undefined);
+      };
+      hub.send(env, { domain: d.installation, marks: {}, depth: 0, org: id }).then(
+        (o) => void ('rejected' in o && unsent(o.rejected)),
+        (e: unknown) => unsent(e instanceof Error ? e.message : String(e)),
+      );
+    });
+  }
+  /**
+   * Another node's answer, read for its shape only. What is no answer — no object, `cards` or `tools` that is no list,
+   * over the link's 256 KiB (D11) — is none: the catalogue keeps what it had, as when nothing comes (D7). A `tools`
+   * left out (an older holder) is none opened. A card that names an agent of another node, or claims another node's
+   * domain (which the information-flow guard would read as the target's), is not its to give.
+   */
+  const nodeAnswer = (node: string, message: unknown): NodeAnswer | undefined => {
+    if (!message || typeof message !== 'object' || Array.isArray(message) || JSON.stringify(message).length > MAX_CONTENT) return undefined;
+    const m = message as { cards?: unknown; tools?: unknown };
+    if ((m.cards !== undefined && !Array.isArray(m.cards)) || (m.tools !== undefined && !Array.isArray(m.tools))) return undefined;
+    return {
+      cards: (Array.isArray(m.cards) ? m.cards : []).map(parseCard).filter((x): x is AgentCard => !!x && parseAddress(x.name)?.installation === node && domainClaimOk(x.domain, node)),
+      tools: (Array.isArray(m.tools) ? m.tools : []).map(parseOpenedTool).filter((x): x is OpenedTool => !!x),
+    };
+  };
+  // The answer this node gives: a card for each of its projects an `open` rule opens to the organisation or to a thing
+  // of the asking node, and beside them the tools a `call` rule opens (`opens`). A project of another organisation is
+  // never shown in this one's name (the kernel's `reaches` refuses its `open`). The question is the node's, not an
+  // agent's, so a card says `accepting` without the daily cap, which counts per asking agent and is checked at the ask.
+  d.nodes?.onAsk('agents', async (q, authority) => {
+    const at = now().getTime();
+    const rules = authority.table(at);
+    const f = authority.facts(at);
+    const reg = d.reg.current;
+    const cards = reg.projects
+      .filter((p) => (!p.organisation || p.organisation === q.org) && openTo(rules, 'open', { kind: 'project', name: p.slug }, q.org, q.from, f))
+      .map((p): AgentCard => ({ name: self(p.slug), description: p.messaging?.description ?? '', accepting: true, domain: domainOfProject(p.slug), skills: offered(p) }));
+    const answer: NodeAnswer = { cards, tools: await opens(rules, nodeToolsOf(reg), q.org, q.from, f, d.nodes!.functions) };
+    // Over the link's limit (D11; schemas weigh tens of KiB) it is not sent, for the hub to refuse unseen: the asker
+    // keeps the answer it had, as when none comes. Thrown, the question is left without an answer (nodelink.ts).
+    if (JSON.stringify(answer).length > MAX_CONTENT) {
+      log.warn(`messaging: what ${d.installation} opens to ${q.from} in ${q.org} weighs over ${MAX_CONTENT / 1024} KiB; its question is left without an answer`);
+      throw new Error(`the answer to ${q.from} is over ${MAX_CONTENT / 1024} KiB`);
+    }
+    return answer;
+  });
 
   // ════════════════════════════════════════════════════════════════════════════════════════════
   // Incoming (both transports): ack after the effect is recorded.
@@ -644,6 +794,14 @@ export function createMessaging(d: MessagingDeps) {
       case 'agents':
         return onAgents(env, payload, ack);
       case 'cards': {
+        // A member node's answer to this node's question: only from the node asked, made in the organisation asked (D11:
+        // the asker uses an answer only from a member node, and a `cards` made in no organisation passed the link
+        // unchecked). Anything else with the question's task id is acked and ignored; the question waits on.
+        const q = pendingQuestions.get(env.task);
+        if (q) {
+          if (parseAddress(env.from)?.installation === q.node && payload.org === q.org) q.settle(nodeAnswer(q.node, payload.message));
+          return ack();
+        }
         const list = (payload.message as { cards?: unknown[] } | undefined)?.cards;
         pendingCards.get(env.task)?.((Array.isArray(list) ? list : []).map(parseCard).filter((x): x is AgentCard => !!x));
         return ack();
@@ -1162,6 +1320,8 @@ export function createMessaging(d: MessagingDeps) {
     cancelTask,
     requestInput,
     agents,
+    // member nodes (node-login D14): the question, for the catalogue (src/catalogue.ts)
+    question,
     // transports
     onDelivery,
     // the answering side

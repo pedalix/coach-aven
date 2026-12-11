@@ -31,7 +31,7 @@ import { LocalTransport, type LocalNodes } from './local.js';
 import type { NodeLink } from './nodelink.js';
 import { droppedPeers, endTasksWithPeer, loadPeers, peersPath, type Peers } from './peers.js';
 import type { KeyFile } from './seal.js';
-import { createMessaging, type Messaging } from './service.js';
+import { createMessaging, type MemberNodes, type Messaging } from './service.js';
 import { startEndpoint } from './endpoint.js';
 import { asksList, asksTranscript, type AskRow } from './audit.js';
 import { UsageLog } from '../metering.js';
@@ -73,6 +73,8 @@ export function messagingRuntime(o: {
   shadowDir?: string;
   /** The link between nodes (`createNodeLink`), with `RULES=1`. */
   link?: NodeLink;
+  /** The node's member nodes, for the question the service answers and asks (`memberNodes` of service.ts), with `RULES=1`. */
+  nodes?: MemberNodes;
   /** Tests: the hub client's socket. */
   socket?: SocketFactory;
   /** Tests: nodes in one process, without a hub: their local transports by name, and this node's key file. */
@@ -131,7 +133,7 @@ export function messagingRuntime(o: {
           return undefined;
         }
       };
-      const svc = createMessaging({ installation: env.installation, store: o.store, reg: o.reg, home: o.home, peers: () => peers.current, engine, local, ...(hub ? { hub } : {}), shadow, platform: o.platform, driverFor: driverOrNone, ...(usageLog ? { usageLog } : {}), ...(tz ? { tz } : {}), skillsOf: (slug) => facts.projectSkills(slug), commandsOf: (slug) => facts.sessionCommands(slug), cliNamesOf: (slug) => cliOwnNames(o.reg.current.projects.find((p) => p.slug === slug)?.cliVersion ?? o.cfg.claudeCliVersion) });
+      const svc = createMessaging({ installation: env.installation, store: o.store, reg: o.reg, home: o.home, peers: () => peers.current, engine, local, ...(hub ? { hub } : {}), shadow, platform: o.platform, driverFor: driverOrNone, ...(usageLog ? { usageLog } : {}), ...(tz ? { tz } : {}), skillsOf: (slug) => facts.projectSkills(slug), commandsOf: (slug) => facts.sessionCommands(slug), cliNamesOf: (slug) => cliOwnNames(o.reg.current.projects.find((p) => p.slug === slug)?.cliVersion ?? o.cfg.claudeCliVersion), ...(o.nodes ? { nodes: o.nodes } : {}) });
       ref.current = svc;
       local.onDeliver((x) => svc.onDelivery(local, x));
       if (o.link && !hub && o.localNodes) {
