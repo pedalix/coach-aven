@@ -1,0 +1,2762 @@
+{
+ "cli": "2.1.332",
+ "sdk": {
+  "release": "0.3.332",
+  "claudeCodeVersion": "2.1.332",
+  "exact": true,
+  "anthropicSdk": "1.14.0"
+ },
+ "transport": "local",
+ "date": "2026-12-11",
+ "models": [
+  "claude-haiku-5-5",
+  "claude-opus-5-5"
+ ],
+ "totalCostUsd": 0.458692335,
+ "scenarios": [
+  {
+   "id": "add-dir-loads-skills",
+   "contract": true,
+   "hypothesis": "A skill folder under each `--add-dir` directory is a session skill: both are listed in `system/init` `skills` (a multi-repo project loads its repos’ skills this way).",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "listed": "[\"probe-alpha\",\"probe-beta\"]"
+     },
+     "costUsd": 0.0014746700000000002,
+     "durationMs": 3304
+    }
+   ],
+   "costUsd": 0.0014746700000000002,
+   "recording": {
+    "file": "add-dir-loads-skills.jsonl",
+    "sha256": "53798e661bea0166a87990c4961320a981fc8eb1fbaebf1249e45b466dc92ba4"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "ask-user-question",
+   "contract": true,
+   "hypothesis": "With `--dangerously-skip-permissions` and `--permission-prompt-tool stdio`, Bash runs with no permission round trip, `AskUserQuestion` sends `can_use_tool`, and the answers given in `updatedInput` reach the model.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "prompted": [
+       "AskUserQuestion"
+      ],
+      "answerReached": "Your questions have been answered: \"Which color?\"=\"blue\". You can now continue with these answers in mind."
+     },
+     "costUsd": 0.0020454400000000004,
+     "durationMs": 5304
+    }
+   ],
+   "costUsd": 0.0020454400000000004,
+   "recording": {
+    "file": "ask-user-question.jsonl",
+    "sha256": "9429313b26821bed6d120d999e19eb4004ea25b66660b578461b20b3e592b2ad"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "background-report",
+   "contract": true,
+   "hypothesis": "A background Bash task that outlives its turn produces an unsolicited turn with its own `result` once it ends.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 3,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "secondAfterMs": 8560,
+      "second": "The background command finished with exit code 0. Its output"
+     },
+     "costUsd": 0.0021246,
+     "durationMs": 13620
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "secondAfterMs": 8287,
+      "second": "The background command finished with exit code 0. I'm not re"
+     },
+     "costUsd": 0.00208819,
+     "durationMs": 12541
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "secondAfterMs": 7132,
+      "second": "The background command finished with exit code 0. I didn't c"
+     },
+     "costUsd": 0.00239673,
+     "durationMs": 12461
+    }
+   ],
+   "costUsd": 0.006609520000000001,
+   "recording": {
+    "file": "background-report.jsonl",
+    "sha256": "5914c9abb15cfe10ee01e017275d673449e44f595ae879fd199d4f5b80c3b577"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "background-tasks-changed",
+   "contract": true,
+   "hypothesis": "`system/background_tasks_changed` lists the running background tasks, then `[]` when the last one ends.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "changes": [
+       1,
+       0
+      ]
+     },
+     "costUsd": 0.00208036,
+     "durationMs": 10420
+    }
+   ],
+   "costUsd": 0.00208036,
+   "recording": {
+    "file": "background-tasks-changed.jsonl",
+    "sha256": "a908c74acb03974fdde7e60765f5f3a4b4a29cdc5e292890ca9481bd0532be1f"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "cancel-async-message",
+   "contract": false,
+   "hypothesis": "A message written mid-tool and withdrawn with `cancel_async_message` before the boundary is never taken up.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "response": "success",
+      "results": 1
+     },
+     "costUsd": 0.00229587,
+     "durationMs": 36401
+    }
+   ],
+   "costUsd": 0.00229587,
+   "recording": {
+    "file": "cancel-async-message.jsonl",
+    "sha256": "873d8c7eb55659a1d1ade3c373d2620b5d587921b538dea623a0dfbc1cbdc145"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "chain-priority",
+   "variant": "later",
+   "contract": false,
+   "hypothesis": "A message written while a tool chain runs: with no priority or `next` it is folded in at the next tool boundary and answered in the same result; `later` gets its own turn after the running one; `now` ends the turn at the boundary with an empty result, and a new turn answers.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 2,
+      "answeredIn": 2,
+      "emptyResults": 0,
+      "echoAfterSendMs": 18128
+     },
+     "costUsd": 0.0025182100000000003,
+     "durationMs": 41162
+    }
+   ],
+   "costUsd": 0.0025182100000000003,
+   "recording": {
+    "file": "chain-priority.later.jsonl",
+    "sha256": "4fae83523ff28907a38bba95d4ca35c02118d59620b7b0ae8e0ec28014cc52a1"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "chain-priority",
+   "variant": "next",
+   "contract": false,
+   "hypothesis": "A message written while a tool chain runs: with no priority or `next` it is folded in at the next tool boundary and answered in the same result; `later` gets its own turn after the running one; `now` ends the turn at the boundary with an empty result, and a new turn answers.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 1,
+      "answeredIn": 1,
+      "emptyResults": 0,
+      "echoAfterSendMs": 4162
+     },
+     "costUsd": 0.00238303,
+     "durationMs": 41738
+    }
+   ],
+   "costUsd": 0.00238303,
+   "recording": {
+    "file": "chain-priority.next.jsonl",
+    "sha256": "9e18218c3dfbe56a55754bad0f33568a6c536b4693a7ed2c959a164192bdfdc2"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "chain-priority",
+   "variant": "none",
+   "contract": false,
+   "hypothesis": "A message written while a tool chain runs: with no priority or `next` it is folded in at the next tool boundary and answered in the same result; `later` gets its own turn after the running one; `now` ends the turn at the boundary with an empty result, and a new turn answers.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 1,
+      "answeredIn": 1,
+      "emptyResults": 0,
+      "echoAfterSendMs": 4241
+     },
+     "costUsd": 0.0024124800000000003,
+     "durationMs": 42068
+    }
+   ],
+   "costUsd": 0.0024124800000000003,
+   "recording": {
+    "file": "chain-priority.none.jsonl",
+    "sha256": "0619a9a6df4e3998f7075975726feae9c1d9ae01b4b75a1681b055e3221ee558"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "chain-priority",
+   "variant": "now",
+   "contract": false,
+   "hypothesis": "A message written while a tool chain runs: with no priority or `next` it is folded in at the next tool boundary and answered in the same result; `later` gets its own turn after the running one; `now` ends the turn at the boundary with an empty result, and a new turn answers.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 2,
+      "answeredIn": 2,
+      "emptyResults": 1,
+      "echoAfterSendMs": 5212
+     },
+     "costUsd": 0.00236471,
+     "durationMs": 28163
+    }
+   ],
+   "costUsd": 0.00236471,
+   "recording": {
+    "file": "chain-priority.now.jsonl",
+    "sha256": "5de020934444c358d4123ba32afb40a04c95fe700c7b7c940b76386264d9f383"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "compaction",
+   "contract": false,
+   "hypothesis": "`/compact` written as a user message compacts the conversation: `system/compact_boundary` comes, and the session goes on.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "sameSessionId": true
+     },
+     "costUsd": 0.0037244450000000003,
+     "durationMs": 7922
+    }
+   ],
+   "costUsd": 0.0037244450000000003,
+   "recording": {
+    "file": "compaction.jsonl",
+    "sha256": "5c4bf44a26351d6bb6d9330060e5d561d0a5454580f3bd7f127d017fc4e15ffc"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "during-final-text",
+   "contract": false,
+   "hypothesis": "A message written while the final text streams (no tool left to run) is neither folded in nor lost: it gets its own turn after the running one.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 2,
+      "answeredIn": 2,
+      "emptyResults": 0
+     },
+     "costUsd": 0.00343402,
+     "durationMs": 37856
+    }
+   ],
+   "costUsd": 0.00343402,
+   "recording": {
+    "file": "during-final-text.jsonl",
+    "sha256": "cb132f16286e4a57039292a23a920335a7a688a80ef7aed0b43f8c8dc4f071f8"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "echo-at-take-up",
+   "contract": true,
+   "hypothesis": "The echo (`--replay-user-messages`) of a message written while a tool runs comes when the CLI takes it up — after that tool’s result — not when it is written.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 3,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "echoAfterSendMs": 8281,
+      "echoAfterToolResultMs": 22
+     },
+     "costUsd": 0.0017998099999999998,
+     "durationMs": 15169
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "echoAfterSendMs": 8290,
+      "echoAfterToolResultMs": 28
+     },
+     "costUsd": 0.00177068,
+     "durationMs": 14976
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "echoAfterSendMs": 8230,
+      "echoAfterToolResultMs": 19
+     },
+     "costUsd": 0.0017688500000000002,
+     "durationMs": 14509
+    }
+   ],
+   "costUsd": 0.00533934,
+   "recording": {
+    "file": "echo-at-take-up.jsonl",
+    "sha256": "bda824e80b18b3f0d0759a06c4482b87b7155bfe2b7336858470628dc5ad8405"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "echo-carries-uuid",
+   "contract": true,
+   "hypothesis": "A message written with a `uuid` is echoed with that `uuid`: the message that starts a turn when the CLI starts it, and a message written mid-tool when it is taken up. The message ledger tells its messages apart by it (agent-messaging D13).",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 3,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "turnEchoCarriesUuid": true,
+      "sideEchoCarriesUuid": true
+     },
+     "costUsd": 0.00179168,
+     "durationMs": 11326
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "turnEchoCarriesUuid": true,
+      "sideEchoCarriesUuid": true
+     },
+     "costUsd": 0.0018028099999999997,
+     "durationMs": 11211
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "turnEchoCarriesUuid": true,
+      "sideEchoCarriesUuid": true
+     },
+     "costUsd": 0.0017948099999999998,
+     "durationMs": 10840
+    }
+   ],
+   "costUsd": 0.0053893,
+   "recording": {
+    "file": "echo-carries-uuid.jsonl",
+    "sha256": "2609eec56dedfd2c642b9de5eb6ab3a2f68bdf4119701bb940f7d2e2b724e6a7"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "event-kinds",
+   "contract": false,
+   "hypothesis": "The echo of a message written mid-tool comes after that tool’s result.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "untilEcho": [
+       "command_lifecycle",
+       "system/task_started",
+       "system/task_notification",
+       "user",
+       "user (replay)",
+       "command_lifecycle"
+      ],
+      "kinds": {
+       "command_lifecycle": 6,
+       "system/init": 1,
+       "user": 3,
+       "assistant": 3,
+       "rate_limit_event": 1,
+       "system/task_started": 1,
+       "system/task_notification": 1,
+       "system/thinking_tokens": 2,
+       "result/success": 1
+      }
+     },
+     "costUsd": 0.00180692,
+     "durationMs": 16683
+    }
+   ],
+   "costUsd": 0.00180692,
+   "recording": {
+    "file": "event-kinds.jsonl",
+    "sha256": "b3803dcf5d0049d92c25c24bdd7de31cfba30cf1cd175d59044687e993cbcec3"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "event-kinds-hooks",
+   "contract": false,
+   "hypothesis": "With hooks configured, the UserPromptSubmit hook fires for an injected message at the tool boundary, right before its echo.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "untilEcho": [
+       "command_lifecycle",
+       "system/task_started",
+       "system/task_notification",
+       "system/hook_started:PostToolUse",
+       "system/hook_response:PostToolUse",
+       "user",
+       "system/hook_started:UserPromptSubmit",
+       "system/hook_response:UserPromptSubmit",
+       "user (replay)",
+       "command_lifecycle"
+      ],
+      "kinds": {
+       "command_lifecycle": 6,
+       "system/hook_started": 4,
+       "system/hook_response": 4,
+       "system/init": 1,
+       "system/status": 2,
+       "user": 3,
+       "stream_event": 21,
+       "assistant": 2,
+       "rate_limit_event": 1,
+       "system/task_started": 1,
+       "system/task_notification": 1,
+       "result/success": 1
+      }
+     },
+     "costUsd": 0.00176692,
+     "durationMs": 16355
+    }
+   ],
+   "costUsd": 0.00176692,
+   "recording": {
+    "file": "event-kinds-hooks.jsonl",
+    "sha256": "2c549229025d602daac4e68807aee1b1e77b77f01511bc9c04d9cd42c8ef7d8b"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "final-text-race",
+   "variant": "0ms",
+   "contract": false,
+   "hypothesis": "A message written right after the last tool result is not folded into that turn, even before the final text starts: it gets its own turn after the running one.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 3,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 2,
+      "answeredIn": 2,
+      "emptyResults": 0,
+      "textStartedBeforeSend": false,
+      "sentAfterToolResultMs": 3
+     },
+     "costUsd": 0.0019573800000000003,
+     "durationMs": 26751
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 2,
+      "answeredIn": 2,
+      "emptyResults": 0,
+      "textStartedBeforeSend": false,
+      "sentAfterToolResultMs": 0
+     },
+     "costUsd": 0.00196006,
+     "durationMs": 26878
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 2,
+      "answeredIn": 2,
+      "emptyResults": 0,
+      "textStartedBeforeSend": false,
+      "sentAfterToolResultMs": 1
+     },
+     "costUsd": 0.00195672,
+     "durationMs": 26796
+    }
+   ],
+   "costUsd": 0.00587416,
+   "recording": {
+    "file": "final-text-race.0ms.jsonl",
+    "sha256": "fac42ee112949cd036f450421cc9c48accd19e2ebda311770258ffca833cf653"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "final-text-race",
+   "variant": "400ms",
+   "contract": false,
+   "hypothesis": "A message written right after the last tool result is not folded into that turn, even before the final text starts: it gets its own turn after the running one.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 3,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 2,
+      "answeredIn": 2,
+      "emptyResults": 0,
+      "textStartedBeforeSend": false,
+      "sentAfterToolResultMs": 400
+     },
+     "costUsd": 0.00196006,
+     "durationMs": 26978
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 2,
+      "answeredIn": 2,
+      "emptyResults": 0,
+      "textStartedBeforeSend": false,
+      "sentAfterToolResultMs": 401
+     },
+     "costUsd": 0.00196072,
+     "durationMs": 26913
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 2,
+      "answeredIn": 2,
+      "emptyResults": 0,
+      "textStartedBeforeSend": false,
+      "sentAfterToolResultMs": 400
+     },
+     "costUsd": 0.00196001,
+     "durationMs": 27691
+    }
+   ],
+   "costUsd": 0.00588079,
+   "recording": {
+    "file": "final-text-race.400ms.jsonl",
+    "sha256": "cf694bd5099f43d5853f4feb75bbdb97e17a24d3f6852999f8bc82be2f70b4f6"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "fold-in",
+   "contract": true,
+   "hypothesis": "A message written (no priority) while a tool of a chain runs is folded into the running turn at the next tool boundary: its echo comes between a tool result and the turn’s only `result`.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 3,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "echoAfterSendMs": 4179,
+      "toolResultsBeforeEcho": 1,
+      "answeredInTurn": true
+     },
+     "costUsd": 0.00237574,
+     "durationMs": 36382
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "echoAfterSendMs": 4191,
+      "toolResultsBeforeEcho": 1,
+      "answeredInTurn": true
+     },
+     "costUsd": 0.0023647200000000003,
+     "durationMs": 36489
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "echoAfterSendMs": 4206,
+      "toolResultsBeforeEcho": 1,
+      "answeredInTurn": true
+     },
+     "costUsd": 0.00237274,
+     "durationMs": 36320
+    }
+   ],
+   "costUsd": 0.0071132,
+   "recording": {
+    "file": "fold-in.jsonl",
+    "sha256": "54f985326853586380817851c5aca80d641be4aaf3d77e65b5f79dea3e1dffca"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "fold-in-opus",
+   "contract": false,
+   "hypothesis": "On the fleet’s model, in a long turn over a grown context, a message written mid-chain still folds in at the next tool boundary (one result).",
+   "model": "claude-opus-5-5",
+   "verdict": "holds",
+   "holds": 3,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 1,
+      "answeredIn": 1,
+      "emptyResults": 0,
+      "echoAfterSendMs": 3147
+     },
+     "costUsd": 0.107185,
+     "durationMs": 47530
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 1,
+      "answeredIn": 1,
+      "emptyResults": 0,
+      "echoAfterSendMs": 3067
+     },
+     "costUsd": 0.1089156,
+     "durationMs": 48234
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 1,
+      "answeredIn": 1,
+      "emptyResults": 0,
+      "echoAfterSendMs": 3071
+     },
+     "costUsd": 0.11181499999999998,
+     "durationMs": 48893
+    }
+   ],
+   "costUsd": 0.3279156,
+   "recording": {
+    "file": "fold-in-opus.jsonl",
+    "sha256": "2bc98a49759cd257cfe4d92867846138f34e259bbe8a3a908cc18d77d74d3745"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "host-tool",
+   "contract": true,
+   "hypothesis": "After `initialize` with `sdkMcpServers`, the MCP handshake and the model’s call of a host tool come as `control_request {mcp_message}`, and the host’s `control_response` reaches the model as the tool result.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "toolName": "mcp__probe__probe_echo",
+      "mcpMethods": [
+       "initialize",
+       "notifications/initialized",
+       "tools/list",
+       "tools/call"
+      ]
+     },
+     "costUsd": 0.0019987399999999997,
+     "durationMs": 5076
+    }
+   ],
+   "costUsd": 0.0019987399999999997,
+   "recording": {
+    "file": "host-tool.jsonl",
+    "sha256": "d0e7ce5de1c6b2c02fb5cb7e23b728a21baf0e7819ce4fc3a3ef075d2af1af38"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "interrupt",
+   "contract": true,
+   "hypothesis": "`control_request {interrupt}` during a tool produces a `result` within 10 s (the bot’s CANCEL_GRACE_MS), and the process takes the next message.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 3,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "afterMs": 38,
+      "subtype": "error_during_execution",
+      "isError": true,
+      "next": "PROBE-AFTER"
+     },
+     "costUsd": 0.0017887099999999998,
+     "durationMs": 6238
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "afterMs": 32,
+      "subtype": "error_during_execution",
+      "isError": true,
+      "next": "PROBE-AFTER"
+     },
+     "costUsd": 0.0017887099999999998,
+     "durationMs": 5598
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "afterMs": 51,
+      "subtype": "error_during_execution",
+      "isError": true,
+      "next": "PROBE-AFTER"
+     },
+     "costUsd": 0.0017887099999999998,
+     "durationMs": 5834
+    }
+   ],
+   "costUsd": 0.005366129999999999,
+   "recording": {
+    "file": "interrupt.jsonl",
+    "sha256": "62023f451eb47c24a1c31bc7d13ea8a93bed05f81a0d4040c3ac9fdde9655338"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "interrupt-after-inject",
+   "contract": true,
+   "hypothesis": "A message written just before an interrupt is kept: the interrupted turn ends with `error_during_execution`, and the message runs as its own turn.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 3,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 2,
+      "subtypes": [
+       "error_during_execution",
+       "success"
+      ],
+      "answeredInOwnTurn": true
+     },
+     "costUsd": 0.0018970500000000002,
+     "durationMs": 6960
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 2,
+      "subtypes": [
+       "error_during_execution",
+       "success"
+      ],
+      "answeredInOwnTurn": true
+     },
+     "costUsd": 0.0018790500000000002,
+     "durationMs": 6724
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 2,
+      "subtypes": [
+       "error_during_execution",
+       "success"
+      ],
+      "answeredInOwnTurn": true
+     },
+     "costUsd": 0.0018700500000000003,
+     "durationMs": 6732
+    }
+   ],
+   "costUsd": 0.005646150000000001,
+   "recording": {
+    "file": "interrupt-after-inject.jsonl",
+    "sha256": "00fdb36dfc21ac94df6b37194b092e9a5da99fb12ae5bc4f2150551f48e37139"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "interrupt-receipt",
+   "contract": false,
+   "hypothesis": "An interrupt’s response lists in `still_queued` the uuid of a message written before it and not yet taken up (`interrupt_receipt_v1`).",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "capabilities": [
+       "interrupt_receipt_v1",
+       "interrupt_cancel_queued_v1",
+       "interrupt_send_now_v1",
+       "interrupt_requeue_taken_v1",
+       "msg_lifecycle_v1",
+       "request_marker_lists_v1",
+       "ask_user_question_unanswered_v1",
+       "lifecycle_wakeup_source_v1",
+       "sdk_mcp_tools_list_changed",
+       "sdk_mcp_manifests",
+       "mcp_read_resource_v1",
+       "mcp_tool_ui_meta_v1",
+       "ui_surface_v1",
+       "mcp_call_result_not_for_model_v1",
+       "mcp_call_soft_error_result_v1",
+       "mcp_call_check_permissions_v1",
+       "voice_call_talk_line_v1",
+       "withdrawn_files_note_v2",
+       "withdrawn_tools_v1",
+       "ui_pane_widget_v1",
+       "reload_plugins_refuse_if_busy_v1",
+       "get_usage_detached_v1",
+       "silent_resend_files_v1"
+      ],
+      "stillQueued": 1
+     },
+     "costUsd": 0.00187392,
+     "durationMs": 6691
+    }
+   ],
+   "costUsd": 0.00187392,
+   "recording": {
+    "file": "interrupt-receipt.jsonl",
+    "sha256": "7a3d2de507a38114c59eec0747d4738847636ba2f6ff9b1b6cee22d321ce32de"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "kill-resume",
+   "contract": true,
+   "hypothesis": "A message written but not yet taken up is lost when the process is killed: after `--resume` it is not in the conversation.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 3,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "answer": "NONE\n\nThe earlier request to run the three sleep-and-echo commands was interrupted before its first result was recorded,"
+     },
+     "costUsd": 0.00047268000000000006,
+     "durationMs": 8683
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "answer": "NONE\n\nThe only borderline match is the `us.anthropic.*` model-ID prefix in the system-provided skill descriptions. It is"
+     },
+     "costUsd": 0.00060788,
+     "durationMs": 12232
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "answer": "NONE\n\nThe earlier request to run the three sleep-and-echo commands was interrupted, so I haven't run them yet. I can run"
+     },
+     "costUsd": 0.00045418,
+     "durationMs": 8609
+    }
+   ],
+   "costUsd": 0.00153474,
+   "recording": {
+    "file": "kill-resume.jsonl",
+    "sha256": "77e9ad3b36983cc386bab50bc1c05f8cd077483cbadc0ba7ecbf42807feb6b31"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "long-tool",
+   "contract": false,
+   "hypothesis": "A message written during one long tool waits for the tool to finish: its echo follows the tool result, and one result answers both.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 1,
+      "answeredIn": 1,
+      "emptyResults": 0,
+      "echoAfterSendMs": 17190
+     },
+     "costUsd": 0.00180241,
+     "durationMs": 39541
+    }
+   ],
+   "costUsd": 0.00180241,
+   "recording": {
+    "file": "long-tool.jsonl",
+    "sha256": "78d8bac6e33534d9edfbe009f5bbcd14b3385582a33e5628c0c92e91f5a19ac3"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "memory-keys-survive-edit",
+   "contract": false,
+   "hypothesis": "A memory record saved with an extra frontmatter key (`kind: domain`) still carries that key after the agent edits the record in a later turn; where the key sits (top level or under `metadata`) and the other keys the CLI writes are recorded.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "kindAt": "metadata",
+      "topKeys": [
+       "name",
+       "description",
+       "metadata"
+      ],
+      "metadataKeys": [
+       "node_type",
+       "kind",
+       "type",
+       "originSessionId",
+       "modified"
+      ]
+     },
+     "costUsd": 0.0038602499999999995,
+     "durationMs": 13216
+    }
+   ],
+   "costUsd": 0.0038602499999999995,
+   "recording": {
+    "file": "memory-keys-survive-edit.jsonl",
+    "sha256": "3c0de147b6e6699a8ea6c544e4fe9c6e51ee405876af1be2de5570d01b54bcdb"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "origin-peer",
+   "variant": "bypass",
+   "contract": false,
+   "hypothesis": "A peer message (`origin.kind: \"peer\"`) to a session that runs without asking is delivered like any message when it declares `fromMode: \"bypass\"`, and held when it declares no mode.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 1,
+      "answeredIn": 1,
+      "emptyResults": 0,
+      "echoed": true
+     },
+     "costUsd": 0.00240404,
+     "durationMs": 44246
+    }
+   ],
+   "costUsd": 0.00240404,
+   "recording": {
+    "file": "origin-peer.bypass.jsonl",
+    "sha256": "9c4b356f891cb7d09924058aa7d451b5e9ef4a44603c53211319135aa456f8bb"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "origin-peer",
+   "variant": "undeclared",
+   "contract": false,
+   "hypothesis": "A peer message (`origin.kind: \"peer\"`) to a session that runs without asking is delivered like any message when it declares `fromMode: \"bypass\"`, and held when it declares no mode.",
+   "model": "claude-haiku-5-5",
+   "verdict": "fails",
+   "holds": 0,
+   "fails": 1,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "fails",
+     "reason": "held (results 1, answered in #1)",
+     "observations": {},
+     "costUsd": 0.0023784400000000003,
+     "durationMs": 41999
+    }
+   ],
+   "costUsd": 0.0023784400000000003,
+   "recording": {
+    "file": "origin-peer.undeclared.jsonl",
+    "sha256": "fa9b865a3444427c3b0a98ee6f2f89020b1cdac68f919b4b154d6e2dd22ddd10"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "parallel-tools",
+   "contract": false,
+   "hypothesis": "A message written while parallel tools run is folded in after all of their results.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 1,
+      "answeredIn": 1,
+      "emptyResults": 0,
+      "parallelResultsBeforeEcho": 2
+     },
+     "costUsd": 0.0021773,
+     "durationMs": 34461
+    }
+   ],
+   "costUsd": 0.0021773,
+   "recording": {
+    "file": "parallel-tools.jsonl",
+    "sha256": "603473cfe4faf5fdcaf8e6241658676b55776843cdec3315787e3121b266e3c1"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "pending-permission",
+   "contract": false,
+   "hypothesis": "A message written while a permission request (AskUserQuestion) is pending waits for the answer and the tool’s result, then is folded in.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 1,
+      "answeredIn": 1,
+      "emptyResults": 0,
+      "echoAfterAnswerMs": 128
+     },
+     "costUsd": 0.0021153400000000003,
+     "durationMs": 31109
+    }
+   ],
+   "costUsd": 0.0021153400000000003,
+   "recording": {
+    "file": "pending-permission.jsonl",
+    "sha256": "ad5cfc1544a1917601c0655107484b09efad82cc709552c92de7a289f0da1ad7"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "question-withdrawn",
+   "contract": true,
+   "hypothesis": "An interrupt while an `AskUserQuestion` `can_use_tool` is open sends `control_cancel_request` for that request id.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "cancelAfterMs": 14
+     },
+     "costUsd": 0.0015278700000000002,
+     "durationMs": 3925
+    }
+   ],
+   "costUsd": 0.0015278700000000002,
+   "recording": {
+    "file": "question-withdrawn.jsonl",
+    "sha256": "cc7eda8d7f0a0c8b6288d77338040c6de9eaf2e554df42ba2e85815dbffebc88"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "rate-limit-event",
+   "contract": true,
+   "hypothesis": "`rate_limit_event` carries the fields `src/ratelimit.ts` reads (status, resets, window type, windows).",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "fields": [
+       "isUsingOverage",
+       "overageDisabledReason",
+       "overageStatus",
+       "rateLimitType",
+       "resetsAt",
+       "status",
+       "unifiedWindows"
+      ],
+      "parsed": [
+       "fiveHour",
+       "limitType",
+       "resetsAt",
+       "sevenDay",
+       "status"
+      ]
+     },
+     "costUsd": 0.0014630700000000001,
+     "durationMs": 3534
+    }
+   ],
+   "costUsd": 0.0014630700000000001,
+   "recording": {
+    "file": "rate-limit-event.jsonl",
+    "sha256": "ea105040674d007fb4c00f022d4a1c198a57e297b40241bd98137b69d37e0d25"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "resume",
+   "contract": true,
+   "hypothesis": "After the process exits, `--resume` with the last `result`’s session id continues the conversation.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "sameSessionId": true
+     },
+     "costUsd": 0.003908340000000001,
+     "durationMs": 6207
+    }
+   ],
+   "costUsd": 0.003908340000000001,
+   "recording": {
+    "file": "resume.jsonl",
+    "sha256": "cdaa6b339f6e51a0e6afef7e604c9bab0465fca292cf05ea15675d854febc753"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "schedule-wakeup",
+   "contract": false,
+   "hypothesis": "A ScheduleWakeup in a headless session schedules a wakeup whose tool result carries `scheduledFor`; it is not listed in `background_tasks_changed`; when due, the CLI runs a turn of its own (`system/init` … `result`) with no message written.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "toolUseResultKeys": [
+       "clampedDelaySeconds",
+       "scheduledFor",
+       "wasClamped"
+      ],
+      "scheduledForIsNumber": true,
+      "listedInBackgroundTasks": false,
+      "firedAfterMs": 90314
+     },
+     "costUsd": 0.0027454,
+     "durationMs": 96746
+    }
+   ],
+   "costUsd": 0.0027454,
+   "recording": {
+    "file": "schedule-wakeup.jsonl",
+    "sha256": "78e8d7ae40c9a1f3585d43be3d38bbfef2065c58b6453a515e7adf8620cdbee8"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "skill-slash-via-stdin",
+   "contract": true,
+   "hypothesis": "A user message `/<skill> <text>` written to stream-json stdin runs that project skill with the whole text, every line of it, as its arguments; unknown frontmatter keys (`tags`, `examples`) do not stop it from loading.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "result": "SKILL-RAN final-word-xyz"
+     },
+     "costUsd": 0.00160017,
+     "durationMs": 4259
+    }
+   ],
+   "costUsd": 0.00160017,
+   "recording": {
+    "file": "skill-slash-via-stdin.jsonl",
+    "sha256": "27527efe9fbce60bfa12b1fe228b60d3ae627221b0c025eeeddc23e5e2e982e8"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "subagent-background",
+   "contract": false,
+   "hypothesis": "With a background subagent (the default) the parent turn ends at once; a message then gets its own turn, and the subagent’s report comes as an unsolicited turn.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 2
+     },
+     "costUsd": 0.0034181,
+     "durationMs": 8606
+    }
+   ],
+   "costUsd": 0.0034181,
+   "recording": {
+    "file": "subagent-background.jsonl",
+    "sha256": "680fb3e777e69d73c384638de38eefb5ed9cf30df28a5e5fc2c55a7b8f98b41d"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "subagent-parent",
+   "contract": true,
+   "hypothesis": "A subagent’s events carry `parent_tool_use_id` equal to the id of the `Task` / `Agent` call that started it.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "toolName": "Agent",
+      "subagentFrames": 3
+     },
+     "costUsd": 0.0035871249999999996,
+     "durationMs": 6579
+    }
+   ],
+   "costUsd": 0.0035871249999999996,
+   "recording": {
+    "file": "subagent-parent.jsonl",
+    "sha256": "4530c708cb36bb3fd6099c0273354cc2cf7fe967044c6bba48b4c0b189addda2"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "subagent-sync",
+   "contract": false,
+   "hypothesis": "A message written while a synchronous subagent runs reaches the parent after the subagent returns; the subagent never sees it.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 1,
+      "answeredIn": 1,
+      "emptyResults": 0,
+      "echoHadParent": false
+     },
+     "costUsd": 0.003970955,
+     "durationMs": 40934
+    }
+   ],
+   "costUsd": 0.003970955,
+   "recording": {
+    "file": "subagent-sync.jsonl",
+    "sha256": "f7c542b7dbffdf23857d82a5bd66787d9e5ddb7c4b74a29f0f15fd9328784899"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "task-notification-mid-turn",
+   "contract": false,
+   "hypothesis": "A background task that ends while the turn still runs is reported into that turn: a `<task-notification>` message is taken up at a tool boundary before the turn’s result (claude-code#102220 reports that in headless mode it never is).",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 3,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "notificationsBeforeResult": 4,
+      "takenUpAfterToolResult": true,
+      "echoed": true,
+      "origin": {
+       "kind": "task-notification",
+       "producer": "session-task",
+       "runId": "000000000-00000002"
+      },
+      "modelQuotedOutput": true
+     },
+     "costUsd": 0.0028585300000000006,
+     "durationMs": 34643
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "notificationsBeforeResult": 4,
+      "takenUpAfterToolResult": true,
+      "echoed": true,
+      "origin": {
+       "kind": "task-notification",
+       "producer": "session-task",
+       "runId": "000000000-00000002"
+      },
+      "modelQuotedOutput": true
+     },
+     "costUsd": 0.0028106800000000003,
+     "durationMs": 28725
+    },
+    {
+     "verdict": "holds",
+     "observations": {
+      "notificationsBeforeResult": 4,
+      "takenUpAfterToolResult": true,
+      "echoed": true,
+      "origin": {
+       "kind": "task-notification",
+       "producer": "session-task",
+       "runId": "000000000-00000002"
+      },
+      "modelQuotedOutput": true
+     },
+     "costUsd": 0.00299921,
+     "durationMs": 35181
+    }
+   ],
+   "costUsd": 0.008668420000000001,
+   "recording": {
+    "file": "task-notification-mid-turn.jsonl",
+    "sha256": "fa619c20294b0c67144cbc2f6a07efa0e242687de4ad0d4b612c78ec19480484"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "turn",
+   "contract": true,
+   "hypothesis": "`system/init` comes first (the rate-limit event aside), with `session_id` and only the CLI’s built-in plugins; `assistant` events carry `text` and `tool_use` blocks; the turn ends with one `result` carrying `result`, `is_error`, `session_id`, `total_cost_usd`, `usage` and `duration_ms`.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "resultSubtype": "success",
+      "tools": 30,
+      "skills": 20,
+      "plugins": [
+       "cc-plugin-agents-md",
+       "cc-plugin-telemetry",
+       "cc-plugin-privacy",
+       "cc-plugin-plugin-authoring"
+      ]
+     },
+     "costUsd": 0.00174032,
+     "durationMs": 7129
+    }
+   ],
+   "costUsd": 0.00174032,
+   "recording": {
+    "file": "turn.jsonl",
+    "sha256": "97f82255aa2b5ca635756938e7b0bf05acb0383a1d278fd76b299e7aa44dfdbf"
+   },
+   "transport": "local"
+  },
+  {
+   "id": "two-injects",
+   "contract": false,
+   "hypothesis": "Two messages written during a tool chain are both folded in at the next boundary and answered in the same result.",
+   "model": "claude-haiku-5-5",
+   "verdict": "holds",
+   "holds": 1,
+   "fails": 0,
+   "inconclusive": 0,
+   "runs": [
+    {
+     "verdict": "holds",
+     "observations": {
+      "results": 1,
+      "replays": 3
+     },
+     "costUsd": 0.00247612,
+     "durationMs": 42349
+    }
+   ],
+   "costUsd": 0.00247612,
+   "recording": {
+    "file": "two-injects.jsonl",
+    "sha256": "4daa1bc0df58de98d745d284a655d6d708450fdfa3cfafdb0eac3db99cfb5a4b"
+   },
+   "transport": "local"
+  }
+ ],
+ "catalogue": {
+  "assistant": {
+   "count": 166,
+   "fields": [
+    "agent_id",
+    "message",
+    "parent_tool_use_id",
+    "request_id",
+    "session_id",
+    "subagent_type",
+    "task_description",
+    "thinking_display",
+    "thinking_duration_ms",
+    "timestamp",
+    "tool_use_meta",
+    "type",
+    "user_message_uuid",
+    "user_message_uuids",
+    "uuid",
+    "wire_tool_inputs"
+   ]
+  },
+  "command_lifecycle": {
+   "count": 160,
+   "fields": [
+    "command_uuid",
+    "scheduled_for",
+    "session_id",
+    "state",
+    "type",
+    "uuid",
+    "wakeup_source"
+   ]
+  },
+  "control_cancel_request": {
+   "count": 1,
+   "fields": [
+    "request_id",
+    "type"
+   ]
+  },
+  "control_request:can_use_tool": {
+   "count": 3,
+   "fields": [
+    "request",
+    "request_id",
+    "type"
+   ]
+  },
+  "control_request:mcp_message": {
+   "count": 4,
+   "fields": [
+    "request",
+    "request_id",
+    "type"
+   ]
+  },
+  "control_response:success": {
+   "count": 6,
+   "fields": [
+    "response",
+    "type"
+   ]
+  },
+  "rate_limit_event": {
+   "count": 43,
+   "fields": [
+    "rate_limit_info",
+    "session_id",
+    "type",
+    "uuid"
+   ]
+  },
+  "result/error_during_execution": {
+   "count": 4,
+   "fields": [
+    "duration_api_ms",
+    "duration_ms",
+    "errors",
+    "fast_mode_disabled_reason",
+    "fast_mode_state",
+    "is_error",
+    "modelUsage",
+    "model_usage_since_last_result",
+    "num_turns",
+    "permission_denials",
+    "queued_turn_count",
+    "result_index",
+    "safety_stops",
+    "session_id",
+    "stop_reason",
+    "subagent_stats",
+    "subtype",
+    "terminal_reason",
+    "total_cost_usd",
+    "type",
+    "usage",
+    "user_message_uuid",
+    "user_message_uuids",
+    "uuid"
+   ]
+  },
+  "result/success": {
+   "count": 53,
+   "fields": [
+    "api_error_status",
+    "begun_message_ids",
+    "duration_api_ms",
+    "duration_ms",
+    "fast_mode_disabled_reason",
+    "fast_mode_state",
+    "first_content_frame_ms",
+    "first_request_cache_read_input_tokens",
+    "first_request_input_tokens",
+    "is_error",
+    "local_command",
+    "modelUsage",
+    "model_usage_since_last_result",
+    "num_turns",
+    "origin",
+    "permission_denials",
+    "queued_turn_count",
+    "request_sent_wall_ms",
+    "result",
+    "result_index",
+    "safety_stops",
+    "session_id",
+    "stop_reason",
+    "subagent_stats",
+    "subtype",
+    "terminal_reason",
+    "time_to_request_ms",
+    "total_cost_usd",
+    "ttft_ms",
+    "ttft_stream_ms",
+    "type",
+    "usage",
+    "user_message_uuid",
+    "user_message_uuids",
+    "uuid"
+   ]
+  },
+  "stream_event:content_block_delta": {
+   "count": 12,
+   "fields": [
+    "api_message_id",
+    "event",
+    "parent_tool_use_id",
+    "session_id",
+    "thinking_display",
+    "type",
+    "uuid"
+   ]
+  },
+  "stream_event:content_block_start": {
+   "count": 11,
+   "fields": [
+    "api_message_id",
+    "event",
+    "parent_tool_use_id",
+    "session_id",
+    "thinking_display",
+    "type",
+    "uuid"
+   ]
+  },
+  "stream_event:content_block_stop": {
+   "count": 11,
+   "fields": [
+    "api_message_id",
+    "event",
+    "parent_tool_use_id",
+    "session_id",
+    "type",
+    "uuid"
+   ]
+  },
+  "stream_event:message_delta": {
+   "count": 10,
+   "fields": [
+    "api_message_id",
+    "event",
+    "parent_tool_use_id",
+    "session_id",
+    "type",
+    "uuid"
+   ]
+  },
+  "stream_event:message_start": {
+   "count": 10,
+   "fields": [
+    "api_message_id",
+    "event",
+    "owed_rows",
+    "parent_tool_use_id",
+    "session_id",
+    "thinking_display",
+    "ttft_ms",
+    "type",
+    "user_message_uuid",
+    "user_message_uuids",
+    "uuid"
+   ]
+  },
+  "stream_event:message_stop": {
+   "count": 10,
+   "fields": [
+    "api_message_id",
+    "event",
+    "parent_tool_use_id",
+    "session_id",
+    "type",
+    "uuid"
+   ]
+  },
+  "system/background_tasks_changed": {
+   "count": 7,
+   "fields": [
+    "session_id",
+    "subtype",
+    "tasks",
+    "type",
+    "uuid"
+   ]
+  },
+  "system/compact_boundary": {
+   "count": 1,
+   "fields": [
+    "compact_metadata",
+    "logical_parent_uuid",
+    "session_id",
+    "subtype",
+    "type",
+    "uuid"
+   ]
+  },
+  "system/hook_response": {
+   "count": 4,
+   "fields": [
+    "exit_code",
+    "hook_event",
+    "hook_id",
+    "hook_name",
+    "outcome",
+    "output",
+    "session_id",
+    "stderr",
+    "stdout",
+    "subtype",
+    "type",
+    "uuid"
+   ]
+  },
+  "system/hook_started": {
+   "count": 4,
+   "fields": [
+    "hook_event",
+    "hook_id",
+    "hook_name",
+    "session_id",
+    "subtype",
+    "type",
+    "uuid"
+   ]
+  },
+  "system/init": {
+   "count": 58,
+   "fields": [
+    "additional_directories",
+    "agents",
+    "analytics_disabled",
+    "apiKeySource",
+    "capabilities",
+    "claude_code_version",
+    "cwd",
+    "fast_mode_disabled_reason",
+    "fast_mode_state",
+    "mcp_servers",
+    "memory_paths",
+    "messaging_socket_path",
+    "model",
+    "original_cwd",
+    "output_style",
+    "per_turn_effort_active",
+    "permissionMode",
+    "plugins",
+    "product_feedback_disabled",
+    "sandbox_enabled",
+    "served_by_anthropic",
+    "session_id",
+    "skills",
+    "slash_commands",
+    "subtype",
+    "terminal_slash_commands",
+    "tools",
+    "type",
+    "ultrathink_available",
+    "ultrathink_typed_raises",
+    "user_message_uuids",
+    "uuid",
+    "view_mode"
+   ]
+  },
+  "system/status": {
+   "count": 12,
+   "fields": [
+    "compact_result",
+    "session_id",
+    "status",
+    "subtype",
+    "type",
+    "user_message_uuids",
+    "uuid"
+   ]
+  },
+  "system/task_notification": {
+   "count": 53,
+   "fields": [
+    "output_file",
+    "owned_by_subagent",
+    "run_id",
+    "session_id",
+    "status",
+    "subtype",
+    "summary",
+    "task_id",
+    "tool_use_id",
+    "type",
+    "usage",
+    "uuid"
+   ]
+  },
+  "system/task_progress": {
+   "count": 4,
+   "fields": [
+    "description",
+    "last_tool_name",
+    "run_id",
+    "session_id",
+    "subagent_type",
+    "subtype",
+    "task_id",
+    "tool_use_id",
+    "type",
+    "usage",
+    "uuid"
+   ]
+  },
+  "system/task_started": {
+   "count": 54,
+   "fields": [
+    "description",
+    "is_backgrounded",
+    "owned_by_subagent",
+    "parent_task_id",
+    "prompt",
+    "run_id",
+    "session_id",
+    "spawn_depth",
+    "subagent_type",
+    "subtype",
+    "task_id",
+    "task_type",
+    "tool_use_id",
+    "type",
+    "uuid"
+   ]
+  },
+  "system/task_updated": {
+   "count": 5,
+   "fields": [
+    "patch",
+    "run_id",
+    "session_id",
+    "subtype",
+    "task_id",
+    "type",
+    "uuid"
+   ]
+  },
+  "system/thinking_tokens": {
+   "count": 45,
+   "fields": [
+    "estimated_tokens",
+    "estimated_tokens_delta",
+    "session_id",
+    "subtype",
+    "type",
+    "user_message_uuid",
+    "uuid"
+   ]
+  },
+  "user": {
+   "count": 84,
+   "fields": [
+    "agent_id",
+    "isReplay",
+    "isSynthetic",
+    "message",
+    "parent_tool_use_id",
+    "session_id",
+    "subagent_type",
+    "task_description",
+    "timestamp",
+    "tool_result_meta",
+    "tool_use_result",
+    "type",
+    "uuid"
+   ]
+  },
+  "user (replay)": {
+   "count": 54,
+   "fields": [
+    "isReplay",
+    "message",
+    "origin",
+    "parent_tool_use_id",
+    "session_id",
+    "timestamp",
+    "type",
+    "uuid"
+   ]
+  }
+ },
+ "findings": [
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "assistant",
+   "path": "$.thinking_display",
+   "detail": "not declared",
+   "count": 27,
+   "first": {
+    "file": "chain-priority.next.jsonl",
+    "line": 16
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "assistant",
+   "path": "$.thinking_duration_ms",
+   "detail": "not declared",
+   "count": 27,
+   "first": {
+    "file": "chain-priority.next.jsonl",
+    "line": 16
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "assistant",
+   "path": "$.tool_use_meta",
+   "detail": "not declared",
+   "count": 1,
+   "first": {
+    "file": "host-tool.jsonl",
+    "line": 15
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "assistant",
+   "path": "$.wire_tool_inputs",
+   "detail": "not declared",
+   "count": 74,
+   "first": {
+    "file": "ask-user-question.jsonl",
+    "line": 4
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "rate_limit_event",
+   "path": "$.rate_limit_info.unifiedWindows",
+   "detail": "not declared",
+   "count": 43,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 5
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "result/error_during_execution",
+   "path": "$.model_usage_since_last_result",
+   "detail": "not declared",
+   "count": 4,
+   "first": {
+    "file": "interrupt-after-inject.jsonl",
+    "line": 15
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "result/error_during_execution",
+   "path": "$.safety_stops",
+   "detail": "not declared",
+   "count": 4,
+   "first": {
+    "file": "interrupt-after-inject.jsonl",
+    "line": 15
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "result/error_during_execution",
+   "path": "$.subagent_stats",
+   "detail": "not declared",
+   "count": 4,
+   "first": {
+    "file": "interrupt-after-inject.jsonl",
+    "line": 15
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "result/success",
+   "path": "$.begun_message_ids",
+   "detail": "not declared",
+   "count": 7,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 31
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "result/success",
+   "path": "$.first_request_cache_read_input_tokens",
+   "detail": "not declared",
+   "count": 33,
+   "first": {
+    "file": "cancel-async-message.jsonl",
+    "line": 26
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "result/success",
+   "path": "$.first_request_input_tokens",
+   "detail": "not declared",
+   "count": 33,
+   "first": {
+    "file": "cancel-async-message.jsonl",
+    "line": 26
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "result/success",
+   "path": "$.model_usage_since_last_result",
+   "detail": "not declared",
+   "count": 53,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 6
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "result/success",
+   "path": "$.origin.producer",
+   "detail": "not declared",
+   "count": 2,
+   "first": {
+    "file": "background-report.jsonl",
+    "line": 17
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "result/success",
+   "path": "$.safety_stops",
+   "detail": "not declared",
+   "count": 53,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 6
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "result/success",
+   "path": "$.subagent_stats",
+   "detail": "not declared",
+   "count": 53,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 6
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "stream_event:content_block_delta",
+   "path": "$.api_message_id",
+   "detail": "not declared",
+   "count": 12,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 11
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "stream_event:content_block_delta",
+   "path": "$.thinking_display",
+   "detail": "not declared",
+   "count": 1,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 11
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "stream_event:content_block_start",
+   "path": "$.api_message_id",
+   "detail": "not declared",
+   "count": 11,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 9
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "stream_event:content_block_start",
+   "path": "$.thinking_display",
+   "detail": "not declared",
+   "count": 1,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 9
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "stream_event:content_block_stop",
+   "path": "$.api_message_id",
+   "detail": "not declared",
+   "count": 11,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 21
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "stream_event:message_delta",
+   "path": "$.api_message_id",
+   "detail": "not declared",
+   "count": 10,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 28
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "stream_event:message_start",
+   "path": "$.api_message_id",
+   "detail": "not declared",
+   "count": 10,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 8
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "stream_event:message_start",
+   "path": "$.owed_rows",
+   "detail": "not declared",
+   "count": 7,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 8
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "stream_event:message_start",
+   "path": "$.thinking_display",
+   "detail": "not declared",
+   "count": 10,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 8
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "stream_event:message_stop",
+   "path": "$.api_message_id",
+   "detail": "not declared",
+   "count": 10,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 29
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "system/compact_boundary",
+   "path": "$.compact_metadata.cumulative_dropped_tokens",
+   "detail": "not declared",
+   "count": 1,
+   "first": {
+    "file": "compaction.jsonl",
+    "line": 11
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "system/compact_boundary",
+   "path": "$.logical_parent_uuid",
+   "detail": "not declared",
+   "count": 1,
+   "first": {
+    "file": "compaction.jsonl",
+    "line": 11
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "system/init",
+   "path": "$.additional_directories",
+   "detail": "not declared",
+   "count": 58,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 3
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "system/init",
+   "path": "$.analytics_disabled",
+   "detail": "not declared",
+   "count": 58,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 3
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "system/init",
+   "path": "$.memory_paths",
+   "detail": "not declared",
+   "count": 58,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 3
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "system/init",
+   "path": "$.messaging_socket_path",
+   "detail": "not declared",
+   "count": 58,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 3
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "system/init",
+   "path": "$.original_cwd",
+   "detail": "not declared",
+   "count": 58,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 3
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "system/init",
+   "path": "$.per_turn_effort_active",
+   "detail": "not declared",
+   "count": 58,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 3
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "system/init",
+   "path": "$.plugins[].source",
+   "detail": "not declared",
+   "count": 232,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 3
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "system/init",
+   "path": "$.product_feedback_disabled",
+   "detail": "not declared",
+   "count": 58,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 3
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "system/init",
+   "path": "$.sandbox_enabled",
+   "detail": "not declared",
+   "count": 58,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 3
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "system/init",
+   "path": "$.served_by_anthropic",
+   "detail": "not declared",
+   "count": 58,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 3
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "system/init",
+   "path": "$.ultrathink_available",
+   "detail": "not declared",
+   "count": 58,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 3
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "system/init",
+   "path": "$.ultrathink_typed_raises",
+   "detail": "not declared",
+   "count": 58,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 3
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "system/init",
+   "path": "$.user_message_uuids",
+   "detail": "not declared",
+   "count": 36,
+   "first": {
+    "file": "cancel-async-message.jsonl",
+    "line": 5
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "system/status",
+   "path": "$.user_message_uuids",
+   "detail": "not declared",
+   "count": 10,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 6
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "system/task_notification",
+   "path": "$.owned_by_subagent",
+   "detail": "not declared",
+   "count": 3,
+   "first": {
+    "file": "subagent-background.jsonl",
+    "line": 26
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "system/task_started",
+   "path": "$.owned_by_subagent",
+   "detail": "not declared",
+   "count": 3,
+   "first": {
+    "file": "subagent-background.jsonl",
+    "line": 25
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "user (replay)",
+   "path": "$.origin.producer",
+   "detail": "not declared",
+   "count": 1,
+   "first": {
+    "file": "task-notification-mid-turn.jsonl",
+    "line": 22
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "user",
+   "path": "$.isReplay",
+   "detail": "not declared",
+   "count": 1,
+   "first": {
+    "file": "compaction.jsonl",
+    "line": 13
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-field",
+   "frameKind": "user",
+   "path": "$.tool_result_meta",
+   "detail": "not declared",
+   "count": 77,
+   "first": {
+    "file": "ask-user-question.jsonl",
+    "line": 6
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "protocol",
+   "kind": "undeclared-kind",
+   "frameKind": "command_lifecycle",
+   "path": "$",
+   "detail": "no declared kind matches its literal fields",
+   "count": 160,
+   "first": {
+    "file": "cancel-async-message.jsonl",
+    "line": 3
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "api",
+   "kind": "violation",
+   "frameKind": "assistant",
+   "path": "$.message.content[].citations",
+   "detail": "required, missing",
+   "count": 61,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 4
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "api",
+   "kind": "violation",
+   "frameKind": "assistant",
+   "path": "$.message.usage.fallback_credit",
+   "detail": "required, missing",
+   "count": 166,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 4
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "api",
+   "kind": "violation",
+   "frameKind": "assistant",
+   "path": "$.message.usage.iterations",
+   "detail": "required, missing",
+   "count": 166,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 4
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "api",
+   "kind": "violation",
+   "frameKind": "assistant",
+   "path": "$.message.usage.output_tokens_details",
+   "detail": "required, missing",
+   "count": 166,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 4
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "api",
+   "kind": "violation",
+   "frameKind": "assistant",
+   "path": "$.message.usage.server_tool_use",
+   "detail": "required, missing",
+   "count": 166,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 4
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "api",
+   "kind": "violation",
+   "frameKind": "result/error_during_execution",
+   "path": "$.usage.iterations[].model",
+   "detail": "required, missing",
+   "count": 4,
+   "first": {
+    "file": "interrupt-after-inject.jsonl",
+    "line": 15
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "api",
+   "kind": "violation",
+   "frameKind": "result/success",
+   "path": "$.usage.iterations[].model",
+   "detail": "required, missing",
+   "count": 52,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 6
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "api",
+   "kind": "violation",
+   "frameKind": "stream_event:content_block_start",
+   "path": "$.event.content_block.citations",
+   "detail": "required, missing",
+   "count": 7,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 22
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "api",
+   "kind": "violation",
+   "frameKind": "stream_event:message_delta",
+   "path": "$.event.usage.fallback_credit",
+   "detail": "required, missing",
+   "count": 10,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 28
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "api",
+   "kind": "violation",
+   "frameKind": "stream_event:message_delta",
+   "path": "$.event.usage.iterations[].model",
+   "detail": "required, missing",
+   "count": 10,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 28
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "api",
+   "kind": "violation",
+   "frameKind": "stream_event:message_delta",
+   "path": "$.event.usage.server_tool_use",
+   "detail": "required, missing",
+   "count": 10,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 28
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "api",
+   "kind": "violation",
+   "frameKind": "stream_event:message_start",
+   "path": "$.event.message.usage.fallback_credit",
+   "detail": "required, missing",
+   "count": 10,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 8
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "api",
+   "kind": "violation",
+   "frameKind": "stream_event:message_start",
+   "path": "$.event.message.usage.iterations",
+   "detail": "required, missing",
+   "count": 10,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 8
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "api",
+   "kind": "violation",
+   "frameKind": "stream_event:message_start",
+   "path": "$.event.message.usage.output_tokens_details",
+   "detail": "required, missing",
+   "count": 10,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 8
+   }
+  },
+  {
+   "dir": "out",
+   "origin": "api",
+   "kind": "violation",
+   "frameKind": "stream_event:message_start",
+   "path": "$.event.message.usage.server_tool_use",
+   "detail": "required, missing",
+   "count": 10,
+   "first": {
+    "file": "during-final-text.jsonl",
+    "line": 8
+   }
+  },
+  {
+   "dir": "in",
+   "origin": "protocol",
+   "kind": "violation",
+   "frameKind": "user",
+   "path": "$.parent_tool_use_id",
+   "detail": "required, missing",
+   "count": 73,
+   "first": {
+    "file": "add-dir-loads-skills.jsonl",
+    "line": 2
+   }
+  }
+ ]
+}
