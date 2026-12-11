@@ -17,7 +17,7 @@
       Tests: one per refusal, and the scenario "The bot's own settings"
 - [x] 1.4 `apply` for each edit, and `undo` from a history line. Tests: undo of an undo redoes; a definition stays
       after the project's undo
-- [ ] 1.5 `add` (design D15): the edit on `node`, its text form (`add project:[<node>/]<slug> [in context:<org>]
+- [x] 1.5 `add` (design D15): the edit on `node`, its text form (`add project:[<node>/]<slug> [in context:<org>]
       repo:<repo> [repo:<repo> …] [plug tool:<name> [plug tool:<name> …]]`, one `plug` per tool), parse and print;
       `fits` refuses a slug not of the form `[a-z0-9][a-z0-9-]{0,62}`, one the registry has, one `state.json` still
       has a sandbox for, an organisation the node does not hold, from another node an organisation other than none
@@ -27,7 +27,7 @@
       node cannot take*, *A name that still has a sandbox here*, *A slug another organisation has*, *Not in another
       organisation's context*, an applied add has every other field absent
       [needs: who.context (organisation-membership 6.4)]
-- [ ] 1.6 `undo` of an add (design D17): on `node`, refused when the project is not as the add left it or
+- [x] 1.6 `undo` of an add (design D17): on `node`, refused when the project is not as the add left it or
       `state.json` has a sandbox for its slug, with the sentence that removing a project is its node's operators'
       work in the files; from another node, answered as for a project the node does not have unless the project is
       of none or of the ask's organisation; a tool `undo` on `project:<slug>` whose last line is its add refused,
