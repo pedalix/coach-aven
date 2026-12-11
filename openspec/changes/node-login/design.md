@@ -105,8 +105,10 @@ be listed with the real nodes).
 
 **D6. A listed node joins the allow list.** Routing and presence at the hub stay as they are. The
 allow list puts pinned peers first, then member nodes, then listed nodes in the order they were listed, so a
-flood of new listings crowds out only the newest. After authentication and after a reload that changes the pins
-it is sent at once, as today; a change of listed or member nodes alone sends it at most once a minute. A listed node
+flood of new listings crowds out only the newest. After authentication it is sent at once. A node in no
+organisation sends a reload's list at once, as today; a node in an organisation sends a changed list (pins,
+member or listed nodes) at most once a minute, so that a churn of listings and a reload together stay inside the
+hub's ten lists in ten minutes, and sends none when nothing changed. A listed node
 is heard only for asks in its organisation (D9, step 4). *Rejected:* a hub rule that nodes listed
 under one id reach each other: a second routing rule, and the hub's code deciding who is heard.
 
