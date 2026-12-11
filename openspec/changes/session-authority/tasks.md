@@ -53,7 +53,7 @@
 
 ## 4. The journal, the flag and the commands (`RULES=1`)
 
-- [ ] 4.1 `RULES` in `src/config.ts` (the field itself: whichever change reads it first adds it),
+- [x] 4.1 `RULES` in `src/config.ts` (the field itself: whichever change reads it first adds it),
       `docs/runtime-config.md`, and the `rules` ledger row's stage 3 in `docs/rollout.md` (only on a release where
       the gates call the check, operators named first; watch: the record's size; a scratch node that serves nobody
       may run `RULES=1` ahead of the stages, to build and smoke-test the scenarios, and an installation that serves

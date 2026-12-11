@@ -1289,3 +1289,23 @@ describe('The hub’s directory serves the entries its operator wrote', () => {
     expect(parseHubConfig(withOrgs({})).orgs).toEqual({});
   });
 });
+
+// ── docs/hub.md: the `HUB_CONFIG` the page documents (OpenSpec `organisation-membership` 4.5) ──────────────────────
+// The page's example with a directory is what an operator pastes into the secret: it must be a configuration this hub
+// runs, whose directory serves the entry it names and no other. Read as text through Vite's `?raw` (workerd has no
+// file system); the `as string` keeps TypeScript from resolving a Markdown module, and is gone before Vite sees it.
+describe('The configuration docs/hub.md documents', () => {
+  it('Its directory example parses, passes the health check, and `GET /orgs/bluefin` serves the entry it names with its defaults', async () => {
+    const page = ((await import('../../docs/hub.md?raw' as string)) as { default: string }).default;
+    const examples = [...page.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1]!).filter((j) => j.includes('"orgs"'));
+    expect(examples, 'one documented HUB_CONFIG with a directory').toHaveLength(1);
+    const cfg = examples[0]!;
+    const entry = parseHubConfig(cfg).orgs?.bluefin;
+    expect(entry).toMatchObject({ name: 'bluefin', groupsClaim: 'groups', signInHours: 12 });
+    expect((await worker('/health', { cfg })).status).toBe(200);
+    const res = await worker('/orgs/bluefin', { cfg });
+    expect([res.status, await res.json()]).toEqual([200, entry]);
+    const other = await worker('/orgs/harbor', { cfg });
+    expect([other.status, await other.text()]).toEqual([404, 'not found']);
+  });
+});

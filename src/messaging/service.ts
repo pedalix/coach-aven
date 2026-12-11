@@ -163,6 +163,11 @@ export function createMessaging(d: MessagingDeps) {
   const messaging = (p: ProjectConfig | undefined): MessagingConfig | undefined => p?.messaging;
   /** Whether the agent `slug` here accepts `sender` (of `senderDomain`) — its configuration, read now (D2). */
   const accepted = (slug: string, sender: Address, senderDomain: string): boolean => {
+    // An entry `<node>/<agent>` counts for a node whose key was pinned by hand, as it always did (the hub delivered
+    // from nobody else). A member node of an organisation is delivered from on its proof, under a name nobody here
+    // chose: an entry for a name nobody pinned would wait for whoever proves itself under it first (node-login, "A
+    // rule names another node only once it proved itself"; authority.ts filters the entry's derived rule alike).
+    if (sender.installation !== d.installation && !isPinned(d.peers(), sender.installation)) return false;
     const m = messaging(project(slug));
     return !!m && accepts(m.accept, sender, { ownInstallation: d.installation, ownDomain: domainOfProject(slug), senderDomain });
   };

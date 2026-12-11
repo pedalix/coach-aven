@@ -126,7 +126,8 @@ describe('proving: the authority as one ask from another node sees it', () => {
   });
 
   test('a project of the asking node is of the organisation the ask is made in: a rule for its sessions covers them', () => {
-    const server = nodeOf('server', SERVER);
+    // laptop proved itself on server: a rule there may name its projects (node-login, *A name nobody proved*).
+    const server = nodeOf('server', SERVER, {}, { link: { nodes: () => ['laptop'], peer: () => false } });
     server.allow('project:laptop/caldora call tool:monitoring');
     assert.equal(server.authority.check(call('monitoring'), 'link').ok, false);
     const view = server.authority.proving(proven(), 'laptop');

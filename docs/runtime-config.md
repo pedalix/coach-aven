@@ -685,7 +685,7 @@ People ask the installation's agents from an MCP client of their own — `docs/a
 
 | Setting | Where | What |
 |---|---|---|
-| `AGENT_MCP_LISTEN` | `.env` | `host:port` the bot listens on; a bare port binds loopback. The path is `/mcp` (`GET /health` answers without a token). A non-loopback host is allowed and logged as a warning. |
+| `AGENT_MCP_LISTEN` | `.env` | `host:port` the bot listens on; a bare port binds loopback. The path is `/mcp` (`GET /health` answers without a token); with `RULES=1`, also `/mcp/<slug>` for each project with a `tools` field: that project's tools for a person's own client ([`agent-messaging.md`](agent-messaging.md#a-persons-own-client-at-a-projects-path)). A non-loopback host is allowed and logged as a warning. |
 | `AGENT_MCP_TOKEN` | `.env` | The bearer the gateway sends. Every other request gets 401 with no body. |
 | `user:<e-mail>`, `group:<name>` | a project's `messaging.accept` | Who of the people may ask this agent. Nobody by default; `*` does not cover people. |
 
@@ -722,6 +722,11 @@ no tool. With `prefixMode: always` and a target named `agents` the tools appear 
 reachable from the gateway and from nothing else; in a container deployment publish it to the gateway's
 network only.
 
+**A project's path** is one more target of the same shape, with the same three headers: `mcp: { host:
+"http://<bot-host>:<port>/mcp/caldora" }`. With `prefixMode: always` and a target named `caldora`, clients see its
+functions as `caldora_notes_search`. This target was not run through a gateway yet: the path was checked with the
+bearer and the headers sent straight to the listener.
+
 **Group names.** A group name may not contain `:`, `/` or `,`, nor start with whitespace (`GROUP_RE` in
 `src/messaging/protocol.ts`; compared lower-cased). A group in the header that breaks this is dropped
 silently; in an `accept` entry it fails the configuration load. An identity provider whose group claim looks
@@ -729,7 +734,8 @@ like `<project>:<role>` is therefore mapped at the gateway, as `:` → `-` above
 `group:caldora-dev`, never `group:caldora:dev`.
 
 **Gateway and bot on different hosts, no private network.** Keep the listener on loopback and publish one
-exact path through the bot host's existing TLS reverse proxy, passed to the listener's `/mcp`. Allow only the gateway's egress
+exact path through the bot host's existing TLS reverse proxy, passed to the listener's `/mcp` (and one more exact
+path per project whose path the gateway serves, passed to `/mcp/<slug>`). Allow only the gateway's egress
 address, turn buffering off, and give the proxy a read timeout above the endpoint's longest hold. A call is
 held up to 50 seconds (`waitSeconds`, `MAX_WAIT_MS` in `src/messaging/service.ts`); 75 s was used.
 

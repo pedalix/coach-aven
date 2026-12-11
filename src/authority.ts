@@ -245,7 +245,12 @@ export function createAuthority(deps: AuthorityDeps): Authority {
   function snapshot(now: number): { reg: ProjectsRegistry; f: Facts; derived: Rule[]; rules: Rule[] } {
     const reg = deps.registry();
     const f = factsIn(reg, now);
-    const derived = derive(reg, state, settings, now);
+    // The configuration names another node (`messaging.accept`: `<node>/<agent>`) as a written rule does, and counts
+    // only for a node whose key was pinned by hand, as it always did: a member node proves a key under a name nobody
+    // here chose, so an entry for a name nobody pinned would wait for whoever proves itself under it first (node-login,
+    // "A rule names another node only once it proved itself"). A member node is opened by a written rule, which
+    // `change` checks when it is written. Read at every ask: a pin taken out takes the entry's rule with it.
+    const derived = derive(reg, state, settings, now).filter((r) => !('from' in r.who) || r.who.from.node === undefined || r.who.from.node === node || f.peer(r.who.from.node));
     return { reg, f, derived, rules: journal.table(derived, f, staysOf(settings)) };
   }
 
@@ -356,6 +361,13 @@ export function createAuthority(deps: AuthorityDeps): Authority {
       // `fits` asks every such rule for an end within the longest grant.
       const a: RuleEdit = 'allow' in ask.edit ? { ...ask, edit: { allow: withDefaultEnd(ask.edit.allow, f) } } : ask;
       if (!fits(a, rules, f)) return refuse(misfit(a, f), a);
+      // Block 4 (node-login, "A rule names another node only once it proved itself"): a rule's who names the sessions
+      // of another node only once that node proved itself here — a row of the link's table or a pinned peer, which
+      // `f.nodes` lists beside this node. Written for a name nobody proved, it would wait for whoever the hub lists
+      // under that name first. A revoke only takes away; the rule's thing is this node's already (`allowed` refuses a
+      // change of another node's thing).
+      const named = 'allow' in a.edit && 'from' in a.edit.allow.who ? a.edit.allow.who.from.node : undefined;
+      if (named !== undefined && !f.nodes.includes(named)) return refuse(`\`${named}\` has not proved itself here: a rule names another node only once that node has`, a);
       try {
         if ('allow' in a.edit) journal.allow(stamp(a.edit.allow, a, f), a.id);
         else journal.revoke(a.edit.revoke, a.person ?? '', now, a.id);

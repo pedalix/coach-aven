@@ -43,7 +43,7 @@ import { emit, type EventSink } from './events.js';
 import { TASK_EXPIRY_MS } from './expiry.js';
 import {
   DO_MS, SKEW_MS, admit, answered, decide, introduction, linkSealed, member, opening, prepare, remember, toMember,
-  type Answer, type Decided, type LinkNode, type Opened, type Outbound, type Outcome, type OwnSignIn, type Pending, type Refusal, type Seams, type Seen, type Unsent, type Verify,
+  type Answer, type Decided, type LinkNode, type Opened, type Outbound, type Outcome, type OwnSignIn, type Pending, type Refusal, type Seams, type Unsent, type Verify,
 } from './link.js';
 import { introduceTo, kept, otherKeys, type NodeTable } from './nodes.js';
 import { heardListed, heldListings, isPinned, type Known, type Listings, type Peers } from './peers.js';
@@ -170,8 +170,12 @@ const newId = (): string => randomBytes(12).toString('hex');
 const firstLine = (e: unknown): string => (e instanceof Error ? e.message : String(e)).split('\n')[0]!.slice(0, 300);
 const obj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 /**
- * The most seen ids held in memory for senders that proved nothing yet (`inbound`). Past it the oldest go: one of
- * those delivered again is answered again (`not a member`, nothing acted on), which costs a signature check.
+ * The most seen ids held in memory for senders that proved nothing yet (`inbound`). Past it the oldest go, but an
+ * envelope still being decided stays seen (`deciding`): a member's ask whose proof is being verified would otherwise
+ * be admitted again, and acted on twice. One whose decision ended was no member's, or acted on nothing (a member's id
+ * is in state.json from its proof's verification on): delivered again, it is decided again, at a signature check's
+ * cost. Dropping the newest instead would let a stranger's 5,000 asks, each seen until its deadline (up to eight
+ * days), shut out every member's.
  */
 export const SEEN_HELD_MAX = 5_000;
 /** The hub client's word for a connection that dropped before the hub answered (`hubclient.ts` `lost`): the envelope may have been routed. */
@@ -211,6 +215,8 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
    * signature check each, and neither a disk write nor a place in state.json for days (D9: cheap checks first).
    */
   const unproven = new Map<string, number>();
+  /** Seen ids of the envelopes being decided now, whatever `unproven` forgot: no more than the decisions in flight, each holding its envelope. */
+  const deciding = new Set<string>();
   let listings: Listings = {};
   let att: { keys: KeyFile; peers: () => Peers; transport: LinkTransport } | undefined;
 
@@ -321,6 +327,7 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
     const authority = deps.authority();
     return {
       verify,
+      now: clock,
       check: (a, p) => (authority ? authority.proving(p, a.from).check(a, 'link') : { ok: false }),
       act: async (a, p, input, deadline): Promise<Answer> => {
         const h = handlers.get(`${a.act} ${a.on.kind}`) as AskHandler<`${Verb} ${Kind}`> | undefined;
@@ -400,72 +407,82 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
       const now = clock();
       const { node } = linkNode(now);
       const durable = deps.state.linkSeen();
-      const seen: Seen = unproven.size ? { ...durable, ...Object.fromEntries(unproven) } : durable;
-      const a = admit(wire, node, seen, now);
+      const a = admit(wire, node, durable, now);
       if (!a.ok) {
         if (a.drop === 'an answer') await answer(wire, node, now);
         else dropped(wire, a.drop);
         return { handled: true };
       }
-      // A `do`'s or a question's id (steps 2 and 3): held at once, so a second delivery while this one is decided is
-      // dropped as seen; written to state.json when its proof verifies (steps 4 and 5), before anything is acted on,
-      // so that one delivered again after a restart is dropped as seen too. A sender that proves nothing never
-      // reaches state.json: it is answered `not a member` (a `do`), and nothing is acted on for it.
+      // A `do`'s or a question's id (steps 2 and 3): held at once, and in `deciding` until its decision ended, so a
+      // second delivery while this one is decided is dropped as seen; written to state.json when its proof verifies
+      // (steps 4 and 5), before anything is acted on, so that one delivered again after a restart is dropped as seen
+      // too. A sender that proves nothing never reaches state.json: it is answered `not a member` (a `do`), and nothing
+      // is acted on for it. The ids held in memory are looked up by key, past `admit`'s look at state.json's: a copy of
+      // all of them for each envelope would make a flood cost its square.
       const key = `${a.from}/${a.id}`;
-      const until = a.seen !== seen ? a.seen[key] : undefined;
+      const until = a.seen !== durable ? a.seen[key] : undefined;
       if (until !== undefined) {
+        if (unproven.has(key) || deciding.has(key)) {
+          dropped(wire, 'seen');
+          return { handled: true };
+        }
+        deciding.add(key);
         unproven.set(key, until);
         if (unproven.size > SEEN_HELD_MAX) {
           for (const [k, d] of unproven) if (d <= now) unproven.delete(k);
           while (unproven.size > SEEN_HELD_MAX) unproven.delete(unproven.keys().next().value!);
         }
       }
-      const v: Verify = async (ask, at) => {
-        const r = await verify(ask, at);
-        if (r.ok && until !== undefined) {
-          unproven.delete(key);
-          deps.state.setLinkSeen(remember(deps.state.linkSeen(), key, until, clock()));
-        }
-        return r;
-      };
-      const { method, payload } = a.sealed;
-      if (method === 'do') {
-        let d: Decided;
-        try {
-          d = await decide(a, node, { ...seams(), verify: v }, now);
-        } catch (e) {
-          log.warn(`node link: an ask from ${a.from} (${a.id}) failed and is left without an answer: ${firstLine(e)}`);
+      try {
+        const v: Verify = async (ask, at) => {
+          const r = await verify(ask, at);
+          if (r.ok && until !== undefined) {
+            unproven.delete(key);
+            deps.state.setLinkSeen(remember(deps.state.linkSeen(), key, until, clock()));
+          }
+          return r;
+        };
+        const { method, payload } = a.sealed;
+        if (method === 'do') {
+          let d: Decided;
+          try {
+            d = await decide(a, node, { ...seams(), verify: v }, now);
+          } catch (e) {
+            log.warn(`node link: an ask from ${a.from} (${a.id}) failed and is left without an answer: ${firstLine(e)}`);
+            return { handled: true };
+          }
+          keepRows(deps.state, node.nodes, d.nodes);
+          reply(d);
           return { handled: true };
         }
-        keepRows(deps.state, node.nodes, d.nodes);
-        reply(d);
-        return { handled: true };
+        const delivery = { delivery: { env: joinEnvelope(wire, a.sealed), payload } };
+        if (payload.org === undefined) return delivery; // a pinned peer in no organisation: as today
+        let m: Awaited<ReturnType<typeof member>>;
+        try {
+          m = await member(a, node, v, now);
+        } catch (e) {
+          // Nothing can tell now whether the sender is a member node (`verify`). The question is left without an
+          // answer, as a `do` is; an agent message is not acked, and the hub delivers it again on the next connection.
+          log.warn(`node link: ${method === 'agents' ? 'a question' : 'a message'} from ${a.from} (${a.id}) waits: ${firstLine(e)}`);
+          if (method === 'agents') return { handled: true };
+          throw e;
+        }
+        if (!m.ok) {
+          // The question of a node that is no member node is answered so (D14); an agent message of one is dropped.
+          if (method === 'agents') reply(await decide(a, node, { ...seams(), verify: v }, now));
+          else dropped(wire, 'not a member');
+          return { handled: true };
+        }
+        keepRows(deps.state, node.nodes, m.nodes);
+        const h = method === 'agents' ? (handlers.get('agents') as AskHandler<'agents'> | undefined) : undefined;
+        if (h) {
+          await question(a, { ...node, nodes: m.nodes }, m.proven, h, now);
+          return { handled: true };
+        }
+        return delivery;
+      } finally {
+        if (until !== undefined) deciding.delete(key);
       }
-      const delivery = { delivery: { env: joinEnvelope(wire, a.sealed), payload } };
-      if (payload.org === undefined) return delivery; // a pinned peer in no organisation: as today
-      let m: Awaited<ReturnType<typeof member>>;
-      try {
-        m = await member(a, node, v, now);
-      } catch (e) {
-        // Nothing can tell now whether the sender is a member node (`verify`). The question is left without an
-        // answer, as a `do` is; an agent message is not acked, and the hub delivers it again on the next connection.
-        log.warn(`node link: ${method === 'agents' ? 'a question' : 'a message'} from ${a.from} (${a.id}) waits: ${firstLine(e)}`);
-        if (method === 'agents') return { handled: true };
-        throw e;
-      }
-      if (!m.ok) {
-        // The question of a node that is no member node is answered so (D14); an agent message of one is dropped.
-        if (method === 'agents') reply(await decide(a, node, { ...seams(), verify: v }, now));
-        else dropped(wire, 'not a member');
-        return { handled: true };
-      }
-      keepRows(deps.state, node.nodes, m.nodes);
-      const h = method === 'agents' ? (handlers.get('agents') as AskHandler<'agents'> | undefined) : undefined;
-      if (h) {
-        await question(a, { ...node, nodes: m.nodes }, m.proven, h, now);
-        return { handled: true };
-      }
-      return delivery;
     },
 
     listed(frame) {

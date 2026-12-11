@@ -89,6 +89,11 @@ test('a refusal is printed on standard error with its reason, and the command ex
     assert.equal(i.err(), 'Refused: `tool:monitoring` is an MCP entry the sandbox calls directly, past the bot: only taking the entry out of the project narrows it.\n');
     assert.equal(i.out(), '');
     i.reset();
+    // Scenario: A name nobody proved — laptop never counted a `buildbox` (no link: only laptop itself is proved)
+    await aven(i.io, 'allow', 'session:buildbox/routine:r1', 'call', 'tool:notes');
+    assert.equal(i.status(), 1);
+    assert.equal(i.err(), 'Refused: `buildbox` has not proved itself here: a rule names another node only once that node has.\n');
+    i.reset();
     await aven(i.io, 'allow', 'slack:U0MIRA', 'use', 'tool:sources');
     assert.equal(i.status(), 1);
     assert.equal(i.err(), '`use` is no verb: call, see, change, open, watch, write or approve. Usage: `aven allow <who> <verb> <what> [for <n>m|<n>h | until <time>]`\n');

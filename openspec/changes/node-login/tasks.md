@@ -27,7 +27,7 @@ tests, and group 6 plugs the real ones in.
   behind one function each that, until group 6, answers `not available`; `aven status` reads only
   the installation's files; verify in `src/aven.test.ts` (no organisation: status 0; login stops
   after the claim and exits non-zero). [provides: ask.cli]
-- [ ] 1.6 Rewrite "Joining a hub" in `docs/hub.md` around `aven login`, keeping the manual steps for
+- [x] 1.6 Rewrite "Joining a hub" in `docs/hub.md` around `aven login`, keeping the manual steps for
   installations outside any organisation, and add the ledger row "Node link (OpenSpec
   `node-login`)" to `docs/rollout.md` (bucket 2, no flag: only joining, the operator's
   act, creates an organisation); verify with `src/doclinks.test.ts`.
@@ -103,7 +103,7 @@ tests, and group 6 plugs the real ones in.
 - [x] 5.3 Carry `do` and `done` through `src/messaging/runtime.ts` and `hubclient.ts`, with seen ids
   in `state.json` across a restart; verify in `src/messaging/runtime.test.ts` (delivered twice
   around a restart, acted on once). [provides: ask.link]
-- [ ] 5.4 Describe the envelope, the order of checks, deadlines and answers in a new section of
+- [x] 5.4 Describe the envelope, the order of checks, deadlines and answers in a new section of
   `docs/hub.md`; verify with `src/doclinks.test.ts`.
 
 ## 6. The organisation plugged in
@@ -129,7 +129,7 @@ tests, and group 6 plugs the real ones in.
   otherwise (a `signin` frame whose state the bot did not issue goes to the request that names that
   state, and to nothing else); verify in `src/aven.test.ts` over a fake hub (no bot, a bot, a state
   nobody waits for dropped).
-- [ ] 6.6 Document `aven login`, `start`, `status` and `logout` in `docs/hub.md` ("Joining a hub")
+- [x] 6.6 Document `aven login`, `start`, `status` and `logout` in `docs/hub.md` ("Joining a hub")
   and add "Going on: join an organisation" to `docs/quickstart.md`, with `RULES=1` as its first
   step for as long as that flag exists; verify with `src/doclinks.test.ts`.
 - [ ] 6.7 Give a compose installation, one that runs from the published image, its `aven` verbs:
@@ -175,7 +175,7 @@ tests, and group 6 plugs the real ones in.
   `agents()`, each with the cards it answered; verify in `src/messaging/service.test.ts` with the
   scenarios of *A member node may ask what a node opens to it*. [needs: rules.table (session-authority 4.2)]
   [provides: ask.question]
-- [ ] 8.3 Describe messaging between member nodes in `docs/agent-messaging.md`; verify with
+- [x] 8.3 Describe messaging between member nodes in `docs/agent-messaging.md`; verify with
   `src/doclinks.test.ts`.
 
 ## 9. Canary

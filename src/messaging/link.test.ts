@@ -492,6 +492,26 @@ describe('Every ask gets one answer or none', () => {
     assert.deepEqual(w.records.slice(lines).map((r) => [r.ask.id, r.verdict]), [[again.id, { ok: false }]], 'an act that throws still writes its one line');
   });
 
+  test('its deadline passes while its proof is verified (a provider\'s keys were waited for): not acted on, not answered, no record line, as one that arrived too late', async () => {
+    const w = await met();
+    const p = prepare({ ask: { act: 'call', on: 'tool:server/monitoring', person: OWEN, session: s1 }, org: 'bluefin' }, w.m.laptop, { online: ['server'], now: NOW });
+    assert.ok('send' in p);
+    const deadline = p.send.payload.ask!.deadline;
+    const late = admit(sealDo(w.m.laptop, p.send), w.m.server, w.m.server.seen, NOW);
+    assert.ok(late.ok);
+    const [done, lines] = [w.done.length, w.records.length];
+    await assert.rejects(decide(late, w.m.server, { ...seamsOf(w, 'server'), now: () => deadline }, NOW), /too late/);
+    assert.deepEqual([w.done.length, w.records.length], [done, lines]);
+    // read a moment before the deadline, the same ask is acted on and answered
+    const p2 = prepare({ ask: { act: 'call', on: 'tool:server/monitoring', person: OWEN, session: s1 }, org: 'bluefin' }, w.m.laptop, { online: ['server'], now: NOW });
+    assert.ok('send' in p2);
+    const intime = admit(sealDo(w.m.laptop, p2.send), w.m.server, late.seen, NOW);
+    assert.ok(intime.ok);
+    const d = await decide(intime, w.m.server, { ...seamsOf(w, 'server'), now: () => p2.send.payload.ask!.deadline - 1 }, NOW);
+    assert.deepEqual(answerOf(d), { ok: true, result: 'done' });
+    assert.equal(w.done.length, done + 1);
+  });
+
   test('answers say little (D11): an act that hands back another reason is answered `not allowed`, and an `ok` carries its result and nothing beside', async () => {
     const w = await met();
     const p = prepare({ ask: { act: 'call', on: 'tool:server/monitoring', person: OWEN, session: s1 }, org: 'bluefin' }, w.m.laptop, { online: ['server'], now: NOW });

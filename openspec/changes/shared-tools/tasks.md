@@ -89,7 +89,7 @@
       no result. Done when a test over two
       nodes on the local transport has *A routine's call* and *No content*, and *A risky call from another node*
       waits for the approval before anything is sent [needs: rules.record (session-authority 6.1)] [provides: tools.call]
-- [ ] 4.5 `docs/hub.md`: the call between nodes and the tools in the answer to the question (what each carries,
+- [x] 4.5 `docs/hub.md`: the call between nodes and the tools in the answer to the question (what each carries,
       limits, errors);
       `docs/security.md`: where a tool's credential lives, D5's table and the careful holder. Done when both pages
       name every reason of D10's table
@@ -141,7 +141,7 @@
       owner with no sign-in*, *An owner who never signed in*, *An owner signed in at the command line* and *A chat
       sign-in stays with the chat*
       [needs: rules.calls (session-authority 5.3), who.sign-in (organisation-membership 5.5), ask.link (node-login 5.3)]
-- [ ] 6.5 `docs/agent-messaging.md` → *People in an MCP client*: a project's path, what it lists and what it
+- [x] 6.5 `docs/agent-messaging.md` → *People in an MCP client*: a project's path, what it lists and what it
       refuses, one session per person and project, what accepting a person now gives, that its person is never one
       of the node's operators and counts in an organisation only by `aven login <org>` at the command line, that
       `propose_change` is not served (a change from a terminal is typed at the command line), and a `.mcp.json`
@@ -180,7 +180,7 @@
       of `answers.jsonl` or `uses.jsonl` itself. Done when `src/brain/memorytool.test.ts` has *No logged
       answers*, *A project that wrote nothing* and *A turn that has not ended* over a temporary installation
       directory
-- [ ] 7.3 The route and the holder's side: `memory-<slug>` served as any plugged tool of the node (2.3, 2.4)
+- [x] 7.3 The route and the holder's side: `memory-<slug>` served as any plugged tool of the node (2.3, 2.4)
       with 7.2 in place of the call to a server, and likewise when the call comes over the link (4.3). Done
       when `src/hostrouter.test.ts` has *The neighbour's memory* and *Plugged, and no rule*,
       `src/messaging/endpoint.test.ts` has *A neighbour's memory* (6.3's list), and the test over two nodes of 8.2
@@ -194,13 +194,13 @@
 
 ## 8. Rollout
 
-- [ ] 8.1 `docs/rollout.md`: the ledger row "Shared tools (OpenSpec `shared-tools`)": bucket 2, no flag of its
+- [x] 8.1 `docs/rollout.md`: the ledger row "Shared tools (OpenSpec `shared-tools`)": bucket 2, no flag of its
       own, loads only with `RULES=1`, off until a `tools` field, or a `call` rule on a `memory-<slug>`, exists; a
       project's path of the people's endpoint serves only a project with a `tools` field; what to watch: the
       record's call lines on both nodes, and the `open` lines of project paths. No chat command changes, so the
       Home tab, `teamshome.ts` and `webhome.ts` stay as they are. Done when `src/chat/slack/blocks.test.ts` and the
       cheat-sheet tests pass unchanged
-- [ ] 8.2 An end-to-end test over two in-process nodes on the local transport: `server` defines `monitoring` and
+- [x] 8.2 An end-to-end test over two in-process nodes on the local transport: `server` defines `monitoring` and
       opens it to Bluefin's staff, `vm` plugs it into `clientsite`, Owen's session calls it, Mira revokes, the
       next call is refused (`newMachineTest`, `missingToolTest`). Done when `npm test` and `npm run typecheck` pass
 

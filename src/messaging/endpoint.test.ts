@@ -275,6 +275,7 @@ function installation(name: string, projects: ProjectConfig[], tools: NodeTool[]
   const own = (): SignIn[] => kept().filter((s) => s.until > clock.now).map((s) => ({ person: s.for === 'cli' ? s.person : s.for, groups: GROUPS[s.person] ?? [] }));
   const authority = createAuthority({
     settings, registry: () => reg.current, state: store, journal: rules.journal, record: rules.record, clock: () => clock.now, tz: 'UTC', people: endpointGroups,
+    link: { nodes: () => ['laptop', 'server'], peer: () => false }, // both proved themselves: a rule may name the other's project
     organisations: {
       holds: (o) => o === 'bluefin',
       projectOrg: (p) => (p.node === undefined || p.node === name ? (reg.current.projects.find((x) => x.slug === p.name)?.organisation ?? '') : ''),

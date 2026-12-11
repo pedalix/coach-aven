@@ -164,6 +164,13 @@ rebuilt from its ops repository joins its organisations again (`aven login`) and
   gateway must overwrite the identity headers. A person a project lists in `messaging.accept` gets what its agent
   answers, in a client outside the installation, and their address is written to `state.json`, the event log and
   the usage records.
+  With `RULES=1` the bearer also reaches a project's path, `/mcp/<slug>`: whoever holds it can call, in any accepted
+  person's name, the tools that person's session may call. So the gateway stays the bearer's only holder. The one
+  exception is a person's own machine, with the listener on loopback: there the bearer is that person's, and only
+  there does a call of another node's tool carry the proof of their sign-in at the machine's command line. A client
+  that connects a project's path takes what its tools answer into its context: connect a project whose tools'
+  holders you trust as you trust a local MCP server
+  ([`agent-messaging.md`](agent-messaging.md#a-persons-own-client-at-a-projects-path)).
 - **The web chat's sign-in link** (`WEB_AUTH=link`, the quickstart) is in the bot's log until the next restart; anyone
   who can read that log can sign in. A shared host uses OIDC.
 - **The sessions of one project share a sandbox** (`RULES=1`). They run as one UNIX user in one container, so one

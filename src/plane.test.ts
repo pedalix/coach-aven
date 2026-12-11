@@ -78,6 +78,10 @@ test('with RULES=1 the authority decides over the registry in force, and neither
     assert.equal(plane.node, 'server');
     assert.deepEqual(plane.contexts(), []);
     assert.deepEqual(readdirSync(n.dir), []);
+    // no `orgs.json` (organisation-membership 8.2): a reload holds no organisation either, and creates no file
+    await plane.reload();
+    assert.deepEqual(plane.contexts(), []);
+    assert.deepEqual(readdirSync(n.dir), []);
     // Mira is the web's named operator: she writes a rule; Sam is nobody here
     const rule = parseRule('web:sam call tool:host', Date.parse('2031-03-02T10:00:00Z'), 'UTC');
     assert.ok(!('error' in rule));

@@ -25,7 +25,7 @@ import { refusalText } from './turn.js';
 
 const page = (name: string): string => readFileSync(new URL(`../docs/${name}`, import.meta.url), 'utf8');
 /** The pages that give a rule to write or revoke. */
-const PAGES = ['rules.md', 'memory.md', 'runtime-config.md'];
+const PAGES = ['rules.md', 'memory.md', 'runtime-config.md', 'agent-messaging.md'];
 const NOW = Date.UTC(2026, 11, 10, 14, 0);
 const MIN = 60_000;
 const TZ = 'UTC';
@@ -195,4 +195,19 @@ test('docs/security.md: the table of what a refused call reads names every reaso
   ];
   for (const r of reasons) assert.ok(cells.some((c) => c.startsWith(`\`${r}\``)), `docs/security.md names no refusal \`${r}\`: ${cells.join(' / ')}`);
   assert.equal(cells.length, reasons.length, 'one row per reason');
+});
+
+test('docs/hub.md: the table of what a call that brings no result reads names every reason the code gives, the sign-in hints in full', () => {
+  const md = page('hub.md');
+  const table = md.slice(md.indexOf('**What a call that brings no result reads.**'), md.indexOf('## Removing an installation'));
+  const plain = (s: string): string => s.replace(/`/g, '').trim();
+  const cells = [...table.matchAll(/^\| (`.*?`) \| /gm)].map((m) => plain(m[1]!));
+  const reasons = [
+    refusalText('tool:notes is not plugged into project:shop').split(':')[0]!,
+    NOT_APPROVED, NOT_ALLOWED, NOT_A_MEMBER, NO_ANSWER, TOO_LARGE, OUTCOME_UNKNOWN,
+    plain(signInEnded('<org>')),
+    plain(notSignedIn('<owner>', '<org>', 'chat')),
+    plain(notSignedIn('mcp:<e-mail>', '<org>', 'command line')),
+  ];
+  assert.deepEqual([...cells].sort(), [...reasons].sort());
 });

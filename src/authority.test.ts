@@ -430,6 +430,91 @@ describe('change: allow and revoke', () => {
   });
 });
 
+describe('a rule names another node only once it proved itself (node-login)', () => {
+  /** `laptop` in Bluefin, Owen its operator, notes its tool; the link's table and pins as `nodes()` lists them, or no link (a node in no organisation). */
+  const laptop = (link?: Link): Scratch => scratch(
+    { installation: 'laptop', surfaces: [{ name: 'slack', home: 'T0BLUEFIN' }], operatorControls: true, contexts: [{ org: 'bluefin', operators: 'operators' }] },
+    { projects: [{ slug: 'caldora', repos: ['Bluefin/caldora'], organisation: 'bluefin', tools: ['notes'] }], tools: [{ name: 'notes', url: 'https://notes.example/mcp', risky: false }] },
+    { operators: [operator('U0OWEN')] },
+    { organisations: { holds: (o) => o === 'bluefin', validSignIns: () => [], projectOrg: (p) => (p.name === 'caldora' && (p.node ?? 'laptop') === 'laptop' ? 'bluefin' : '') }, ...(link ? { link } : {}) },
+  );
+  const BUILDBOX = 'session:buildbox/routine:r1 call tool:notes';
+  const NOT_PROVED = '`buildbox` has not proved itself here: a rule names another node only once that node has';
+  const onLaptop = (op: 'allow' | 'revoke', rule: string): RuleEdit => ({ ...edit('cli', op, rule), from: 'laptop' });
+  /** Whoever the hub lists as `buildbox`, a member of Bluefin by a proof that verified: its routine r1 calls laptop's notes. */
+  const routineCall = (a: Authority): boolean =>
+    a.proving({ org: 'bluefin', memberUntil: T0 + HOUR, signIn: { person: 'eve@bluefin.example', groups: [] } }, 'buildbox')
+      .check({ id: 'x1', from: 'buildbox', org: 'bluefin', session: { id: 'routine:r1', project: 'ops' }, act: 'call', on: tool('notes', 'laptop') }, 'link').ok;
+
+  test('Scenario: A name nobody proved — Owen runs `aven allow session:buildbox/routine:r1 call tool:notes` on laptop, which never counted a buildbox: refused saying so, with the one record line of a refused change, and a node that takes the name later finds no rule waiting for it', () => {
+    const s = laptop({ nodes: () => ['server'], peer: () => false });
+    const a = s.boot();
+    assert.deepEqual(a.change(onLaptop('allow', BUILDBOX), 'cli'), { ok: false, why: NOT_PROVED });
+    assert.equal(existsSync(join(s.dir, 'rules.jsonl')), false, 'nothing written');
+    assert.deepEqual(s.lines().map((l) => [l.via, l.person, l.act, l.on, l.answer, l.why]), [['cli', 'cli', 'change', 'tool:notes', 'refused', NOT_PROVED]]);
+    assert.equal(routineCall(a), false, 'the newcomer under the name finds no rule');
+  });
+
+  test('the same rule is written once the node is in the table, and covers it', () => {
+    const s = laptop({ nodes: () => ['server', 'buildbox'], peer: () => false });
+    const a = s.boot();
+    const r = a.change(onLaptop('allow', BUILDBOX), 'cli');
+    assert.ok(r.ok && r.line.op === 'allow', r.ok ? '' : r.why);
+    assert.equal(formatRule(r.line.rule, T0, TZ), `${BUILDBOX} until 14:30`);
+    assert.equal(routineCall(a), true);
+  });
+
+  test('a revoke is never refused for it: a rule naming a node since forgotten (its pin taken out) is taken back, and cannot be written again', () => {
+    let known = ['buildbox'];
+    const s = laptop({ nodes: () => known, peer: (n) => known.includes(n) });
+    const a = s.boot();
+    assert.ok(a.change(onLaptop('allow', BUILDBOX), 'cli').ok);
+    known = [];
+    const r = a.change(onLaptop('revoke', BUILDBOX), 'cli');
+    assert.ok(r.ok && r.line.op === 'revoke', r.ok ? '' : r.why);
+    assert.equal(routineCall(a), false);
+    assert.deepEqual(a.change(onLaptop('allow', BUILDBOX), 'cli'), { ok: false, why: NOT_PROVED });
+  });
+
+  test('without a link only this node is proved: a rule naming another node is refused; one naming this node by name, or no node, is kept', () => {
+    const s = laptop();
+    const a = s.boot();
+    assert.deepEqual(a.change(onLaptop('allow', 'project:server/shop call tool:notes'), 'cli'), {
+      ok: false, why: '`server` has not proved itself here: a rule names another node only once that node has',
+    });
+    assert.deepEqual(a.change(onLaptop('allow', 'node:server call tool:notes'), 'cli'), {
+      ok: false, why: '`server` has not proved itself here: a rule names another node only once that node has',
+    }, 'the sessions of a whole node');
+    for (const rule of ['project:laptop/caldora call tool:notes', 'project:caldora see tool:notes', 'node watch project:caldora', 'nodes:bluefin call tool:notes', 'slack:U0SAM see project:caldora']) {
+      const r = a.change(onLaptop('allow', rule), 'cli');
+      assert.ok(r.ok, `${rule}: ${r.ok ? '' : r.why}`);
+    }
+  });
+
+  test('the configuration names a node as a rule does: `shop` accepts `buildbox/ops`, and the entry counts only while buildbox is pinned by hand — a member that proved itself under the name finds no rule waiting for it', () => {
+    let pinned = false;
+    const s = scratch(
+      { installation: 'laptop', surfaces: [{ name: 'slack', home: 'T0BLUEFIN' }], operatorControls: true, contexts: [{ org: 'bluefin', operators: 'operators' }] },
+      { projects: [{ slug: 'shop', repos: ['Bluefin/shop'], organisation: 'bluefin', messaging: { accept: ['buildbox/ops'] } }] },
+      { operators: [operator('U0OWEN')] },
+      // buildbox is in the table: a member of Bluefin claimed the name and its proof verified
+      { organisations: { holds: (o) => o === 'bluefin', validSignIns: () => [], projectOrg: (p) => (p.name === 'shop' && (p.node ?? 'laptop') === 'laptop' ? 'bluefin' : '') }, link: { nodes: () => ['buildbox'], peer: () => pinned } },
+    );
+    const a = s.boot();
+    const named = (): string[] => a.table(T0).filter((r) => 'from' in r.who && r.who.from.node === 'buildbox').map((r) => formatRule(r, T0, TZ));
+    const opens = (id: string): boolean =>
+      a.proving({ org: 'bluefin', memberUntil: T0 + HOUR, signIn: { person: 'eve@bluefin.example', groups: [] } }, 'buildbox')
+        .check({ id, from: 'buildbox', org: 'bluefin', session: { id: 'thread:1', project: 'ops' }, act: 'open', on: { kind: 'project', name: 'shop', node: 'laptop' } }, 'link').ok;
+    assert.deepEqual(named(), []);
+    assert.equal(opens('x1'), false);
+    pinned = true; // the operator pinned buildbox's key in hub.peers.json and reloaded
+    assert.deepEqual(named(), ['project:buildbox/ops open project:shop']);
+    assert.equal(opens('x2'), true);
+    pinned = false; // the pin taken out takes the entry's rule with it
+    assert.equal(opens('x3'), false);
+  });
+});
+
 describe('a node\'s operator and somebody\'s session', () => {
   test('Scenario: A node\'s operator and somebody\'s session — with `slack:* write project:shop` revoked, Mira\'s reply in Sam\'s thread is refused; once she allows herself, it is taken, and `rules` shows it to Sam under her name', () => {
     const s = home();

@@ -28,7 +28,7 @@ import type { KeysOf } from '../org/proof.js';
 import { TASK_EXPIRY_MS } from './expiry.js';
 import { DO_MS, INTRODUCTION_MS, linkSealed, type Answer } from './link.js';
 import { isMember } from './nodes.js';
-import { Refused, createNodeLink, proofOnFiles, type NodeLink, type ProofOf } from './nodelink.js';
+import { Refused, SEEN_HELD_MAX, createNodeLink, proofOnFiles, type NodeLink, type ProofOf } from './nodelink.js';
 import type { Peers } from './peers.js';
 import { parseSealed, type ListedNode, type Payload, type Sealed, type WireAsk, type WireEnvelope } from './protocol.js';
 import { generateKeyFile, open, seal, type KeyFile } from './seal.js';
@@ -152,6 +152,9 @@ function opened(w: WireEnvelope, from: Node, to: Node): Sealed {
 
 /** The world's one `keysOf` reads the providers' keys over HTTPS, unless they cannot be read (`keysDown`): a provider that is down. */
 let keysDown = false;
+/** While set, each read of the providers' keys waits for it: a read in progress, which holds the proof's verification. `keysAsked` counts the reads. */
+let keysHeld: Promise<void> | undefined;
+let keysAsked = 0;
 
 /** Wait (real time) until `cond` holds: proofs are verified with the providers' keys, read over HTTPS. */
 async function until(cond: () => boolean, what: string): Promise<void> {
@@ -250,6 +253,7 @@ interface World {
 async function world(o: { serverSilent?: boolean } = {}): Promise<World> {
   t = T0;
   keysDown = false;
+  keysHeld = undefined;
   const [s, l, stray] = [node('server'), node('laptop'), node('stray')];
   await joinAs(s, idpBluefin, MIRA);
   await joinAs(l, idpBluefin, OWEN);
@@ -257,7 +261,12 @@ async function world(o: { serverSilent?: boolean } = {}): Promise<World> {
   const bluefin = s.contexts[0]!.id;
   assert.notEqual(stray.contexts[0]!.id, bluefin, 'another entry is another organisation');
   const real = keysOf(fetchAll, now); // ONE per process: here, one for the whole world
-  const keys: KeysOf = (entry, kids) => (keysDown ? Promise.reject(new Error(`The keys of ${entry.name}'s provider cannot be read.`)) : real(entry, kids));
+  const keys: KeysOf = async (entry, kids) => {
+    keysAsked++;
+    await keysHeld;
+    if (keysDown) throw new Error(`The keys of ${entry.name}'s provider cannot be read.`);
+    return real(entry, kids);
+  };
   const m = mesh();
   if (o.serverSilent) m.silent.add('server');
   const server = serverOf(s, m, keys);
@@ -381,6 +390,49 @@ describe('block 2 plugged into steps 4 and 5: real proofs, verified by `proven` 
     assert.equal(atAct.length, 1);
     assert.ok(atAct[0]!.includes(`laptop/${ask.id}`), 'written before the act');
     assert.deepEqual(atAct[0]!.filter((k) => k.startsWith('stray/')), [], "and none of the stranger's");
+  });
+
+  test('Delivered again while it is decided: a member\'s ask whose proof waits on a read of the keys stays seen through a flood that pushes its id out of memory, and is acted on once; a stranger\'s id pushed out after its decision ended, delivered again, is answered `not a member` again, and nothing is acted on', async () => {
+    const w = await world();
+    allow(w.server, 'nodes:bluefin call tool:notes');
+    const answers = (to: string) => w.m.sent.filter((x) => x.from === 'server' && x.to === to).length;
+    const stranger = (): WireEnvelope => rogueDo(w.stray, w.server.n, { domain: 'stray', marks: {}, depth: 0, org: w.bluefin, box: w.stray.keys.encryption.public, ask: callNotes(t + DO_MS, EVE) });
+    // A stranger's ask, decided before the rest: answered `not a member`, its id held in memory only.
+    const x = stranger();
+    await w.server.link.inbound(x);
+    assert.equal(answers('stray'), 1);
+    // Owen's ask E: admitted, its proof's verification waits on a read of the provider's keys.
+    const owens = proofOnFiles(w.laptop.n.dir)(w.laptop.n.contexts[0]!, OWEN, t)!.proof as unknown as Record<string, unknown>;
+    const e = rogueDo(w.laptop.n, w.server.n, { domain: 'laptop', marks: {}, depth: 0, org: w.bluefin, box: w.laptop.n.keys.encryption.public, proof: owens, ask: callNotes(t + DO_MS) });
+    const toLaptop = answers('laptop');
+    let release!: () => void;
+    keysHeld = new Promise((r) => (release = r));
+    const asked = keysAsked;
+    const first = w.server.link.inbound(e);
+    let again: ReturnType<typeof w.server.link.inbound>;
+    try {
+      await until(() => keysAsked > asked, "E's verification reads the keys");
+      // Meanwhile SEEN_HELD_MAX + 1 proofless asks, admitted and decided: the oldest ids held in memory, x's and E's, go.
+      await Promise.all(Array.from({ length: SEEN_HELD_MAX + 1 }, () => w.server.link.inbound(stranger())));
+      assert.equal(answers('stray'), SEEN_HELD_MAX + 2);
+      // The hub delivers E again while it is still decided.
+      again = w.server.link.inbound(e);
+    } finally {
+      release(); // whatever failed above, no read of the keys stays held
+      keysHeld = undefined;
+    }
+    await Promise.all([first, again]);
+    assert.equal(w.server.acted.length, 1, 'acted on once');
+    assert.equal(answers('laptop') - toLaptop, 1, 'answered once');
+    assert.equal(w.server.records().filter((r) => r.via === 'link').length, 1, 'one record line');
+    // E, decided, is in state.json: delivered once more, dropped as seen.
+    await w.server.link.inbound(e);
+    assert.equal(answers('laptop') - toLaptop, 1);
+    // x, pushed out after its decision ended: decided again, `not a member`, nothing acted on.
+    await w.server.link.inbound(x);
+    assert.equal(answers('stray'), SEEN_HELD_MAX + 3);
+    assert.deepEqual(answerTo(w.m, w.server.n, w.stray), { message: { ok: false, refused: 'not a member' }, proof: false });
+    assert.equal(w.server.acted.length, 1);
   });
 
   test('The providers\' keys cannot be read: nothing is refused for it — an agent message from a member node is not taken (the hub delivers it again), a `do` is left without an answer and without a record line', async () => {

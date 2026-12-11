@@ -57,7 +57,7 @@
 - [ ] 4.4 `src/messaging/protocol.ts` and `src/messaging/hubclient.ts`: parse the frame and hand it to the waiting
       sign-in; drop a state the node did not issue → `src/messaging/protocol.test.ts`,
       `src/messaging/hubclient.test.ts`; a bot with no sign-in waiting ignores the frame
-- [ ] 4.5 `docs/hub.md`: the directory (the `orgs` key, the read, who writes it, what a newcomer trusts it for and
+- [x] 4.5 `docs/hub.md`: the directory (the `orgs` key, the read, who writes it, what a newcomer trusts it for and
       what not), the sign-in page, and that nothing new is kept at rest → the documented `HUB_CONFIG` example
       parses in `hub/test/hub.test.ts`
 
@@ -110,7 +110,7 @@
 - [x] 6.4 `src/projects.ts`: the `organisation` field (one valid name, a list refused); a project of an organisation
       not joined named once in the boot log; a configuration without the field loads exactly as today →
       `src/projects.test.ts` [provides: who.context]
-- [ ] 6.5 `docs/runtime-config.md`: `orgs.json` and `signins/` (the node's own state: not in the ops overlay, not
+- [x] 6.5 `docs/runtime-config.md`: `orgs.json` and `signins/` (the node's own state: not in the ops overlay, not
       exported, so a rebuilt box joins again), the project field, and the provider's side as one table (a
       dedicated public client, the two redirect addresses, the groups claim and `auth_time` for Cognito, Entra,
       Okta, Keycloak and Auth0, and why Google is not among them) → the documented entry parses in

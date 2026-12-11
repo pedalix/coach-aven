@@ -92,7 +92,8 @@ function node(o: { rules?: boolean; surface?: ChatDriverName } = {}) {
   const clock = { now: T0 };
   const booted = o.rules === false ? undefined : rulesAtBoot(true, store, settings, { AVEN_DIR: dir });
   const authority: Authority | undefined = booted
-    ? createAuthority({ settings, registry: () => reg.current, state: store, journal: booted.journal, record: booted.record, clock: () => clock.now, tz: 'UTC' })
+    ? // `server` proved itself here, so a rule may name its sessions (node-login, *A name nobody proved*).
+      createAuthority({ settings, registry: () => reg.current, state: store, journal: booted.journal, record: booted.record, clock: () => clock.now, tz: 'UTC', link: { nodes: () => ['server'], peer: () => false } })
     : undefined;
   const questions: string[] = [];
   const engine = {

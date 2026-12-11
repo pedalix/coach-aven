@@ -799,6 +799,18 @@ test('skills — a sender this agent does not accept learns nothing about its sk
   assert.doesNotMatch(JSON.stringify(sent[0][1].message), /skill/);
 });
 
+test('a node nobody pinned is not accepted by an entry that names it (node-login, *A name nobody proved*): brand-studio accepts `northwind/ledger`, and a delivery from a member node that proved itself under that name starts no task', async () => {
+  const sent: Any[] = [];
+  const hub = hubOf(sent);
+  // no pin of northwind: the delivery is one the link handed on for a member node's proof
+  const h = harness([owenOps(), studio()], { hub, skills: { 'brand-studio': STUDIO_SKILLS }, scripts: { 'brand-studio': () => undefined } });
+  await h.svc.onDelivery(hub as Any, remoteAsk());
+  await flush(10);
+  assert.equal(h.turns.length, 0);
+  assert.equal(h.store.getInTask('northwind', 'c'.repeat(24)), undefined);
+  assert.ok(h.events.some((e) => e.includes('ask.rejected') && /not accepted/.test(e)), h.events.join('\n'));
+});
+
 test('skills — from another installation, an offered skill: the task records it and its shadow conversation starts with the slash invocation', async () => {
   const sent: Any[] = [];
   const hub = hubOf(sent);

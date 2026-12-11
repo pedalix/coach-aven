@@ -638,3 +638,18 @@ process.stdout.write(JSON.stringify(await avenDeps(async () => {}).confirm('Join
     assert.deepEqual(await held(vm), ['bluefin']);
   });
 });
+
+test('a one-hour sign-in (`signInHours: 1`) reads `ending` in `aven status` from the moment it is made, while it renews', async () => {
+  const short = await startFakeProvider({ name: 'bluefin', issuerPath: '/short', signInHours: 1, people: [{ email: OWEN, groups: ['operators'] }] });
+  try {
+    const vm = fresh('vm');
+    const joined = await aven(vm, ['login', 'bluefin', '--entry', entryFile(short.entry)], { fetch: (input, init) => short.fetch(input, init), open: (url) => void short.browse(url).catch(() => {}) });
+    assert.equal(joined.status, 0, joined.err);
+    const [s] = signInsOf('bluefin', { dir: vm });
+    assert.equal(s!.renewing, true);
+    const r = await aven(vm, ['status']);
+    assert.ok(r.out.includes(`\n  ${OWEN}  at the command line  until ${new Date(s!.until).toISOString()}, ending\n`), r.out);
+  } finally {
+    await short.close();
+  }
+});

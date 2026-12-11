@@ -118,6 +118,8 @@ export interface Seams {
    * line: a stranger's flood costs a signature check, not a disk.
    */
   record: (a: Ask, v: Verdict, why?: string) => void;
+  /** The clock, read again once the proof has verified (that may have waited for a provider's keys); absent: the time of admission. */
+  now?: () => number;
 }
 
 const known = (n: LinkNode): Known => ({ peers: n.peers, listings: n.listings, nodes: n.nodes, held: Object.values(n.orgs) });
@@ -270,7 +272,8 @@ export interface Decided {
  * Steps 4 to 7 for an admitted `do`. A member node's introduction (a `do` without an ask) is answered `ok`; an ask goes
  * through step 6, the check, the act and the record, one line whatever the outcome. Every answer to a member node
  * carries this node's proof there, and no other answer does; it says only what D11 lets it say (`said`). An act that
- * throws is recorded refused and leaves the ask without an answer.
+ * throws is recorded refused and leaves the ask without an answer; so does, without a line, an ask whose deadline
+ * passed while its proof was verified.
  */
 export async function decide(o: Opened, node: LinkNode, seams: Seams, now: number): Promise<Decided> {
   const m = await member(o, node, seams.verify, now);
@@ -287,6 +290,9 @@ export async function decide(o: Opened, node: LinkNode, seams: Seams, now: numbe
   if (!w) return reply(o.sealed.method === 'do' ? { ok: true } : { ok: false, refused: 'not allowed' });
   const k = kernelAsk(o, w, m.proven.org, node.name, now);
   if (!k) return reply({ ok: false, refused: 'not allowed' });
+  // The proof's verification may have waited for a provider's keys. An ask whose deadline passed meanwhile is the one
+  // that arrives too late (`admit`): not acted on, not answered, no line; its asker read `no answer` at the deadline.
+  if (w.deadline <= (seams.now?.() ?? now)) throw new Error('too late: its deadline passed while its proof was verified');
   const refuse = (v: Verdict): Decided => {
     seams.record(k.ask, v);
     return reply({ ok: false, refused: 'not allowed' });
