@@ -81,9 +81,14 @@ the command refuses first, as `organisation` says, and claims no name: for as lo
 exists, a new machine sets `RULES=1` before its first `aven login`. On a fresh machine with
 `--hub`, it then makes a key in memory (`keygen.ts`), connects once to claim the name, and only
 then writes the key file (mode 0600) and `INSTALLATION_ID`, `HUB_URL` and `HUB_KEY_PATH` into the
-installation's `.env`. A hub with closed registration gets the `reserved` entry printed, as
-`orch hub keygen` does. Without `--hub` and hub settings, a node can still join from `--entry`; it
-is then listed nowhere. The code of a sign-in comes back at the loopback address when the browser
+installation's `.env`. The name is `--name`, else the installation's own (an `INSTALLATION_ID`
+other than the placeholder `local`), else the host name; an installation that has a name claims
+that one only, so a claim never renames it: its rules, its record and its messaging addresses all
+carry the name. A hub with closed registration gets the `reserved` entry printed, as
+`orch hub keygen` does, and the key that entry names is kept; a name reserved for other keys is
+taken, like any taken name. Without `--hub` and hub settings, a node can still join from `--entry`;
+it is then listed nowhere, and still gets its key (`hub-key.json`, `HUB_KEY_PATH`) at its first
+login, because a sign-in commits to the node's signing key. The code of a sign-in comes back at the loopback address when the browser
 is on the node's machine. Otherwise it comes through the hub's page, to whoever holds the node's
 connection: the command itself when no bot runs (it connects for the wait), else the bot, which
 hands a code whose state it did not issue to the command that left a request for that state, and

@@ -26,19 +26,18 @@ the bot as `orch <driver>` does, and as `orch web` when no driver is named.
 
 ### Requirement: `aven login` puts a machine on a hub
 
-When the node holds no hub name and `--hub` is given, `aven login` SHALL first claim the name given
-by `--name`, the host name by default, at that hub with a new key; then write the key file,
-readable by its owner only, and put the name, the hub and the key file's path in the installation's
+When the node holds no hub name and `--hub` is given, `aven login` SHALL first claim a name at that
+hub with a new key: `--name`, else the installation's own name, else the host name. It SHALL then
+write the key file and put the name, the hub and the key file's path in the installation's
 settings. It SHALL claim and write nothing when the name is taken or the join would be refused
-(`organisation`). It SHALL NOT connect to the hub as the node while the node's bot holds that
-connection.
+(`organisation`), and SHALL NOT connect to the hub as the node while its bot holds that connection.
 
 #### Scenario: A fresh machine
 
 - **WHEN** Owen runs `aven login bluefin --hub wss://hub.example` on `vm`, which has `RULES=1` and no
   hub settings
 - **THEN** the hub holds the name `vm` for the new key, and the installation's settings name `vm`,
-  the hub and the key file before the sign-in starts
+  the hub and the key file, readable by its owner only, before the sign-in starts
 
 #### Scenario: Rules off
 
@@ -51,6 +50,19 @@ connection.
 - **WHEN** another installation holds `vm` on that hub
 - **THEN** the command writes nothing, starts no sign-in, and asks for another name with `--name`
 
+#### Scenario: An installation with its own name
+
+- **WHEN** `laptop`'s settings name it `laptop` (`INSTALLATION_ID`) and Owen runs
+  `aven login bluefin --hub wss://hub.example` there, on a machine whose host name is another
+- **THEN** the name claimed is `laptop`; and with `--name vm` nothing is claimed or written, and the
+  command says that the node is named `laptop`: a claim never renames an installation
+
+#### Scenario: A closed hub
+
+- **WHEN** the hub claims no new names
+- **THEN** the command prints the entry its operator can reserve for the node's key, keeps that
+  key, writes no hub name and starts no sign-in
+
 #### Scenario: A bot already running on the hub
 
 - **WHEN** Mira runs `aven login bluefin` on `server` while its bot is connected to the hub
@@ -61,7 +73,8 @@ connection.
 
 - **WHEN** Owen runs `aven login bluefin --entry bluefin.json` on a machine with no hub settings
   and no `--hub`
-- **THEN** the node joins `bluefin`, and `aven status` says that it is listed on no hub
+- **THEN** the node joins `bluefin`, its key is written for its sign-ins, and `aven status` says
+  that it is listed on no hub
 
 ### Requirement: `aven login` joins an organisation or adds a sign-in
 
@@ -124,8 +137,8 @@ does not run SHALL read them when it starts.
 ### Requirement: `aven status` shows the node's organisations
 
 `aven status` SHALL print, for each organisation the node holds: its id, the people signed in on
-this node and when each sign-in ends, and every node listed for that organisation with whether it
-is a member node and until when. It SHALL read the installation's files only, whether or not the bot
+this node and when each sign-in ends, and every node of its table of nodes in that organisation
+(the nodes that proved themselves to it) with whether it is a member node and until when. It SHALL read the installation's files only, whether or not the bot
 runs.
 
 #### Scenario: A member node whose proof ended
