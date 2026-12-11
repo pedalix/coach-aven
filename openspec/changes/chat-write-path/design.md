@@ -199,6 +199,13 @@ writing the command for the person to type. That needs no host tool and no chang
 a step to the story and puts a definition's JSON in a message. Also rejected: applying when the speaker may (no
 model decides in the control plane, and the model's `chat` needs the applier's `allowed`).
 
+The agent's CLI lists a server's tools by name and loads a tool's description only when the agent asks for that
+tool, so the description alone does not reach an agent asked in a person's own words ("add a project on `server`"):
+on the stand it searched the repository instead. So the `host` server says what the tool is for in its handshake's
+`instructions`, which the CLI puts into the session's prompt, and only where it lists the tool: a `host` server
+without it answers the handshake as today. *Rejected:* a paragraph of the base prompt, which reaches every
+session of every installation and is pinned byte for byte.
+
 **D10. The command line goes through the bot.** `aven plug|unplug|undo|add … project:<slug>` writes a `control/`
 request and waits for the answer, as block 3's commands do (its request with an answer). The bot stays the only
 writer of the file. On its own node the command line is one of the node's operators (`rules`); to another node it
