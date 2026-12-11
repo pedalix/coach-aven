@@ -97,6 +97,7 @@ const dialogs: Record<string, DialogView> = {
 const homes: Record<string, HomeView> = {
   home: { kind: 'home', projects: [alpha, beta], prefix: 'aven-' },
   onboarding: { kind: 'onboarding' },
+  onboardingEmpty: { kind: 'onboarding', empty: true },
 };
 
 test('every view kind renders as pinned', () => {

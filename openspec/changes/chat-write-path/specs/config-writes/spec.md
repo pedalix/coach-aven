@@ -197,6 +197,25 @@ For each change it makes, the bot SHALL append one line to `projects.history.jso
 - **WHEN** the add of `clientsite` was undone on `vm`, and Owen runs `aven undo project:clientsite` again
 - **THEN** it is refused, saying `vm` has no project `clientsite`: `aven add` makes it again
 
+### Requirement: A node may hold no project where the bot writes its configuration
+Where the bot writes its configuration, a `projects.config.json` whose `projects` list is empty SHALL load: at a start, at `/aven reload` and as the outcome of a change. The node then holds no project, and says how the first one is added. Everywhere else an empty list SHALL fail the load as it always did, with a message that says where it loads.
+
+#### Scenario: A node started with no project
+- **WHEN** `server` runs with `CONFIG_WRITES=1` in force and its `projects.config.json` is `{"projects": []}`
+- **THEN** the bot starts with no project, and the Home of its own workspace says that one of its operators adds the first with `add`
+
+#### Scenario: The first project
+- **WHEN** Owen then runs `aven add project:shop repo:owen/shop` on `server`
+- **THEN** `shop` is `server`'s project, the history holds the add, and the answer says where `shop` is reached
+
+#### Scenario: The only project taken out
+- **WHEN** `shop` is `server`'s only project, as its add left it and with no sandbox, and Owen runs `aven undo project:shop`
+- **THEN** `server` holds no project again, and the history holds the add and the undo
+
+#### Scenario: Not where the bot does not write
+- **WHEN** an installation without `CONFIG_WRITES` finds an empty `projects` list at a start, or at `/aven reload` after a hand edit
+- **THEN** the start stops, or the reload keeps the registry in force, with the loader's message, which names `CONFIG_WRITES=1` with `RULES=1`
+
 ### Requirement: A change reaches new sessions
 A change SHALL be in force for every session that starts after it, as after `/aven reload`. A running session SHALL keep the tools it started with. The answer SHALL say so and name how to restart the session.
 

@@ -240,7 +240,9 @@ own `SANDBOX_MANAGED_BY`.
 
 `{ "projects": [ … ], "workspaces": { … } }`: `projects` holds one object per project, with the
 fields below. Validated at boot and at `/aven reload`; a bad value stops
-the boot (or keeps the old config, on reload) naming the project.
+the boot (or keeps the old config, on reload) naming the project. The list holds at least one project,
+except where the bot writes this file ([`CONFIG_WRITES`](runtime-config.md#changes-from-the-chat-config_writes)
+in force): there an empty list loads, and the first project comes from `add`.
 
 | Field | Type | Default | What it does | Applies to |
 |---|---|---|---|---|

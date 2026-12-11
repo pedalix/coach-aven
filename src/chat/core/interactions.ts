@@ -632,7 +632,11 @@ export function createInteractions(deps: InteractionDeps): Interactions {
           ...(deps.changes ? { writes: true } : {}),
           ...(operatorPartFor(who, note)),
         }
-      : { kind: 'onboarding' };
+      : // The node's own workspace on a node that holds no project (it loads so only where the bot writes its file):
+        // the first one comes from `add`, and the Home says so instead of "contact us". Home unresolved: nobody's.
+        homeTeamId && normalizeTenant(who.tenant, homeTeamId) === undefined && servedTenant(who.tenant) && reg.current.projects.length === 0 && deps.changes
+        ? { kind: 'onboarding', empty: true }
+        : { kind: 'onboarding' };
   };
   const home = async (who: Actor & { user: string }, d: ChatDriver, note?: string): Promise<void> => {
     try {

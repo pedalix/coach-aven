@@ -348,6 +348,20 @@ per proposal and a `before` on three edits, and it fails where nobody expects it
 one to `see`: Owen, who may change `vm`'s node, could apply a change there that his agent could not propose. The
 card claims nothing about the project, so there is nothing for a node to confirm, and `fits` has the last word.
 
+**D20. A node may hold no project, where the bot writes its configuration.** The loader takes an empty
+`projects` list exactly where `CONFIG_WRITES` is in force (D14): at a start, at a reload, and as the candidate of a
+change, so the undo of a node's only project (D17) is no longer refused with the loader's "at least one project".
+The callers say so (`loadProjects(path, env, {mayBeEmpty})`): the loader cannot import `config.ts`, which loads
+`.env`. A node that holds none tells its own workspace how the first is added, `add project:<slug>
+repo:<owner>/<name>`: in any channel on Slack, to the bot on Teams, and on the command line for the web chat, where
+a command needs a room and there is none yet. A file without the list, and a project without a repository, fail as
+before. *Rejected:* a project every node starts with, such as `ops`: a project is its repositories (its sandbox
+clones them, its GitHub token is minted for them), a fresh node has none to give it, and a project without
+repositories would be a second change, through every session's start. *Rejected:* an empty list everywhere: a list
+emptied by a hand edit would take every project out at the next reload, where today the reload is refused and the
+registry in force stays. *Rejected:* a missing file read as an empty one: the store would have to invent the file
+it completes and fingerprints, for the sake of one line, `{"projects": []}`.
+
 ## Model
 
 Against the model of 2026-12-10 (66 stories).

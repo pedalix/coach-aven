@@ -195,6 +195,23 @@
       default n/a (it stays an installation's own setting), and what to watch. Checked by reading the row against design D14
 - [ ] 8.3 The canary per the design's migration plan, step 2, with its findings in the ledger row's notes
 
+## 9. A node with no project
+
+- [x] 9.1 `src/projects.ts`: `loadProjects` and `parseRegistry` take `{mayBeEmpty}`, set where `CONFIG_WRITES` is in
+      force by the start (`src/chat/root.ts`), the reload (`src/chat/core/operate.ts`), the store's candidate check,
+      re-read and completion (`src/confighistory.ts`), the inventory and the sources commands (design D20). Tests in
+      `src/projects.test.ts`, `src/confighistory.test.ts` and `src/chat/core/operate.test.ts`: *A node started with
+      no project*, *The only project taken out* (also stopped before the file), *Not where the bot does not write*
+      (a start, and a reload that keeps the registry in force)
+- [x] 9.2 What a node with no project says: the Home of its own workspace names the add (`{kind: 'onboarding',
+      empty}` in `src/chat/views.ts`, rendered by Slack's `onboardingHomeBlocks`, `src/chat/teams/cards.ts` and
+      `src/chat/web/webviews.ts`, where it names the command line), a client workspace keeps the view it had, and
+      `noProjectsReason` ends with the add. Tests in `src/chat/core/operate.test.ts`, `src/chat/slack/blocks.test.ts`,
+      the Teams and web golden files (one new entry each), and `src/chat/core/commands.test.ts`, *The first project*
+      (a question answered with the add, then `/aven add` typed in any channel)
+- [x] 9.3 `docs/runtime-config.md` and `docs/configuration.md`: an empty list and where it loads; the ledger row
+      names it. Checked against 9.1's tests
+
 ## Workflow follow-up
 
 - Archive with `/openspec-archive-change` after the merge, and after `shared-tools`: this change's `host-tools`

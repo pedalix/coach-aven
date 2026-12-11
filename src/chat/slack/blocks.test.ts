@@ -321,6 +321,19 @@ test('onboardingHomeBlocks: stays under Slack\'s 3000-char section cap', () => {
   for (const t of texts) assert.ok(t.length <= 3000);
 });
 
+// A node that holds no project yet (chat-write-path D20): its own workspace is told how the first one is added,
+// not to contact somebody. The workspace of a client keeps the view above.
+test('onboardingHomeBlocks: a node with no project yet names the add, and nobody to contact', () => {
+  const texts = onboardingHomeBlocks(true)
+    .flatMap((b) => [b.text?.text, ...(b.elements ?? []).map((e: { text: string }) => e.text)])
+    .filter(Boolean) as string[];
+  const all = texts.join('\n');
+  assert.match(all, /\*This node has no project yet\.\* One of its operators adds the first, in any channel: `\/aven add project:<slug> repo:<owner>\/<name>`\./);
+  assert.doesNotMatch(all, /Contact|installed in this workspace/);
+  for (const t of texts) assert.ok(t.length <= 3000);
+  assert.deepEqual(onboardingHomeBlocks(false), onboardingHomeBlocks(), 'without it: the view as it was');
+});
+
 // ── trail modal ─────────────────────────────────────────────────────────────
 
 test('trailModalView: live trail says "still running" + elapsed "so far"; settled says neither', () => {

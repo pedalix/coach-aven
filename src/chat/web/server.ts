@@ -327,7 +327,8 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     // same view `/home` shows; the page lists its own rooms (a project with `webRoom: false` has none).
     const view = deps.core.homeView({ tenant: cfg.org, user: req.session!.user });
     const home = renderHomeView(
-      mine.length ? (view.kind === 'home' ? { ...view, projects: mine, prefix: '' } : { kind: 'home', projects: mine, prefix: '' }) : { kind: 'onboarding' },
+      // No room: the core's own onboarding view when it has one to give (a node with no project yet), else the plain one.
+      mine.length ? (view.kind === 'home' ? { ...view, projects: mine, prefix: '' } : { kind: 'home', projects: mine, prefix: '' }) : view.kind === 'onboarding' ? view : { kind: 'onboarding' },
       (slug) => `/r/${encodeURIComponent(slug)}`,
     );
     page(req, res, { title: 'Home' }, homePage(home));

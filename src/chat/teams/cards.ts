@@ -345,6 +345,8 @@ export function renderDialogView(v: DialogView): { title: string; card: Adaptive
 
 // The Home card (Slack: the App Home tab), sent on personal install and on `/home`.
 export function renderHomeView(v: HomeView): TeamsMessage {
+  // `empty`: the node's own workspace on a node that holds no project yet (views.ts) — the first one comes from `add`.
+  if (v.kind === 'onboarding' && v.empty) return { text: "👋 I'm CoachAven. This node has no project yet. One of its operators adds the first: `/add project:<slug> repo:<owner>/<name>`. The answer says where the project is reached." };
   if (v.kind === 'onboarding') return { text: "👋 I'm CoachAven. This installation serves no projects yet — ask your operator to bind a channel." };
   const projects = v.projects.map((p: ProjectConfig) => `- **${p.slug}** — ${p.repos.join(', ')}${p.teamsChannel ? '' : ' _(no Teams channel bound yet)_'}`);
   // Teams' own cheat-sheet (teamshome.ts): mentions and reply chains, the 1:1 chat, files through Graph — no Slack words.

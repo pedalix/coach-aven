@@ -351,4 +351,6 @@ export type DialogView =
 // `rules`: the rules are on (RULES=1) — the sheet teaches `rules`, `allow` and `revoke` (session-authority 4.7).
 // `writes`: the bot may change its configuration (CONFIG_WRITES in force) — `plug`, `unplug`, `undo`, `add` and the
 // proposal card (chat-write-path 4.7). Each is set exactly when the commands' router answers those verbs.
-export type HomeView = { kind: 'home'; projects: ProjectConfig[]; prefix: string; messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean; operator?: OperatorPart; notice?: string } | { kind: 'onboarding' };
+// `empty` on the onboarding view: the node itself holds no project yet and the viewer is of its own workspace. It
+// loads so only where the bot writes its configuration, so the Home says how the first is added (chat-write-path D20).
+export type HomeView = { kind: 'home'; projects: ProjectConfig[]; prefix: string; messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean; operator?: OperatorPart; notice?: string } | { kind: 'onboarding'; empty?: true };

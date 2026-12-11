@@ -99,6 +99,33 @@ test('validation: slug and repos are required', () => {
   });
 });
 
+// A node that holds no project (chat-write-path D20): the caller says whether the bot writes this file.
+test('Scenario: Not where the bot does not write — an empty list fails the load, and the message says where it loads', () => {
+  withConfigDir((_dir, cfg) => {
+    writeFileSync(cfg, JSON.stringify({ projects: [] }));
+    assert.throws(() => loadProjects(cfg), /expected \{ "projects": \[ … \] \} with at least one project — an empty list loads only where the bot writes this file \(CONFIG_WRITES=1 with RULES=1\)/);
+    assert.throws(() => loadProjects(cfg, {}, { mayBeEmpty: false }), /at least one project/);
+  });
+});
+
+test('Scenario: A node started with no project — where the bot writes the file an empty list loads; a file without the list never does', () => {
+  withConfigDir((_dir, cfg) => {
+    writeFileSync(cfg, JSON.stringify({ projects: [] }));
+    assert.deepEqual(loadProjects(cfg, {}, { mayBeEmpty: true }).projects, []);
+    writeFileSync(cfg, JSON.stringify({}));
+    assert.throws(() => loadProjects(cfg, {}, { mayBeEmpty: true }), /with at least one project$/, 'no list at all is a broken file, not an empty node');
+    writeFileSync(cfg, JSON.stringify({ projects: [{ slug: 'a', repos: [] }] }));
+    assert.throws(() => loadProjects(cfg, {}, { mayBeEmpty: true }), /at least one repo/, 'a project still needs a repository');
+  });
+});
+
+test('a node that holds no project answers with how the first one is added', () => {
+  assert.equal(
+    noProjectsReason({ projects: [] }, 'T0HOME111', 'T0HOME111'),
+    "This workspace has no projects configured yet: the installation's project registry lists none. One of this node's operators adds the first with `add project:<slug> repo:<owner>/<name>`.",
+  );
+});
+
 // ── slice 2: per-tenant registry (workspaces block) ──────────────────────────
 import { teamProjects, projectOwnerTeam, workspacePrefix } from './projects.js';
 
