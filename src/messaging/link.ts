@@ -13,7 +13,8 @@
 //   4. this node holds the organisation the ask is made in: else `refused: not a member`;
 //   5. the proof verifies for it, bound to the key that signed the envelope: else `refused: not a member`;
 //   6. the thing is on this node, and the session named runs on the sender: else `refused: not allowed`;
-//   7. the check, then the act and the record: `ok`, or `refused: not allowed`.
+//   7. the check, then the act and the record: `ok`, or `refused: not allowed` by the check; the act itself may refuse
+//      `not allowed` with one sentence for the asker, `not approved` or `too large`.
 // Steps 1 to 3 are `admit`, synchronous, so the caller writes the seen id before anything awaits; 4 and 5 are
 // `member` (a question, D14, stops there); 4 to 7 are `decide`. Steps 2 and 3 are the link's own `do` and the
 // question's: an agent message keeps its task's deadline and seen ids (D10), and an answer is matched to what asked it.
@@ -44,19 +45,32 @@ export const MAX_CONTENT = 256 * 1024;
 /** The link has no agents: both ends of a `do` and a `done` are `link`, and its task is the ask's id. */
 export const LINK_AGENT = 'link';
 
-/** A refusal's reasons (D11), no more: nobody maps a node by asking. */
-export type Refusal = 'not a member' | 'not allowed' | 'too large';
-const REFUSALS: readonly string[] = ['not a member', 'not allowed', 'too large'] satisfies Refusal[];
-/** What a `done` carries, as its `message`. */
-export type Answer = { ok: true; result?: unknown } | { ok: false; refused: Refusal };
+/**
+ * A refusal's reasons (D11), no more: nobody maps a node by asking. `not approved` is the holder's answer to a call
+ * of a tool it holds risky that names nobody who approved (`shared-tools` D11): the check let the call through, so
+ * it tells the asker nothing the rules did not open to it.
+ */
+export type Refusal = 'not a member' | 'not allowed' | 'not approved' | 'too large';
+const REFUSALS: readonly string[] = ['not a member', 'not allowed', 'not approved', 'too large'] satisfies Refusal[];
+/** The longest sentence a refusal carries. */
+export const WHY_MAX = 500;
+/**
+ * What a `done` carries, as its `message`. `why` is one sentence for the asker, from the ACT alone: what the node
+ * tells somebody its check let through (a change that no longer fits: "the slug is not available on `vm`",
+ * `chat-write-path` D15). A refusal before the check, or by it, never carries one.
+ */
+export type Answer = { ok: true; result?: unknown } | { ok: false; refused: Refusal; why?: string };
+const sentence = (x: unknown): string | undefined => (typeof x === 'string' && x.trim() !== '' ? x.trim().split('\n', 1)[0]!.slice(0, WHY_MAX) : undefined);
 /**
  * What an answer may say (D11), whatever the act handed back: `ok` and its result and nothing beside, or one of the
- * three reasons, any other (`no such tool: …`, from code or data the type does not hold) said as `not allowed`.
+ * four reasons, any other (`no such tool: …`, from code or data the type does not hold) said as `not allowed`, with
+ * the act's one sentence when it gave one.
  */
-const said = (a: Answer): Answer =>
-  a.ok === true
-    ? a.result === undefined ? { ok: true } : { ok: true, result: a.result }
-    : { ok: false, refused: REFUSALS.includes(a.refused) ? a.refused : 'not allowed' };
+function said(a: Answer): Answer {
+  if (a.ok === true) return a.result === undefined ? { ok: true } : { ok: true, result: a.result };
+  const why = sentence(a.why);
+  return { ok: false, refused: REFUSALS.includes(a.refused) ? a.refused : 'not allowed', ...(why ? { why } : {}) };
+}
 
 /** One of this node's own sign-ins: the organisation's id, the person, when it ends (ms), and its proof as it travels. */
 export interface OwnSignIn {
@@ -90,14 +104,19 @@ export interface Seams {
    * (`p`) is the only word about the asking node's sign-ins.
    */
   check: (a: Ask, p: Proven) => Verdict;
-  /** Does what the check let through. It may still refuse `not allowed` (a thing that a rule on what holds it covers, and that is not there). */
-  act: (a: Ask, p: Proven) => Promise<Answer>;
+  /**
+   * Does what the check let through, with what the ask carried beyond its thing (`input`: a call's function and
+   * arguments, a change the kernel has no edit for). It may still refuse: `not allowed` (a thing that a rule on what
+   * holds it covers, and that is not there; a change that does not fit, with its sentence), `not approved`, `too large`.
+   */
+  act: (a: Ask, p: Proven, input?: unknown) => Promise<Answer>;
   /**
    * Block 3's record (`recordLine` with `via: 'link'`): one line for every ask of a member node this node acted on or
-   * refused — at step 6, at the check, or by the act, one that threw included. An envelope refused `not a member` is
-   * no ask of the organisation and leaves no line: a stranger's flood costs a signature check, not a disk.
+   * refused — at step 6, at the check, or by the act, one that threw included; `why` is the act's sentence, or the
+   * first line of what it threw. An envelope refused `not a member` is no ask of the organisation and leaves no
+   * line: a stranger's flood costs a signature check, not a disk.
    */
-  record: (a: Ask, v: Verdict) => void;
+  record: (a: Ask, v: Verdict, why?: string) => void;
 }
 
 const known = (n: LinkNode): Known => ({ peers: n.peers, listings: n.listings, nodes: n.nodes, held: Object.values(n.orgs) });
@@ -276,12 +295,13 @@ export async function decide(o: Opened, node: LinkNode, seams: Seams, now: numbe
   if (!v.ok) return refuse(v);
   let done: Answer;
   try {
-    done = said(await seams.act(k.ask, m.proven));
+    done = said(await seams.act(k.ask, m.proven, w.input));
   } catch (e) {
-    seams.record(k.ask, { ok: false });
+    seams.record(k.ask, { ok: false }, sentence(e instanceof Error ? e.message : String(e)));
     throw e;
   }
-  seams.record(k.ask, done.ok ? v : { ok: false });
+  if (done.ok) seams.record(k.ask, v);
+  else seams.record(k.ask, { ok: false }, done.why ?? (done.refused === 'not allowed' ? undefined : done.refused));
   return reply(done.ok && size(done.result) > MAX_CONTENT ? { ok: false, refused: 'too large' } : done);
 }
 
@@ -403,13 +423,15 @@ export interface Pending {
   deadline: number;
 }
 /** How an ask ends for its asker (besides what was never sent, `Unsent`, and the hub's rejection). */
-export type Outcome = { ok: true; result?: unknown } | { ended: `refused: ${Refusal}` | 'not a member' | 'no answer' };
+export type Outcome = { ok: true; result?: unknown } | { ended: `refused: ${Refusal}` | 'not a member' | 'no answer'; why?: string };
 
 function parseAnswer(x: unknown): Answer | undefined {
   if (!obj(x)) return undefined;
   if (x.ok === true) return x.result === undefined ? { ok: true } : { ok: true, result: x.result };
   const r = x.refused;
-  return x.ok === false && (r === 'not a member' || r === 'not allowed' || r === 'too large') ? { ok: false, refused: r } : undefined;
+  if (x.ok !== false || typeof r !== 'string' || !REFUSALS.includes(r)) return undefined;
+  const why = sentence(x.why);
+  return { ok: false, refused: r as Refusal, ...(why ? { why } : {}) };
 }
 
 /**
@@ -426,5 +448,5 @@ export async function answered(wire: WireEnvelope, pending: Pending, node: LinkN
   if (!answer || (answer.ok && size(answer.result) > MAX_CONTENT)) return undefined;
   const m = o.sealed.payload.org === pending.org ? await member(o, node, verify, now) : { ok: false as const };
   if (!m.ok) return { outcome: { ended: 'not a member' }, nodes: node.nodes };
-  return { outcome: answer.ok ? answer : { ended: `refused: ${answer.refused}` }, nodes: m.nodes };
+  return { outcome: answer.ok ? answer : { ended: `refused: ${answer.refused}`, ...(answer.why ? { why: answer.why } : {}) }, nodes: m.nodes };
 }

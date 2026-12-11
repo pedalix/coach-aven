@@ -43,10 +43,11 @@
 import type { ChatDriverName } from './chat/drivers.js';
 import { keyFor } from './chat/surfaces.js';
 import { log } from './log.js';
+import type { Proven } from './org/proof.js';
 import type { ProjectsRegistry } from './projects.js';
 import { recordLine, type RecordLog, type Via } from './record.js';
 import {
-  allowed, beforeAsking, fits, formatRule, formatThing, maySession, orgsNamed, projectOf, sameThing, stamp, withDefaultEnd,
+  allowed, beforeAsking, fits, formatRule, formatThing, maySession, orgsNamed, projectOf, sameThing, stamp, thingOrg, withDefaultEnd,
   LONGEST_GRANT_MS, type Ask, type Facts, type Rule, type RuleText, type SignIn, type Thing, type Verdict,
 } from './rules.js';
 import {
@@ -72,6 +73,10 @@ export interface ToolEdits {
   lastToolEdit(project: Thing): boolean;
 }
 /** The people's endpoint (agent-mcp-endpoint): the groups it says a person (`mcp:<e-mail>`) is in, for `mcp:group:<g>`. */
+/** Block 5 (shared-tools): what another node said of its tools, as this node keeps it (the catalogue). Risky is the holder's word. */
+export interface RemoteTools {
+  risky(tool: Thing): boolean;
+}
 export interface PeopleGroups {
   groups(person: string): ReadonlySet<string>;
 }
@@ -92,6 +97,7 @@ export interface AuthorityDeps {
   organisations?: Organisations;
   link?: Link;
   toolEdits?: ToolEdits;
+  remote?: RemoteTools;
   people?: PeopleGroups;
 }
 
@@ -127,6 +133,34 @@ export interface Authority {
   sessionCall(c: SessionCall): Called;
   /** `rules <what>`: a `see` ask on the thing, and the listing when it is allowed. */
   rulesText(what: Thing, asker: Asker, via: Via): { ok: true; text: string } | { ok: false; why: string };
+  /**
+   * The check alone, with no record line: for a caller that acts on what it lets through and then writes the ask's
+   * one line with `record` (the link's step 7, src/messaging/link.ts; a change of the configuration,
+   * src/changeconfig.ts). It is `allowed`; an edit belongs to a change; and a rule's edit fits (the kernel's `fits`,
+   * as `change` asks it). The model's `deliver` asks two things more, and each is the ACT's to refuse, because its
+   * answer has to say so: a tool plugged or taken out, an undo or a project added fits or not where it is made
+   * (`changeConfig`: src/changes.ts asks the holder's catalogue, which the kernel's `available` cannot see from
+   * here), and a risky call that names nobody who approved is answered `not approved` by the call itself
+   * (`shared-tools` D11).
+   */
+  check(ask: Ask, via: Via): Verdict;
+  /** The one record line of an ask its caller checked with `check` or prepared with `sessionAsk`, once it is acted on, refused or unanswered. */
+  record(ask: Ask, v: Verdict, via: Via, why?: string): void;
+  /**
+   * The authority as ONE ask from node `from` sees it: what that ask's proof proved (`p`) is the only word about the
+   * asking node's sign-ins, in the organisation the ask was made in, and a project of the asking node is of that
+   * organisation. Over the same journal, record and state; for that ask, and no longer.
+   */
+  proving(p: Proven, from: string): Authority;
+  /**
+   * A session of this node calls a tool ANOTHER node holds: what the session's node checks before the session asks
+   * (`beforeAsking`: whoever spoke may write into the session, the tool is plugged into its project, a risky call has
+   * its approval), and the ask to send, in the session owner's name and in its project's organisation (`org`, ''
+   * for none). Whether the call is allowed is the holder's to say: nothing is decided here, and an ask that goes out
+   * leaves no line until its caller writes this node's one line with `record`, with the answer or with none. A
+   * refusal here is recorded here.
+   */
+  sessionAsk(c: SessionCall): { ok: true; ask: Ask; org: string } | { ok: false; why: string };
 }
 
 const NO: Verdict = { ok: false };
@@ -195,8 +229,8 @@ export function createAuthority(deps: AuthorityDeps): Authority {
         const c = own(p) ? reg.projects.find((x) => x.slug === p.name) : undefined;
         return new Set(c ? [...pluggedInto(c), ...(c.tools ?? []).map((t) => t.slice(t.lastIndexOf('/') + 1))] : []);
       },
-      // The holder's word: this node's own definition. Another node's tool is that node's to say (block 5).
-      risky: (t) => own(t) && (reg.tools ?? []).some((x) => x.name === t.name && x.risky),
+      // The holder's word: this node's own definition; another node's tool as that node said it, in the kept catalogue.
+      risky: (t) => (own(t) ? (reg.tools ?? []).some((x) => x.name === t.name && x.risky) : (deps.remote?.risky(t) ?? false)),
       lastToolEdit: (p) => deps.toolEdits?.lastToolEdit(p) ?? false,
       peer: (n) => deps.link?.peer(n) ?? false,
       // The people's endpoint's word about a person's groups, once it plugs it in.
@@ -270,6 +304,23 @@ export function createAuthority(deps: AuthorityDeps): Authority {
     return `\`${formatThing(a.on)}\` is risky, and ${a.approver ? `${a.approver} may not approve for this session` : 'nobody approved the call'}`;
   }
 
+  /**
+   * A session's call as an ask: in the owner's name, never the speaker's; a session nobody owns, or none known here,
+   * names nobody. The approver is kept only where an approval counts, as the model's `sessionAsks` keeps it.
+   */
+  function callOf(c: SessionCall, f: Facts): Ask {
+    const s: Thing = { kind: 'session', name: c.session };
+    const owner = f.owner(s);
+    return {
+      id: c.id, from: node,
+      ...(isOwnerPerson(owner) ? { person: owner } : {}),
+      session: { id: c.session, project: f.sessionProject(s) },
+      act: 'call', on: c.tool,
+      ...(c.speaker ? { speaker: c.speaker } : {}),
+      ...(c.approver && f.risky(c.tool) ? { approver: c.approver } : {}),
+    };
+  }
+
   return {
     facts: (now) => factsIn(deps.registry(), now),
     table: (now) => snapshot(now).rules,
@@ -312,18 +363,7 @@ export function createAuthority(deps: AuthorityDeps): Authority {
     sessionCall(c) {
       const now = clock();
       const { f, rules } = snapshot(now);
-      const s: Thing = { kind: 'session', name: c.session };
-      const owner = f.owner(s);
-      // In the owner's name, never the speaker's; a session nobody owns, or none known here, names nobody. The
-      // approver is kept only where an approval counts, as the model's `sessionAsks` keeps it.
-      const ask: Ask = {
-        id: c.id, from: node,
-        ...(isOwnerPerson(owner) ? { person: owner } : {}),
-        session: { id: c.session, project: f.sessionProject(s) },
-        act: 'call', on: c.tool,
-        ...(c.speaker ? { speaker: c.speaker } : {}),
-        ...(c.approver && f.risky(c.tool) ? { approver: c.approver } : {}),
-      };
+      const ask = callOf(c, f);
       if (!beforeAsking(ask, rules, f)) {
         const why = notBefore(ask, rules, f);
         write(ask, NO, 'session', now, why);
@@ -333,6 +373,48 @@ export function createAuthority(deps: AuthorityDeps): Authority {
       const why = `no rule lets this session call \`${formatThing(c.tool)}\``;
       write(ask, v, 'session', now, v.ok ? undefined : why);
       return v.ok ? v : { ok: false, why };
+    },
+
+    check(asked, via) {
+      const { f, rules } = snapshot(clock());
+      const ask = heard(asked, via, f);
+      const v = allowed(ask, rules, f);
+      const e = ask.edit;
+      if (!v.ok || e === undefined) return v;
+      if (ask.act !== 'change') return NO;
+      if (!('allow' in e || 'revoke' in e)) return v;
+      // The default end before the fit, as `change` has it.
+      return fits('allow' in e ? { ...ask, edit: { allow: withDefaultEnd(e.allow, f) } } : ask, rules, f) ? v : NO;
+    },
+
+    record(asked, v, via, why) {
+      const now = clock();
+      write(heard(asked, via, factsIn(deps.registry(), now)), v, via, now, why);
+    },
+
+    proving(p, from) {
+      const base = deps.organisations;
+      const holds = (o: string): boolean => base?.holds(o) ?? false;
+      return createAuthority({
+        ...deps,
+        organisations: {
+          holds,
+          validSignIns: (b, o, n) => (b === node && n === from && o === p.org && holds(o) ? [p.signIn] : (base?.validSignIns(b, o, n) ?? [])),
+          projectOrg: (x) => (from !== node && x.node === from ? p.org : (base?.projectOrg(x) ?? '')),
+        },
+      });
+    },
+
+    sessionAsk(c) {
+      const now = clock();
+      const { f, rules } = snapshot(now);
+      const ask = callOf(c, f);
+      if (!beforeAsking(ask, rules, f)) {
+        const why = notBefore(ask, rules, f);
+        write(ask, NO, 'session', now, why);
+        return { ok: false, why };
+      }
+      return { ok: true, ask, org: thingOrg({ kind: 'session', name: c.session }, f) };
     },
 
     rulesText(what, asker, via) {

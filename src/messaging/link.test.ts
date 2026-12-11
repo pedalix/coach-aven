@@ -26,7 +26,7 @@ import { generateKeyFile } from './seal.js';
 import { formatNodeThing, type NodeThing, type Payload, type Sealed, type WireAsk } from './protocol.js';
 import { isMember } from './nodes.js';
 import {
-  DO_MS, MAX_CONTENT, SKEW_MS, admit, answered, decide, introduction, linkSealed, member, opening, prepare, remember, toMember,
+  DO_MS, MAX_CONTENT, SKEW_MS, WHY_MAX, admit, answered, decide, introduction, linkSealed, member, opening, prepare, remember, toMember,
   type Answer, type Decided, type Dropped, type Outbound, type Seams,
 } from './link.js';
 
@@ -41,7 +41,7 @@ interface World {
   rules: Rule[];
   /** What the nodes did for asks from other nodes, with the node that did it. */
   done: (Ask & { to: string })[];
-  records: { to: string; ask: Ask; verdict: Verdict }[];
+  records: { to: string; ask: Ask; verdict: Verdict; why?: string }[];
 }
 
 async function init(): Promise<World> {
@@ -78,7 +78,7 @@ const seamsOf = (w: World, to: keyof World['m'], result: unknown = 'done'): Seam
     w.done.push({ ...a, to });
     return { ok: true, result };
   },
-  record: (a, v) => void w.records.push({ to, ask: a, verdict: v }),
+  record: (a, v, why) => void w.records.push({ to, ask: a, verdict: v, ...(why ? { why } : {}) }),
 });
 const deliver = (w: World, to: keyof World['m'], wire: ReturnType<typeof sealDo>, now = NOW, result?: unknown): Promise<Decided | Dropped> =>
   receive(w.m[to], wire, seamsOf(w, to, result), now);
@@ -504,6 +504,35 @@ describe('Every ask gets one answer or none', () => {
     assert.deepEqual(await answer({ ok: false, refused: 'no such tool: orders-v2' }), { ok: false, refused: 'not allowed' });
     assert.deepEqual(await answer({ ok: false, refused: 'too large' }), { ok: false, refused: 'too large' });
     assert.deepEqual(await answer({ ok: true, result: 'green', host: 'build-7.internal.example' }), { ok: true, result: 'green' });
+    // the holder holds the tool risky and the ask named nobody who approved (shared-tools D11)
+    assert.deepEqual(await answer({ ok: false, refused: 'not approved' }), { ok: false, refused: 'not approved' });
+  });
+
+  test('the act\'s one sentence: a refusal by the act carries it to the asker and into the record; the check\'s refusal carries none; the act reads the ask\'s input', async () => {
+    const w = await met();
+    const p = prepare({ ask: { act: 'call', on: 'tool:server/monitoring', person: OWEN, session: s1, input: { function: 'status', arguments: { site: 'caldora' } } }, org: 'bluefin' }, w.m.laptop, { online: ['server'], now: NOW });
+    assert.ok('send' in p);
+    const wire = sealDo(w.m.laptop, p.send);
+    const a = admit(wire, w.m.server, w.m.server.seen, NOW);
+    assert.ok(a.ok);
+    let got: unknown;
+    const act = async (_a: unknown, _p: unknown, input?: unknown): Promise<Answer> => {
+      got = input;
+      return { ok: false, refused: 'not allowed', why: `the slug is not available on \`server\`\nand a second line nobody is told` };
+    };
+    const before = w.records.length;
+    const d = await decide(a, w.m.server, { ...seamsOf(w, 'server'), act }, NOW);
+    assert.deepEqual(got, { function: 'status', arguments: { site: 'caldora' } });
+    assert.deepEqual(d.reply.sealed.payload.message, { ok: false, refused: 'not allowed', why: 'the slug is not available on `server`' });
+    assert.deepEqual(w.records.slice(before).map((r) => [r.verdict.ok, r.why]), [[false, 'the slug is not available on `server`']]);
+    // the asker reads it, from a member node only
+    const outcome = await hear(w.m.laptop, sealReply(w.m.server, d), { id: wire.id, to: 'server', org: p.send.payload.org!, deadline: NOW + DO_MS }, NOW);
+    assert.deepEqual(outcome, { ended: 'refused: not allowed', why: 'the slug is not available on `server`' });
+    // a sentence is capped, and an act that threw is recorded with the first line of what it threw
+    const long = await decide(a, w.m.server, { ...seamsOf(w, 'server'), act: async () => ({ ok: false, refused: 'not allowed', why: 'x'.repeat(2 * WHY_MAX) }) }, NOW);
+    assert.equal(((long.reply.sealed.payload.message as { why: string }).why).length, WHY_MAX);
+    await assert.rejects(decide(a, w.m.server, { ...seamsOf(w, 'server'), act: async () => { throw new Error('the tool server closed the connection\n  at somewhere'); } }, NOW));
+    assert.equal(w.records.at(-1)!.why, 'the tool server closed the connection');
   });
 
   test('256 KiB: an ask over it is refused before sealing and dropped on arrival; a result over it is answered `refused: too large`', async () => {
