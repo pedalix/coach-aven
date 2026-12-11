@@ -140,7 +140,8 @@ claims nothing and passes.
 **The sign-in.** The command prints the provider's address, `Open this address in a browser on this machine:`; sign
 in there with your own account. The provider sends the browser back to `http://localhost:8735/signin`, which listens
 on the machine's loopback only while the sign-in waits, ten minutes at most, for one answer. The hub serves no
-sign-in page yet, so the browser must reach that port:
+sign-in page yet, so the browser must reach that port. (The page is specified, OpenSpec `organisation-membership`
+D5 and D14: with it a sign-in finishes from any browser, and a node is joined in its web chat.) Until then:
 
 - on a server, forward it first from the machine your browser runs on: `ssh -L 8735:localhost:8735 server.example`;
 - in a container, the port is the host's only where the bot's container shares the host's network, as

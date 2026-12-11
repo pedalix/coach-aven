@@ -1017,7 +1017,9 @@ loads, and the log of the start and of each reload says so:
 
 **The provider's side.** The organisation registers one client for its nodes, used for nothing else: public, with no
 secret, with the redirect address `http://localhost:8735/signin` registered exactly as written (providers such as
-Cognito match it exactly). The ID token must carry a verified
+Cognito match it exactly). Register `https://<the hub's host>/signin` beside it at the same time: the hub's sign-in
+page is not built yet, and once it is, no node that joins will need anything more at the provider. The ID token
+must carry a verified
 e-mail (an absent `email_verified` counts, `false` does not), `auth_time`, and the groups as a list of strings in the
 entry's `groupsClaim`. A provider that sends no `auth_time` gives no sign-in. What is known of each provider, read
 from its documentation and not tried here:
@@ -1029,6 +1031,7 @@ from its documentation and not tried here:
 | Okta | `groups`, once configured | not known here: check that the ID token carries it | |
 | Keycloak | the claim you set up | not known here: check that the ID token carries it | |
 | Auth0 | a namespaced claim, set by an Action | not known here: check that the ID token carries it | |
+| Cloudflare Access (an OIDC application) | `groups`, under the `groups` scope, which a node does not ask for | not documented: check that the ID token carries it | tried on 2026-12-11 up to its sign-in page: a public client (PKCE, no secret) and the loopback address are accepted; its discovery document lists no `offline_access` |
 
 Google is not among them: its ID token carries no groups, and it wants a client secret even for an installed app.
 

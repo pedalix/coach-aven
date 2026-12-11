@@ -27,12 +27,14 @@ sign-in. Consumers: blocks 3 to 7, and the vision's first story, "a new machine"
   from the context, and keeps a rule about an organisation to one stay in it.
 - **The sign-in**: authorization code with PKCE against the pinned issuer, with a `nonce` that commits to the
   organisation's id, the node's signing key and a random value, and always a fresh authentication. The code comes
-  back at a loopback address or through the hub's sign-in page. A refresh token renews it silently, for as long
-  as the provider lets it live. Sign-ins stay in owner-only files.
+  back at a loopback address or through the hub's sign-in page: the two addresses an organisation registers with
+  its provider once, for every node. A node's operator joins at its command line or, since 2026-12-11, in its web
+  chat. A refresh token renews it silently, for as long as the provider lets it live. Sign-ins stay in owner-only
+  files.
 - **A chat person signs in on the node**: `/aven login <org>` and `/aven logout <org>`, so that their membership
-  counts on that node. The sign-in is kept only when the e-mail it proves is the one the chat reports for that
-  person; where the chat reports none, the verb is refused. The one local person of a machine's own chat counts
-  as whoever signed the node in at its command line.
+  counts on that node. The sign-in is kept for the chat person who started it, whatever account it names: a person
+  has another address in every organisation (2026-12-11; the first design kept it only when the provider proved the
+  chat's e-mail). The one local person of a machine's own chat is the machine's user.
 - **Verification**: pure functions. A proof is believed only when the pinned provider signed it for this
   organisation's client, it is bound to the key of the node that presents it, and it is younger than the
   entry's `signInHours`. It names one person (the verified e-mail) and their groups. A verified proof makes its
@@ -68,11 +70,9 @@ was made and by the bot when it renews it. They are not configuration, and the e
   for a public client. `src/chat/imports.test.ts` names the new path.
 - `src/projects.ts` (the `organisation` field), `src/chat/core/commands.ts` (`login`, `logout`), the Home tab
   (`src/chat/slack/blocks.ts`) and the Teams and web cheat-sheets.
-- `src/chat/driver.ts` gains `emailOf(person)`: the web session's e-mail; Slack's `users.info`, a Web API method the
-  driver does not call today (`users:read.email` is already in the default scopes); the `email` of the Teams
-  roster member, a field the driver does not read today.
 - The hub: `hub/src/index.ts`, `hub/src/config.ts`, `hub/src/hub.ts`; one additive frame in
   `src/messaging/protocol.ts` and `src/messaging/hubclient.ts`.
+- The web chat: two view models, and the offers it waits for in `src/org/webjoin.ts`; no new route.
 - Docs: `docs/hub.md`, `docs/runtime-config.md`, `docs/commands.md`, `docs/security.md`, `docs/rollout.md`.
 - No new dependency: `openid-client` and `node:crypto` are already there.
 - Rollout: bucket **2**, with no flag. As agent messaging is off unless configured, organisations are off unless

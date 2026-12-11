@@ -49,6 +49,13 @@
 - [x] 7.4 `docs/web.md`; the ledger row of PR 2 names the counts. No Home tab change (no command or button). Verify: `scripts/public-guard.sh`.
 - [x] 7.5 The sidebar live (a bug of 7.3: its numbers moved only on a click): `sideNews`/`lastNews` in `unread.ts`, the stream's `side` events in `server.ts`, the handler in `app.js`. Verify: `unread.test.ts`, `server.test.ts`; by hand on the canary, an answer landing while another page is open.
 
+## 8. Organisations in the navigation (2026-12-11)
+
+- [ ] 8.1 `pages.ts`: the groups (one per organisation the node holds, then the node's own projects under its name), the line for an organisation with no project, "Sign in" where the viewer holds no sign-in in force; `app.ts` hands the shell the node's organisations and the viewer's sign-ins (`readContexts`, `signInsOf`, `src/org/node.ts`). Verify: `src/chat/web/server.test.ts` — *Two organisations and a project of the node's own*, *An organisation with no project yet*, *Not signed in there*; a node that holds none, and a node with `RULES` unset, render the recorded pages byte for byte.
+- [ ] 8.2 `static/app.js` + `app.css`: which groups are collapsed, kept in `localStorage` and applied before the first paint; a collapsed heading's unread from its links, live on the `side` events. Verify: by hand in a browser on a scratch stand (collapse, reload, an answer while collapsed).
+- [ ] 8.3 The two buttons, "Add organisation" for the node's operators only and "Sign in" for the viewer, opening the dialogs of `organisation-membership` 9.4. Verify: `server.test.ts` — *An operator*, *Somebody else*, *Rules are off*.
+- [ ] 8.4 `docs/web.md` (the navigation and the buttons); `webhome.ts` names "Add organisation" for operators. Verify: `src/chat/web/webhome.test.ts`, `scripts/public-guard.sh`.
+
 ## 5. PR 3 — the rest of parity (when a client needs it)
 
 - [ ] 5.1 The remaining `/aven` verbs, autofix Fix, `/users` editing the allow-list, `allowlist` mode and groups → rooms. Verify: the remaining verb and poller scenarios against the web driver; ledger row. (YouTrack on the web dropped 2026-10-30: not needed on this surface.)
