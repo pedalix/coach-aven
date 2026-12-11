@@ -62,11 +62,13 @@ tests, and group 6 plugs the real ones in.
   envelopes, and a listed node's envelope is heard only for an ask made in one of its organisations,
   so its agent message made in no organisation is dropped and starts no turn; the allow list orders
   pins, member nodes, then listed nodes in the order they were listed. It is sent at once after
-  authentication and after a reload that changes the pins, as today, and at most once a minute only
-  when the set of listed or member nodes changed; verify in `src/messaging/peers.test.ts` (order,
-  `allowMax`, coalescing of a change of listed or member nodes, a change of pins never held back)
-  and in `src/messaging/hubclient.test.ts` (*Outside the organisation's asks*).
-- [ ] 4.2 Write the table of nodes in a new pure `src/messaging/nodes.ts`: per name the signing key
+  authentication; a node in no organisation sends a reload's list at once, as today; a node in an
+  organisation sends a changed list (pins, member or listed nodes) at most once a minute, inside the
+  hub's ten lists in ten minutes, and none when nothing changed; verify in
+  `src/messaging/peers.test.ts` (order, `allowMax`, nothing else, coalescing, the hub's budget,
+  today's frames in no organisation) and in `src/messaging/hubclient.test.ts` (*Outside the
+  organisation's asks*).
+- [x] 4.2 Write the table of nodes in a new pure `src/messaging/nodes.ts`: per name the signing key
   of its first proof (another key under the name is dropped and reported once; a pin in
   `hub.peers.json` replaces it), the box key, and per organisation until when its last proof holds;
   no member node after that; nothing about people; whom to introduce oneself to (listed before,
@@ -85,11 +87,11 @@ tests, and group 6 plugs the real ones in.
 
 ## 5. The link
 
-- [ ] 5.1 Write the receiver's order in a new pure `src/messaging/link.ts` (the seven steps of
+- [x] 5.1 Write the receiver's order in a new pure `src/messaging/link.ts` (the seven steps of
   design D9, seen ids kept to their deadline, deadlines capped at `TASK_EXPIRY_MS`, the reasons of
   D11); verify in `src/messaging/link.test.ts` with every scenario of *The receiver acts once*, *A
   node answers only for what it has* and *Every ask gets one answer or none*.
-- [ ] 5.2 Add the sending side to `src/messaging/link.ts`: only to member nodes, an introduction
+- [x] 5.2 Add the sending side to `src/messaging/link.ts`: only to member nodes, an introduction
   first to a node of the table whose proof ended, exactly one proof (of the person's sign-in, else
   of any in force), an organisation only across nodes, `--org` when several, 256 KiB, `no answer`
   at the deadline and at once for a `do` to a node shown offline, no use of an answer from a node
