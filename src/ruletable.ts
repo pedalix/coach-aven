@@ -32,7 +32,10 @@ import { everyoneRule, isOperatorNow } from './operators.js';
 import { recordDir, rulesPath } from './paths.js';
 import { projectOwnerTeam, sharingTenants, teamProjects, type ProjectConfig, type ProjectsRegistry } from './projects.js';
 import { RecordLog } from './record.js';
-import { KINDS, VERBS, inForce, same, type Facts, type Rule, type RuleText, type Thing, type Verb, type Who } from './rules.js';
+import {
+  KINDS, VERBS, allowed, formatRule, formatThing, inForce, inside, orgsNamed, same, sameThing, thingOrg,
+  type Ask, type Facts, type Rule, type RuleText, type Thing, type Verb, type Who,
+} from './rules.js';
 import type { Store } from './state.js';
 import { normalizeTenant, splitTeam, withTeam } from './teamkeys.js';
 
@@ -339,4 +342,139 @@ export function rulesAtBoot(
   const stop = namedOperatorsStop(state, node);
   if (stop) throw new Error(stop);
   return { journal: new RuleJournal(rulesPath(env)), record: new RecordLog(recordDir(env)) };
+}
+
+// ── `rules [<what>]` (task 4.4) ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * What `Facts.owner` answers for a session that does not exist on this node (src/authority.ts), or that another node
+ * runs. Never '': that would read as a session nobody owns, which takes a rule without an end and acts with nobody
+ * speaking. Never a person either: it holds spaces, so no who names it and no surface spells it.
+ */
+export const NO_SUCH_SESSION = '(no such session)';
+
+/**
+ * What `Facts.owner` answers for a session of this node whose record was written before owners were kept, on a key
+ * only a person opens (a direct message, a PR's `autofix:` conversation): owned, by nobody a rule or a surface can
+ * name. Never '' either — a person's old conversation is no routine's.
+ */
+export const UNKNOWN_OWNER = '(owner not known)';
+
+/** An owner `Facts.owner` answered that is a person: not nobody (''), and neither sentinel. */
+export const isOwnerPerson = (owner: string): boolean => owner !== '' && owner !== NO_SUCH_SESSION && owner !== UNKNOWN_OWNER;
+
+/**
+ * A tool the sandbox calls directly, past the bot (design D8): a GitHub capability a grant lends to the whole
+ * project, or a project's MCP entry. For the sessions of one `project`: whether ITS `mcp` declares the tool —
+ * `servedServers` serves no name the project declares, so a project's own `sources` entry is called past the bot even
+ * where another project's `sources` is the bot's. Without a project (a rule for people, for a context's or the node's
+ * sessions, or for another node's): any project's MCP entry, unless the bot serves a tool of that name itself
+ * (`host`, `sources`, one of the node's tools). Its rules come and go with their source; `allow` and `revoke` refuse
+ * them and `rules` lists them as not checked per call.
+ */
+export function calledDirectly(reg: ProjectsRegistry, tool: string, project?: string): boolean {
+  if (tool.startsWith('github.')) return true;
+  const declares = (p: ProjectConfig): boolean => (p.mcp ?? []).some((m) => m.name === tool);
+  if (project !== undefined) return reg.projects.some((p) => p.slug === project && declares(p));
+  const served = reg.projects.some((p) => servedServers(p).includes(tool)) || (reg.tools ?? []).some((t) => t.name === tool);
+  return !served && reg.projects.some(declares);
+}
+
+/** The project of this node whose sessions a rule's who names — `project:<p>`, or one session's project —, if any. */
+export function whoProject(r: Pick<RuleKey, 'who'>, f: Facts): string | undefined {
+  if (!('from' in r.who) || (r.who.from.node ?? f.node) !== f.node) return undefined;
+  const x = r.who.from;
+  return x.kind === 'project' ? x.name : x.kind === 'session' ? f.sessionProject(x) || undefined : undefined;
+}
+
+/** What `rules` lists from: the table in force, the rules derived now (a revoked one is listed as revoked) and the journal's revokes. */
+export interface RulesView {
+  table: readonly Rule[];
+  derived: readonly Rule[];
+  revoked: readonly Revoked[];
+}
+
+/** `2026-12-10 14:00` in `tz`: when a rule was written or revoked. */
+function whenText(t: number, tz: string): string {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+      .formatToParts(t)
+      .map((x) => [x.type, x.value]),
+  );
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+}
+
+/**
+ * Pure: the answer to `rules <what>` for an ask `a`, the asker's `see` on the thing, which the check allowed. The
+ * thing's owners first; then every rule in force that reaches it: on it, on what holds it (a session's project,
+ * context and node; a project's context and node; anything's node) and on what it holds; then the rules FOR the
+ * sessions in it — those whose who is the thing's sessions, or a thing that holds it or that it holds (`project:shop
+ * call tool:sources` is what shop's sessions may do). A held thing counts only when the asker may see it, asked one by
+ * one as the model's `shown` asks (part of this one ask: no record line of their own). What holds the thing is never
+ * filtered: a session's owner reads every rule that reaches the session, one on a context he may not see included —
+ * nobody enters a session by a rule its owner cannot read. An ask made in an organisation's name is shown no rule
+ * that names another organisation, or that is about another organisation's things or their sessions. Each rule
+ * carries its source: what it is derived from, or who wrote it and when; a rule on a tool the sandbox calls directly
+ * (`direct`, asked for the project whose sessions the rule's who names: `whoProject`) is marked as not checked per
+ * call; a revoked derived rule is listed as revoked, by whom and when, as long as its source still gives it.
+ */
+export function formatRules(a: Ask, v: RulesView, f: Facts, direct: (tool: string, project: string | undefined) => boolean, tz: string): string {
+  type Section = 'on' | 'holds' | 'held' | 'for';
+  const on = a.on;
+  const org = a.org ?? '';
+  // In an organisation's name, nothing of another one: no rule that names it, as who or as its context, and none
+  // whose who or thing is of its context (`project:harborsite call tool:notes` is Harbor's, though it names no org).
+  const ownOrg = (r: RuleKey): boolean =>
+    org === '' || [...orgsNamed(r), 'from' in r.who ? thingOrg(r.who.from, f) : '', thingOrg(r.on, f)].every((o) => o === '' || o === org);
+  const shown = new Map<string, boolean>();
+  const mayShow = (x: Thing): boolean => {
+    const k = formatThing(x);
+    if (!shown.has(k)) shown.set(k, allowed({ ...a, on: x }, v.table, f).ok);
+    return shown.get(k)!;
+  };
+  const where = (x: Thing): 'on' | 'holds' | 'held' | undefined =>
+    sameThing(x, on, f) ? 'on' : inside(on, x, f) ? 'holds' : inside(x, on, f) && mayShow(x) ? 'held' : undefined;
+  /** The section a rule is listed in, if it reaches the thing: by its thing, else by the sessions its who names. */
+  const section = (r: RuleKey): Section | undefined =>
+    !ownOrg(r) ? undefined : where(r.on) ?? ('from' in r.who && where(r.who.from) ? 'for' : undefined);
+  const notChecked = (r: RuleKey): string => (r.on.kind === 'tool' && direct(r.on.name, whoProject(r, f)) ? ' — not checked per call: the sandbox calls it directly' : '');
+  const line = (r: Rule): string =>
+    `• ${formatRule(r, f.now, tz)} — ${r.source ?? `allowed by ${r.by || 'nobody'}, ${whenText(r.since, tz)}`}${notChecked(r)}`;
+
+  const groups: Record<Section, string[]> = { on: [], holds: [], held: [], for: [] };
+  for (const r of v.table) {
+    const s = section(r);
+    if (s) groups[s].push(line(r));
+  }
+  const revoked: string[] = [];
+  for (const x of v.revoked) {
+    const d = v.derived.find((r) => same(r, x.rule, f));
+    if (d && section(x.rule)) {
+      revoked.push(`• ${formatRule(x.rule, f.now, tz)} — ${d.source}; revoked by ${x.by || 'nobody'}, ${whenText(x.at, tz)}${notChecked(x.rule)}`);
+    }
+  }
+
+  const owner = on.kind === 'session' ? f.owner(on) : undefined;
+  const out = [
+    `Rules that reach ${formatThing(on)}`,
+    owner === undefined
+      ? "Owners: the node's operators"
+      : owner === ''
+        ? "Owner: nobody (a routine's, a poller's or another agent's session): it has only what rules give it"
+        : owner === NO_SUCH_SESSION
+          ? 'Owner: none known: no such session on this node'
+          : owner === UNKNOWN_OWNER
+            ? 'Owner: not known: the conversation was opened before its owner was kept'
+            : `Owner: ${owner}`,
+  ];
+  const put = (title: string, lines: string[]): void => {
+    if (lines.length) out.push('', title, ...lines);
+  };
+  put(`On ${formatThing(on)}:`, groups.on);
+  put('On what holds it:', groups.holds);
+  put('On what it holds:', groups.held);
+  put(on.kind === 'session' ? 'What this session may do:' : 'What the sessions in it may do:', groups.for);
+  put('Revoked derived rules (they stay out until an `allow` writes one back):', revoked);
+  if (!Object.values(groups).some((g) => g.length)) out.push('', 'No rule in force reaches it.');
+  return out.join('\n');
 }

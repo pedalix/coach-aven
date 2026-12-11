@@ -9,7 +9,8 @@ import assert from 'node:assert/strict';
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createActorGate } from './chat/core/gates.js';
 import { isWebOperator } from './chat/web/app.js';
 import { deniedText, effectiveAccess } from './access.js';
@@ -19,8 +20,9 @@ import type { ProjectConfig, ProjectsRegistry } from './projects.js';
 import { recordLine } from './record.js';
 import { LONGEST_GRANT_MS, allowed, formatRule, parseRule, stamp, type Ask, type Facts, type Rule, type RuleText, type Thing } from './rules.js';
 import {
-  CLI_PERSON, derive, fold, namedOperatorsStop, nodeOperator, personOf, pluggedInto, readJournal, ruleTable, RuleJournal, rulesAtBoot,
-  type NodeSettings, type RuleState, type Surface,
+  CLI_PERSON, NO_SUCH_SESSION, UNKNOWN_OWNER, calledDirectly, derive, fold, formatRules, namedOperatorsStop, nodeOperator, personOf, pluggedInto, readJournal,
+  ruleTable, RuleJournal, rulesAtBoot, whoProject,
+  type NodeSettings, type RuleState, type RulesView, type Surface,
 } from './ruletable.js';
 import { Store } from './state.js';
 
@@ -564,5 +566,171 @@ describe('RULES at boot (task 4.1)', () => {
     const web: Surface = { name: 'web', home: 'local', operators: (u) => u === 'owen' };
     assert.match(namedOperatorsStop(stateWith(), node({ surfaces: [slack, web] })) ?? '', /home workspace of slack is one/);
     assert.equal(namedOperatorsStop(stateWith(), node({ surfaces: [{ name: 'teams', home: 'tenant-bluefin', operators: () => false }] })), undefined);
+  });
+});
+
+// ── 4.4: `rules [<what>]` ─────────────────────────────────────────────────────────────────────────────────
+
+describe('rules [<what>] (task 4.4): the listing', () => {
+  const GOLDEN = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'rules');
+  /** A golden text: re-snapshot on purpose with UPDATE_SNAPSHOTS=1, then review the diff like any golden file. */
+  function golden(name: string, text: string): void {
+    const path = join(GOLDEN, name);
+    if (process.env.UPDATE_SNAPSHOTS === '1') {
+      mkdirSync(GOLDEN, { recursive: true });
+      writeFileSync(path, text + '\n');
+    }
+    assert.equal(text + '\n', readFileSync(path, 'utf8'), `${name} differs — UPDATE_SNAPSHOTS=1 re-snapshots it on purpose`);
+  }
+  const view = (reg: ProjectsRegistry, state: RuleState, n: NodeSettings, j: RuleJournal, f: Facts): RulesView => {
+    const derived = derive(reg, state, n, f.now);
+    return { table: j.table(derived, f), derived, revoked: fold(j.read(), f).revoked };
+  };
+  const listing = (a: Ask, reg: ProjectsRegistry, state: RuleState, n: NodeSettings, j: RuleJournal, f: Facts): string => {
+    assert.ok(allowed(a, view(reg, state, n, j, f).table, f).ok, 'the see ask itself is allowed');
+    return formatRules(a, view(reg, state, n, j, f), f, (t, p) => calledDirectly(reg, t, p), TZ);
+  };
+
+  test('calledDirectly: a GitHub capability and a project\'s MCP entry — for one project, its own entry, though the bot serves that name elsewhere; for no project, not the bot\'s own servers or the node\'s tools', () => {
+    const reg: ProjectsRegistry = {
+      projects: [
+        project('shop', { sources: { mail: {} } as ProjectConfig['sources'], mcp: [{ name: 'monitoring', url: 'https://observe.example/mcp' }] }),
+        project('caldora', { mcp: [{ name: 'sources', url: 'https://daemon.example/mcp' }, { name: 'notes', url: 'https://notes.example/mcp' }] }),
+      ],
+      tools: [{ name: 'notes', url: 'https://notes.example/mcp', risky: false }],
+    };
+    const names = ['github.workflows', 'monitoring', 'sources', 'host', 'notes', 'orders'];
+    assert.deepEqual(names.map((t) => calledDirectly(reg, t, 'caldora')), [true, false, true, false, true, false], 'caldora calls its own `sources` and `notes` entries past the bot');
+    assert.deepEqual(names.map((t) => calledDirectly(reg, t, 'shop')), [true, true, false, false, false, false], 'shop\'s `sources` is the bot\'s');
+    assert.deepEqual(names.map((t) => calledDirectly(reg, t, 'kestrel')), [true, false, false, false, false, false], 'a project the registry does not have declares nothing');
+    assert.deepEqual(names.map((t) => calledDirectly(reg, t)), [true, true, false, false, false, false], 'for no project');
+  });
+
+  test('whoProject: the project of this node whose sessions a rule is for — `project:<p>`, a session\'s project —, else none', () => {
+    const f = factsOf({ projects: [shop] }, stateWith(), node());
+    const of = (s: string): string | undefined => whoProject(ruleText(s), f);
+    assert.deepEqual(
+      [of('project:shop call tool:sources'), of(`session:${SAM_THREAD} call tool:sources`), of('session:thread:9 call tool:sources'), of('project:laptop/shop call tool:sources'), of('slack:U0SAM call tool:sources'), of('context:bluefin call tool:sources'), of('node call tool:sources')],
+      ['shop', 'shop', undefined, undefined, undefined, undefined, undefined],
+    );
+  });
+
+  test('Scenario: A container shows what the asker may see — the node\'s operator reads `rules project:shop`, which she owns, and is shown no rule on Sam\'s session, which she may not see; Sam is', () => {
+    const reg: ProjectsRegistry = { projects: [shop] };
+    const state = stateWith({ operators: [entry('U0MIRA')] });
+    const n = node({ operatorControls: true });
+    const f = factsOf(reg, state, n);
+    const j = new RuleJournal(join(mkdtempSync(join(tmpdir(), 'ruletable-')), 'rules.jsonl'));
+    j.revoke(ruleText('slack:* see project:shop'), 'slack:U0MIRA', T0, 'r1');
+    j.allow(writtenBy('slack:U0SAM', `slack:U0EVE watch session:${SAM_THREAD} for 1h`, f), 'a1');
+    const table = view(reg, state, n, j, f).table;
+    assert.equal(allowed(asks('slack:U0MIRA', 'see', thing('session', SAM_THREAD)), table, f).ok, false, 'she may not see Sam\'s session');
+    const mira = listing(asks('slack:U0MIRA', 'see', thing('project', 'shop')), reg, state, n, j, f);
+    assert.ok(!mira.includes('U0EVE'), mira);
+    assert.ok(mira.includes('• project:shop call tool:sources'), 'what is on shop itself she is shown');
+    const sam = listing(asks('slack:U0SAM', 'see', thing('session', SAM_THREAD)), reg, state, n, j, f);
+    assert.ok(sam.includes(`• slack:U0EVE watch session:${SAM_THREAD} until 15:00 — allowed by slack:U0SAM, 2026-12-10 14:00`), sam);
+  });
+
+  test('golden: Sam runs `rules` in shop\'s channel — owners, every rule on shop, on what holds it and on its sessions, what its sessions may do, each with its source; revoked derived rules; not checked per call', () => {
+    // Scenario: A project's rules, and Scenario: Derived and written — shop has a sources block and Mira allowed Sam
+    // to watch one of its sessions: the first rule names the registry's sources block, the second Mira and the time.
+    const reg: ProjectsRegistry = {
+      projects: [project('shop', { sources: { mail: {} } as ProjectConfig['sources'], mcp: [{ name: 'monitoring', url: 'https://observe.example/mcp' }] }), caldora],
+    };
+    const grant: GrantRecord = { slug: 'shop', capability: 'workflows', at: new Date(T0 - 10 * MIN).toISOString(), until: new Date(T0 + 20 * MIN).toISOString(), by: 'U0MIRA', channel: 'C0SHOP' };
+    const state = stateWith({ operators: [entry('U0MIRA')], grants: { 'shop:workflows': grant } });
+    const n = node({ operatorControls: true });
+    const j = new RuleJournal(join(mkdtempSync(join(tmpdir(), 'ruletable-')), 'rules.jsonl'));
+    const at = (now: number): Facts => factsOf(reg, state, n, now);
+    j.allow(writtenBy('slack:U0MIRA', `slack:U0SAM watch session:${OWEN_DM} for 2h`, at(T0 - 30 * MIN)), 'a1');
+    j.revoke(ruleText('slack:* write project:shop'), 'slack:U0MIRA', T0 - 20 * MIN, 'r1');
+    j.allow(writtenBy(CLI_PERSON, 'slack:U0NORA see node', at(T0 - 15 * MIN)), 'a2');
+    j.allow(writtenBy('slack:U0SAM', `slack:U0EVE watch session:${SAM_THREAD} for 1h`, at(T0 - 5 * MIN)), 'a3');
+    j.allow(writtenBy('slack:U0MIRA', `session:${SAM_THREAD} call tool:sources for 30m`, at(T0 - 5 * MIN)), 'a4');
+    // on caldora, which shop neither holds nor is held by: never listed for shop
+    j.allow(writtenBy('slack:U0MIRA', 'slack:U0EVE see project:caldora', at(T0 - 5 * MIN)), 'a5');
+    j.revoke(ruleText('slack:* open project:caldora'), 'slack:U0MIRA', T0 - 5 * MIN, 'r2');
+    const text = listing(asks('slack:U0SAM', 'see', thing('project', 'shop')), reg, state, n, j, at(T0));
+    golden('project-shop.txt', text);
+    assert.ok(!text.includes('caldora'), 'nothing of a project shop neither holds nor is held by');
+  });
+
+  test('a session\'s owner: the owner first, and every rule that reaches the session — on it, on its project and node, and what it may do', () => {
+    const reg: ProjectsRegistry = { projects: [shop] };
+    const state = stateWith({ operators: [entry('U0MIRA')] });
+    const n = node({ operatorControls: true });
+    const f = factsOf(reg, state, n);
+    const j = new RuleJournal(join(mkdtempSync(join(tmpdir(), 'ruletable-')), 'rules.jsonl'));
+    j.allow(writtenBy('slack:U0MIRA', `slack:U0MIRA write session:${SAM_THREAD} for 1h`, f), 'a1');
+    const text = listing(asks('slack:U0SAM', 'see', thing('session', SAM_THREAD)), reg, state, n, j, f);
+    assert.deepEqual(text.split('\n').slice(0, 2), [`Rules that reach session:${SAM_THREAD}`, 'Owner: slack:U0SAM']);
+    assert.match(text, new RegExp(`On session:${SAM_THREAD.replace('.', '\\.')}:\\n• slack:U0MIRA write session:${SAM_THREAD.replace('.', '\\.')} until 15:00 — allowed by slack:U0MIRA, 2026-12-10 14:00`), 'who got in, and who let them, for the owner to read');
+    assert.match(text, /On what holds it:\n• slack:\* see project:shop — /);
+    assert.match(text, /What this session may do:\n• project:shop call tool:host — the bot's host server\n• project:shop call tool:sources — registry: sources block of shop/);
+    const nobody = formatRules(asks(CLI_PERSON, 'see', thing('session', 'cron:r1:shop')), view(reg, state, n, j, f), { ...f, owner: () => '' }, () => false, TZ);
+    assert.match(nobody.split('\n')[1]!, /^Owner: nobody \(a routine's, a poller's or another agent's session\)/);
+    const unknown = formatRules(asks(CLI_PERSON, 'see', thing('session', 'thread:9')), view(reg, state, n, j, f), { ...f, owner: () => NO_SUCH_SESSION }, () => false, TZ);
+    assert.equal(unknown.split('\n')[1], 'Owner: none known: no such session on this node');
+    const old = formatRules(asks(CLI_PERSON, 'see', thing('session', 'dm:D0SAM:shop')), view(reg, state, n, j, f), { ...f, owner: () => UNKNOWN_OWNER }, () => false, TZ);
+    assert.equal(old.split('\n')[1], 'Owner: not known: the conversation was opened before its owner was kept');
+  });
+
+  // The laptop of the model's cast: Bluefin's caldora and Harbor's harborsite, both organisations held.
+  const laptopReg: ProjectsRegistry = { projects: [caldora, project('harborsite')], workspaces: {} };
+  const laptop = node({ installation: 'laptop', contexts: [{ org: 'bluefin', operators: 'operators' }, { org: 'harbor', operators: 'operators' }], operatorControls: true });
+  const laptopState = stateWith({ operators: [entry('U0OWEN')] });
+  const S6 = 'thread:1733832000.0006';
+  const laptopFacts = (): Facts => factsOf(laptopReg, laptopState, laptop, T0, {
+    nodes: ['laptop', 'server'],
+    sessionProject: (s) => (s.name === S6 ? 'caldora' : ''),
+    owner: (s) => (s.name === S6 ? 'slack:U0SAM' : NO_SUCH_SESSION),
+    projectOrg: (p) => ({ caldora: 'bluefin', harborsite: 'harbor' })[p.name] ?? '',
+    holds: (o) => o === 'bluefin' || o === 'harbor',
+    validSignIns: (b, o, from) => (b === 'laptop' && o === 'bluefin' && from === 'server' ? [{ person: 'mira@bluefin.example', groups: ['operators'] }] : []),
+  });
+
+  test('Scenario: A container shows what the asker may see — Bluefin\'s operators see `node` on laptop: Bluefin\'s projects, nothing of Harbor\'s (wholeNodeRuleTest)', () => {
+    const f = laptopFacts();
+    const j = new RuleJournal(join(mkdtempSync(join(tmpdir(), 'ruletable-')), 'rules.jsonl'));
+    j.allow(writtenBy(CLI_PERSON, 'bluefin:group:operators see node', f), 'a1');
+    j.allow(writtenBy(CLI_PERSON, 'slack:U0SAM open project:caldora', f), 'a2');
+    j.allow(writtenBy(CLI_PERSON, 'slack:U0SAM open project:harborsite', f), 'a3');
+    j.allow(writtenBy(CLI_PERSON, 'project:caldora call tool:notes', f), 'a4');
+    j.allow(writtenBy(CLI_PERSON, 'project:harborsite call tool:notes', f), 'a5');
+    // Scenario: Another organisation's rules — a rule on a thing she may see, that names Harbor
+    j.allow(writtenBy(CLI_PERSON, 'nodes:harbor call tool:notes', f), 'a6');
+    const mira: Ask = { id: 'm1', from: 'server', org: 'bluefin', person: 'mira@bluefin.example', act: 'see', on: thing('node', '') };
+    const text = listing(mira, laptopReg, laptopState, laptop, j, f);
+    assert.ok(text.includes('• slack:U0SAM open project:caldora'), text);
+    assert.ok(text.includes('• project:caldora call tool:notes'), text);
+    assert.ok(text.includes('• bluefin:group:operators see context:bluefin'), text);
+    assert.ok(!/harbor/i.test(text), `nothing of Harbor's, and no rule that names Harbor:\n${text}`);
+    // Owen, the node's operator, asking on the node itself sees all of it
+    const owen = listing(asks('slack:U0OWEN', 'see', thing('node', ''), { from: 'laptop' }), laptopReg, laptopState, laptop, j, f);
+    for (const r of ['slack:U0SAM open project:harborsite', 'project:harborsite call tool:notes', 'nodes:harbor call tool:notes', 'harbor:group:operators see context:harbor']) assert.ok(owen.includes(`• ${r} `), r);
+  });
+
+  test('Scenario: The owner reads who can get in — a rule on the context of his session, which he may not see otherwise', () => {
+    const f = laptopFacts();
+    const j = new RuleJournal(join(mkdtempSync(join(tmpdir(), 'ruletable-')), 'rules.jsonl'));
+    j.allow(writtenBy('slack:U0OWEN', 'bluefin:group:operators watch context:bluefin', f), 'a1');
+    const table = view(laptopReg, laptopState, laptop, j, f).table;
+    assert.equal(allowed(asks('slack:U0SAM', 'see', thing('context', 'bluefin'), { from: 'laptop' }), table, f).ok, false, 'Sam may not see the context');
+    const text = listing(asks('slack:U0SAM', 'see', thing('session', S6), { from: 'laptop' }), laptopReg, laptopState, laptop, j, f);
+    assert.match(text, /On what holds it:\n(• .*\n)*• bluefin:group:operators watch context:bluefin — allowed by slack:U0OWEN, 2026-12-10 14:00/);
+  });
+
+  test('Scenario: Revoked like any derived rule — `rules` lists it as revoked, by whom and when; a revoked rule nothing derives any more is not listed', () => {
+    const n = node({ installation: 'vm', contexts: [{ org: 'bluefin', operators: 'aven-operators' }] });
+    const reg: ProjectsRegistry = { projects: [caldora] };
+    const state = stateWith();
+    const f = factsOf(reg, state, n);
+    const j = new RuleJournal(join(mkdtempSync(join(tmpdir(), 'ruletable-')), 'rules.jsonl'));
+    j.revoke(ruleText('bluefin:group:aven-operators see context:bluefin'), CLI_PERSON, T0, 'r1');
+    j.revoke(ruleText('project:caldora call tool:sources'), CLI_PERSON, T0, 'r2'); // caldora has no sources block
+    const text = formatRules(asks(CLI_PERSON, 'see', thing('node', ''), { from: 'vm' }), view(reg, state, n, j, f), f, () => false, TZ);
+    assert.match(text, /Revoked derived rules \(they stay out until an `allow` writes one back\):\n• bluefin:group:aven-operators see context:bluefin — organisation bluefin held; revoked by cli, 2026-12-10 14:00$/);
+    assert.ok(!text.includes('tool:sources'));
   });
 });

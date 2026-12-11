@@ -1,0 +1,23 @@
+Rules that reach project:shop
+Owners: the node's operators
+
+On project:shop:
+• slack:* see project:shop — registry: no workspaces block (the home workspace sees every project)
+• slack:* open project:shop — access default of the home workspace (open)
+
+On what holds it:
+• slack:U0NORA see node — allowed by cli, 2026-12-10 13:45
+
+On what it holds:
+• slack:U0SAM watch session:dm:D0OWEN:shop until 15:30 — allowed by slack:U0MIRA, 2026-12-10 13:30
+• slack:U0EVE watch session:thread:1733832000.1234 until 14:55 — allowed by slack:U0SAM, 2026-12-10 13:55
+
+What the sessions in it may do:
+• project:shop call tool:monitoring — registry: mcp entry of shop — not checked per call: the sandbox calls it directly
+• project:shop call tool:host — the bot's host server
+• project:shop call tool:sources — registry: sources block of shop
+• project:shop call tool:github.workflows until 14:20 — state: /aven grant by slack:U0MIRA — not checked per call: the sandbox calls it directly
+• session:thread:1733832000.1234 call tool:sources until 14:25 — allowed by slack:U0MIRA, 2026-12-10 13:55
+
+Revoked derived rules (they stay out until an `allow` writes one back):
+• slack:* write project:shop — access default of the home workspace (open); revoked by slack:U0MIRA, 2026-12-10 13:40
