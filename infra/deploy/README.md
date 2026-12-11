@@ -59,7 +59,8 @@ side by side under `infra/` — the whole directory is gitignored by allow-list 
   the runtime files to the box. The ops repo, not a laptop, is the record of what the box runs.
 - `npm run ops -- <slug> import` — pulls the box's live copies back into the checkout and shows the
   drift as `git status`, for you to commit (a change made directly on the box, or seeding a
-  fresh clone).
+  fresh clone). Where the bot changes its own configuration (`CONFIG_WRITES=1`) it also pulls
+  `projects.history.jsonl`, and `export` refuses until you did: see `infra/README.md`.
 
 The pattern is the usual app-repo / ops-repo split: this repo documents the mechanism, yours
 holds the instance. The rule of thumb for what goes where: a line a stranger self-hosting

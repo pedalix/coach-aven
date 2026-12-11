@@ -21,9 +21,13 @@
 #                  present mirrors.json and hub.peers.json — read
 #                  from infra/<slug>/. Refuses while that checkout is dirty, pushes it
 #                  first, then uploads. Run once, and again on any change. NEVER touches
-#                  state.json.
+#                  state.json. Where the bot changes its own configuration (CONFIG_WRITES=1) it
+#                  also refuses while the box's projects.history.jsonl has more lines than the
+#                  checkout's copy: import and commit first.
 #   import         The reverse: download the box's live runtime files into the ops
 #                  checkout and show the drift as `git status` for you to commit. (alias: pull)
+#                  Also pulls projects.history.jsonl, the bot's own record of the changes it made
+#                  to the configuration, when the box has one; export never uploads it.
 #   deploy <version>
 #                  vX.Y.Z, or sha-<commit> on a canary (CANARY=1); refused while a systemd unit of an
 #                  earlier release is still active; docker pull → pin the version in REMOTE_DIR/compose/.env
@@ -41,6 +45,7 @@
 # Update code:      deploy <version>
 # Rotate secrets:   export → restart
 # Sync from box:    import   (pull the box's runtime back into infra/<slug>/)
+# Where the bot writes its configuration: import → commit → edit → export, in that order.
 # An installation still on the systemd deploy of v0.44.0 or earlier moves with the checklist in
 # infra/deploy/README.md; this script no longer installs or deploys that path (OpenSpec retire-systemd-deploy).
 #
@@ -77,6 +82,12 @@ RUNTIME_DIRS=(projects.d)
 # public keys of the installations this one messages through the hub (agent messaging,
 # src/messaging/peers.ts). The installation's own private key (HUB_KEY_PATH) never travels.
 OPTIONAL_RUNTIME_FILES=(mirrors.json hub.peers.json)
+# Files the BOT writes on the box, pulled by import and never uploaded: projects.history.jsonl is one line per
+# change it made to projects.config.json (CONFIG_WRITES=1, docs/runtime-config.md → *Changes from the chat*).
+# Two writers of one file would lose lines, so the box's copy is the only one written to; `export` refuses while
+# the box has lines the overlay has not (history_guard), since its projects.config.json would undo those changes.
+PULLED_RUNTIME_FILES=(projects.history.jsonl)
+HISTORY_FILE=projects.history.jsonl
 
 usage() { grep -E '^#( |$)' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 # Installations present = infra/*/ directories that carry a deploy.env (an overlay without
@@ -159,11 +170,23 @@ preflight_root() {
   rssh "echo ok" </dev/null >/dev/null 2>&1 || die "cannot SSH as $ROOT (need root to create REMOTE_DIR)"
 }
 
+# The bot's history on the box against the overlay's copy, by lines: more on the box means the bot changed the
+# configuration since the last import, and an upload now would put the overlay's older file over those changes.
+# No history on the box (the bot never wrote) counts as none, and an export goes as it always did.
+history_guard() {
+  local theirs ours=0
+  theirs="$(dssh "if test -f $REMOTE_DIR/$HISTORY_FILE; then wc -l < $REMOTE_DIR/$HISTORY_FILE; else echo 0; fi" </dev/null | tr -d '[:space:]')"
+  [[ "$theirs" =~ ^[0-9]+$ ]] || die "cannot count the lines of $REMOTE_DIR/$HISTORY_FILE on the box (got: '$theirs') — nothing was uploaded"
+  [[ -f "$RUNTIME_DIR/$HISTORY_FILE" ]] && ours="$(wc -l < "$RUNTIME_DIR/$HISTORY_FILE" | tr -d '[:space:]')"
+  (( theirs <= ours )) || die "the bot made $(( theirs - ours )) change(s) to the configuration on the box since the last import: $REMOTE_DIR/$HISTORY_FILE has $theirs line(s), the overlay's copy has $ours. An export now would put the overlay's projects.config.json over them — nothing was uploaded. Run: import, review and commit what it shows, then export"
+}
+
 # ---- commands ---------------------------------------------------------------
 # export: upload the overlay (the installation's truth) → the box.
 cmd_export() {
   preflight_deployer
   overlay_check
+  history_guard
   local missing=0
   for f in "${RUNTIME_FILES[@]}"; do
     [[ -f "$RUNTIME_DIR/$f" ]] || { warn "missing $RUNTIME_DIR/$f"; missing=1; }
@@ -210,6 +233,11 @@ cmd_import() {
   for d in "${RUNTIME_DIRS[@]}"; do
     if dssh "test -d $REMOTE_DIR/$d" </dev/null; then
       dssh "tar -C $REMOTE_DIR -cf - $d" </dev/null | tar -C "$RUNTIME_DIR" -xf -
+    fi
+  done
+  for f in "${PULLED_RUNTIME_FILES[@]}"; do
+    if dssh "test -f $REMOTE_DIR/$f" </dev/null; then
+      scp "${SSH_OPTS[@]}" -q "$DEPLOYER:$REMOTE_DIR/$f" "$RUNTIME_DIR/$f"
     fi
   done
   chmod 600 "$RUNTIME_DIR/.env" "$RUNTIME_DIR/github-app-private-key.pem" 2>/dev/null || true
@@ -456,6 +484,6 @@ case "${2:-}" in
                    *) die "remote-script deploy <version> | restart" ;;
                  esac ;;
   sandbox-host) pick_sandbox_host ;;   # no ssh: the host a .env on stdin names (tests)
-  runtime-files) printf 'required %s\noptional %s\ndirs %s\n' "${RUNTIME_FILES[*]}" "${OPTIONAL_RUNTIME_FILES[*]}" "${RUNTIME_DIRS[*]}" ;;   # no ssh: what export/import carry (tests)
+  runtime-files) printf 'required %s\noptional %s\ndirs %s\npulled %s\n' "${RUNTIME_FILES[*]}" "${OPTIONAL_RUNTIME_FILES[*]}" "${RUNTIME_DIRS[*]}" "${PULLED_RUNTIME_FILES[*]}" ;;   # no ssh: what export/import carry (tests)
   *) usage; exit 1 ;;
 esac

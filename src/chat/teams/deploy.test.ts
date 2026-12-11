@@ -19,18 +19,18 @@ after(() => rmSync(OVERLAY, { recursive: true, force: true }));
 test('export and import carry hub.peers.json beside the projects config when present — never the private hub key', () => {
   writeFileSync(`${OVERLAY}/deploy.env`, BASE);
   const out = execFileSync('bash', [`${ROOT}infra/deploy/deploy.sh`, SLUG, 'runtime-files'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  assert.equal(out, 'required .env github-app-private-key.pem projects.config.json\noptional mirrors.json hub.peers.json\ndirs projects.d\n');
+  assert.equal(out, 'required .env github-app-private-key.pem projects.config.json\noptional mirrors.json hub.peers.json\ndirs projects.d\npulled projects.history.jsonl\n');
 });
 
 
 test('the overlay’s layout is the installation directory’s: what `runtime-files` carries is what the bot reads (installation-directory)', async () => {
-  const { dotenvPath, mirrorsCacheDir, projectsConfigDefault } = await import('../../paths.js');
+  const { dotenvPath, historyPath, mirrorsCacheDir, projectsConfigDefault } = await import('../../paths.js');
   const { mirrorsPath } = await import('../../mirrors.js');
   const { peersPath } = await import('../../messaging/peers.js');
   const { basename, dirname, relative } = await import('node:path');
   writeFileSync(`${OVERLAY}/deploy.env`, BASE);
   const out = execFileSync('bash', [`${ROOT}infra/deploy/deploy.sh`, SLUG, 'runtime-files'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  const carried = Object.fromEntries(out.trim().split('\n').map((l) => { const [k, ...v] = l.split(' '); return [k, v]; })) as Record<'required' | 'optional' | 'dirs', string[]>;
+  const carried = Object.fromEntries(out.trim().split('\n').map((l) => { const [k, ...v] = l.split(' '); return [k, v]; })) as Record<'required' | 'optional' | 'dirs' | 'pulled', string[]>;
   // What the bot reads from the installation directory, by name: .env, the projects config with the prompts
   // directory and the peers file beside it, the mirror list, and the App key under the template's name.
   const dir = '/srv/acme';
@@ -42,6 +42,8 @@ test('the overlay’s layout is the installation directory’s: what `runtime-fi
     required: [relative(dir, dotenvPath(env)), basename(keyLine[1]), relative(dir, config)],
     optional: [relative(dir, mirrorsPath({}, dir)), relative(dir, peersPath(config))],
     dirs: [relative(dir, `${dirname(config)}/projects.d`)],
+    // What the bot alone writes beside its configuration (chat-write-path D13): pulled, never uploaded.
+    pulled: [relative(dir, historyPath(config))],
   };
   assert.deepEqual(carried, read);
   // The prompts directory the loader reads beside the config (projects.ts) and the mirror cache stay inside the directory too.
@@ -234,4 +236,89 @@ test('pinned prints the pinned version, locally or over ssh; nothing pinned exit
     assert.equal(existsSync(box.sshLog), false);
     assert.equal(deploySh(remote, ['pinned'], box.env).stdout, 'v9.9.9\n', 'read on the box over ssh');
   } finally { dropOverlay(local); dropOverlay(remote); }
+});
+
+// ── chat-write-path D13: the bot's history comes back with import, and export refuses over newer changes ─────────
+// A box that does what it is told: the fake ssh runs its last argument in a shell here (REMOTE_DIR is a directory
+// of this machine) and the fake scp copies with the `user@host:` prefix taken off. The overlay is a git checkout
+// with an upstream, as export wants it.
+function runningBox(slug: string): { dir: string; overlay: string; env: NodeJS.ProcessEnv; commit(message: string): void } {
+  const base = `${tmpdir()}/zz-history-${process.pid}-${Math.random().toString(36).slice(2)}`;
+  const bin = `${base}/bin`, dir = `${base}/box`, origin = `${base}/origin.git`, ov = `${ROOT}infra/${slug}`;
+  for (const d of [bin, dir, ov]) mkdirSync(d, { recursive: true });
+  const exe = (name: string, body: string) => writeFileSync(`${bin}/${name}`, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  exe('ssh', 'for last; do :; done\nexec sh -c "$last"');
+  exe('scp', 'src=""; dst=""\nfor a; do src="$dst"; dst="$a"; done\nexec cp "${src#*@*:}" "${dst#*@*:}"');
+  writeFileSync(`${ov}/deploy.env`, `DEPLOY_HOST=h\nDEPLOY_USER=deployer\nROOT_USER=root\nREMOTE_DIR=${dir}\nSERVICE_NAME=svc-test\n`);
+  writeFileSync(`${ov}/.env`, 'A=1\n');
+  writeFileSync(`${ov}/github-app-private-key.pem`, 'not a key\n');
+  writeFileSync(`${ov}/projects.config.json`, '{"projects":["from the overlay"]}\n');
+  const git = (...a: string[]) => execFileSync('git', ['-C', ov, '-c', 'user.name=Deploy Test', '-c', 'user.email=deploy-test@example.com', ...a], { stdio: 'pipe' });
+  execFileSync('git', ['init', '-q', '--bare', origin], { stdio: 'pipe' });
+  execFileSync('git', ['init', '-q', ov], { stdio: 'pipe' });
+  const commit = (message: string) => { git('add', '-A'); git('commit', '-q', '-m', message); };
+  commit('the overlay');
+  git('remote', 'add', 'origin', origin);
+  git('push', '-q', '-u', 'origin', 'HEAD');
+  return { dir, overlay: ov, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, commit };
+}
+const HISTORY = 'projects.history.jsonl';
+const lines = (n: number) => Array.from({ length: n }, (_, i) => `{"ask":"a${i + 1}"}\n`).join('');
+
+test('export where the bot never wrote goes as it always did: the three files uploaded, no history on the box (chat-write-path D13)', () => {
+  const slug = `zz-history-none-${process.pid}`, box = runningBox(slug);
+  try {
+    const r = deploySh(slug, ['export'], box.env);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readFileSync(`${box.dir}/projects.config.json`, 'utf8'), '{"projects":["from the overlay"]}\n');
+    assert.equal(readFileSync(`${box.dir}/.env`, 'utf8'), 'A=1\n');
+    assert.equal(existsSync(`${box.dir}/github-app-private-key.pem`), true);
+    assert.equal(existsSync(`${box.dir}/${HISTORY}`), false);
+  } finally { dropOverlay(slug); }
+});
+
+test('export refuses while the box has changes the overlay lacks, and uploads nothing; import brings them, and then it goes (chat-write-path D13)', () => {
+  const slug = `zz-history-newer-${process.pid}`, box = runningBox(slug);
+  try {
+    // The bot changed the configuration twice on the box; the overlay knows of neither change.
+    writeFileSync(`${box.dir}/projects.config.json`, '{"projects":["as the bot left it"]}\n');
+    writeFileSync(`${box.dir}/.env`, 'A=box\n');
+    writeFileSync(`${box.dir}/github-app-private-key.pem`, 'not a key\n');
+    writeFileSync(`${box.dir}/${HISTORY}`, lines(2));
+    const refused = deploySh(slug, ['export'], box.env);
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /the bot made 2 change\(s\) to the configuration on the box since the last import: \S+projects\.history\.jsonl has 2 line\(s\), the overlay's copy has 0/);
+    assert.match(refused.stderr, /nothing was uploaded\. Run: import, review and commit what it shows, then export/);
+    assert.equal(readFileSync(`${box.dir}/projects.config.json`, 'utf8'), '{"projects":["as the bot left it"]}\n', 'the box keeps the bot\'s file');
+    assert.equal(readFileSync(`${box.dir}/.env`, 'utf8'), 'A=box\n', 'nothing at all was uploaded');
+
+    // One line behind is behind too.
+    writeFileSync(`${box.overlay}/${HISTORY}`, lines(1));
+    box.commit('one line of the history');
+    assert.match(deploySh(slug, ['export'], box.env).stderr, /the bot made 1 change\(s\) .* has 2 line\(s\), the overlay's copy has 1/);
+
+    // import pulls the configuration and the history; the drift is shown for a commit.
+    const pulled = deploySh(slug, ['import'], box.env);
+    assert.equal(pulled.status, 0, pulled.stderr);
+    assert.equal(readFileSync(`${box.overlay}/${HISTORY}`, 'utf8'), lines(2));
+    assert.equal(readFileSync(`${box.overlay}/projects.config.json`, 'utf8'), '{"projects":["as the bot left it"]}\n');
+    assert.match(pulled.stderr, /projects\.history\.jsonl/, 'the pulled history shows in the drift');
+    box.commit('import from the box');
+    const went = deploySh(slug, ['export'], box.env);
+    assert.equal(went.status, 0, went.stderr);
+    assert.equal(readFileSync(`${box.dir}/${HISTORY}`, 'utf8'), lines(2));
+  } finally { dropOverlay(slug); }
+});
+
+test('export never uploads the history: the box\'s copy stays the bot\'s, whatever the overlay holds (chat-write-path D13)', () => {
+  const slug = `zz-history-ours-${process.pid}`, box = runningBox(slug);
+  try {
+    writeFileSync(`${box.dir}/${HISTORY}`, lines(1));
+    writeFileSync(`${box.overlay}/${HISTORY}`, lines(3));
+    box.commit('a longer copy in the overlay');
+    const r = deploySh(slug, ['export'], box.env);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readFileSync(`${box.dir}/${HISTORY}`, 'utf8'), lines(1));
+    assert.equal(readFileSync(`${box.dir}/projects.config.json`, 'utf8'), '{"projects":["from the overlay"]}\n');
+  } finally { dropOverlay(slug); }
 });

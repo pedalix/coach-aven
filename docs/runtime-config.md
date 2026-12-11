@@ -1150,8 +1150,13 @@ reads `not allowed on <node>`. A typed change of another node's project is never
 `propose_change` for one is, and Apply sends the presser's own ask. A new tool is never defined from afar: its
 credential is put on the machine that will hold it, by somebody there.
 
-**Status.** Built: all of the above. Not built: `deploy.sh`'s import and export of the history (`projects.history.jsonl`
-stays on the machine with the configuration the bot writes).
+**The ops repository.** Where an installation's configuration travels from an ops checkout (`npm run ops -- <slug>
+export`), the box's file can now be newer than the checkout's. `import` pulls `projects.history.jsonl` with the
+configuration; `export` counts the box's history lines first and refuses while the box has more than the checkout's
+copy, naming both counts: import, commit what it shows, then export. It never uploads the history: the bot is the
+file's only writer.
+
+**Status.** Built: all of the above.
 
 | Env | Default | Meaning |
 | --- | --- | --- |
