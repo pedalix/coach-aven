@@ -204,6 +204,12 @@ on: <node>/<project>, person: owner of the asking conversation, session}`, and t
 `rules.check`, where block 3's derived rules carry the accept lists. Depth, skills and the daily
 budget stay. `agents` lists a member node with the projects it opens (D14). *Rejected:* accept
 lists and rules side by side for member nodes: two answers to one question.
+An accept entry that names another node (`<node>/<agent>`) counts only while that node's key is pinned
+by hand, in the rule it derives and in the service's acceptance alike: a member node proves a key under a
+name nobody here chose, so an entry for a name nobody pinned would wait for whoever takes it first. A
+member node is opened by a written rule, checked when it is written (*A rule names another node only
+once it proved itself*). *Rejected:* checking the entry when the configuration loads: the first claimant
+is in the table by the next reload, and the entry would count for it.
 
 **D14. A question is not an ask.** Before a node can ask, it has to learn what there is to ask
 for, and no rule can be written for that: the answer is the rules. So a member node may put one

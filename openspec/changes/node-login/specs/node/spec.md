@@ -323,7 +323,8 @@ once. Only keys pinned for the name in `hub.peers.json` SHALL replace a kept key
 
 A rule SHALL name a session or a project of another node only when the node that keeps the rule
 keeps a key for that node's name. Otherwise writing it SHALL be refused, saying that the node has
-not proved itself here.
+not proved itself here. An entry of the configuration that names another node (`messaging.accept`)
+SHALL count only while that node's key is pinned by hand.
 
 #### Scenario: A name nobody proved
 
@@ -331,6 +332,13 @@ not proved itself here.
   counted a `buildbox` as a member node
 - **THEN** the rule is refused, and a node that takes the name `buildbox` later finds no rule waiting
   for it
+
+#### Scenario: An entry waiting for a name
+
+- **WHEN** `shop` on `server` accepts `buildbox/ops`, nobody pinned a `buildbox` there, and a member
+  of Bluefin names a node `buildbox` and proves itself to `server`
+- **THEN** no rule opens `shop` to it and its task is not accepted; the entry counts once `server`'s
+  operator pins `buildbox`'s key, and no longer when the pin is taken out
 
 ### Requirement: One envelope for every ask
 
@@ -421,6 +429,13 @@ until the deadline, and drop an ask whose deadline lies beyond the bot's task ex
 
 - **WHEN** an ask reaches `server` after its deadline
 - **THEN** `server` drops it without acting or answering
+
+#### Scenario: Too late by the time it is proved
+
+- **WHEN** an ask reaches `server` in time, and its deadline passes while `server` waits for the
+  provider's keys to verify its proof
+- **THEN** `server` does not act on it, answers nothing and records no line, as for one that arrived
+  too late
 
 #### Scenario: Listed but no member node
 
