@@ -85,7 +85,8 @@ ops-checkout comparison and the probe stay as specified.
   listed nodes, a new pure `nodes.ts` and a new pure `link.ts` for the receiver's order,
   `service.ts` for the messaging check and the question), `hub/src/` (`store.ts` a listings table
   and its migration, `hub.ts` two frames), `src/state.ts` (the table of nodes and seen ids),
-  `quickstart/coach-aven` (the verbs in a compose installation).
+  `quickstart/compose/compose.yaml` and `quickstart/coach-aven` (the verbs in a compose installation,
+  the sign-in's port on loopback).
 - **Docs:** `docs/hub.md` (joining with `aven login`, listings, asks between nodes, the picture),
   `docs/agent-messaging.md`, `docs/quickstart.md` (going on: join an organisation),
   `docs/rollout.md`, and one line, `<kind>:<node>/<name>`, in the Home tab, the Teams and web lists and

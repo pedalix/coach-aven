@@ -139,10 +139,9 @@ claims nothing and passes.
 
 **The sign-in.** The command prints the provider's address, `Open this address in a browser on this machine:`; sign
 in there with your own account. The provider sends the browser back to `http://localhost:8735/signin`, which listens
-on the machine's loopback only while the sign-in waits, ten minutes at most, for one answer. The code comes back on
-the node's machine and nowhere else, so the browser must reach that port. (For a server or a container the plan is
-to join in the node's own web chat, with no port to reach: specified in OpenSpec `organisation-membership`, D14, and
-not built yet.) Until then:
+on the machine's loopback only while the sign-in waits, ten minutes at most, for one answer. The hub serves no
+sign-in page yet, so the browser must reach that port. (The page is specified, OpenSpec `organisation-membership`
+D5 and D14: with it a sign-in finishes from any browser, and a node is joined in its web chat.) Until then:
 
 - on a server, forward it first from the machine your browser runs on: `ssh -L 8735:localhost:8735 server.example`;
 - in a container, the port is the host's only where the bot's container shares the host's network, as
@@ -285,8 +284,8 @@ member is proved between the nodes, with sign-in proofs the hub never sees.
     gets the 404 every unknown path gets: the directory lists nothing.
   - **Who writes it.** The hub's operator, in `HUB_CONFIG`, deployed as `reserved` is. No request adds or changes
     an entry: every other method on `/orgs/` is an unknown path. Serving the directory keeps nothing at rest.
-  - **No sign-in page.** A sign-in goes from the node to the organisation's provider and back to the node
-    ([Joining a hub](#joining-a-hub)): the hub sees none of it, and no page on the hub is planned.
+  - **No sign-in page yet.** A sign-in goes from the node's machine to the organisation's provider and back to that
+    machine ([Joining a hub](#joining-a-hub)): the hub sees none of it.
   - **What a newcomer trusts it for.** A node that joins an organisation by name reads the entry here once,
     shows it to its operator, and pins it. From then on it believes its pin, never the directory. An
     organisation that does not want to trust the hub's operator for that one read hands its nodes the entry as

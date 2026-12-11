@@ -998,15 +998,14 @@ file per sign-in (directory 0700, file 0600). Neither is in the ops repository, 
 carry neither: they are true of this machine and its key only, so a rebuilt box joins again with `aven login`.
 
 **Signing in.** The sign-in is the authorization code with PKCE against the entry's issuer, a fresh login each time,
-asking for `openid email`, and `offline_access` where the provider's discovery document lists it. The code comes
-back to `http://localhost:8735/signin` (the port is fixed: `SIGNIN_PORT` in `src/org/node.ts`), which listens on
-loopback only while a sign-in waits, ten minutes at most. So the browser runs on the node's machine. For a browser
-elsewhere the plan is to join in the node's own web chat, the code coming back at the chat's address (OpenSpec
-`organisation-membership`, D14: specified, not built yet). On a server, forward the port from the machine your
-browser runs on before you open the address: `ssh -L 8735:localhost:8735 server.example`. Inside the quickstart's
-container the port cannot be reached from outside, so a sign-in cannot finish there yet. The node renews a sign-in
-at half its lifetime for as long as the provider renews it, and tells the operators when one made at the command
-line has an hour left without a renewal, and when it lapsed.
+asking for `openid email`, and `offline_access` where the provider's discovery document lists it. The code comes back
+to `http://localhost:8735/signin` (the port is fixed: `SIGNIN_PORT` in `src/org/node.ts`), which listens on loopback
+only while a sign-in waits, ten minutes at most. So the browser runs on the node's machine: the hub's sign-in page,
+for a browser elsewhere, is not built yet. On a server, forward the port from the machine your browser runs on before
+you open the address: `ssh -L 8735:localhost:8735 server.example`. Inside the quickstart's container the port cannot
+be reached from outside, so a sign-in cannot finish there yet. The node renews a sign-in at half its lifetime for as
+long as the provider renews it, and tells the operators when one made at the command line has an hour left without a
+renewal, and when it lapsed.
 
 **A project's `organisation` field** names the one organisation whose context holds the project, by the name the node
 joined it under: `"organisation": "bluefin"`. It gives nobody anything by itself. Only such a project may plug in
@@ -1018,7 +1017,9 @@ loads, and the log of the start and of each reload says so:
 
 **The provider's side.** The organisation registers one client for its nodes, used for nothing else: public, with no
 secret, with the redirect address `http://localhost:8735/signin` registered exactly as written (providers such as
-Cognito match it exactly). The ID token must carry a verified
+Cognito match it exactly). Register `https://<the hub's host>/signin` beside it at the same time: the hub's sign-in
+page is not built yet, and once it is, no node that joins will need anything more at the provider. The ID token
+must carry a verified
 e-mail (an absent `email_verified` counts, `false` does not), `auth_time`, and the groups as a list of strings in the
 entry's `groupsClaim`. A provider that sends no `auth_time` gives no sign-in. What is known of each provider, read
 from its documentation and not tried here:
@@ -1030,6 +1031,7 @@ from its documentation and not tried here:
 | Okta | `groups`, once configured | not known here: check that the ID token carries it | |
 | Keycloak | the claim you set up | not known here: check that the ID token carries it | |
 | Auth0 | a namespaced claim, set by an Action | not known here: check that the ID token carries it | |
+| Cloudflare Access (an OIDC application) | `groups`, under the `groups` scope, which a node does not ask for | not documented: check that the ID token carries it | tried on 2026-12-11 up to its sign-in page: a public client (PKCE, no secret) and the loopback address are accepted; its discovery document lists no `offline_access` |
 
 Google is not among them: its ID token carries no groups, and it wants a client secret even for an installed app.
 

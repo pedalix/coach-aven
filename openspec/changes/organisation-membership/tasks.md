@@ -50,9 +50,15 @@
 - [x] 4.2 `hub/src/index.ts`: `GET /orgs/<name>` answered by the Worker from the configuration without waking the
       object, 404 with one body otherwise and for `/orgs/` → tests for a known name, an unknown one, and an
       installation that holds the same name [provides: who.directory]
-- 4.3 and 4.4 (the hub's `/signin` page and its frame) were dropped on 2026-12-11, before any of it was built:
-      the code comes back at the node's own addresses (D5), and a node without a browser joins in its web chat
-      (section 9)
+- [ ] 4.3 `/signin`: the question, answered by the Worker alone (the installation the state names, escaped, and one
+      form with the page's own confirmation field); a confirmed request passed to the object: `{t: "signin", state,
+      code | error}` on that installation's live connection, no code stored or logged, one page with
+      `Referrer-Policy: no-referrer` for every confirmed request → tests: a connected node, a node not connected and
+      a malformed state get the same page; a request without the confirmation field, a provider's posted answer
+      among them, gets the question and wakes no object; no log line carries the code
+- [ ] 4.4 `src/messaging/protocol.ts` and `src/messaging/hubclient.ts`: parse the frame and hand it to the waiting
+      sign-in; drop a state the node did not issue → `src/messaging/protocol.test.ts`,
+      `src/messaging/hubclient.test.ts`; a bot with no sign-in waiting ignores the frame
 - [x] 4.5 `docs/hub.md`: the directory (the `orgs` key, the read, who writes it, what a newcomer trusts it for and
       what not), the sign-in page, and that nothing new is kept at rest → the documented `HUB_CONFIG` example
       parses in `hub/test/hub.test.ts`
@@ -76,11 +82,12 @@
       an hour is left and at the lapse (a log line where no alert channel is set), and `signInsOf(org)` with each
       sign-in's end, for block 4's `aven status` → tests with a fake clock and provider, a sign-in renewed for as
       long as the fake provider answers (R2), and story test `removalNoNewSignInTest`
-- [ ] 5.5 A sign-in for a chat identity, given the e-mail the chat reports for it (the state tied to it, ten minutes,
-      one use; the proof kept under its digest only when its e-mail equals the reported one, lower-cased, otherwise
-      nothing kept and one sentence that names no address; no e-mail, no address) and `signOut(org, for)`, which
-      deletes the file and its refresh token → tests in `src/org/node.test.ts`: Mira completing Sam's address
-      leaves nothing; a difference of case matches [provides: who.sign-in]
+- [ ] 5.5 A sign-in for a chat identity (the state tied to it, ten minutes, one use; the proof kept under its digest
+      whatever account it names, a later one in place of an earlier; the sentence that tells the person who they
+      are, and until when) and `signOut(org, for)`, which deletes the file and its refresh token → tests in
+      `src/org/node.test.ts`: Sam signs in under another address than his chat's; Mira completing Sam's address is
+      kept for Sam and named in his sentence and in the log line; a second sign-in takes the first's place; a late
+      code and a repeated one change nothing [provides: who.sign-in]
 - [x] 5.6 `proofFor(org, person?)`: the proof an envelope carries, of the person it names when they are signed in
       on this node, otherwise of any sign-in in force there → tests: Sam's ask carries Sam's proof; a routine's ask
       carries some proof and names nobody; after Sam's `signOut` his asks carry none of his
@@ -114,21 +121,15 @@
 
 ## 7. The chat
 
-- [ ] 7.1 `emailOf(person)` on `ChatDriver` (`src/chat/driver.ts`): the web session's e-mail under `WEB_AUTH=oidc`;
-      under `link` and `none` none, and the driver says that its chat has one local person; Slack's `users.info`
-      `profile.email` (a Web API method the driver does not call today: added to `SlackApi`, the twin and the
-      recorded calls; `users:read.email` is already in `DEFAULT_BOT_SCOPES`), `missing_scope` answered as none
-      with a sentence that names the scope and the reinstall; the `email` of the Teams roster member (a field the
-      driver does not read today, not tried on a tenant) → tests with each driver's twin; called only on a node
-      that holds an organisation, so the recorded snapshots stay as they are
+- 7.1 (`emailOf(person)` on the chat drivers) was dropped on 2026-12-11 with D9's e-mail match: nothing is read
+      from a chat's profile
 - [ ] 7.2 `src/org/chat.ts` (pure: the grammar of `login <org>` and `logout <org>` and their answers) wired in
-      `src/chat/core/commands.ts`, only on a node that holds an organisation: the address to the person alone,
-      refused without an e-mail with its sentence, the sentence for a node that has not joined, a node without a
-      web chat (no address for the code) and a chat with one local person told that the node's operator signs the
-      node in, `logout` deleting only the
-      person's own sign-in → `src/org/chat.test.ts`, story tests `joinNeedsTheOperatorTest` (the chat joins
-      nothing) and `leaveNeedsTheOperatorTest` (nor leaves); on a node that holds none both verbs are unknown, as
-      today
+      `src/chat/core/commands.ts`, only on a node that holds an organisation: the address to the person alone, the
+      sentence that tells them who they are once the code came back, the sentence for a node that has not joined
+      (one of its operators joins, at its command line or in its web chat) and for a node on no hub (a sign-in from
+      a chat needs one), `logout` deleting only the person's own sign-in → `src/org/chat.test.ts`, story tests
+      `joinNeedsTheOperatorTest` (Slack and Teams join nothing) and `leaveNeedsTheOperatorTest` (nor does any chat
+      leave); on a node that holds none both verbs are unknown, as today
 - [x] 7.3 The machine's own chat: where the driver says its chat has one local person, that person's asks carry the
       proof of the one command-line sign-in, and of none when nobody or several signed in there → tests in
       `src/org/node.test.ts`: one, none, two
@@ -153,42 +154,38 @@
       account lapsing within `signInHours`, `aven logout` → findings fixed before the next stage
       [needs: ask.cli (node-login 1.5), ask.peers (node-login 4.4)]
 
-## 9. The web chat joins and signs the node in (2026-12-11, D14)
+## 9. The web chat joins (2026-12-11, D14)
 
-- [ ] 9.1 `src/org/node.ts`: a `Source` form for an entry already shown (`{ entry, from }`), and a `Redirect`
-      whose `receive` resolves when its owner hands it the answer for its state; `where('cli')` reads "by the
-      node's operator" → `src/org/node.test.ts`: a join from a shown entry pins exactly that entry when the
-      directory serves another one meanwhile; an answer for another state keeps the sign-in waiting; ten minutes
-      end it; `join` and `signIn` over `loopback()` unchanged
-- [ ] 9.2 `src/org/webjoin.ts`, with no HTTP in it: the sign-ins one web chat waits for (who started, which
-      organisation, until when), `offer(person, name)` → the entry to show and the return address, `confirm` →
-      the provider's address, `again(person, org)` for a held organisation, `answer(person, query)` → what
-      happened, in one sentence → `src/org/webjoin.test.ts` with the fake provider (`src/fixtures/org/`), by the scenarios'
-      names: *A server without a browser*, *The entry confirmed is the entry pinned*, *A forwarded address*
-      (another person; nobody), *Too late* (the clock; a new instance, as after a restart), *The same answer
-      twice*, *A sign-in that could not be renewed*, *Not a second join*, *The operator's address in the
-      organisation is another one*, *A node on no hub*
-- [ ] 9.3 `src/chat/web/server.ts`: `GET /signin` behind the session gate, handing the query and the session's
-      person to 9.2 and going on to Home with its sentence; the two starts as dialog submissions (`/dialog`), for
-      operators only; `src/chat/web/app.ts` hands the server the node's part (the installation directory, the
-      hub's address, the signing key, `isOperator`, the notice that makes the bot read its contexts again) only
-      under `RULES=1` → `src/chat/web/server.test.ts`: without a session the query is not read; *Nobody but an
-      operator* (no button, the hand-made request refused with its sentence); *Rules are off* (`/signin` answers
-      as an unknown page, and every recorded page is byte-identical)
+- [ ] 9.1 `src/org/node.ts`: a `Source` form for an entry already shown (`{ entry, from }`); a sign-in made in a
+      chat with one local person kept where the command line's is, and `where('cli')` reading "on this machine" →
+      `src/org/node.test.ts`: a join from a shown entry pins exactly that entry when the directory serves another
+      one meanwhile; *Signing in from the local chat*; `join` and `signIn` over `loopback()` unchanged
+- [ ] 9.2 `src/org/webjoin.ts`, with no HTTP in it: the offers one web chat waits for (who asked, which entry, until
+      when), `offer(person, name)` → the entry to show, `confirm(person)` → the provider's address, the sign-in
+      returning through the hub's page (4.4), and what happened, in one sentence → `src/org/webjoin.test.ts` with
+      the fake provider (`src/fixtures/org/`), by the scenarios' names: *A server without a browser*, *The entry
+      confirmed is the entry pinned*, *The operator's address in the organisation is another one*, *A node on no
+      hub*, *Too late* (the clock; a new instance, as after a restart)
+- [ ] 9.3 `src/chat/web/server.ts` and `src/chat/web/app.ts`: the two starts as dialog submissions (`/dialog`), "Add
+      organisation" for operators only and "Sign in" for the viewer; the node's part (the installation directory,
+      the hub's address, the signing key, `isOperator`, the notice that makes the bot read its contexts again)
+      handed to the server only under `RULES=1` → `src/chat/web/server.test.ts`: *Nobody but an operator* (no
+      button, the hand-made request refused with its sentence); *Rules are off* (every recorded page is
+      byte-identical)
 - [ ] 9.4 `src/chat/views.ts` and `src/chat/web/webviews.ts`: the dialog "Add organisation", the confirmation
-      (fields, id, source, the address to list at the provider) and the result line → golden entries in
-      `src/fixtures/chat/web/views.json`; `src/chat/web/webhome.ts` names the button for operators
+      (fields, id, source) and the result line → golden entries in `src/fixtures/chat/web/views.json`;
+      `src/chat/web/webhome.ts` names the button for operators
 - [ ] 9.5 After a join or a sign-in made in the chat the bot reads its contexts again and lists itself at its next
       frame, as after the command line's notice (`src/plane.ts`) → `src/plane.test.ts`: the listing follows a
       join from the chat without a restart
 - [ ] 9.6 `/aven login <org>` asked in Slack or Teams by an operator of a node that has not joined answers with
       the two places (7.2's sentence) → `src/org/chat.test.ts`, story test `joinNeedsTheOperatorTest`
-- [ ] 9.7 `docs/hub.md` and `docs/runtime-config.md` (*The provider's side*: the loopback address once, each web
-      chat's `<base>/signin`; no sign-in page), `docs/web.md` (the two buttons and who sees them),
-      `docs/quickstart.md` ("Going on: join an organisation": in the chat) → `src/doclinks.test.ts`
-- [ ] 9.8 Canary on a container node with a test organisation: a join from its web chat on a phone; the
-      provider's address forwarded to a second person completes nothing; the sign-in file removed, then "Sign in
-      again"; `aven status` and the navigation agree
+- [ ] 9.7 `docs/hub.md` and `docs/runtime-config.md` (*The provider's side*: the two addresses, registered once),
+      `docs/web.md` (the two buttons and who sees them), `docs/quickstart.md` ("Going on: join an organisation":
+      in the chat, on a node that is on a hub) → `src/doclinks.test.ts`
+- [ ] 9.8 Canary on a container node with a test organisation: a join from its web chat on a phone; a second
+      person who follows the address meets the hub page's question; a sign-in under another address than the
+      chat's; `aven status` and the navigation agree
 
 ## Workflow follow-up
 

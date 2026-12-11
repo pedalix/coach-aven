@@ -127,11 +127,12 @@ does not run SHALL read them when it starts.
 - **THEN** the join is complete before the bot starts, and the bot lists `vm` under Bluefin's id at its first
   connection
 
-#### Scenario: A machine without a browser
+#### Scenario: A browser on another machine, the bot running
 
-- **WHEN** Mira runs `aven login bluefin` on `server` over a terminal
-- **THEN** the command prints the sign-in's address, and says that its code comes back on this machine only and
-  that from another machine she joins in the node's web chat
+- **WHEN** Mira runs `aven login bluefin` on `server` over a terminal, signs in on her phone, and `server`'s bot
+  holds the node's connection to the hub
+- **THEN** the bot hands the code that arrives to the waiting command and to nothing else, and the command
+  completes the sign-in with its own verifier
 
 ### Requirement: `aven status` shows the node's organisations
 

@@ -174,9 +174,8 @@ its operator adds one. The join itself is `organisation-membership` D14; this is
 - **No organisation, no change.** A node that holds none renders today's two lists byte for byte, and so does
   every node with `RULES` unset; the recorded pages pin it.
 - **The two buttons** open `organisation-membership`'s dialogs: "Add organisation" under the last group, for the
-  node's operators where rules are on; "Sign in again" beside an organisation in which no sign-in of the node is
-  in force. The mark on that heading is for everybody: it says why asks to that organisation's nodes carry no
-  proof.
+  node's operators where rules are on; "Sign in" beside an organisation in which the viewer holds no sign-in in
+  force, for that viewer. A sign-in returns through the hub's page, so the chat gains no route.
 - **An organisation with no project** shows one line that names the registry field which puts a project there.
 - **Nothing crosses.** The groups are a way to find a room. What a session of one organisation may reach in
   another is the rules' answer (`session-authority`), and a project stays in one organisation.
