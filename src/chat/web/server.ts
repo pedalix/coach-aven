@@ -84,6 +84,14 @@ const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 's
 const STATIC = new URL('./static/', import.meta.url).pathname;
 // The Slack spelling of a command (`/aven status`) is accepted too, so a hint copied from an answer works.
 const CMD_WORD = new RegExp(`^${CMD.slice(1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+`, 'i');
+/**
+ * What a plain line typed into a command's own thread is answered, to its typist alone. No conversation is bound to
+ * such a thread, so the core drops the line as it drops people's talk in a thread it does not own — right in a
+ * channel, but here the thread is the typist's alone and the line was meant for the bot: silence read as broken (the
+ * first clicks on the canary, 2026-12-11).
+ */
+export const COMMAND_THREAD_NOTE =
+  'The agent does not read this thread: it holds a command and its answer, which only you see. To ask the agent, write in the room: a message there starts a thread. Another command starts with `/`.';
 
 type Req = Request & { session?: Session };
 
@@ -490,6 +498,9 @@ export function createWebServer(deps: WebServerDeps): WebServer {
       // `/help`: the web's own — the Home cheat-sheet, as a dialog on this page (the router knows no help verb).
       if (/^help\b/i.test(line)) void core.home({ ...actor, user: s.user }, driver).catch(reported('help', conv, replyThread));
       else void commands.run({ text: line, conv, actor, ctx }, driver).catch(reported('command', conv, replyThread));
+    } else if (thread && c.message(thread)?.cmd) {
+      // A plain line in a command's own thread (its root is the typed command): say where the agent reads.
+      void driver.postPrivate({ conv, thread }, s.user, { kind: 'text', text: COMMAND_THREAD_NOTE }).catch(() => {});
     } else {
       const msg: ChatMessage = {
         conv,
