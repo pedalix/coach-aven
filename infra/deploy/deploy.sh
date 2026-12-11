@@ -428,6 +428,15 @@ exit 1
 REMOTE
 }
 
+# The script reaches the box's shell whole. Piped straight from the function that writes it, a shell that got to
+# its `exit 0` before the last lines were written closed the pipe under the writer: SIGPIPE, 141 under pipefail,
+# and a deploy that went through read as failed (seen on a loaded machine with a box that answers at once).
+run_remote() {
+  local script
+  script="$(remote_script "$@")"
+  dssh bash -s <<<"$script"
+}
+
 cmd_deploy() {
   local version="${1:-}"
   [[ -n "$version" ]] || die "deploy needs a version: vX.Y.Z, or sha-<commit> on a canary (CANARY=1 in deploy.env) — there is no default, the operator names what runs"
@@ -437,13 +446,13 @@ cmd_deploy() {
   dssh "test -f $REMOTE_DIR/.env" </dev/null || die "no $REMOTE_DIR/.env on the box — run export first"
   dssh "test -f $REMOTE_DIR/compose/compose.yaml" </dev/null || die "no $REMOTE_DIR/compose/compose.yaml on the box — run install first"
   log "Deploying $IMAGE:$version → $DEPLOYER:$REMOTE_DIR (pull → pin → up -d → wait for '$HEALTH_LINE')"
-  remote_script deploy "$version" "$release" | dssh bash -s
+  run_remote deploy "$version" "$release"
 }
 
 cmd_restart() {
   preflight_deployer
   log "Recreating the containers of $SERVICE_NAME on $DEPLOY_HOST (an edited .env or compose file takes effect)"
-  remote_script restart | dssh bash -s
+  run_remote restart
 }
 cmd_logs()   { local f=""; [[ "${1:-}" == -f ]] && f="-f"; dssh "cd $REMOTE_DIR/compose && docker compose logs --no-log-prefix --tail=100 $f bot"; }
 cmd_status() { dssh "cd $REMOTE_DIR/compose && echo '# pinned ($REMOTE_DIR/compose/.env)' && cat .env && echo && docker compose ps && echo && echo '# last deploys ($REMOTE_DIR/deploys.log)' && tail -5 $REMOTE_DIR/deploys.log 2>/dev/null || true"; }
@@ -454,7 +463,7 @@ cmd_pinned() {
   [[ -n "$v" ]] || { echo "✗ no pinned version in $DEPLOYER:$REMOTE_DIR/compose/.env" >&2; exit 1; }
   printf '%s\n' "$v"
 }
-cmd_start()  { preflight_deployer; remote_script restart | dssh bash -s; }
+cmd_start()  { preflight_deployer; run_remote restart; }
 cmd_stop()   { dssh "cd $REMOTE_DIR/compose && docker compose stop" && ok "stopped (docker compose stop; the pin and the images stay)"; }
 cmd_down()   { dssh "cd $REMOTE_DIR/compose && docker compose down" && ok "containers removed (docker compose down; the images, the pin and the files stay — deploy <version> brings it back)"; }
 
