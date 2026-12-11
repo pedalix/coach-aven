@@ -62,10 +62,12 @@ tests, and group 6 plugs the real ones in.
   envelopes, and a listed node's envelope is heard only for an ask made in one of its organisations,
   so its agent message made in no organisation is dropped and starts no turn; the allow list orders
   pins, member nodes, then listed nodes in the order they were listed. It is sent at once after
-  authentication and after a reload that changes the pins, as today, and at most once a minute only
-  when the set of listed or member nodes changed; verify in `src/messaging/peers.test.ts` (order,
-  `allowMax`, coalescing of a change of listed or member nodes, a change of pins never held back)
-  and in `src/messaging/hubclient.test.ts` (*Outside the organisation's asks*).
+  authentication; a node in no organisation sends a reload's list at once, as today; a node in an
+  organisation sends a changed list (pins, member or listed nodes) at most once a minute, inside the
+  hub's ten lists in ten minutes, and none when nothing changed; verify in
+  `src/messaging/peers.test.ts` (order, `allowMax`, nothing else, coalescing, the hub's budget,
+  today's frames in no organisation) and in `src/messaging/hubclient.test.ts` (*Outside the
+  organisation's asks*).
 - [ ] 4.2 Write the table of nodes in a new pure `src/messaging/nodes.ts`: per name the signing key
   of its first proof (another key under the name is dropped and reported once; a pin in
   `hub.peers.json` replaces it), the box key, and per organisation until when its last proof holds;
