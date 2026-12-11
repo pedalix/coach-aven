@@ -54,10 +54,12 @@ export const webSurface: SurfacePlugin = {
     const driver = webDriver({ history, baseUrl: web.baseUrl, nameOf, filesRoot });
     const oidc: (Oidc & { warmup(): Promise<void> }) | undefined = web.auth === 'oidc' && web.oidc ? createOidc(web.oidc) : undefined;
     const org = web.org;
+    const isOperator = (user: string | undefined) => isWebOperator(web, user, user ? store.getWebUser(user)?.email : undefined);
 
     return {
       name: 'web',
       homeTenantId: () => org,
+      isOperator,
       driverFor: () => driver, // one organization: every record resolves to the same driver
       // Rooms and private conversations name their project; nothing else is a web conversation.
       channelsOptions: {
@@ -73,7 +75,6 @@ export const webSurface: SurfacePlugin = {
       async wire({ cfg, store, reg, engine, channels, pollers, messaging, surface }: SharedDeps): Promise<WiredSurface> {
         const actor = createActorGate(store, org);
         const servedTenant = (t: string | undefined) => t === org;
-        const isOperator = (user: string | undefined) => isWebOperator(web, user, user ? store.getWebUser(user)?.email : undefined);
         const configuredOperators = [...web.operators, ...(web.auth === 'link' ? [LOCAL_USER.user] : [])];
         const operate = createOperate({ cfg, store, reg, pollers, homeTeamId: org, isOperator, configuredOperators, onReload: () => messaging.reload(), ...(surface ? { surface } : {}) });
         const core = createInteractions({ cfg, store, reg, engine, homeTeamId: org, servedTenant, actor, prefixFor: () => '', messaging: messaging.messaging, operate, projectConv: (d, project, tenant) => channels.channelIdForSlug(d, project, tenant), ...(surface ? { surface } : {}) });

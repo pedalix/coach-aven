@@ -147,6 +147,7 @@ export const teamsSurface: SurfacePlugin = {
       channelsOptions: { boundOnly: hasReplyChains },
       hasHome: true,
       ...(alertSink ? { alerts: alertSink } : {}),
+      isOperator,
       async wire({ cfg, store, reg, engine, channels, pollers, messaging, surface }: SharedDeps): Promise<WiredSurface> {
       const actor = createActorGate(store, tenantId);
       const servedTenant = (t: string | undefined) => t === tenantId;

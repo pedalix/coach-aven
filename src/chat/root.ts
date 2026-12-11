@@ -20,6 +20,7 @@ import { createHostRouter } from '../hostrouter.js';
 import { loadedFingerprint, recordLoad } from './core/operate.js';
 import { messagingRuntime, type MessagingRuntime } from '../messaging/runtime.js';
 import { UsageLog } from '../metering.js';
+import { createPlane, type Plane } from '../plane.js';
 import { log } from '../log.js';
 import type { ChatDriver } from './driver.js';
 import type { ChatDriverName } from './drivers.js';
@@ -39,6 +40,8 @@ export interface SharedDeps {
   driverFor: DriverFor;
   /** This surface's name in conversation keys: undefined for the default surface (its keys keep today's shapes). */
   surface?: ChatDriverName;
+  /** The control plane (src/plane.ts): present only with `RULES=1`. */
+  plane?: Plane;
 }
 
 /** A surface after its handlers are wired: how to open and close it. */
@@ -64,6 +67,8 @@ export interface PreparedSurface {
   hasHome: boolean;
   /** Operator alerts to this surface's alert channel, when it has one; the root fans every alert out to all of them. */
   alerts?: (text: string, level: AlertLevel) => void;
+  /** The operators this surface names itself (TEAMS_OPERATORS, WEB_OPERATORS and the web's sign-in link); absent where the driver names nobody (Slack). The rules read it (src/ruletable.ts). */
+  isOperator?: (user: string | undefined) => boolean;
   /** Wire the surface's handlers over the shared pieces. */
   wire(shared: SharedDeps): Promise<WiredSurface>;
 }
@@ -91,6 +96,8 @@ export interface RunChatOptions {
   /** Tests: the plugins to use instead of the drivers' modules, and a store on a throwaway path. */
   plugins?: Partial<Record<ChatDriverName, SurfacePlugin>>;
   store?: Store;
+  /** Tests: the environment the control plane finds the installation directory in. */
+  env?: Record<string, string | undefined>;
 }
 
 export async function runChat(cfg: Config, defaultName: ChatDriverName, options: RunChatOptions = {}): Promise<void> {
@@ -113,6 +120,15 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
     }
   }
   const def = surfaces.get(defaultName)!;
+  // The control plane (src/plane.ts): nothing without `RULES=1`. With it, a node where everyone would be an operator
+  // does not start (the error names what to set), and the node's authority exists before anything can ask it.
+  const plane = await createPlane({
+    cfg, store, reg, tz: ROUTINE_TZ, ...(options.env ? { env: options.env } : {}),
+    surfaces: names.map((name) => {
+      const s = surfaces.get(name)!;
+      return { name, home: () => s.homeTenantId(), ...(s.isOperator ? { isOperator: s.isOperator } : {}) };
+    }),
+  });
 
   // Bot-served MCP servers (hostrouter.ts): `host` (agent messaging's tools) and the channel-served
   // `sources` are answered by this process over each session's control channel.
@@ -144,7 +160,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
 
   const wired = new Map<ChatDriverName, WiredSurface>();
   for (const [name, s] of surfaces) {
-    wired.set(name, await s.wire({ cfg, store, reg, engine, channels: channelsOf.get(name)!, pollers, messaging, driverFor, ...(name === defaultName ? {} : { surface: name }) }));
+    wired.set(name, await s.wire({ cfg, store, reg, engine, channels: channelsOf.get(name)!, pollers, messaging, driverFor, ...(name === defaultName ? {} : { surface: name }), ...(plane ? { plane } : {}) }));
   }
 
   // Recovery order matters: reattach the turns that were RUNNING first, then replay the journaled
@@ -201,6 +217,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
     if (stopping) return;
     stopping = true;
     log.info(`${sig} — closing ${[...wired.values()].map((w) => w.closing).join(', ')} and exiting (in-flight turns recover on the next boot)`);
+    plane?.stop();
     void Promise.all([...wired.values()].map((w) => w.stop())).finally(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref(); // if the close wedges, exit anyway
   };
