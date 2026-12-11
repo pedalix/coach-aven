@@ -23,7 +23,8 @@ export function registerCommands(app: bolt.App, deps: CommandDeps): void {
     const ctx: SlackActionCtx = { respond: respond as SlackActionCtx['respond'] };
     await core.run(
       // The text comes as typed (the manifest's `should_escape` is off: a URL or a JSON argument must arrive as
-      // written), so a person picked from the `@` list is a plain handle. The typist's own is in the payload.
+      // written), so a person picked from the `@` list is a plain handle. The typist's own is in the payload, and
+      // it names them where the command names a person; a question keeps it as a word (mention.ts).
       { text: ownHandleAsMention(command.text ?? '', command.user_name, command.user_id), conv: command.channel_id, actor: { tenant, user: command.user_id }, ctx },
       slackDriver(client),
     );

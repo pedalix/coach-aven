@@ -25,13 +25,27 @@ test('the typist\'s own handle becomes their mention; nobody else\'s does', () =
   assert.equal(ownHandleAsMention('operators add @owen', 'owen', 'U_OWEN'), 'operators add <@U_OWEN>');
   assert.equal(ownHandleAsMention('operators add @Owen', 'owen', 'U_OWEN'), 'operators add <@U_OWEN>', 'a display name differs by case');
   assert.equal(ownHandleAsMention('operators add @mira', 'owen', 'U_OWEN'), 'operators add @mira');
-  assert.equal(ownHandleAsMention('@owen and @owen', 'owen', 'U_OWEN'), '<@U_OWEN> and <@U_OWEN>');
+  assert.equal(ownHandleAsMention('users allow @owen', 'owen', 'U_OWEN'), 'users allow <@U_OWEN>');
+  assert.equal(ownHandleAsMention('  Operators add @owen @owen', 'owen', 'U_OWEN'), '  Operators add <@U_OWEN> <@U_OWEN>');
+});
+
+// Found by the release review: the handle was a mention in every line, so a question lost the word it was asked with.
+test('only a command that names a person: a question or a routine\'s prompt keeps the handle as typed', () => {
+  for (const text of [
+    'what did @owen push yesterday',
+    'schedule weekdays 9:00 summarize what @owen merged',
+    '@owen and @owen',
+    'operatorsx add @owen',
+    'who are the operators @owen',
+  ]) {
+    assert.equal(ownHandleAsMention(text, 'owen', 'U_OWEN'), text);
+  }
 });
 
 test('only a whole word is the handle, and a payload without one changes nothing', () => {
-  assert.equal(ownHandleAsMention('open @owen-notes', 'owen', 'U_OWEN'), 'open @owen-notes');
-  assert.equal(ownHandleAsMention('mail owen@owen.example', 'owen', 'U_OWEN'), 'mail owen@owen.example');
+  assert.equal(ownHandleAsMention('operators add @owen-notes', 'owen', 'U_OWEN'), 'operators add @owen-notes');
+  assert.equal(ownHandleAsMention('users allow owen@owen.example', 'owen', 'U_OWEN'), 'users allow owen@owen.example');
   assert.equal(ownHandleAsMention('operators add @owen', undefined, 'U_OWEN'), 'operators add @owen');
-  assert.equal(ownHandleAsMention('add @o.wen', 'o.wen', 'U_OWEN'), 'add <@U_OWEN>', 'a dot in a handle is a dot');
-  assert.equal(ownHandleAsMention('add @oxwen', 'o.wen', 'U_OWEN'), 'add @oxwen');
+  assert.equal(ownHandleAsMention('operators add @o.wen', 'o.wen', 'U_OWEN'), 'operators add <@U_OWEN>', 'a dot in a handle is a dot');
+  assert.equal(ownHandleAsMention('operators add @oxwen', 'o.wen', 'U_OWEN'), 'operators add @oxwen');
 });
