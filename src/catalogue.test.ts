@@ -340,7 +340,7 @@ test('newMachineTest', async () => {
   assert.ok('ok' in r && r.ok, JSON.stringify(r));
   // hist.done.exists(d => d.ask.session == "s4" and d.ask.on == ATool("monitoring") and d.ask.person == "owen" and d.via == Link)
   const done = w.s.records().filter((x) => x.answer === 'done');
-  assert.deepEqual(done.map((x) => [x.session, x.on, x.person, x.via]), [['s4', 'tool:server/monitoring', w.owen, 'link']]);
+  assert.deepEqual(done.map((x) => [x.session, x.on, x.person, x.via]), [['s4', 'tool:monitoring', w.owen, 'link']]);
   // safe: what was done, a rule in force let it through — the one that opens monitoring to Bluefin's staff
   assert.deepEqual(done.map((x) => x.by), ['bluefin:group:staff call tool:monitoring']);
   assert.equal(w.s.acted.length, 1);

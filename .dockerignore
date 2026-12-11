@@ -21,6 +21,7 @@ projects.config.json
 /signins
 /hub-key.json
 /catalogue.json
+/calls.json
 /secrets
 drafts
 usage

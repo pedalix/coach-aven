@@ -69,22 +69,22 @@
 
 ## 4. The call across nodes
 
-- [ ] 4.1 The calling side: the route of another node's tool sends one `call` ask (`input: {function,
+- [x] 4.1 The calling side: the route of another node's tool sends one `call` ask (`input: {function,
       arguments}`, the session, the owner, the speaker, the approver of a risky call) after `session-authority`'s
       seam, and waits until the deadline. Done when a route test has *The new machine's agent*, *An owner with
       no sign-in*, *A routine* and *Taken out while a session runs* [needs: ask.link (node-login 5.3), rules.calls (session-authority 5.3)]
-- [ ] 4.2 What the agent reads when no result comes: every outcome mapped to D10's texts, the hint that signing
+- [x] 4.2 What the agent reads when no result comes: every outcome mapped to D10's texts, the hint that signing
       in could help built on the calling node alone; on `not approved` from the holder, the question asked
       again; `notifications/cancelled` ignored; after a restart "outcome unknown", not sent again. Done when
       `src/nodetools.test.ts` covers D10's table and a route test has *The node's sign-in ended*, *No answer*,
       *A restart*, *An owner who never signed in* and *An owner who signed in*
-- [ ] 4.3 The holder's side in `src/messaging/link.ts`: after the receiver's order, the check as `call` on
+- [x] 4.3 The holder's side in `src/messaging/link.ts`: after the receiver's order, the check as `call` on
       `tool:<name>`, then 2.1 with the tool's credential and a limit five seconds before the deadline; a server
       error or that limit as a tool error; over 256 KiB as `too large`; a risky tool's call that names no
       approver as `not approved`. Done when `src/messaging/link.test.ts` has *Marked risky since*, *Taken back*, *A grant for a session on another node*, *A rule for the organisation's nodes*, *Not a
       member node*, *The tool's server fails*, *A large result*, *A tool the holder no longer has*
       [needs: rules.check (session-authority 1.2)]
-- [ ] 4.4 The record on both nodes: the calling node's line (`via: session`, speaker, approver, the answer or
+- [x] 4.4 The record on both nodes: the calling node's line (`via: session`, speaker, approver, the answer or
       `no answer`) and the holder's (`via: link`, the speaker and the approver the ask named, the rule), no input and
       no result. Done when a test over two
       nodes on the local transport has *A routine's call* and *No content*, and *A risky call from another node*

@@ -888,7 +888,7 @@ describe('the model\'s stories on one node, through the authority (openspec/mode
     assert.ok(r.text.includes('project:caldora') && !/harbor/i.test(r.text), r.text);
     const owen = w.a.rulesText({ kind: 'node', name: '' }, { id: 'o1', from: 'laptop', person: person('owen'), speaker: person('owen') }, 'chat');
     assert.ok(owen.ok && owen.text.includes('• nodes:harbor call tool:notes — allowed by slack:U0OWEN'), 'the node\'s operator, in no organisation\'s name, sees it');
-    assert.deepEqual(w.s.lines().filter((l) => l.via === 'link').map((l) => [l.act, l.on, l.answer, l.org]), [['see', 'node:laptop', 'done', 'bluefin']]);
+    assert.deepEqual(w.s.lines().filter((l) => l.via === 'link').map((l) => [l.act, l.on, l.answer, l.org]), [['see', 'node', 'done', 'bluefin']]);
   });
 });
 

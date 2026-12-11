@@ -62,13 +62,14 @@ export interface Question {
 /**
  * What acts on an accepted ask (or answers the question): given the ask, the authority as an ask from that node sees it
  * (`authority.proving(proven, ask.from)`: the proof's person and groups count for this ask alone), what the proof
- * proved, and what the ask carried beyond its thing (`input`: a call's function and arguments, a project to add).
+ * proved, what the ask carried beyond its thing (`input`: a call's function and arguments, a project to add), and
+ * the ask's own deadline (ms), which a handler that waits for something else (a tool's server) stops before.
  * The link has checked who may before it and writes the ask's one record line after it: a handler never calls the
  * authority's `decide` or `record`. What it returns is the answer's result (`ok`; the question's: the message of its `cards` answer, `{ cards, tools }`). To
  * refuse in words the answer may carry it throws `Refused`; anything else it throws is recorded refused, with the
  * message's first line as the reason, and leaves the ask without an answer.
  */
-export type AskHandler<K extends AskKind = AskKind> = (ask: K extends 'agents' ? Question : Ask, authority: Authority, proven: Proven, input?: unknown) => unknown;
+export type AskHandler<K extends AskKind = AskKind> = (ask: K extends 'agents' ? Question : Ask, authority: Authority, proven: Proven, input?: unknown, deadline?: number) => unknown;
 
 /**
  * A handler's refusal of an ask the check let through (D11): one of the answer's reasons, and with `not allowed` one
@@ -321,14 +322,14 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
     return {
       verify,
       check: (a, p) => (authority ? authority.proving(p, a.from).check(a, 'link') : { ok: false }),
-      act: async (a, p, input): Promise<Answer> => {
+      act: async (a, p, input, deadline): Promise<Answer> => {
         const h = handlers.get(`${a.act} ${a.on.kind}`) as AskHandler<`${Verb} ${Kind}`> | undefined;
         if (!h || !authority) {
           why.set(a.id, `nothing on ${deps.node} acts on \`${a.act} ${a.on.kind}\` from another node`);
           return { ok: false, refused: 'not allowed' };
         }
         try {
-          const result = await h(a, authority.proving(p, a.from), p, input);
+          const result = await h(a, authority.proving(p, a.from), p, input, deadline);
           return result === undefined ? { ok: true } : { ok: true, result };
         } catch (e) {
           // Said to the asker, and recorded with its sentence (link.ts passes it to `record`).

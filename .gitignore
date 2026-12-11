@@ -23,6 +23,7 @@ projects.config.json
 # the node's key, written by `aven login` when HUB_KEY_PATH names no other file
 /hub-key.json
 /catalogue.json
+/calls.json
 /secrets/
 # local-dev per-project prompt files (an installation's live in its overlay, infra/<slug>/projects.d/):
 /projects.d/

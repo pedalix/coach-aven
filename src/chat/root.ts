@@ -23,7 +23,6 @@ import { loadedFingerprint, recordLoad } from './core/operate.js';
 import { messagingRuntime, type MessagingRuntime } from '../messaging/runtime.js';
 import { memberNodes } from '../messaging/service.js';
 import { createCatalogue } from '../catalogue.js';
-import { notReachable } from '../toolserve.js';
 import { cataloguePath } from '../paths.js';
 import { UsageLog } from '../metering.js';
 import { createPlane, type Plane } from '../plane.js';
@@ -167,8 +166,8 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
     : undefined;
   if (plane && catalogue) {
     plane.opens(catalogue.askCatalogue);
-    // The listing half of another node's tools is the kept answer; the call half is sent over the link (shared-tools 4.1).
-    plane.remote({ functions: catalogue.functions, risky: catalogue.risky, riskyTool: catalogue.riskyTool, call: async (n, name) => notReachable(`${n}/${name}`) });
+    // What another node's tool lists is the kept answer; a call of it is sent to its holder by the plane (shared-tools 4.1).
+    plane.remote({ functions: catalogue.functions, risky: catalogue.risky, riskyTool: catalogue.riskyTool });
   }
   // The node's organisations are read at start, at `/aven reload` and when the command line says they changed
   // (`aven login`, `aven logout`): after each read the node lists itself at the hub again, or withdraws.

@@ -108,8 +108,9 @@ export interface Seams {
    * Does what the check let through, with what the ask carried beyond its thing (`input`: a call's function and
    * arguments, a change the kernel has no edit for). It may still refuse: `not allowed` (a thing that a rule on what
    * holds it covers, and that is not there; a change that does not fit, with its sentence), `not approved`, `too large`.
+   * `deadline` is the ask's own (ms): whoever acts stops waiting before it, since the asker reads `no answer` at it.
    */
-  act: (a: Ask, p: Proven, input?: unknown) => Promise<Answer>;
+  act: (a: Ask, p: Proven, input?: unknown, deadline?: number) => Promise<Answer>;
   /**
    * Block 3's record (`recordLine` with `via: 'link'`): one line for every ask of a member node this node acted on or
    * refused — at step 6, at the check, or by the act, one that threw included; `why` is the act's sentence, or the
@@ -295,7 +296,7 @@ export async function decide(o: Opened, node: LinkNode, seams: Seams, now: numbe
   if (!v.ok) return refuse(v);
   let done: Answer;
   try {
-    done = said(await seams.act(k.ask, m.proven, w.input));
+    done = said(await seams.act(k.ask, m.proven, w.input, w.deadline));
   } catch (e) {
     seams.record(k.ask, { ok: false }, sentence(e instanceof Error ? e.message : String(e)));
     throw e;

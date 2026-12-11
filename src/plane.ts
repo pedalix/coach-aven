@@ -28,16 +28,17 @@ import type { Config } from './config.js';
 import { serve } from './control.js';
 import { createAuthority, type Authority, type Link, type Organisations, type ToolEdits } from './authority.js';
 import { createChange, createChangeConfig, type Change, type ChangeConfig, type FitsFacts, type Opens, type RemoteChanges } from './changeconfig.js';
+import { createRemoteCalls } from './remotecall.js';
 import { createRemoteChanges, receiveChanges } from './remotechange.js';
 import { createConfigStore, type ConfigStore } from './confighistory.js';
 import { log } from './log.js';
 import { KEY_FILE } from './messaging/join.js';
 import { createNodeLink, proofOnFiles, type NodeLink, type ProofOf } from './messaging/nodelink.js';
 import type { KeyFile } from './messaging/seal.js';
-import { createNodeToolTokens } from './nodetools.js';
+import { createNodeToolTokens, type NodeToolDeps } from './nodetools.js';
 import { keysOf } from './org/keys.js';
 import { commandLineSigner, readContexts, renewSignIns, type Context } from './org/node.js';
-import { installDir, settingPath } from './paths.js';
+import { installDir, installPath, settingPath } from './paths.js';
 import { unjoined, type RegistryRef } from './projects.js';
 import type { RecordLog } from './record.js';
 import { personOf, rulesAtBoot, staysOf, type NodeSettings, type RuleJournal, type Surface } from './ruletable.js';
@@ -86,11 +87,11 @@ export interface Plane {
   /** The tools plugged into projects, for their sessions and for a person's own client. */
   tools: ToolServer;
   /**
-   * Another node's tools, once the parts that list and call them are built in: until then such a tool lists nothing
-   * and answers that it is not reachable yet. `riskyTool` is the holder's word on a tool as this node keeps it, for the
-   * authority: a call of a tool its holder holds risky waits for an approval here first.
+   * Another node's tools as this node keeps them (the catalogue): what each lists, and whether its holder holds it
+   * risky (`riskyTool`, for the authority: such a call waits for an approval here first). Until it is set such a tool
+   * lists nothing and a call answers that it is not reachable yet; once set, a call is sent to its holder (remotecall.ts).
    */
-  remote(tools: RemoteTools & { riskyTool?(tool: { name: string; node?: string }): boolean }): void;
+  remote(tools: RemoteListing): void;
   /**
    * The changes of the configuration, where the installation lets the bot write it (CONFIG_WRITES in force); absent
    * otherwise, and then nothing of them exists. `change` is the way in (it asks a holder what it opens before a plug
@@ -116,6 +117,9 @@ export interface Plane {
  * one did (`signer`). With nobody or several signed in there the chat's person stays who the chat says, somebody no
  * organisation knows: the asks then carry a proof that names nobody. Everybody else is looked up as named.
  */
+/** What a node keeps of other nodes' tools: the listing half of `RemoteTools`, and the holder's risky mark by tool. */
+export type RemoteListing = Omit<RemoteTools, 'call'> & { riskyTool?(tool: { name: string; node?: string }): boolean };
+
 export function asTheMachinesUser(proofOf: ProofOf, ownChat: (who: string) => boolean, signer: (ctx: Context, at: number) => string | undefined): ProofOf {
   return (ctx, who, at) => proofOf(ctx, who !== undefined && ownChat(who) ? (signer(ctx, at) ?? who) : who, at);
 }
@@ -169,15 +173,17 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
   const alert = deps.alert ?? ((text: string): void => log.warn(text));
   const link = createNodeLink({ node, state: store, contexts: () => contexts, authority: () => authority, dir, keysOf: keys, clock, proofOf, alert });
   // Another node's tools: nothing until the part that calls them plugs itself in.
-  let remote: (RemoteTools & { riskyTool?(tool: { name: string; node?: string }): boolean }) | undefined;
+  let remote: RemoteListing | undefined;
+  // One token cache for the node's own tools, whoever calls them: a session here (the tool server) or a member node (the link).
+  const credentials: NodeToolDeps = { env, secretValue: (tool, name) => secretValue(tool, name, env), tokens: createNodeToolTokens(env) };
   const tools = createToolServer({
     registry: () => reg.current,
-    credentials: { env, secretValue: (tool, name) => secretValue(tool, name, env), tokens: createNodeToolTokens(env) },
+    credentials,
     remote: {
       functions: (n, name, project) => remote?.functions(n, name, project) ?? Promise.resolve([]),
       risky: (n, name, project) => remote?.risky(n, name, project) ?? false,
       // With nothing to carry the call the answer starts `not reachable yet:`, on which the seam writes this node's refused line.
-      call: async (n, name, fn, args, limit, project, sent) => (remote ? remote.call(n, name, fn, args, limit, project, sent) : notReachable(`${n}/${name}`)),
+      call: async (n, name, fn, args, limit, project, sent) => (remote ? calls.call(n, name, fn, args, limit, project, sent) : notReachable(`${n}/${name}`)),
     },
   });
   // Changes of the configuration: nothing unless the installation lets the bot write its file (CONFIG_WRITES).
@@ -211,6 +217,23 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
   });
   const decided = authority;
   let opens: Opens | undefined;
+  // Another node's tool, both ways (shared-tools D9, D10): a session's call here is sent to its holder as the ask the
+  // seam decided, and a member node's call of this node's tool is acted on once the link's check let it through.
+  const calls = createRemoteCalls({
+    link,
+    authority: decided,
+    registry: () => reg.current,
+    credentials,
+    signedIn: (person, org) => {
+      const c = contexts.find((x) => x.name === org);
+      return !!c && proofOf(c, person, clock())?.person !== undefined;
+    },
+    // A holder that refused for want of an approval is asked again what it opens: the next call waits at the seam.
+    reask: (n, org) => void opens?.(n, org),
+    journal: installPath('calls.json', env),
+    clock,
+  });
+  link.onAsk('call tool', calls.handler);
   const changes = ((): Plane['changes'] => {
     if (!configStore) return undefined;
     const facts = (): FitsFacts => ({ node, held: contexts.map((c) => c.name), sandboxes: store.projectSlugs() });

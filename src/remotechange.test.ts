@@ -417,7 +417,7 @@ describe('6.2 the receiving side: a plug, an unplug or an undo from another node
     const harbor = await remote(w.server, MIRA, 'laptop', 'harborsite', { plug: 'notes' });
     assert.deepEqual(harbor, { ok: false, why: 'not allowed on `laptop`' });
     assert.equal(w.laptop.tools('harborsite'), undefined);
-    assert.deepEqual(linkLines(w.laptop).map((l) => [l.on, l.answer]), [['project:laptop/caldora', 'done'], ['project:laptop/harborsite', 'refused']]);
+    assert.deepEqual(linkLines(w.laptop).map((l) => [l.on, l.answer]), [['project:caldora', 'done'], ['project:harborsite', 'refused']]);
     assert.equal(w.laptop.history().length, 1);
   });
 
@@ -474,8 +474,8 @@ describe('6.2 the receiving side: a plug, an unplug or an undo from another node
     assert.deepEqual(w.laptop.tools('harborsite'), ['wiki']);
     assert.deepEqual(w.laptop.history(), history);
     assert.deepEqual(linkLines(w.laptop).map((l) => [l.from, l.person, l.on, l.answer]), [
-      ['vm', OWEN_HARBOR, 'project:laptop/harborsite', 'done'],
-      ['vm', OWEN_HARBOR, 'project:laptop/harborsite', 'refused'],
+      ['vm', OWEN_HARBOR, 'project:harborsite', 'done'],
+      ['vm', OWEN_HARBOR, 'project:harborsite', 'refused'],
     ], 'the earlier change still on the record');
   });
 
@@ -492,7 +492,7 @@ describe('6.2 the receiving side: a plug, an unplug or an undo from another node
     assert.deepEqual(raw, { ended: 'refused: not allowed', why: DEFINED_HERE });
     assert.deepEqual(readFileSync(w.server.path), before);
     assert.deepEqual(w.server.history(), []);
-    assert.deepEqual(linkLines(w.server).map((l) => [l.on, l.person, l.answer, l.why]), [['node:server', OWEN, 'refused', DEFINED_HERE]]);
+    assert.deepEqual(linkLines(w.server).map((l) => [l.on, l.person, l.answer, l.why]), [['node', OWEN, 'refused', DEFINED_HERE]]);
   });
 
   test('the asker as proven — under a rule that binds no person (`nodes:bluefin`), an agent\'s ask (in a name nobody proved, or in Mira\'s own) and an ask whose person is not its proof\'s change nothing; Mira\'s own ask under the same rule does', async () => {
@@ -548,7 +548,7 @@ describe('6.4 an add, or its undo, goes through changeConfig with `via: link` on
     assert.deepEqual(r, { ok: false, why: 'not allowed on `laptop`' });
     assert.deepEqual(readFileSync(w.laptop.path), before);
     assert.deepEqual(w.laptop.history(), []);
-    assert.deepEqual(linkLines(w.laptop).map((l) => [l.on, l.answer, l.why]), [['node:laptop', 'refused', undefined]]);
+    assert.deepEqual(linkLines(w.laptop).map((l) => [l.on, l.answer, l.why]), [['node', 'refused', undefined]]);
   });
 
   test('"Not in another organisation\'s context" and "A slug another organisation has", on laptop, which holds Harbor — a rule lets Bluefin\'s operators change laptop\'s node: Mira\'s add in Bluefin\'s name in context:harbor, and her add of harborsite, are refused, nothing written', async () => {
@@ -562,7 +562,7 @@ describe('6.4 an add, or its undo, goes through changeConfig with `via: link` on
     assert.deepEqual(await add(w.server, MIRA, 'laptop', { slug: 'harborsite', organisation: 'bluefin', repos: ['Bluefin/harborsite'] }), { ok: false, why: 'not allowed on `laptop`: the slug `harborsite` is not available on `laptop`' });
     assert.deepEqual(readFileSync(w.laptop.path), file);
     assert.deepEqual(w.laptop.history(), []);
-    assert.deepEqual(linkLines(w.laptop).map((l) => [l.on, l.org, l.person, l.answer]), [['node:laptop', 'bluefin', MIRA, 'refused'], ['node:laptop', 'bluefin', MIRA, 'refused']]);
+    assert.deepEqual(linkLines(w.laptop).map((l) => [l.on, l.org, l.person, l.answer]), [['node', 'bluefin', MIRA, 'refused'], ['node', 'bluefin', MIRA, 'refused']]);
   });
 
   test('"Not another organisation\'s project" — Owen added harborsite to Harbor\'s context on laptop, a rule there lets Bluefin\'s operators change node: Mira\'s undo of that add is refused as for a project laptop does not have, and so is each change of either, nothing written', async () => {
@@ -583,9 +583,9 @@ describe('6.4 an add, or its undo, goes through changeConfig with `via: link` on
     assert.deepEqual(readFileSync(w.laptop.path), file);
     assert.deepEqual(w.laptop.history(), history, 'Owen\'s add, and nothing more');
     assert.deepEqual(linkLines(w.laptop).slice(lines).map((l) => [l.on, l.answer, l.why]), [
-      ['project:laptop/harborsite', 'refused', undefined], ['project:laptop/nosuch', 'refused', undefined],
-      ['project:laptop/harborsite', 'refused', undefined], ['project:laptop/nosuch', 'refused', undefined],
-      ['project:laptop/harborsite', 'refused', undefined], ['project:laptop/nosuch', 'refused', undefined],
+      ['project:harborsite', 'refused', undefined], ['project:nosuch', 'refused', undefined],
+      ['project:harborsite', 'refused', undefined], ['project:nosuch', 'refused', undefined],
+      ['project:harborsite', 'refused', undefined], ['project:nosuch', 'refused', undefined],
     ]);
   });
 
@@ -628,7 +628,7 @@ describe('6.4 an add, or its undo, goes through changeConfig with `via: link` on
     const [h, ...more] = w.vm.history();
     assert.deepEqual(more, []);
     assert.deepEqual([h!.on, h!.project, h!.before, h!.after], ['node', 'clientsite', null, { slug: 'clientsite', repos: ['Bluefin/clientsite'], organisation: 'bluefin', tools: ['server/monitoring'] }]);
-    assert.deepEqual(linkLines(w.vm).slice(vmLines).map((l) => [l.ask, l.on, l.from, l.org, l.person, l.answer, l.by]), [[h!.ask, 'node:vm', 'laptop', 'bluefin', OWEN, 'done', `bluefin:${OWEN} change node`]]);
+    assert.deepEqual(linkLines(w.vm).slice(vmLines).map((l) => [l.ask, l.on, l.from, l.org, l.person, l.answer, l.by]), [[h!.ask, 'node', 'laptop', 'bluefin', OWEN, 'done', `bluefin:${OWEN} change node`]]);
     assert.deepEqual(sentLines(w.laptop, 'vm').map((l) => [l.on, l.person, l.speaker, l.answer]), [['node:vm', OWEN, OWEN, 'done']]);
     // and its undo from afar, before it has a sandbox: the project's undo, which vm routes to its node by its own history
     const undone = await remote(w.laptop, OWEN, 'vm', 'clientsite', { undo: true });
@@ -640,7 +640,7 @@ describe('6.4 an add, or its undo, goes through changeConfig with `via: link` on
     assert.deepEqual(linkLines(w.vm).slice(vmLines).map((l) => l.ask), w.vm.history().map((l) => l.ask), 'one record line per change, under its history line\'s ask id');
     // The gap the link's record leaves (remotechange.ts' head): the undo's line is on the thing the link checked, the
     // project, with that check's rule, while its history line is on `node`.
-    assert.deepEqual([linkLines(w.vm).at(-1)!.on, linkLines(w.vm).at(-1)!.by, w.vm.history().at(-1)!.on], ['project:vm/clientsite', `bluefin:${OWEN} change node`, 'node']);
+    assert.deepEqual([linkLines(w.vm).at(-1)!.on, linkLines(w.vm).at(-1)!.by, w.vm.history().at(-1)!.on], ['project:clientsite', `bluefin:${OWEN} change node`, 'node']);
   });
 
   test('"Added from afar, its secret not set" — the answer names TOKEN as unset on vm; no ask from laptop can set it; only `aven secret set tracker TOKEN` run on vm does', async () => {
@@ -754,7 +754,7 @@ describe('the sending side: one `change` ask over the link, the asker\'s own', (
     assert.deepEqual(r, { ok: false, why: 'not allowed on `vm`' });
     assert.equal(w.vm.tools('clientsite'), undefined);
     assert.deepEqual(w.vm.asked, [], 'refused by the rules before anything was asked of laptop');
-    assert.deepEqual(linkLines(w.vm).map((l) => [l.from, l.person, l.on, l.answer]), [['server', SAM, 'project:vm/clientsite', 'refused']]);
+    assert.deepEqual(linkLines(w.vm).map((l) => [l.from, l.person, l.on, l.answer]), [['server', SAM, 'project:clientsite', 'refused']]);
     assert.deepEqual(sentLines(w.server, 'vm').map((l) => [l.person, l.answer, l.why]), [[SAM, 'refused', 'not allowed on `vm`']]);
   });
 

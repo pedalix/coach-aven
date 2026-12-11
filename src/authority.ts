@@ -249,8 +249,12 @@ export function createAuthority(deps: AuthorityDeps): Authority {
     return { reg, f, derived, rules: journal.table(derived, f, staysOf(settings)) };
   }
 
-  const write = (a: Ask, v: Outcome, via: Via, at: number, why?: string): void =>
-    record.write(recordLine(a, v, { via, at, ...(why ? { why } : {}) }));
+  // A thing of this node is written without its node, as this node's own sessions and rules name it: an ask that came
+  // over the link names `tool:<this node>/notes`, and its line reads `tool:notes` like every other line about that tool.
+  const write = (a: Ask, v: Outcome, via: Via, at: number, why?: string): void => {
+    const { node: holder, ...on } = a.on;
+    record.write(recordLine(holder === node ? { ...a, on } : a, v, { via, at, ...(why ? { why } : {}) }));
+  };
 
   /**
    * The ask as this node hears it (see the header): from this node unless it came over the link; made by one of this
