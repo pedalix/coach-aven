@@ -55,3 +55,16 @@ No other host tool SHALL execute a side effect on its own. A plugged tool's serv
 #### Scenario: A proposal changes nothing
 - **WHEN** a session calls `propose_change`
 - **THEN** a proposal waits in the session's conversation, and no file of the configuration is written until a person who may make the change applies it
+
+## ADDED Requirements
+
+### Requirement: The agent is told what a proposal is for
+Where a session's `host` server lists `propose_change`, its answer to the session's handshake SHALL carry instructions: a project, or a tool plugged into a project or taken out of it, on this node or on another, is asked for with that tool. A `host` server without the tool SHALL answer the handshake as today.
+
+#### Scenario: Asked in a person's own words
+- **WHEN** the bot may write its configuration, and Owen asks `clientsite`'s agent on `vm` to add a project on `server` with the monitoring tool, naming neither the tool nor a command
+- **THEN** the agent calls `propose_change` with the project's node, and a card waits for a person
+
+#### Scenario: Nothing is said without the tool
+- **WHEN** the bot may not write its configuration, or the conversation is a shadow conversation
+- **THEN** `host` answers the handshake without instructions, byte for byte as today
