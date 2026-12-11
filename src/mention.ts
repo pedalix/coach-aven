@@ -20,13 +20,21 @@ export function noMention(usage: string, person: string, typed: string): string 
 }
 
 /**
- * A Slack slash command's text with the typist's own handle as a mention. The payload carries `user_name` beside
- * `user_id`, so this one handle resolves without a guess: `operators add @owen`, typed by Owen, names Owen. Any
- * other handle stays as typed — display names repeat and change, and matching them would name the wrong person.
- * Only a whole word: `@owen-notes` is not Owen.
+ * The verbs whose text names a person (`operators add @person`, `users allow @user`): the only lines a typed handle
+ * is resolved in. Anything else reaches its reader as typed — in a question to the agent or a routine's prompt a
+ * handle is a word of the text (a git user, a name in a ticket), and as a mention it would also notify its owner
+ * each time the bot quotes the line.
+ */
+const NAMES_A_PERSON = /^\s*(operators|users)(\s|$)/i;
+
+/**
+ * A Slack slash command's text with the typist's own handle as a mention, where the command names a person. The
+ * payload carries `user_name` beside `user_id`, so this one handle resolves without a guess: `operators add @owen`,
+ * typed by Owen, names Owen. Any other handle stays as typed — display names repeat and change, and matching them
+ * would name the wrong person. Only a whole word: `@owen-notes` is not Owen.
  */
 export function ownHandleAsMention(text: string, handle: string | undefined, id: string): string {
-  if (!handle) return text;
+  if (!handle || !NAMES_A_PERSON.test(text)) return text;
   const word = handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return text.replace(new RegExp(`(^|\\s)@${word}(?=\\s|$)`, 'gi'), `$1<@${id}>`);
 }

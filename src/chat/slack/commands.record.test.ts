@@ -434,6 +434,8 @@ C('question-dm', async (t) => {
   await t.receiver.send(cmd('how do we deploy?'));
 });
 C('question-no-dm', (t) => t.receiver.send(cmd('how do we deploy?')));
+// A question reaches the agent as typed: the typist's own handle is a word of it, not a person to name.
+C('question-own-handle', (t) => t.receiver.send(cmd('what did @dana push yesterday?', { handle: 'dana' })));
 C('question-empty-bound', (t) => t.receiver.send(cmd('')));
 C('question-unbound', (t) => t.receiver.send(cmd('how?', { channel: 'C_RANDOM' })));
 
