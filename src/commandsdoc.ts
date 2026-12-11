@@ -16,6 +16,8 @@ export function commandsDoc(): string {
   const base = homeBullets().map(bulletToMarkdown);
   const messagingOnly = homeBullets({ messaging: true }).filter((b) => !homeBullets().includes(b)).map(bulletToMarkdown);
   const operatorOnly = homeBullets({ operatorControls: true }).filter((b) => !homeBullets().includes(b)).map(bulletToMarkdown);
+  const rulesOnly = homeBullets({ rules: true }).filter((b) => !homeBullets().includes(b)).map(bulletToMarkdown);
+  const writesOnly = homeBullets({ writes: true }).filter((b) => !homeBullets().includes(b)).map(bulletToMarkdown);
   return [
     '# Commands and buttons',
     '',
@@ -40,6 +42,18 @@ export function commandsDoc(): string {
     'Shown with `OPERATOR_CONTROLS=1` ([`runtime-config.md`](runtime-config.md#operator-controls-operator_controls)):',
     '',
     ...operatorOnly,
+    '',
+    '## On an installation with rules',
+    '',
+    'Shown with `RULES=1` ([`rules.md`](rules.md)):',
+    '',
+    ...rulesOnly,
+    '',
+    '## Where the bot changes its configuration',
+    '',
+    'Shown where `CONFIG_WRITES=1` is in force ([`runtime-config.md`](runtime-config.md#changes-from-the-chat-config_writes)):',
+    '',
+    ...writesOnly,
     '',
   ].join('\n');
 }

@@ -42,6 +42,8 @@ import {
   withRatingTally,
   heldAskBlocks,
   heldAskText,
+  proposalBlocks,
+  proposalText,
   markedFileBlocks,
 } from './blocks.js';
 import { fallbackText, mdToMrkdwn } from '../../format.js';
@@ -81,6 +83,8 @@ export function renderMessageView(v: MessageView): { text: string; blocks?: any[
       return { text: v.text };
     case 'heldAsk':
       return { text: heldAskText(v), blocks: heldAskBlocks(v) };
+    case 'proposal':
+      return { text: proposalText(v), blocks: proposalBlocks(v) };
     case 'autofixNotice':
       return {
         text: `${shortRepo(v.watch.repo)}#${v.watch.number}: ${v.notes.join('; ')}`,
@@ -156,7 +160,7 @@ export function renderDialogView(v: DialogView): any {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack block union
 export function renderHomeView(v: HomeView): any[] {
   return v.kind === 'home'
-    ? homeBlocks(v.projects, v.prefix, { ...(v.messaging ? { messaging: true } : {}), ...(v.outboundFiles ? { outboundFiles: true } : {}), ...(v.operatorControls ? { operatorControls: true } : {}), ...(v.operator ? { operator: v.operator } : {}), ...(v.notice ? { notice: v.notice } : {}) })
+    ? homeBlocks(v.projects, v.prefix, { ...(v.messaging ? { messaging: true } : {}), ...(v.outboundFiles ? { outboundFiles: true } : {}), ...(v.operatorControls ? { operatorControls: true } : {}), ...(v.rules ? { rules: true } : {}), ...(v.writes ? { writes: true } : {}), ...(v.operator ? { operator: v.operator } : {}), ...(v.notice ? { notice: v.notice } : {}) })
     : onboardingHomeBlocks();
 }
 

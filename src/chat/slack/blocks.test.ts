@@ -591,3 +591,126 @@ test('sessionPanelBlocks: redrawn after a press, the card is whole — the outco
   assert.deepEqual(after.slice(1), before);
   assert.ok(after.some((b) => b.type === 'actions' && b.elements[0].action_id === 'session_restart'), 'Restart session is still there');
 });
+
+// ── the rules' and the changes' lines (session-authority 4.7, chat-write-path 4.7, node-login 7.3) ─────────────────
+// Each list teaches `rules`, `allow`, `revoke` only with the rules on, and `plug`, `unplug`, `undo`, `add` only where the
+// bot may change its configuration; with neither, every list is what it was. And no list teaches a form the parsers
+// refuse: every command and thing in a code span of the new lines is taken out and parsed by the code that answers it.
+import { CMD } from './blocks.js';
+import { teamsHomeBullets } from '../teams/teamshome.js';
+import { webHomeBullets } from '../web/webhome.js';
+import { isRulesVerb, ruleOf, rulesThing, withPeople } from '../core/rulescommands.js';
+import { isChangeVerb } from '../core/changecommands.js';
+import { parseChange } from '../../changes.js';
+import { parseThing } from '../../rules.js';
+import type { ChatDriverName } from '../drivers.js';
+
+/** What a list adds with `opts`, over the list with none: the new lines, in order. */
+const added = (list: (o: { rules?: boolean; writes?: boolean }) => string[], o: { rules?: boolean; writes?: boolean }): string[] =>
+  list(o).filter((b) => !list({}).includes(b));
+
+test('homeBullets: the rules line only with the rules, the changes line only with writes; every other bullet unchanged', () => {
+  const rules = added(homeBullets, { rules: true });
+  const writes = added(homeBullets, { writes: true });
+  assert.equal(rules.length, 1);
+  assert.equal(writes.length, 1);
+  for (const v of ['rules', 'allow', 'revoke']) assert.match(rules[0], new RegExp(`\`${CMD} ${v}\\b`));
+  assert.match(rules[0], /`<kind>:<node>\/<name>`/, 'another node\'s thing, as the rules write it');
+  assert.match(rules[0], /⚙️ Session\* card/, 'where a session\'s id and owner are');
+  for (const v of ['plug', 'unplug', 'undo', 'add']) assert.match(writes[0], new RegExp(`\`${CMD} ${v}\\b`));
+  assert.ok(writes[0].includes(`\`${CMD} add project:<slug> [in context:<org>] repo:<repo>`), 'add with its form');
+  assert.match(writes[0], /🛠 Proposed change\* card .*\*Apply\*/, 'the proposal card');
+  for (const o of [{ rules: true }, { writes: true }, { rules: true, writes: true, messaging: true, operatorControls: true, outboundFiles: true }]) {
+    const on = homeBullets(o);
+    assert.deepEqual(on.filter((b) => !rules.includes(b) && !writes.includes(b)), homeBullets({ ...o, rules: false, writes: false }));
+  }
+  assert.deepEqual(homeBullets({ rules: false, writes: false }), homeBullets(), 'off is today');
+  assert.doesNotMatch(homeBullets({ messaging: true, operatorControls: true, outboundFiles: true }).join('\n'), new RegExp(`${CMD} (allow|revoke|rules|plug|unplug|undo|add)\\b`));
+});
+
+test('homeBlocks: off is today\'s Home block for block; on, the two lines are packed with the rest under Slack\'s cap', () => {
+  const projects = [{ slug: 'shop', repos: ['bluefin/shop'] }] as never;
+  assert.deepEqual(homeBlocks(projects, 'aven-', { rules: false, writes: false }), homeBlocks(projects, 'aven-'));
+  const on = homeBlocks(projects, 'aven-', { rules: true, writes: true, messaging: true, operatorControls: true });
+  for (const b of on) if (b.text?.text) assert.ok(b.text.text.length <= 3000);
+  const text = on.map((b: { text?: { text?: string } }) => b.text?.text ?? '').join('\n');
+  for (const b of [...added(homeBullets, { rules: true }), ...added(homeBullets, { writes: true })]) assert.ok(text.includes(b), 'every new line, whole');
+});
+
+// The platform's side of an example: a mention arrives as the core's `<@id>`, a placeholder is filled with a fictional
+// value, an optional part is kept and its brackets and `…` dropped — so a form is parsed with everything it may hold.
+const FILL: Record<string, string> = {
+  '<id>': 'thread:1733832000.1234',
+  '<kind>': 'project',
+  '<node>': 'vm',
+  '<name>': 'tracker',
+  '<slug>': 'harborsite',
+  '<org>': 'harbor',
+  '<repo>': 'harbor/harborsite',
+};
+function filled(span: string): string {
+  return span
+    .replace(/<[a-z]+>/g, (p) => FILL[p] ?? assert.fail(`no fictional value for the placeholder ${p} in \`${span}\``))
+    .replace(/@([A-Z][a-z]+)/g, (_m, name: string) => `<@U0${name.toUpperCase()}>`)
+    .replace(/[[\]…]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Every code span of `lines` that is a command (after `prefix`) or a thing parses; the verbs it teaches. */
+function parsedExamples(lines: string[], prefix: string, surface: ChatDriverName): Set<string> {
+  const verbs = new Set<string>();
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  for (const span of [...lines.join('\n').matchAll(/`([^`]+)`/g)].map((m) => m[1]!)) {
+    const text = filled(span);
+    if (span.startsWith(prefix)) {
+      const words = text.slice(prefix.length).trim();
+      const verb = words.split(' ')[0]!;
+      const rest = words.slice(verb.length);
+      verbs.add(verb);
+      if (isRulesVerb(verb)) {
+        const r = verb === 'rules' ? rulesThing(rest, 'shop', prefix) : ruleOf(verb, withPeople(rest, (id) => `${surface}:${id}`), now, 'UTC', prefix);
+        assert.ok(!('error' in r), `\`${span}\` → ${'error' in r ? r.error : ''}`);
+      } else if (isChangeVerb(verb)) {
+        const c = parseChange(words);
+        assert.ok(!('error' in c), `\`${span}\` → ${'error' in c ? c.error : ''}`);
+      } else assert.fail(`\`${span}\`: the new lines teach the rules' and the changes' verbs only`);
+    } else if (span.includes(':')) {
+      const t = parseThing(text);
+      assert.ok(!('error' in t), `\`${span}\` → ${'error' in t ? t.error : ''}`);
+    } else assert.match(span, /^[a-z][a-z0-9-]*$/, `\`${span}\` is neither a command, a thing nor a name`);
+  }
+  return verbs;
+}
+
+test('every example and form the new lines teach parses, in the Slack, Teams and web lists', () => {
+  const lists: [string, (o: { rules?: boolean; writes?: boolean }) => string[], string, ChatDriverName][] = [
+    ['slack', homeBullets, `${CMD} `, 'slack'],
+    ['teams', teamsHomeBullets, '/', 'teams'],
+    ['web', webHomeBullets, '/', 'web'],
+  ];
+  for (const [name, list, prefix, surface] of lists) {
+    assert.deepEqual([...parsedExamples(added(list, { rules: true }), prefix, surface)].sort(), ['allow', 'revoke', 'rules'], `${name}: the rules' verbs`);
+    assert.deepEqual([...parsedExamples(added(list, { writes: true }), prefix, surface)].sort(), ['add', 'plug', 'undo', 'unplug'], `${name}: the changes' verbs`);
+  }
+});
+
+test('the example parser refuses what the parsers refuse: a bullet with a wrong form fails the test above', () => {
+  assert.throws(() => parsedExamples(['• `/aven allow @Mira approve`'], '/aven ', 'slack'), /A rule reads/);
+  assert.throws(() => parsedExamples(['• `/aven plug tracker`'], '/aven ', 'slack'), /is not a tool/);
+  assert.throws(() => parsedExamples(['• `/aven add project:<slug>`'], '/aven ', 'slack'), /needs a repository/);
+  assert.throws(() => parsedExamples(['• `tool:<who>`'], '/aven ', 'slack'), /no fictional value/);
+  assert.throws(() => parsedExamples(['• `/aven grant workflows`'], '/aven ', 'slack'), /verbs only/);
+});
+
+test('sessionPanelBlocks: with the rules on the card names the session\'s id and its owner, or nobody; without, it is unchanged', () => {
+  const info = { slug: 'shop', repos: ['bluefin/shop'], hasSession: true, turnInFlight: false, prCreated: false };
+  const plain = sessionPanelBlocks(info, '{}');
+  const owned = sessionPanelBlocks({ ...info, session: { id: 'thread:1733832000.1234', owner: 'slack:U0OWEN' } }, '{}');
+  assert.match(owned[0].text.text, /\*Session id:\* `thread:1733832000\.1234`\n\*Owner:\* `slack:U0OWEN`/);
+  assert.deepEqual(owned.slice(1), plain.slice(1), 'the controls are what they were');
+  assert.deepEqual(owned[0].text.text.split('\n').filter((l: string) => !/^\*(Session id|Owner):\*/.test(l)), plain[0].text.text.split('\n'));
+  const nobody = sessionPanelBlocks({ ...info, session: { id: 'cron:r1:shop' } }, '{}');
+  assert.match(nobody[0].text.text, /\*Owner:\* _nobody_/);
+  assert.doesNotMatch(plain[0].text.text, /Session id|Owner/);
+});

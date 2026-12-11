@@ -11,6 +11,7 @@ import { slackDriver, type SlackActionCtx } from './driver.js';
 import type { ChatAction, DialogSubmit } from '../driver.js';
 import { createActorGate } from '../core/gates.js';
 import { createInteractions } from '../core/interactions.js';
+import type { ChangesChat } from '../core/changecommands.js';
 import { createMessages } from '../core/messages.js';
 import type { Config } from '../../config.js';
 import type { Store } from '../../state.js';
@@ -53,6 +54,10 @@ export interface EventDeps {
   surface?: ChatDriverName;
   // The operator's actions (core/operate.ts), shared with the commands: the Home's section and the card's part.
   operate?: Operate;
+  // With RULES=1 only (core/interactions.ts): the surface as the rules name its people.
+  rules?: { surface: ChatDriverName };
+  // With CONFIG_WRITES only (core/changecommands.ts): a proposal's Apply and Dismiss.
+  changes?: ChangesChat;
   // The tenant-gate predicate (slack.ts). The gate middleware passes block_actions
   // through for ack() reasons, so WRITE-capable button handlers re-check it here — an
   // offboarded workspace clicking a stale button must not fire a turn.
@@ -94,6 +99,8 @@ export function registerEvents(app: bolt.App, deps: EventDeps): void {
     ...(deps.messaging ? { messaging: deps.messaging } : {}),
     ...(deps.surface ? { surface: deps.surface } : {}),
     ...(deps.operate ? { operate: deps.operate, projectConv: (d, project, tenant) => channels.channelIdForSlug(d, project, tenant) } : {}),
+    ...(deps.rules ? { rules: deps.rules } : {}),
+    ...(deps.changes ? { changes: deps.changes } : {}),
   });
   const messages = createMessages({ store, reg, engine, channels, homeTeamId, actor, parkDmPick: core.parkDmPick, ...(deps.surface ? { surface: deps.surface } : {}) });
 

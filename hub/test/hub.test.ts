@@ -5,9 +5,11 @@
 import { env } from 'cloudflare:workers';
 import { createExecutionContext, evictDurableObject, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from 'cloudflare:test';
 import { describe, expect, it, vi } from 'vitest';
-import { allow, connect, envelope, freshKey, keyOf, login, pair, sign, storedAllow, waitClosed } from './client.js';
+import { allow, connect, envelope, freshKey, keyOf, login, pair, sign, storedAllow, waitClosed, type Client, type TestKey } from './client.js';
 import { challengeText } from '../../src/messaging/protocol.js';
 import { parseHubConfig } from '../src/config.js';
+import { bytesToB64u } from '../src/crypto.js';
+import { HubStore, LISTINGS_PER_NAME } from '../src/store.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -756,9 +758,9 @@ describe('Health', () => {
 });
 
 describe('Storage', () => {
-  it('the schema is versioned; a version-1 store migrates to version 2, its rows dropped', async () => {
+  it('the schema is versioned; a version-1 store migrates through version 2, its rows dropped', async () => {
     await login('home');
-    expect(await sql(`SELECT v FROM meta WHERE k = 'schema_version'`)).toEqual([{ v: '2' }]);
+    expect(await sql(`SELECT v FROM meta WHERE k = 'schema_version'`)).toEqual([{ v: '3' }]);
     const migrated = await inHub((instance, state) => {
       const q = state.storage.sql;
       q.exec(`UPDATE meta SET v = '1' WHERE k = 'schema_version'`);
@@ -770,9 +772,540 @@ describe('Storage', () => {
       q.exec(`CREATE TABLE enrolled (installation TEXT PRIMARY KEY)`);
       return instance.store.migrate();
     });
-    expect(migrated).toEqual({ from: 1, to: 2 });
+    expect(migrated).toEqual({ from: 1, to: 3 });
     expect(await sql(`SELECT * FROM outbox`)).toEqual([]);
     expect((await sql(`PRAGMA table_info(outbox)`)).map((c: Any) => c.name)).not.toContain('method');
     expect(await sql(`SELECT name FROM sqlite_master WHERE name = 'enrolled'`)).toEqual([]);
+  });
+});
+
+// ── OpenSpec `node-login`: listings (tasks 2.1, 2.2) ──────────────────────────────────────────────
+// The nodes keep their names and keys across these tests (the storage does), and each test sets the listings
+// it relies on. An organisation id is block 2's shape, an unpadded base64url SHA-256; the text hashed is made up.
+const orgIdOf = async (text: string): Promise<string> => bytesToB64u(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))));
+const BLUEFIN = orgIdOf('coach-aven-org/1\nbluefin\nhttps://id.bluefin.example\naven-nodes');
+const HARBOR = orgIdOf('coach-aven-org/1\nharbor\nhttps://id.bluefin.example\naven-nodes'); // the same provider and client
+const LIED = orgIdOf('coach-aven-org/1\nbluefin\nhttps://id.eve.example\naven-nodes'); // what a lying directory gave
+const boxKey = (): string => bytesToB64u(crypto.getRandomValues(new Uint8Array(32)));
+const NODES = ['server', 'vm', 'laptop', 'stray'] as const;
+type NodeName = (typeof NODES)[number];
+const nodeKeys: Record<NodeName, Promise<TestKey>> = { server: freshKey(), vm: freshKey(), laptop: freshKey(), stray: freshKey() };
+const boxes: Record<NodeName, string> = { server: boxKey(), vm: boxKey(), laptop: boxKey(), stray: boxKey() };
+/** One of the four nodes, connected under its own key (each claimed from its own address). */
+const node = async (name: NodeName): Promise<Client> => login(name, await nodeKeys[name], { ip: `192.0.2.${200 + NODES.indexOf(name)}` });
+const storedListings = async (name: string): Promise<string[]> => (await sql(`SELECT org FROM listings WHERE name = ? ORDER BY org`, name)).map((r: Any) => r.org);
+/** Send a node's listing and wait until the hub stored it (`stored`: what it keeps, when a limit refuses some). */
+async function list(c: Client, orgs: string[], stored: string[] = orgs): Promise<void> {
+  c.send({ t: 'listing', orgs, box: boxes[c.name as NodeName] ?? boxKey() });
+  const want = JSON.stringify([...new Set(stored)].sort());
+  const t0 = Date.now();
+  while (JSON.stringify(await storedListings(c.name!)) !== want) {
+    if (Date.now() - t0 > 2000) throw new Error(`listings of ${c.name} not stored as ${want}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+/** The four nodes listed nowhere, and those named connected afresh, to start a test from. */
+async function unlisted(...names: NodeName[]): Promise<Client[]> {
+  await sql(`DELETE FROM listings WHERE name IN (${NODES.map(() => '?').join(', ')})`, ...NODES);
+  const cs: Client[] = [];
+  for (const name of names) cs.push(await node(name));
+  return cs;
+}
+const listedFrames = (c: Client, from = 0): Any[] => c.frames.slice(from).filter((f) => f.t === 'listed');
+const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 50));
+
+describe('A node lists itself for each organisation it holds', () => {
+  it('A second node: `server` is listed and `vm` lists itself there — each receives a list naming both, with its keys and its time', async () => {
+    const [server, vm] = await unlisted('server', 'vm');
+    const bluefin = await BLUEFIN;
+    let fromServer = server.frames.length;
+    await list(server, [bluefin]);
+    expect((await server.next((f) => f.t === 'listed', 2000, fromServer)).nodes.map((n: Any) => n.name), 'at once, to itself').toEqual(['server']);
+    fromServer = server.frames.length;
+    const fromVm = vm.frames.length;
+    await list(vm, [bluefin]);
+    const toVm = await vm.next((f) => f.t === 'listed', 2000, fromVm);
+    const toServer = await server.next((f) => f.t === 'listed', 2000, fromServer);
+    expect(toServer).toEqual(toVm);
+    expect(toVm).toEqual({
+      t: 'listed',
+      org: bluefin,
+      nodes: [
+        { name: 'server', sign: (await nodeKeys.server).x, box: boxes.server, since: expect.any(String) },
+        { name: 'vm', sign: (await nodeKeys.vm).x, box: boxes.vm, since: expect.any(String) },
+      ],
+    });
+    expect(Date.parse(toVm.nodes[0].since)).toBeLessThanOrEqual(Date.parse(toVm.nodes[1].since));
+    // Connecting again and listing the same set: the node gets its list again — its listing with the time it was
+    // first made, not remade — and nobody else hears anything.
+    const back = await node('vm');
+    const fromAgain = server.frames.length;
+    await list(back, [bluefin]);
+    const again = await back.next((f) => f.t === 'listed');
+    expect(again.nodes).toEqual(toVm.nodes);
+    expect(again.nodes[1].since).toBe(toVm.nodes[1].since);
+    await settle();
+    expect(listedFrames(server, fromAgain)).toEqual([]);
+  });
+
+  it('A listing outlives its node’s connection: `vm` goes offline, `laptop` lists itself, and the list still names `vm` with the time it was first listed', async () => {
+    const [server, vm, laptop] = await unlisted('server', 'vm', 'laptop');
+    const bluefin = await BLUEFIN;
+    await list(server, [bluefin]);
+    const fromVm = vm.frames.length;
+    await list(vm, [bluefin]);
+    const first = (await vm.next((f) => f.t === 'listed', 2000, fromVm)).nodes.find((n: Any) => n.name === 'vm');
+    vm.ws.close();
+    await waitClosed(vm).catch(() => undefined);
+    const fromLaptop = laptop.frames.length;
+    await list(laptop, [bluefin]);
+    const toLaptop = await laptop.next((f) => f.t === 'listed', 2000, fromLaptop);
+    expect(toLaptop.nodes.map((n: Any) => n.name)).toEqual(['server', 'vm', 'laptop']);
+    expect(toLaptop.nodes[1]).toEqual(first);
+    expect(await storedListings('vm')).toEqual([bluefin]);
+  });
+
+  it('On every change, a key included: a reserved name back with another key of its reservation — the nodes listed beside it get the list with its new `sign`, and it keeps its listings', async () => {
+    const [k1, k2] = [await freshKey(), await freshKey()];
+    const raw = JSON.parse((env as Any).HUB_CONFIG);
+    raw.reserved['rotor'] = { sign: [{ key: k1.x }, { key: k2.x }] };
+    await withConfig(raw, async () => {
+      const [server] = await unlisted('server');
+      const bluefin = await BLUEFIN;
+      const before = await login('rotor', k1);
+      await list(server, [bluefin]);
+      await list(before, [bluefin]);
+      const [{ since }] = await sql(`SELECT since FROM listings WHERE org = ? AND name = 'rotor'`, bluefin);
+      const fromServer = server.frames.length;
+      const after = await login('rotor', k2); // the operator's rotation: the binding moves to the second key
+      const f = await server.next((x) => x.t === 'listed', 2000, fromServer);
+      expect(f.nodes.find((n: Any) => n.name === 'rotor')).toEqual({ name: 'rotor', sign: k2.x, box: expect.any(String), since: new Date(since).toISOString() });
+      expect((await after.next((x) => x.t === 'listed')).nodes.find((n: Any) => n.name === 'rotor').sign, 'and to itself, after its hello').toBe(k2.x);
+      expect(after.frames.findIndex(hello)).toBeLessThan(after.frames.findIndex((x) => x.t === 'listed'));
+      expect(await storedListings('rotor')).toEqual([bluefin]);
+      // The same key again changes no list: nobody hears anything.
+      const fromAgain = server.frames.length;
+      await login('rotor', k2);
+      await settle();
+      expect(listedFrames(server, fromAgain)).toEqual([]);
+      await sql(`DELETE FROM listings WHERE name = 'rotor'`);
+    });
+  });
+
+  it('A stranger: an installation that is not listed under the id receives no list that names `server` or `vm`', async () => {
+    const [server, vm, stray] = await unlisted('server', 'vm', 'stray');
+    const from = stray.frames.length;
+    await list(server, [await BLUEFIN]);
+    await list(vm, [await BLUEFIN]);
+    await list(server, [await BLUEFIN, await HARBOR]);
+    await settle();
+    expect(listedFrames(stray, from)).toEqual([]);
+    expect(JSON.stringify(stray.frames)).not.toMatch(/"(server|vm)"/);
+  });
+
+  it('Two organisations at one provider: `server` under Bluefin’s id and `stray` under Harbor’s are not listed to each other', async () => {
+    const [server, stray] = await unlisted('server', 'stray');
+    const [bluefin, harbor] = [await BLUEFIN, await HARBOR];
+    expect(bluefin).not.toBe(harbor);
+    const [fromServer, fromStray] = [server.frames.length, stray.frames.length];
+    await list(server, [bluefin]);
+    await list(stray, [harbor]);
+    await settle();
+    expect(listedFrames(server, fromServer).map((f) => [f.org, f.nodes.map((n: Any) => n.name)])).toEqual([[bluefin, ['server']]]);
+    expect(listedFrames(stray, fromStray).map((f) => [f.org, f.nodes.map((n: Any) => n.name)])).toEqual([[harbor, ['stray']]]);
+  });
+
+  it('A newcomer a lying directory misled: `vm` is listed under its entry’s id, and neither `server` nor `laptop` is listed to it, nor it to them', async () => {
+    const [server, laptop, vm] = await unlisted('server', 'laptop', 'vm');
+    const [bluefin, lied] = [await BLUEFIN, await LIED];
+    await list(server, [bluefin]);
+    await list(laptop, [bluefin]);
+    const [fromServer, fromLaptop, fromVm] = [server.frames.length, laptop.frames.length, vm.frames.length];
+    await list(vm, [lied]);
+    await settle();
+    expect(listedFrames(vm, fromVm)).toEqual([{ t: 'listed', org: lied, nodes: [expect.objectContaining({ name: 'vm' })] }]);
+    expect(listedFrames(server, fromServer)).toEqual([]);
+    expect(listedFrames(laptop, fromLaptop)).toEqual([]);
+  });
+
+  it('What the hub keeps: names, organisation ids, public keys and times — no proof, person, group or ask', async () => {
+    const [server, vm] = await unlisted('server', 'vm');
+    const bluefin = await BLUEFIN;
+    await list(server, [bluefin]);
+    await list(vm, [bluefin]);
+    expect((await sql(`PRAGMA table_info(listings)`)).map((c: Any) => c.name)).toEqual(['org', 'name', 'box', 'since']);
+    const rows = await sql(`SELECT * FROM listings WHERE org = ? ORDER BY name`, bluefin);
+    expect(rows).toEqual([
+      { org: bluefin, name: 'server', box: boxes.server, since: expect.any(Number) },
+      { org: bluefin, name: 'vm', box: boxes.vm, since: expect.any(Number) },
+    ]);
+    // The signing key is the name's own, kept once, in `names`.
+    expect(await sql(`SELECT name, key FROM names WHERE name IN ('server', 'vm') ORDER BY name`)).toEqual([
+      { name: 'server', key: (await nodeKeys.server).x },
+      { name: 'vm', key: (await nodeKeys.vm).x },
+    ]);
+  });
+
+  it('A withdrawal: an empty set withdraws every listing, and the nodes listed beside it get their list without it', async () => {
+    const [server, vm] = await unlisted('server', 'vm');
+    const bluefin = await BLUEFIN;
+    await list(server, [bluefin]);
+    await list(vm, [bluefin]);
+    const [fromServer, fromVm] = [server.frames.length, vm.frames.length];
+    await list(vm, []);
+    expect((await server.next((f) => f.t === 'listed', 2000, fromServer)).nodes.map((n: Any) => n.name)).toEqual(['server']);
+    await settle();
+    expect(listedFrames(vm, fromVm), 'a node listed nowhere hears nothing').toEqual([]);
+    expect(await storedListings('vm')).toEqual([]);
+  });
+
+  it('A new box key: the listing keeps its time, and the nodes listed there get the new key', async () => {
+    const [server, vm] = await unlisted('server', 'vm');
+    const bluefin = await BLUEFIN;
+    await list(server, [bluefin]);
+    await list(vm, [bluefin]);
+    const [before] = await sql(`SELECT since FROM listings WHERE org = ? AND name = 'vm'`, bluefin);
+    const fromServer = server.frames.length;
+    const rotated = boxKey();
+    vm.send({ t: 'listing', orgs: [bluefin], box: rotated });
+    const f = await server.next((x) => x.t === 'listed', 2000, fromServer);
+    expect(f.nodes.find((n: Any) => n.name === 'vm').box).toBe(rotated);
+    expect(await sql(`SELECT since FROM listings WHERE org = ? AND name = 'vm'`, bluefin)).toEqual([before]);
+    await list(vm, [bluefin]); // back to its key for the other tests
+  });
+
+  it('A node in no organisation, an old client among them: it never lists itself, so its frames are unchanged — no `listed`, whatever the others list', async () => {
+    const home = await login('home');
+    const hello = home.frames.find((f) => f.t === 'hello')!;
+    expect(Object.keys(hello).sort()).toEqual(['now', 'online', 'removed', 't']);
+    const from = home.frames.length;
+    const [server, vm] = await unlisted('server', 'vm');
+    await list(server, [await BLUEFIN]);
+    await list(vm, [await BLUEFIN, await HARBOR]);
+    await list(vm, []);
+    await settle();
+    expect(home.frames.slice(from)).toEqual([]);
+  });
+
+  it('Limits: at most 16 listings per name, the oldest kept — a newer listing is refused, never an older one dropped', async () => {
+    const [laptop] = await unlisted('laptop');
+    const ids = (await Promise.all(Array.from({ length: 20 }, (_, i) => orgIdOf(`limit ${i}`)))).sort();
+    await list(laptop, ids, ids.slice(0, 16));
+    await list(laptop, ids, ids.slice(0, 16)); // the 16 it holds stay; the four new ones are refused again
+    // One withdrawn, two new: the first new one (in the set's order) takes the free place, the second is refused.
+    const next = [...ids.slice(1, 16), ids[17]!, ids[18]!];
+    await list(laptop, next, [...ids.slice(1, 16), ids[17]!]);
+    await list(laptop, []);
+  });
+
+  it('Limits: at most 1000 names per organisation id, the oldest kept — a newcomer beyond them is not listed and hears nothing', async () => {
+    const full = await orgIdOf('a full organisation');
+    await inHub((_i, state) => {
+      for (let i = 0; i < 1000; i++) state.storage.sql.exec(`INSERT INTO listings (org, name, box, since) VALUES (?, ?, ?, ?)`, full, `filler-${i}`, boxes.stray, i);
+    });
+    const [laptop] = await unlisted('laptop');
+    const from = laptop.frames.length;
+    await list(laptop, [full, await BLUEFIN], [await BLUEFIN]);
+    await settle();
+    expect(listedFrames(laptop, from).map((f) => f.org)).toEqual([await BLUEFIN]);
+    expect((await sql(`SELECT COUNT(*) AS c FROM listings WHERE org = ?`, full))[0].c).toBe(1000);
+    await sql(`DELETE FROM listings WHERE org = ?`, full);
+    await list(laptop, []);
+  });
+
+  it('Removal: a removed name’s listings go with it, and the nodes listed beside it get their list without it', async () => {
+    const [server] = await unlisted('server');
+    const bluefin = await BLUEFIN;
+    await list(server, [bluefin]);
+    const gone = await login('vm-gone', await freshKey(), { ip: '192.0.2.210' });
+    await list(gone, [bluefin, await HARBOR]);
+    const fromServer = server.frames.length;
+    await inHub((instance) => instance.alignWithConfig({ ...config(), reserved: { ...config().reserved, 'vm-gone': null } }));
+    expect(await waitClosed(gone)).toEqual({ code: 4003, reason: 'removed' });
+    expect((await server.next((f) => f.t === 'listed', 2000, fromServer)).nodes.map((n: Any) => n.name)).toEqual(['server']);
+    expect(await storedListings('vm-gone')).toEqual([]);
+  });
+
+  it('Removal by release: a name silent for the idle days, and a name whose key moved to a reserved name — their listings go, and the nodes listed beside them get their list without them', async () => {
+    const [server] = await unlisted('server');
+    const bluefin = await BLUEFIN;
+    await list(server, [bluefin]);
+    // Idle: released by the alarm.
+    const idle = await login('vm-idle', await freshKey(), { ip: '192.0.2.213' });
+    await list(idle, [bluefin]);
+    idle.ws.close();
+    await waitClosed(idle).catch(() => undefined);
+    await sql(`UPDATE names SET last_seen = ? WHERE name = 'vm-idle'`, Date.now() - 181 * 86_400_000);
+    let fromServer = server.frames.length;
+    await runDurableObjectAlarm(stub());
+    expect(await sql(`SELECT reason FROM removed WHERE name = 'vm-idle'`)).toEqual([{ reason: 'released' }]);
+    expect((await server.next((f) => f.t === 'listed', 2000, fromServer)).nodes.map((n: Any) => n.name)).toEqual(['server']);
+    expect(await storedListings('vm-idle')).toEqual([]);
+    // Moved: the key that held `vm-moved` authenticates for a name the operator reserved for it.
+    const k = await freshKey();
+    const moved = await login('vm-moved', k, { ip: '192.0.2.214' });
+    await list(moved, [bluefin]);
+    const raw = JSON.parse((env as Any).HUB_CONFIG);
+    raw.reserved['vm-reserved'] = { sign: [{ key: k.x }] };
+    await withConfig(raw, async () => {
+      fromServer = server.frames.length;
+      await login('vm-reserved', k);
+      expect(await waitClosed(moved)).toEqual({ code: 4003, reason: 'removed' });
+      expect((await server.next((f) => f.t === 'listed', 2000, fromServer)).nodes.map((n: Any) => n.name)).toEqual(['server']);
+      expect(await storedListings('vm-moved')).toEqual([]);
+      expect(await storedListings('vm-reserved'), 'the reserved name starts listed nowhere').toEqual([]);
+    });
+  });
+
+  it('A name bound afresh starts with no listings: rows an earlier hub release left under a name it removed are not the next holder’s', async () => {
+    const [server] = await unlisted('server');
+    const bluefin = await BLUEFIN;
+    await list(server, [bluefin]);
+    // What a rolled-back release leaves: listing rows under names that no longer exist.
+    for (const name of ['reborn', 'reborn-r']) await sql(`INSERT INTO listings (org, name, box, since) VALUES (?, ?, ?, 1)`, bluefin, name, boxes.stray);
+    const claimed = await login('reborn', await freshKey(), { ip: '192.0.2.215' });
+    expect(claimed.frames.find(hello)).toBeDefined();
+    expect(await storedListings('reborn')).toEqual([]);
+    const k = await freshKey();
+    const raw = JSON.parse((env as Any).HUB_CONFIG);
+    raw.reserved['reborn-r'] = { sign: [{ key: k.x }] };
+    await withConfig(raw, async () => {
+      const bound = await login('reborn-r', k);
+      expect(bound.frames.find(hello)).toBeDefined();
+      expect(await storedListings('reborn-r')).toEqual([]);
+    });
+    const fromServer = server.frames.length;
+    await list(server, []);
+    await list(server, [bluefin]);
+    expect((await server.next((f) => f.t === 'listed', 2000, fromServer)).nodes.map((n: Any) => n.name)).toEqual(['server']);
+  });
+
+  it('A `listing` before authentication closes the socket (`not authenticated`); a malformed one on an authenticated socket is ignored, as any frame the hub does not know', async () => {
+    const [vm] = await unlisted('vm');
+    const bluefin = await BLUEFIN;
+    const eager = await connect({ as: 'vm', ip: '192.0.2.201' });
+    await eager.next((f) => f.t === 'challenge');
+    eager.send({ t: 'listing', orgs: [bluefin], box: boxes.vm });
+    expect(await waitClosed(eager)).toEqual({ code: 4003, reason: 'not authenticated' });
+    expect(await storedListings('vm')).toEqual([]);
+    const from = vm.frames.length;
+    for (const bad of [{ orgs: ['bluefin'], box: boxes.vm }, { orgs: [bluefin] }, { orgs: bluefin, box: boxes.vm }, { orgs: [bluefin], box: 'short' }]) vm.send({ t: 'listing', ...bad });
+    await settle();
+    expect(vm.closed).toBeUndefined();
+    expect(vm.frames.slice(from)).toEqual([]);
+    expect(await storedListings('vm')).toEqual([]);
+    await list(vm, [bluefin]); // the connection is still the node's
+    await list(vm, []);
+  });
+
+  it('A frame naming thousands of ids costs no query past the name’s 16: the per-name limit is checked first', async () => {
+    const box = boxes.stray;
+    const r = await inHub((_i, state) => {
+      let statements = 0;
+      const counting = { exec: (q: string, ...a: unknown[]) => (statements++, state.storage.sql.exec(q, ...a)) };
+      const store = new HubStore(counting as Any);
+      const ids = Array.from({ length: 2000 }, (_, i) => `flood-id-${i}`);
+      const { changed, refused } = store.setListings('flood-l', ids, box, 1);
+      state.storage.sql.exec(`DELETE FROM listings WHERE name = 'flood-l'`);
+      return { statements, changed: changed.length, refused: refused.length };
+    });
+    expect(r).toMatchObject({ changed: LISTINGS_PER_NAME, refused: 2000 - LISTINGS_PER_NAME });
+    // One read of the name's listings, then a count and an insert for each of the 16 it takes.
+    expect(r.statements).toBe(1 + 2 * LISTINGS_PER_NAME);
+  });
+
+  it('Under the `allow` throttle, with a budget of its own: ten allow lists and a listing leave the connection open; the eleventh listing in 10 minutes closes it', async () => {
+    const c = await login('laptop-t', await freshKey(), { ip: '192.0.2.211' });
+    const bluefin = await BLUEFIN;
+    for (let i = 0; i < 10; i++) await allow(c, i % 2 ? [] : ['home']);
+    await list(c, [bluefin]); // the eleventh list of the window, the first listing
+    await settle();
+    expect(c.closed, 'a member re-sending its allow list as nodes come and go is not closed for its listing').toBeUndefined();
+    for (let i = 1; i < 10; i++) await list(c, i % 2 ? [] : [bluefin]);
+    expect(c.closed).toBeUndefined();
+    c.send({ t: 'listing', orgs: [await HARBOR], box: boxKey() });
+    expect(await waitClosed(c)).toEqual({ code: 4003, reason: 'allow throttled' });
+    expect(await storedListings('laptop-t')).toEqual([]);
+  });
+});
+
+describe('Presence, with listings', () => {
+  it('Listed under one organisation id: `vm` learns the name `server` from the hub’s list, and an installation not listed there learns neither name', async () => {
+    const [server, vm, stray] = await unlisted('server', 'vm', 'stray');
+    const fromStray = stray.frames.length;
+    await list(server, [await BLUEFIN]);
+    const fromVm = vm.frames.length;
+    await list(vm, [await BLUEFIN]);
+    expect((await vm.next((f) => f.t === 'listed', 2000, fromVm)).nodes.map((n: Any) => n.name)).toContain('server');
+    await settle();
+    expect(JSON.stringify(stray.frames.slice(fromStray))).not.toMatch(/server|"vm"/);
+    // Being listed routes nothing: the hub's routing and presence stay with the allow lists.
+    await allow(vm, []);
+    const e = envelope('server', 'vm');
+    server.send({ t: 'send', env: e });
+    expect(await server.next((f) => f.t === 'rejected' && f.id === e.id)).toEqual({ t: 'rejected', id: e.id, reason: 'unknown installation' });
+    for (const c of [server, vm]) await list(c, []);
+  });
+});
+
+describe('Storage, with listings', () => {
+  it('a store at version 2 migrates to version 3: it gains the listings table and keeps its names, outboxes and allow lists', async () => {
+    await login('home');
+    // A version-2 store's other rows, under a name no other test uses.
+    await sql(`INSERT INTO outbox (installation, seq, env_id, sender, size, routed_at, expires_at, env) VALUES ('kestrel-m', 1, 'e-m', 'home', 2, 0, ?, '{}')`, Date.now() + 86_400_000);
+    await sql(`INSERT INTO allow (installation, peer) VALUES ('kestrel-m', 'home')`);
+    const kept = async (): Promise<Any[]> => [await sql(`SELECT name, key FROM names ORDER BY name`), await sql(`SELECT * FROM outbox WHERE installation = 'kestrel-m'`), await sql(`SELECT * FROM allow WHERE installation = 'kestrel-m'`)];
+    const before = await kept();
+    expect(before[1]).toHaveLength(1);
+    const migrated = await inHub((instance, state) => {
+      state.storage.sql.exec(`UPDATE meta SET v = '2' WHERE k = 'schema_version'`);
+      state.storage.sql.exec(`DROP TABLE listings`);
+      return instance.store.migrate();
+    });
+    expect(migrated).toEqual({ from: 2, to: 3 });
+    expect(await sql(`SELECT v FROM meta WHERE k = 'schema_version'`)).toEqual([{ v: '3' }]);
+    expect((await sql(`PRAGMA table_info(listings)`)).map((c: Any) => c.name)).toEqual(['org', 'name', 'box', 'since']);
+    expect(await kept()).toEqual(before);
+    expect(await inHub((instance) => instance.store.migrate()), 'nothing to run at the current version').toBeUndefined();
+    await sql(`DELETE FROM outbox WHERE installation = 'kestrel-m'`);
+    await sql(`DELETE FROM allow WHERE installation = 'kestrel-m'`);
+  });
+});
+
+// ── OpenSpec `organisation-membership`: the hub's directory (tasks 4.1, 4.2) ───────────────────────
+const ENTRY = { name: 'bluefin', issuer: 'https://id.bluefin.example', clientId: 'aven-nodes', operators: 'aven-operators' };
+const withOrgs = (orgs: Any): string => JSON.stringify({ ...JSON.parse((env as Any).HUB_CONFIG), orgs });
+/** A request to the Worker itself, with the configuration `cfg` (default: the test one) and no object unless `object`. */
+async function worker(path: string, o: { cfg?: string; method?: string; object?: boolean } = {}): Promise<Response> {
+  const w = (await import('../src/index.js')).default as Any;
+  const ctx = createExecutionContext();
+  // Without the object's binding: a request that woke the object would throw instead of answering.
+  const e = { ...(env as Any), ...(o.cfg !== undefined ? { HUB_CONFIG: o.cfg } : {}), ...(o.object ? {} : { HUB: undefined }) };
+  const res = await w.fetch(new Request(`https://hub.example${path}`, { method: o.method ?? 'GET' }), e, ctx);
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+
+describe('The hub’s directory serves the entries its operator wrote', () => {
+  it('Every existing configuration parses as before: no `orgs` key, nothing new in what it parses to', () => {
+    const base = JSON.parse((env as Any).HUB_CONFIG);
+    for (const raw of [base, { ...base, registration: 'closed' }, { ...base, limits: { allowMax: 2 } }, { ...base, reserved: { ...base.reserved, northwind: null } }, {}]) {
+      expect(Object.keys(parseHubConfig(JSON.stringify(raw))).sort(), JSON.stringify(raw)).toEqual(['limits', 'registration', 'reserved']);
+    }
+    // The same five shapes with made-up keys, against what the parser before `orgs` made of them (recorded by
+    // running it): the same values, the same text.
+    const K1 = 'A'.repeat(43);
+    const K2 = 'w'.repeat(43);
+    const shape = { registration: 'open', reserved: { home: { sign: [{ key: K1 }] }, bluefin: { sign: [{ key: K2, notAfter: '2020-01-01T00:00:00Z' }, { key: K1.slice(0, 42) + 'E' }] }, mallory: null } };
+    const reserved = `"home":[{"key":"${K1}"}],"bluefin":[{"key":"${K2}","notAfter":"2020-01-01T00:00:00Z"},{"key":"${K1.slice(0, 42)}E"}],"mallory":null`;
+    const limits = (allowMax: number): string => `{"claimsPerIpPerDay":5,"idleDays":180,"pairEnvelopes":200,"pairBytes":10485760,"backlogEnvelopes":1000,"backlogBytes":52428800,"allowMax":${allowMax}}`;
+    const before: [unknown, string][] = [
+      [shape, `{"registration":"open","reserved":{${reserved},"local":null,"hub":null},"limits":${limits(1000)}}`],
+      [{ ...shape, registration: 'closed' }, `{"registration":"closed","reserved":{${reserved},"local":null,"hub":null},"limits":${limits(1000)}}`],
+      [{ ...shape, limits: { allowMax: 2 } }, `{"registration":"open","reserved":{${reserved},"local":null,"hub":null},"limits":${limits(2)}}`],
+      [{ ...shape, reserved: { ...shape.reserved, northwind: null } }, `{"registration":"open","reserved":{${reserved},"northwind":null,"local":null,"hub":null},"limits":${limits(1000)}}`],
+      [{}, `{"registration":"open","reserved":{"local":null,"hub":null},"limits":${limits(1000)}}`],
+    ];
+    for (const [raw, parsed] of before) expect(JSON.stringify(parseHubConfig(JSON.stringify(raw))), JSON.stringify(raw)).toBe(parsed);
+  });
+
+  it('A known organisation: `GET /orgs/bluefin` answers that entry as JSON, its defaults filled in, without waking the object', async () => {
+    const res = await worker('/orgs/bluefin', { cfg: withOrgs({ bluefin: ENTRY }) });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/json');
+    expect(await res.json()).toEqual({ ...ENTRY, groupsClaim: 'groups', signInHours: 12 });
+    expect(parseHubConfig(withOrgs({ bluefin: { ...ENTRY, groupsClaim: 'roles', signInHours: 4 } })).orgs?.bluefin).toMatchObject({ groupsClaim: 'roles', signInHours: 4 });
+  });
+
+  it('Nothing to list: `GET /orgs/harbor`, which the configuration does not hold, and `GET /orgs/` answer 404 with the same body', async () => {
+    const cfg = withOrgs({ bluefin: ENTRY });
+    const answers = [];
+    for (const path of ['/orgs/harbor', '/orgs/', '/orgs', '/orgs/constructor', '/orgs/bluefin/', '/orgs/BLUEFIN', '/nowhere']) {
+      const res = await worker(path, { cfg });
+      answers.push([path, res.status, await res.text()]);
+    }
+    // No request adds or changes an entry: every method but GET is an unknown path.
+    for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', 'HEAD']) {
+      const res = await worker('/orgs/bluefin', { cfg, method });
+      answers.push([`${method} /orgs/bluefin`, res.status, await res.text()]);
+    }
+    for (const a of answers) expect(a.slice(1), String(a[0])).toEqual([404, 'not found']);
+    expect(parseHubConfig(cfg).orgs, 'and the configuration is as it was').toEqual({ bluefin: { ...ENTRY, groupsClaim: 'groups', signInHours: 12 } });
+  });
+
+  it('Dot segments resolve before the directory is asked: they reach the entries it serves and nothing else', async () => {
+    const cfg = withOrgs({ bluefin: ENTRY });
+    const entry = await worker('/orgs/../orgs/bluefin', { cfg });
+    expect([entry.status, await entry.json()]).toEqual([200, { ...ENTRY, groupsClaim: 'groups', signInHours: 12 }]);
+    for (const path of ['/orgs/%2e%2e/orgs/harbor', '/orgs/..%2Fhealth', '/orgs/bluefin%2F..', '/orgs/%2e%2e', '/orgs/.']) {
+      const res = await worker(path, { cfg });
+      expect([res.status, await res.text()], path).toEqual([404, 'not found']);
+    }
+  });
+
+  it('Organisations are not installations: an installation holds the hub name `bluefin`, the configuration no organisation — 404, and it keeps connecting', async () => {
+    const first = await login('bluefin');
+    expect(first.frames.find(hello)).toBeDefined();
+    const res = await worker('/orgs/bluefin');
+    expect([res.status, await res.text()]).toEqual([404, 'not found']);
+    const again = await login('bluefin');
+    expect(again.frames.find(hello)).toBeDefined();
+    // The same with a directory that holds other organisations, not `bluefin`.
+    const HARBOR_ENTRY = { name: 'harbor', issuer: 'https://id.harbor.example', clientId: 'aven-nodes', operators: 'aven-operators' };
+    const cfg = withOrgs({ harbor: HARBOR_ENTRY });
+    expect((await worker('/orgs/harbor', { cfg })).status).toBe(200);
+    const other = await worker('/orgs/bluefin', { cfg });
+    expect([other.status, await other.text()]).toEqual([404, 'not found']);
+    await withConfig(JSON.parse(cfg), async () => {
+      const under = await login('bluefin');
+      expect(under.frames.find(hello)).toBeDefined();
+    });
+  });
+
+  it('A bad entry: `orgs.bluefin` with an `http` issuer — no connection admitted, an error naming the entry logged, the health check failing', async () => {
+    const bad = { ...JSON.parse((env as Any).HUB_CONFIG), orgs: { bluefin: { ...ENTRY, issuer: 'http://id.bluefin.example' } } };
+    expect(() => parseHubConfig(JSON.stringify(bad))).toThrow(/orgs\.bluefin: .*`issuer`/);
+    const lines: Any[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void lines.push(JSON.parse(String(a[0]))));
+    try {
+      expect((await worker('/health', { cfg: JSON.stringify(bad) })).status).toBe(503);
+      expect((await worker('/orgs/bluefin', { cfg: JSON.stringify(bad) })).status, 'a directory that does not parse serves nothing').toBe(503);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(lines[0]).toMatchObject({ event: 'hub.config.invalid', error: expect.stringMatching(/orgs\.bluefin/) });
+    await withConfig(bad, async () => {
+      const c = await login('home');
+      expect(await waitClosed(c)).toEqual({ code: 4003, reason: 'bad config' });
+    });
+  });
+
+  it('An entry is validated as a node validates one: a misspelt field, a word of the rules, an entry filed under another name', () => {
+    const { operators, ...rest } = ENTRY;
+    expect(() => parseHubConfig(withOrgs({ bluefin: { ...rest, operator: operators } }))).toThrow(/orgs\.bluefin: .*`operator`.*`operators`/);
+    expect(() => parseHubConfig(withOrgs({ session: { ...ENTRY, name: 'session' } }))).toThrow(/orgs\.session: .*begins a rule's text form/);
+    expect(() => parseHubConfig(withOrgs({ harbor: ENTRY }))).toThrow(/orgs\.harbor holds the entry of "bluefin"/);
+    expect(() => parseHubConfig(withOrgs([ENTRY]))).toThrow(/orgs must be an object/);
+    expect(parseHubConfig(withOrgs({})).orgs).toEqual({});
+  });
+});
+
+// ── docs/hub.md: the `HUB_CONFIG` the page documents (OpenSpec `organisation-membership` 4.5) ──────────────────────
+// The page's example with a directory is what an operator pastes into the secret: it must be a configuration this hub
+// runs, whose directory serves the entry it names and no other. Read as text through Vite's `?raw` (workerd has no
+// file system); the `as string` keeps TypeScript from resolving a Markdown module, and is gone before Vite sees it.
+describe('The configuration docs/hub.md documents', () => {
+  it('Its directory example parses, passes the health check, and `GET /orgs/bluefin` serves the entry it names with its defaults', async () => {
+    const page = ((await import('../../docs/hub.md?raw' as string)) as { default: string }).default;
+    const examples = [...page.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1]!).filter((j) => j.includes('"orgs"'));
+    expect(examples, 'one documented HUB_CONFIG with a directory').toHaveLength(1);
+    const cfg = examples[0]!;
+    const entry = parseHubConfig(cfg).orgs?.bluefin;
+    expect(entry).toMatchObject({ name: 'bluefin', groupsClaim: 'groups', signInHours: 12 });
+    expect((await worker('/health', { cfg })).status).toBe(200);
+    const res = await worker('/orgs/bluefin', { cfg });
+    expect([res.status, await res.json()]).toEqual([200, entry]);
+    const other = await worker('/orgs/harbor', { cfg });
+    expect([other.status, await other.text()]).toEqual([404, 'not found']);
   });
 });

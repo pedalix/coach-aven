@@ -1,0 +1,430 @@
+{
+  "newTool": {
+    "text": "🛠 Proposed change: shop on server",
+    "blocks": [
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "*🛠 Proposed change:* `shop` on `server`"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "• define `tracker` at `https://tracker.bluefin.example/mcp` (with a query, not shown)"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "    ◦ headers: `Authorization`, `X-Org-Id`, `Accept`"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "    ◦ secrets, kept on `server`: `TOKEN` set, `ORG_ID` *not set* — `aven secret set tracker ORG_ID` there"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "• plug `tracker`"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "Tools of `shop`: `monitoring`, `orders` → `monitoring`, `orders`, `tracker`"
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "Asked by <@U0SAM>. Nothing changes until somebody who may make this change applies it."
+          }
+        ]
+      },
+      {
+        "type": "actions",
+        "elements": [
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "Apply"
+            },
+            "style": "primary",
+            "action_id": "proposal_apply",
+            "value": "a1a1a1a1a1a1a1a1a1a1a1a1"
+          },
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "Dismiss"
+            },
+            "action_id": "proposal_dismiss",
+            "value": "a1a1a1a1a1a1a1a1a1a1a1a1"
+          }
+        ]
+      }
+    ]
+  },
+  "otherNode": {
+    "text": "🛠 Proposed change: clientsite on vm",
+    "blocks": [
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "*🛠 Proposed change:* `clientsite` on `vm`"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "• plug `server/monitoring`"
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "Asked by <@U0OWEN>. Nothing changes until somebody who may make this change applies it."
+          }
+        ]
+      },
+      {
+        "type": "actions",
+        "elements": [
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "Apply"
+            },
+            "style": "primary",
+            "action_id": "proposal_apply",
+            "value": "b2b2b2b2b2b2b2b2b2b2b2b2"
+          },
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "Dismiss"
+            },
+            "action_id": "proposal_dismiss",
+            "value": "b2b2b2b2b2b2b2b2b2b2b2b2"
+          }
+        ]
+      }
+    ]
+  },
+  "undo": {
+    "text": "🛠 Proposed change: shop on server",
+    "blocks": [
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "*🛠 Proposed change:* `shop` on `server`"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "• undo the last change of `shop`"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "Tools of `shop`: `monitoring`, `orders`, `tracker` → `monitoring`, `orders`"
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "Asked in a session nobody owns. Nothing changes until somebody who may make this change applies it."
+          }
+        ]
+      },
+      {
+        "type": "actions",
+        "elements": [
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "Apply"
+            },
+            "style": "primary",
+            "action_id": "proposal_apply",
+            "value": "c3c3c3c3c3c3c3c3c3c3c3c3"
+          },
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "Dismiss"
+            },
+            "action_id": "proposal_dismiss",
+            "value": "c3c3c3c3c3c3c3c3c3c3c3c3"
+          }
+        ]
+      }
+    ]
+  },
+  "addProject": {
+    "text": "🛠 Proposed change: clientsite on vm",
+    "blocks": [
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "*🛠 Proposed change:* `clientsite` on `vm`"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "• add `clientsite` in the context of `bluefin`"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "    ◦ repositories: `bluefin/clientsite`, `bluefin/clientsite-theme`"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "    ◦ plugs in: `server/monitoring`"
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "Asked by <@U0OWEN>. Nothing changes until somebody who may make this change applies it."
+          }
+        ]
+      },
+      {
+        "type": "actions",
+        "elements": [
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "Apply"
+            },
+            "style": "primary",
+            "action_id": "proposal_apply",
+            "value": "d4d4d4d4d4d4d4d4d4d4d4d4"
+          },
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "Dismiss"
+            },
+            "action_id": "proposal_dismiss",
+            "value": "d4d4d4d4d4d4d4d4d4d4d4d4"
+          }
+        ]
+      }
+    ]
+  },
+  "undoAdd": {
+    "text": "🛠 Proposed change: ops on server",
+    "blocks": [
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "*🛠 Proposed change:* `ops` on `server`"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "• undo the add of `ops`"
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "Asked by <@U0MIRA>. Nothing changes until somebody who may make this change applies it."
+          }
+        ]
+      },
+      {
+        "type": "actions",
+        "elements": [
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "Apply"
+            },
+            "style": "primary",
+            "action_id": "proposal_apply",
+            "value": "e5e5e5e5e5e5e5e5e5e5e5e5"
+          },
+          {
+            "type": "button",
+            "text": {
+              "type": "plain_text",
+              "text": "Dismiss"
+            },
+            "action_id": "proposal_dismiss",
+            "value": "e5e5e5e5e5e5e5e5e5e5e5e5"
+          }
+        ]
+      }
+    ]
+  },
+  "applied": {
+    "text": "✅ Applied: shop on server",
+    "blocks": [
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "*✅ Applied:* `shop` on `server`"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "• define `tracker` at `https://tracker.bluefin.example/mcp` (with a query, not shown)"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "    ◦ headers: `Authorization`, `X-Org-Id`, `Accept`"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "    ◦ secrets, kept on `server`: `TOKEN` set, `ORG_ID` *not set* — `aven secret set tracker ORG_ID` there"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "• plug `tracker`"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "Tools of `shop`: `monitoring`, `orders` → `monitoring`, `orders`, `tracker`"
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "Asked by <@U0SAM> · Applied by <@U0MIRA> — running conversations keep their tools until they restart"
+          }
+        ]
+      }
+    ]
+  },
+  "dismissed": {
+    "text": "🚫 Dismissed: clientsite on vm",
+    "blocks": [
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "*🚫 Dismissed:* `clientsite` on `vm`"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "• plug `server/monitoring`"
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "Asked by <@U0OWEN> · Dismissed by <@U0OWEN>"
+          }
+        ]
+      }
+    ]
+  },
+  "expired": {
+    "text": "⌛ Expired: shop on server",
+    "blocks": [
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "*⌛ Expired:* `shop` on `server`"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "• undo the last change of `shop`"
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "Tools of `shop`: `monitoring`, `orders`, `tracker` → `monitoring`, `orders`"
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "Asked in a session nobody owns · Expired after seven days — nothing was changed"
+          }
+        ]
+      }
+    ]
+  }
+}

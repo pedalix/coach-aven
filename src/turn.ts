@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { avenSessionValue } from './gwtoken.js';
 import type { ChatDriver, ConvTarget, DriverFor, MsgRef } from './chat/driver.js';
+import type { ChatDriverName } from './chat/drivers.js';
 import { driverForKey } from './chat/surfaces.js';
 import type { MessageView } from './chat/views.js';
 import type { Config } from './config.js';
@@ -22,7 +23,9 @@ import { monoNow, STALE_HOLD_MARGIN_MS, stopCutWork, type SandboxUse } from './i
 import { MAX_SLACK_TEXT, errText, alertOps } from './chat/slack/blocks.js';
 import { QueueJournal } from './queuejournal.js';
 import { isThreadKey, threadRoot, slugOfBase, splitTeam } from './teamkeys.js';
-import type { HostCaller, HostServerRoute } from './hosttools.js';
+import { APPROVAL_MS, APPROVE, NOT_REACHABLE, approvalQuestion, checkedRoute, type CallVerdict, type HostCaller, type HostServerRoute, type JsonRpc } from './hosttools.js';
+import { noRule, noRuleSaid, type Authority, type SessionCall } from './authority.js';
+import { beforeAsking, formatThing, type Ask } from './rules.js';
 import { DraftStore } from './drafts.js';
 import { UsageLog, aggregateUsage, originUser, usageSummaryText, type TurnUsage } from './metering.js';
 import { RateLimitTracker, type RateLimitInfo } from './ratelimit.js';
@@ -42,6 +45,9 @@ export interface PendingQuestion {
   channel: string;
   ts: string;
   done: boolean;
+  // A risky call's approval (OpenSpec session-authority D7), not the agent's question: answered only through
+  // `answerApproval`, by somebody who may approve for the session; `by` is who did.
+  approval?: { may: (person: string) => boolean; update: (view: MessageView) => Promise<unknown>; by?: string };
 }
 
 // The slice of the question machinery the button handlers (events.ts) need: look up a
@@ -51,6 +57,11 @@ export interface QuestionRegistry {
   isCompleted(qid: string): boolean;
   answeredAll(entry: PendingQuestion): boolean;
   finalize(entry: PendingQuestion, qid: string): void;
+  // A click on a risky call's approval (session-authority D7), by `person` as the rules name a chat person, on the
+  // option `pick` (0 Approve, 1 Refuse): asked as `approve` on the session instead of the drive gate. Undefined when
+  // `qid` is no pending approval (the agent's own questions go on as before); a refusal's `why` is for the clicker
+  // alone, and the call keeps waiting.
+  answerApproval?(qid: string, person: string, pick: number): { ok: true } | { ok: false; why: string } | undefined;
 }
 
 
@@ -91,8 +102,8 @@ export interface TurnEngine {
   restartSession(key: string, project: ProjectConfig): Promise<void>;
   // ── agent messaging (agent-messaging D10, D11): what the deliverer sees of a conversation ──
   // The turn running on a key: when it started, whether it is automatic (TurnOpts.automatic), and
-  // how many task messages were folded into it.
-  turnOn(key: string): { turnId: string; startedAt: number; automatic: boolean; injected: number } | undefined;
+  // how many task messages were folded into it; who spoke it, when somebody did (turnSpeaker).
+  turnOn(key: string): { turnId: string; startedAt: number; automatic: boolean; injected: number; speaker?: string } | undefined;
   noteInjection(key: string): void;
   liveSession(key: string): ChatSession | undefined;
   // A `runAsk` turn (a one-off /aven answer, a tidy) runs on the key: it has no place for answers.
@@ -144,7 +155,8 @@ export type TurnOutcome = 'ok' | 'error' | 'canceled';
 
 export interface TurnOpts {
   // The person whose message started the turn (the platform's user id) — company-brain's answer log names who
-  // asked. Informational: nothing else reads it, and a turn replayed after a restart has none.
+  // asked. It is also the turn's speaker (turnSpeaker, OpenSpec session-authority D5): kept with the turn while it
+  // waits in the queue and while it runs, and given back to a turn replayed after a restart.
   asker?: string;
   ytDraftFor?: string;
   autoPost?: (text: string) => Promise<{ url: string; group: string }>;
@@ -185,6 +197,42 @@ export type TurnOrigin = { slug: string; taskId: string };
 // A conversation only its one person sees: a direct message, a command's own conversation.
 export const isPrivateKey = (key: string): boolean => /^(dm|cmd):/.test(splitTeam(key).base);
 export const isShadowKey = (key: string): boolean => splitTeam(key).base.startsWith('a2a:');
+
+/**
+ * The tool error a refused call reads (shared-tools D10): the reason's kind first — `not plugged in` (a reload took
+ * the tool out of the project), `not approved` (a risky call nobody who may approve approved), else `not allowed` —
+ * then the authority's reason.
+ */
+export function refusalText(why: string): string {
+  if (/ is not plugged into /.test(why)) return `not plugged in: ${why}`;
+  if (/ is risky, and /.test(why)) return `not approved: ${why}`;
+  return `not allowed: ${why}`;
+}
+
+// ── a session's owner and a turn's speaker (OpenSpec session-authority D5) ──────────────────────────────────────────
+// A person opens a thread, a direct message, `/aven <question>`'s own conversation or, with 🔧 Fix it, a PR's
+// `autofix:` conversation (only that button makes one: the autofix poller posts the button, it runs no turn); every
+// other key — a routine's `cron:`, another agent's `a2a:`, a poller's `review:`/`youtrack:` — is nobody's, and so is
+// a thread a routine or a poller opened: their turns carry no asker. Bucket 2: kept, and read by nothing until the
+// rules are on.
+const PERSONAL = /^(thread|dm|cmd|autofix):/;
+
+/**
+ * Who speaks a turn: its asker (the platform's user id); on `/aven <question>`'s conversation `cmd:<user>:<slug>`
+ * without one (that command names none, and its fallback runs without options) the user its key names. None on a key
+ * nobody owns, whoever is named.
+ */
+export function turnSpeaker(key: string, asker: string | undefined): string | undefined {
+  const { base } = splitTeam(key);
+  if (!PERSONAL.test(base)) return undefined;
+  return asker ?? (base.startsWith('cmd:') ? base.slice('cmd:'.length, base.lastIndexOf(':')) || undefined : undefined);
+}
+
+/** A user of a conversation as the rules name a chat person (ruletable.ts personOf): `<surface>:[<tenant>/]<user>`, the surface the key's or the installation's default. */
+export function personOfKey(key: string, user: string, defaultSurface: ChatDriverName): string {
+  const { surface, tenantId } = splitTeam(key); // the key's tenant is already none at home
+  return `${surface ?? defaultSurface}:${tenantId ? `${tenantId}/` : ''}${user}`;
+}
 
 // What the "🧭 Show steps" click renders: every step line the turn streamed (growing while
 // it runs — the array is shared with doTurn), how long it took (so far), and whether it
@@ -227,6 +275,13 @@ export interface TurnDeps {
   };
   // The idle stop's monotonic clock for the holds (idlestop.ts monoNow); tests pass a fake one.
   clock?: () => number;
+  // The installation's default chat surface (the run mode; root.ts passes it): the surface a session's owner is
+  // named with when its key names none (personOfKey). Absent: no owner is written — never a guessed one.
+  surface?: ChatDriverName;
+  // The node's authority (authority.ts; built with RULES=1 only): every tools/call a session makes on a server the
+  // bot serves is put to it first, with the turn's speaker, and a risky one waits for an approval in the turn's
+  // conversation (OpenSpec session-authority D6, D7). Absent: the routes go to the session as the router gives them.
+  authority?: Authority;
 }
 
 export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, deps: TurnDeps = {}): TurnEngine {
@@ -292,8 +347,17 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
   // The longest a turn's work runs: the watchdog kills at the hard cap, or at the soft deadline
   // when the hard cap is set below it (claudeSession.ts armDeadlines).
   const TURN_CAP_MS = Math.max(STREAM_MAX_MS, STREAM_HARD_MAX_MS);
-  // Agent messaging (D11): the turn running on each key, and every turn accepted per key.
-  const current = new Map<string, { turnId: string; startedAt: number; automatic: boolean; injected: number }>();
+  // Agent messaging (D11): the turn running on each key, and every turn accepted per key. With its speaker, when it
+  // has one (session-authority D5), and the routine it runs for (its calls are the routine's session's).
+  const current = new Map<string, { turnId: string; startedAt: number; automatic: boolean; injected: number; speaker?: string; routine?: string }>();
+  // The last turn each conversation ran, for what its session does after that turn settled (session-authority D5): a
+  // call the CLI makes on its own continues the turn, its speaker and its routine with it. In memory, so after a
+  // restart such a call has neither (in a session somebody owns it is refused); bounded as the trails.
+  const lastTurn = new Map<string, { speaker?: string; routine?: string }>();
+  const MAX_LAST_TURNS = 500;
+  // A session's owner, named on the write that creates its record (the store keeps the first: Store.patchChat).
+  const ownerOf = (key: string, speaker: string | undefined): string | undefined =>
+    speaker && deps.surface ? personOfKey(key, speaker, deps.surface) : undefined;
   const turnsByKey = new Map<string, Set<string>>();
 
   // Global concurrency cap on agent turns (multi-tenancy slice 4, "capacity"): pollers ×
@@ -495,11 +559,207 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       });
   }
 
+  // ── the calls the bot sees (OpenSpec session-authority D6, D7; only with `deps.authority`) ──────────────────────
+  // Where a running turn can ask a person: its conversation, while it runs, for a turn that asks the chat (a shadow
+  // conversation's turn answers another agent, its questions go to the asker). A risky call anywhere else — a shadow
+  // conversation, a one-off /aven answer, a turn a restart recovers, a turn the CLI runs on its own after one ended —
+  // has no conversation where somebody could approve it, and is refused at once. `canceled` is the turn's cancel,
+  // `ended` its settling: either ends every approval it still waits for.
+  interface ApprovalPlace {
+    turnId: string;
+    post: (view: MessageView) => Promise<MsgRef>;
+    update: (id: string, view: MessageView) => Promise<unknown>;
+    canceled: AbortSignal;
+    ended: AbortSignal;
+    track: (qid: string) => void;
+  }
+  const askHere = new Map<string, ApprovalPlace>();
+  type Approval = { ok: true; approver: string } | { ok: false; why: string };
+  let warnedUnchecked = false;
+
+  // Who speaks in a session now, as the rules name a person (as its owner is named), and the routine its turn runs
+  // for: the running turn's; a one-off ask's (its key names its person); that of the turn a restart recovers (its
+  // marker's); else the last turn the conversation ran — a call the CLI makes on its own after a turn settled (a
+  // background task's result, a wakeup) continues that turn (D5). None: nobody.
+  const turnNow = (key: string): { speaker?: string; routine?: string } => {
+    const c = current.get(key);
+    if (c) return c;
+    if (asking.has(key)) return { speaker: turnSpeaker(key, undefined) };
+    const inflight = store.getChat(key)?.inflight;
+    return inflight ? { speaker: inflight.speaker } : (lastTurn.get(key) ?? {});
+  };
+  // The session a call is made in, as the rules name it: its conversation key — but a routine's run, which runs in the
+  // thread of its parent message, is the routine's session `cron:<id>:<slug>` behind the same surface and workspace
+  // prefix: the key `fireRoutine` gives it and the authority knows (authority.ts `routineKey`).
+  const sessionOf = (key: string, slug: string, routine: string | undefined): string =>
+    routine === undefined ? key : `${key.slice(0, key.length - splitTeam(key).base.length)}cron:${routine}:${slug}`;
+
+  // The seam (D6): one tools/call of a session on a served route, decided in the session owner's name with one record
+  // line. This node's own tool: the authority's `sessionCall` — the speaker may write, the tool is plugged in, a risky
+  // call is approved, a rule lets the session call it. ANOTHER node's tool (`<node>/<name>`) is that node's to decide:
+  // `sessionAsk` checks here what this node checks, and the call goes out with the ask it gives (the carrier writes
+  // this node's line with the holder's answer, or the seam does when nothing could carry it). A risky call is first
+  // checked for everything an approval does not change, so nobody is asked to approve a call the node refuses
+  // anyway; then it waits for its approval (D7). A refusal reaches the agent as a tool error. The speaker is read
+  // when the call comes, before any wait: the turn that made the call is the one that speaks.
+  async function checkCall(key: string, slug: string, route: HostServerRoute, authority: Authority, fn: string, args: unknown): Promise<CallVerdict> {
+    const t = turnNow(key);
+    const speaker = ownerOf(key, t.speaker);
+    const node = authority.facts(Date.now()).node;
+    const remote = route.node !== undefined && route.node !== node;
+    const call: SessionCall = {
+      id: randomUUID(),
+      session: sessionOf(key, slug, t.routine),
+      tool: { kind: 'tool', name: route.name, ...(route.node !== undefined ? { node: route.node } : {}) },
+      ...(speaker ? { speaker } : {}),
+    };
+    // The ask's one line, for a call refused here after the authority's own checks passed: heard in the owner's name.
+    const refused = (why: string): CallVerdict => {
+      authority.record({ id: call.id, from: node, session: { id: call.session, project: '' }, act: 'call', on: call.tool, ...(speaker ? { speaker } : {}) }, { ok: false }, 'session', why);
+      return { ok: false, why };
+    };
+    // The route is the session's, built when it opened: a tool its holder marked risky since has no approval to wait
+    // for here (the CLI gives up on this route's call long before a person answers), and the authority would only
+    // say nobody approved. So the call is refused with what helps: a conversation started now waits for the approval.
+    if (!route.risky && authority.facts(Date.now()).risky(call.tool)) {
+      return refused(`not approved: \`${formatThing(call.tool)}\` waits for an approval since this conversation started; start a new conversation to call it`);
+    }
+    if (route.risky) {
+      const pre = beforeApproval(authority, call, remote);
+      if (pre !== undefined) return pre;
+      const a = await askApproval(key, call.session, route, authority, fn, args);
+      if (!a.ok) return refused(a.why);
+      call.approver = a.approver;
+    }
+    if (remote) {
+      const r = authority.sessionAsk(call);
+      if (!r.ok) return { ok: false, why: refusalText(r.why) };
+      // Nothing carried it (toolserve.ts `notReachable`): the call never left, and its line is this node's to write.
+      const unsent = (m: JsonRpc | undefined): boolean => {
+        const res = m?.result as { isError?: boolean; content?: { text?: unknown }[] } | undefined;
+        const text = res?.content?.[0]?.text;
+        return res?.isError === true && typeof text === 'string' && text.startsWith(`${NOT_REACHABLE}:`);
+      };
+      return { ok: true, sent: { ask: r.ask, org: r.org }, answered: (m) => void (unsent(m) && authority.record(r.ask, { ok: false }, 'session', NOT_REACHABLE)) };
+    }
+    const v = authority.sessionCall(call);
+    return v.ok ? { ok: true } : { ok: false, why: refusalText(v.why) };
+  }
+
+  // What a risky call is checked for before anybody is asked to approve it: `beforeAsking` but for the approval (the
+  // speaker may write, the tool is plugged in) and, for this node's own tool, a rule that lets the session call it. A
+  // refusal is decided here, in the authority's words, with the ask's one record line; undefined: ask for the approval.
+  function beforeApproval(authority: Authority, call: SessionCall, remote: boolean): CallVerdict | undefined {
+    const now = Date.now();
+    const f = authority.facts(now);
+    const s = { kind: 'session' as const, name: call.session };
+    const ask: Ask = { id: call.id, from: f.node, session: { id: call.session, project: f.sessionProject(s) }, act: 'call', on: call.tool, ...(call.speaker ? { speaker: call.speaker } : {}) };
+    if (!beforeAsking(ask, authority.table(now), { ...f, risky: () => false })) {
+      // The same check with no approver refuses for the same reason, words it, and records it.
+      const r = remote ? authority.sessionAsk(call) : authority.sessionCall(call);
+      return r.ok ? undefined : { ok: false, why: refusalText(r.why) };
+    }
+    if (remote || authority.check(ask, 'session').ok) return undefined;
+    authority.record(ask, { ok: false }, 'session', noRule(call.tool));
+    return { ok: false, why: refusalText(noRuleSaid(call.tool, ask.session?.project)) };
+  }
+
+  // A risky call's approval (D7), in the turn's thread: the `question` view shows the tool, the function and the
+  // arguments as they will be sent (the call goes on with exactly those: the seam hands the route the very message it
+  // showed), with Approve and Refuse; answered through `answerApproval` only, by somebody who may approve for
+  // `session`. Not approved: with no conversation, when the text does not fit the view (nobody is asked), on Refuse,
+  // after APPROVAL_MS, and when the turn is canceled or ends. A restart forgets the wait; the recovered turn that
+  // serves the call again has no conversation. Its id is no other process's: a card from before a restart, whose
+  // buttons still work, answers nothing a later bot asks.
+  function askApproval(key: string, session: string, route: HostServerRoute, authority: Authority, fn: string, args: unknown): Promise<Approval> {
+    const tool = route.node !== undefined ? `${route.node}/${route.name}` : route.name;
+    const here = askHere.get(key);
+    if (!here) return Promise.resolve({ ok: false, why: `not approved: \`${tool}\` waits for an approval, and this session has no conversation where somebody could give it` });
+    const question = approvalQuestion(tool, fn, args);
+    if (!question) return Promise.resolve({ ok: false, why: 'not approved: the call is too long to show whole in an approval, and nothing is approved unseen' });
+    return new Promise<Approval>((resolve) => {
+      const qid = `a${randomUUID()}`;
+      here.track(qid);
+      let settled = false;
+      const settle = (r: Approval): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        here.canceled.removeEventListener('abort', onCancel);
+        here.ended.removeEventListener('abort', onEnd);
+        resolve(r);
+      };
+      // Nobody's answer any more: the card says why, and the call is answered.
+      const close = (text: string, why: string): void => {
+        if (!entry.done) {
+          entry.done = true;
+          pendingQuestions.delete(qid);
+          markCompleted(qid);
+          if (entry.ts) void here.update(entry.ts, { kind: 'text', text }).catch(() => {});
+        }
+        settle({ ok: false, why });
+      };
+      const minutes = APPROVAL_MS / 60_000;
+      const timer = setTimeout(() => close(`⌛ Not approved within ${minutes} minutes`, `not approved: nobody approved the call within ${minutes} minutes`), APPROVAL_MS);
+      const onCancel = () => close('🚫 Canceled', 'not approved: the turn was canceled');
+      const onEnd = () => close('⌛ Question closed', 'not approved: the turn ended before anybody approved the call');
+      const entry: PendingQuestion = {
+        questions: [question],
+        picks: new Map(),
+        multi: false,
+        channel: '',
+        ts: '',
+        done: false,
+        // finalizeQuestion's answers: the pick as its label. Approved only with `by`, which answerApproval sets after
+        // its check: an answer that came any other way (the agent's questions' path) approves nothing.
+        resolve: (answers) => {
+          const by = entry.approval?.by;
+          if (by && answers[question.question] === APPROVE) settle({ ok: true, approver: by });
+          else settle({ ok: false, why: by ? `not approved: ${by} refused the call` : 'not approved: the answer did not come from somebody who may approve' });
+        },
+        approval: {
+          // Pressing either button is an `approve` ask on the session (D7): a neighbour who may only write is told so.
+          may: (person) =>
+            authority.decide({ id: randomUUID(), from: authority.facts(Date.now()).node, person, act: 'approve', on: { kind: 'session', name: session }, conversation: key, speaker: person }, 'chat').ok,
+          update: (v) => here.update(entry.ts, v),
+        },
+      };
+      if (here.canceled.aborted) return onCancel();
+      if (here.ended.aborted) return onEnd();
+      here.canceled.addEventListener('abort', onCancel, { once: true });
+      here.ended.addEventListener('abort', onEnd, { once: true });
+      void here
+        .post({ kind: 'question', questions: [question], picks: entry.picks, multi: false, qid, done: false })
+        .then((posted) => {
+          entry.channel = posted.conv;
+          entry.ts = posted.id;
+          if (!settled) pendingQuestions.set(qid, entry);
+          else void here.update(posted.id, { kind: 'text', text: '⌛ Question closed' }).catch(() => {});
+        })
+        .catch(() => settle({ ok: false, why: 'not approved: the approval could not be posted in the conversation' }));
+    });
+  }
+
+  function answerApproval(qid: string, person: string, pick: number): { ok: true } | { ok: false; why: string } | undefined {
+    const entry = pendingQuestions.get(qid);
+    if (!entry?.approval) return undefined;
+    if (entry.done) return { ok: true }; // answered already: the card shows it
+    if (!entry.questions[0]?.options[pick]) return { ok: false, why: 'That is no answer to this approval.' };
+    if (!entry.approval.may(person)) return { ok: false, why: 'You may not approve calls for this session: only its owner may, or somebody a rule lets approve for it. The call keeps waiting.' };
+    entry.approval.by = person;
+    entry.picks.set(0, new Set([pick]));
+    void entry.approval.update({ kind: 'question', questions: entry.questions, picks: entry.picks, multi: false, qid, done: true }).catch(() => {});
+    finalizeQuestion(entry, qid);
+    return { ok: true };
+  }
+
+  // `o.owner`: the session's owner, for a one-off ask whose record this open creates (runAsk); a live turn's record
+  // exists before its session opens (doTurn names the owner there).
   async function sessionFor(
     key: string,
     project: ProjectConfig,
     slackUrl?: string,
-    o: { outbox?: boolean } = {},
+    o: { outbox?: boolean; owner?: string } = {},
   ): Promise<ChatSession> {
     const existing = live.get(key);
     if (existing) {
@@ -510,11 +770,24 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     // Who the bot-served tools see as the caller: this session's own project and conversation —
     // fixed here, never taken from anything the agent writes (hosttools.ts).
     const caller: HostCaller = { slug: project.slug, conversationKey: key };
+    const given = deps.hostRoutes?.routesFor(caller, project) ?? [];
+    // With the rules on, every route's tools/call goes through the seam first (session-authority D6); without them
+    // the session gets the very routes the router gave. A plugged tool's route is served only through the seam: a
+    // router given the tool server where the engine has no authority is a mistake of the composition, and its
+    // plugged routes are dropped rather than served unchecked with the node's credential.
+    const authority = deps.authority;
+    const unchecked = !authority && given.some((r) => r.plugged);
+    if (unchecked && !warnedUnchecked) {
+      warnedUnchecked = true;
+      log.error('host tools: plugged tools reach the router but the turn engine has no authority to check their calls; they are not served');
+    }
+    const routes = unchecked ? given.filter((r) => !r.plugged) : given;
+    const hostServers = authority ? routes.map((r) => checkedRoute(r, (fn, args) => checkCall(key, project.slug, r, authority, fn, args))) : routes;
     const chat = await openSession(cfg, store, {
       slug: project.slug,
       repos: project.repos,
       resumeSessionId: prior?.sessionId,
-      hostServers: deps.hostRoutes?.routesFor(caller, project) ?? [],
+      hostServers,
       systemPrompt: project.systemPrompt,
       gitFlow: project.gitFlow,
       ...(project.composerAuth ? { composerAuth: project.composerAuth } : {}),
@@ -538,7 +811,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       // still running), and persist the command coords the moment a session (re)opens so
       // even a crash mid-first-turn leaves a reattachable record.
       attach: prior?.sessionKey && prior?.cmdId ? { sessionKey: prior.sessionKey, cmdId: prior.cmdId } : undefined,
-      onOpen: (info) => store.patchChat(key, project.slug, { sessionKey: info.sessionKey, cmdId: info.cmdId, ...(info.ledger || prior?.ledger ? { ledger: info.ledger ? true : undefined } : {}) }),
+      onOpen: (info) => store.patchChat(key, project.slug, { sessionKey: info.sessionKey, cmdId: info.cmdId, ...(info.ledger || prior?.ledger ? { ledger: info.ledger ? true : undefined } : {}), ...(o.owner ? { owner: o.owner } : {}) }),
       // The message ledger (agent-messaging D13): a fresh session of a project with a `messaging`
       // configuration is spawned with it; a reattach follows the mode its process was spawned with.
       ledger: project.messaging !== undefined,
@@ -590,8 +863,10 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     const start = Date.now();
     let chat: ChatSession | undefined;
     let status: 'ok' | 'error' = 'error';
+    // A one-off ask takes no options: only `/aven <question>`'s conversation names its person, in its key.
+    const owner = ownerOf(key, turnSpeaker(key, undefined));
     try {
-      chat = await sessionFor(key, project);
+      chat = await sessionFor(key, project, undefined, owner ? { owner } : {});
       const answer = await chat.ask(question);
       persist(key, project.slug, chat);
       status = 'ok';
@@ -744,6 +1019,8 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     // Journal the accepted turn so a restart can't silently swallow it while it waits in
     // the queue. Retired in doTurn once the `inflight` marker takes over. plain=false when
     // the turn carries things a replay can't reconstruct (attachment bearer, opts callbacks).
+    // Its speaker goes with it: a replay is the same person's turn (session-authority D5).
+    const speaker = turnSpeaker(key, opts?.asker);
     journal.add({
       turnId,
       key,
@@ -756,6 +1033,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       // onAnswer alone keeps a turn replayable (a replay just skips the parent's headline update).
       plain: !attachments?.refs.length && (!opts || (!opts.ytDraftFor && !opts.autoPost)),
       ...(opts?.origin ? { origin: opts.origin } : {}),
+      ...(speaker ? { speaker } : {}),
     });
     if (opts?.onAccepted) {
       try {
@@ -909,9 +1187,16 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     }
 
     const start = Date.now();
+    const speaker = turnSpeaker(key, opts?.asker); // who spoke this turn: kept below in `current` and `inflight` (D5)
     // What the deliverer sees of this turn (agent-messaging D11). Automatic: flagged by its caller,
     // or a turn that posts to YouTrack on its own.
-    current.set(key, { turnId, startedAt: start, automatic: opts?.automatic === true || !!opts?.ytDraftFor || !!opts?.autoPost, injected: 0 });
+    current.set(key, { turnId, startedAt: start, automatic: opts?.automatic === true || !!opts?.ytDraftFor || !!opts?.autoPost, injected: 0, ...(speaker ? { speaker } : {}), ...(opts?.routine ? { routine: opts.routine.id } : {}) });
+    lastTurn.delete(key);
+    lastTurn.set(key, { ...(speaker ? { speaker } : {}), ...(opts?.routine ? { routine: opts.routine.id } : {}) });
+    for (const k of lastTurn.keys()) {
+      if (lastTurn.size <= MAX_LAST_TURNS) break;
+      lastTurn.delete(k);
+    }
     if (opts?.onStart) {
       try {
         opts.onStart();
@@ -998,14 +1283,25 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
         .catch(() => {});
     };
     const turnQs = new Set<string>(); // questionIds this turn opened (for cleanup on settle)
+    // Where this turn's risky calls wait for their approval (session-authority D7), until it settles: with the rules
+    // on, a turn that asks the chat; in its thread, marked as every other post of the turn. Registered first thing in
+    // the try below, so the finally always takes it away.
+    const ended = new AbortController();
+    const place: ApprovalPlace | undefined = deps.authority && !opts?.onQuestion
+      ? { turnId, post: (v) => chat.post(mark(where), v), update: (id, v) => chat.update(mark({ conv: channel, id }), v), canceled: ac.signal, ended: ended.signal, track: (qid) => turnQs.add(qid) }
+      : undefined;
 
     // Mark this turn in flight so a restart can reattach and finalize THIS status message
     // (channel, ts) instead of leaving it frozen on "Working…". Cleared in finally.
     // Ordering: inflight FIRST, then retire the journal entry — a crash in between leaves
     // both active, which resumeQueuedTurns dedupes by statusTs; the reverse order would
     // leave a gap where the turn is in neither and vanishes.
+    // This write creates a new conversation's record: a person's first message names its owner here, and the store
+    // keeps an existing record's owner, or its lack of one, whatever this says (session-authority D5).
+    const owner = ownerOf(key, speaker);
     store.patchChat(key, project.slug, {
-      inflight: { channel, statusTs: ts, msgThreadTs: threadTs, startedAt: new Date().toISOString(), turnId, ...(msgTs ? { msgTs } : {}) },
+      inflight: { channel, statusTs: ts, msgThreadTs: threadTs, startedAt: new Date().toISOString(), turnId, ...(msgTs ? { msgTs } : {}), ...(speaker ? { speaker } : {}) },
+      ...(owner ? { owner } : {}),
     });
     journal.done(turnId);
     // Best-effort permalink to this thread so the agent can link a PR back to the Slack
@@ -1015,6 +1311,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     let outcome: TurnOutcome = 'ok';
     let failure: string | undefined; // the error's message, for onSettle
     try {
+      if (place) askHere.set(key, place);
       const live = await sessionFor(key, project, slackUrl, { outbox: outboxOn(chat) }); // prepare (warm sandbox + clone) here
       session = live; // `live` keeps the non-undefined narrowing inside the closures below
       // With the message ledger the turn's message carries a uuid, kept beside the inflight marker,
@@ -1199,6 +1496,9 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       trail.done = true;
       trail.elapsedMs = Date.now() - start;
       store.patchChat(key, project.slug, { inflight: undefined }); // turn settled — clear marker
+      // No approval waits past its turn: the place goes, and a call still waiting is answered "not approved".
+      if (askHere.get(key)?.turnId === turnId) askHere.delete(key);
+      ended.abort();
       // Purge any question this turn left open (errored/timed out without an answer or
       // cancel) so its buttons don't linger as dead clicks.
       for (const qid of turnQs) {
@@ -1293,6 +1593,9 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
         continue;
       }
       const status: MsgRef = { conv: inf.channel, id: inf.statusTs, ...(inf.msgThreadTs ? { thread: inf.msgThreadTs } : {}) };
+      // The recovered turn continues the one the marker names, speaker included (session-authority D5): the marker
+      // stays as it was, `inflight.speaker` with it, until the recovery settles and clears it. It does not enter
+      // `current`: what the deliverer sees of a recovery (turnOn) stays as it was.
       const recovery = (async () => {
         try {
           await driver
@@ -1452,8 +1755,9 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
                 .update(status, { kind: 'text', text: '🔄 The bot restarted before this turn could start — rerunning it below.' })
                 .catch(() => {});
               // Awaiting completion serializes this key's replays — the same order the
-              // queue would have run them in.
-              await liveTurn(driver, e.channel, e.msgTs, e.threadTs, e.key, project, e.question);
+              // queue would have run them in. The replay is its speaker's turn, as the queued one was (a line of
+              // an older release names none).
+              await liveTurn(driver, e.channel, e.msgTs, e.threadTs, e.key, project, e.question, undefined, e.speaker ? { asker: e.speaker } : undefined);
             } else {
               const why = project
                 ? "its attachments/context can't be replayed"
@@ -1596,10 +1900,16 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       return tallyFor(feedbackLog.forTurn(rec.turnId));
     },
     questions: {
-      get: (qid) => pendingQuestions.get(qid),
-      isCompleted: (qid) => completedQuestions.has(qid),
+      // A risky call's approval is answered through `answerApproval` alone: the agent questions' path neither finds it
+      // nor marks its card expired, so a click that reached that path anyway changes nothing.
+      get: (qid) => {
+        const e = pendingQuestions.get(qid);
+        return e?.approval ? undefined : e;
+      },
+      isCompleted: (qid) => completedQuestions.has(qid) || pendingQuestions.get(qid)?.approval !== undefined,
       answeredAll,
       finalize: finalizeQuestion,
+      answerApproval,
     },
   };
 }

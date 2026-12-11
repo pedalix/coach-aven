@@ -210,6 +210,202 @@ store through the gateway (`orch sources serve`, docs/sources.md → *Remote acc
 replica mount — the sandbox may live on another host. Everything else about the project (pullers,
 builds, the prompt paragraph) stays as for a mounted project.
 
+## Inventory (`orch inventory`)
+
+What each project's agent can reach and who can reach it, read from the installation directory's files and the
+environment — whether or not a bot runs (OpenSpec `agent-inventory`; the document `src/inventory.ts`, the command
+`src/inventorycli.ts`). It writes nothing, opens no connection and prints no secret value.
+
+- `orch inventory` — the table: per project, in the registry's order, its repositories and git flow, the sandbox
+  options, the CLI pin, every MCP entry (its kind, where it points, which credential references it takes and whether
+  each is set), the tools the bot serves it (`host`, `sources`; on `host` also `propose_change` where the bot may
+  write its configuration, [below](#changes-from-the-chat-config_writes)), who can reach it (the workspaces that see it and who
+  may drive there, the operators, what `messaging.accept` admits, the people's MCP endpoint), the model and the effort
+  a new conversation starts with and where each comes from, the active grants and the routines. The header counts
+  projects, MCP entries, unset references and active grants; the line before the last says whether the config on disk
+  is the one the bot loaded; the last line says what the inventory does not cover.
+- `orch inventory <slug>` — that project alone. A slug the registry does not list prints nothing, names the projects
+  that exist on standard error and exits with status 2.
+- `--json` — the same as one document: `schema` (1), `installation` (`INSTALLATION_ID`, when set), `at`, `config`,
+  `totals` and `projects`. A program reads the fields it knows: later releases add fields within version 1 and change
+  the meaning of none without a new schema number.
+- A registry that does not load prints the message the bot would stop its start with, on standard error, and exits 1.
+
+Run it where the bot's `.env` is in effect — the installation directory, or inside the bot's container — so the
+references are checked against the environment the bot has. What the words mean:
+
+- **set / UNSET** — a `${NAME}` reference in a header or `env` value, and whether the environment gives `NAME` a
+  non-empty value. The bot puts an empty string in place of an unset reference (`src/mcp.ts`), so that tool fails at
+  its first call and nothing else says why; every unset reference is counted in the header.
+- **literal value** — a header or `env` value with no `${…}` reference: written into the config as it is, and not
+  shown. A credential belongs in `.env`, behind a reference.
+- **client pair** — a gateway route's token is minted with `GATEWAY_OAUTH_<SLUG>_ID` + `_SECRET`, else the
+  installation's `GATEWAY_OAUTH_ID` + `_SECRET` ([above](#credentials-one-pair-per-installation)). UNSET when neither
+  pair is complete, or when only one half of the project's pair is set (a half pair never falls back); counted as one
+  unset reference.
+- URLs are shown without user info, query string or fragment; a local command shows its program, not its arguments.
+- **Config: in force / RELOAD PENDING / unknown** — the bot records what it loaded at every start and every successful
+  `/aven reload` (`configLoaded` in `state.json`: a SHA-256 over `projects.config.json` and every `projects.d/*.md`
+  beside it, the time, and for a reload who asked; a reload that fails keeps the earlier record). The inventory hashes
+  the files on disk the same way: the same value is *in force*, another is *pending* — a file changed after that load,
+  and `/aven reload` applies it to new conversations — and no record is *unknown*: a bot that has not started on a
+  release that records one, never read as in force. The line says when the recorded load happened. The record never
+  stops a start or a reload: when a prompt file cannot be read (one of a slug the registry does not list, which the
+  load skips), the start or reload goes on, logs a warning and removes the record — `orch inventory` exits 1 with
+  the file's error while it stays unreadable, and says *unknown* until the next start or reload after that.
+- What it does not show: what an agent installed or signed in to inside its sandbox, and which tools a remote entry or
+  a gateway route really offers. It is what each agent is configured with.
+
+The ids and e-mail addresses it prints are the installation's own configuration: keep the output, the JSON form above
+all, out of public places. For example, an installation `harbor` with this `projects.config.json`
+
+```json
+{
+  "projects": [
+    {
+      "slug": "shop",
+      "repos": ["Harbor/shop", "Harbor/shop-theme"],
+      "cliVersion": "2.1.314",
+      "mcp": [
+        { "name": "gw", "url": "https://gateway.example/gw/shop/mcp", "headers": { "Authorization": "Bearer ${GATEWAY_KEY_SHOP}" } },
+        { "name": "grafana", "command": "npx", "args": ["-y", "mcp-grafana"], "env": { "GRAFANA_URL": "https://grafana.harbor.example", "GRAFANA_TOKEN": "${GRAFANA_TOKEN}" } }
+      ],
+      "messaging": { "send": true }
+    },
+    {
+      "slug": "booking",
+      "repos": ["Harbor/booking"],
+      "gitFlow": "direct",
+      "mcp": [
+        {
+          "name": "tracker",
+          "url": "https://gateway.example/gw/booking/mcp",
+          "auth": "gateway-m2m",
+          "oauth": { "tokenUrl": "https://login.harbor.example/oauth2/token", "scope": "gateway/booking" }
+        }
+      ],
+      "messaging": { "accept": ["shop", "user:mira@harbor.example"] }
+    }
+  ]
+}
+```
+
+and these lines in its `.env` (`GRAFANA_TOKEN` and the gateway client pair are missing)
+
+```sh
+INSTALLATION_ID=harbor
+SLACK_APP_TOKEN=xapp-…
+SLACK_HOME_TEAM_ID=T0HARBOR
+CLAUDE_MODEL=claude-opus-5-5
+GATEWAY_KEY_SHOP=…
+```
+
+answers
+
+```sh
+orch inventory
+```
+
+with
+
+```text
+Inventory of harbor at 2026-12-10 09:00 UTC — 2 projects, 3 MCP entries, 2 unset references, 0 active grants
+
+shop
+  repos     Harbor/shop, Harbor/shop-theme · git flow pr
+  sandbox   plain container · the installation's image
+  cli       2.1.314 (the project's pin)
+  mcp       gw — remote https://gateway.example/gw/shop/mcp
+              header Authorization: GATEWAY_KEY_SHOP (set)
+            grafana — local command npx
+              env GRAFANA_URL: literal value (not shown)
+              env GRAFANA_TOKEN: GRAFANA_TOKEN (UNSET)
+  served    host — brain_history; messaging, may send
+  reach     workspace T0HARBOR (home) — open
+            operators — everyone in the home workspace (nobody named)
+            accepts — no agent and no person
+            people's MCP endpoint — off
+  model     claude-opus-5-5, the installation's setting
+  effort    medium, the CLI's default
+  grants    none
+  routines  none
+
+booking
+  repos     Harbor/booking · git flow direct
+  sandbox   plain container · the installation's image
+  mcp       tracker — gateway route https://gateway.example/gw/booking/mcp
+              token from https://login.harbor.example/oauth2/token · scope gateway/booking
+              client pair UNSET — neither GATEWAY_OAUTH_BOOKING_ID + GATEWAY_OAUTH_BOOKING_SECRET nor GATEWAY_OAUTH_ID + GATEWAY_OAUTH_SECRET
+  served    host — brain_history; messaging, receive-only
+  reach     workspace T0HARBOR (home) — open
+            operators — everyone in the home workspace (nobody named)
+            accepts — agents shop; people mira@harbor.example
+            people's MCP endpoint — off
+  model     claude-opus-5-5, the installation's setting
+  effort    medium, the CLI's default
+  grants    none
+  routines  none
+
+Config: unknown — state.json holds no recorded load (the bot records one at each start and reload since the release with `orch inventory`)
+Not covered: what an agent installed or signed in to inside its sandbox, and which tools a remote entry or a gateway route offers — this is what each agent is configured with, not what it has done.
+```
+
+and
+
+```sh
+orch inventory booking --json
+```
+
+with (the totals count `booking` alone)
+
+```json
+{
+  "schema": 1,
+  "installation": "harbor",
+  "at": "2026-12-10T09:00:00.000Z",
+  "config": { "status": "unknown", "diskFingerprint": "dd485c5b40d1afa1b04e82ff226dd241bfbeb6e489e2e0c0bcf2d2b2d8a9ecf1" },
+  "totals": { "projects": 1, "mcpEntries": 1, "unsetReferences": 1, "activeGrants": 0 },
+  "projects": [
+    {
+      "slug": "booking",
+      "repos": ["Harbor/booking"],
+      "gitFlow": "direct",
+      "sandbox": { "privileged": false, "dind": false, "mounts": [] },
+      "mcp": [
+        {
+          "name": "tracker",
+          "kind": "gateway",
+          "url": "https://gateway.example/gw/booking/mcp",
+          "token": { "url": "https://login.harbor.example/oauth2/token", "scope": "gateway/booking", "client": { "set": false } }
+        }
+      ],
+      "served": [{ "server": "host", "brain": true, "messaging": "receive-only" }],
+      "reach": {
+        "workspaces": [{ "tenant": "T0HARBOR", "home": true, "drive": { "mode": "open", "users": [], "admins": [] } }],
+        "operators": { "named": [], "chat": [], "everyone": true },
+        "accept": { "agents": ["shop"], "people": ["mira@harbor.example"], "groups": [] },
+        "endpoint": false
+      },
+      "settings": { "model": { "value": "claude-opus-5-5", "source": "installation" }, "effort": { "value": "medium", "source": "default" } },
+      "grants": [],
+      "routines": []
+    }
+  ]
+}
+```
+
+In the document an MCP entry's `headers` and `env` are lists of `{ key, refs: [{ name, set }] }`, or
+`{ key, refs: [], literal: true }`; a gateway route's `token.client` is `{ set, pair: "project" | "installation" }` or
+`{ set: false, half?: true }`. A workspace's `tenant` is `null` when the settings do not name the home workspace's id
+(`SLACK_HOME_TEAM_ID`, `TEAMS_TENANT_ID`, `WEB_ORG`): a static-token Slack installation learns its own only by asking
+Slack, which the inventory does not do. `settings.model.source` and `settings.effort.source` are `chat` (an operator
+set it, with `by` and `at`; read only with `OPERATOR_CONTROLS=1`), `installation` (`CLAUDE_MODEL`) or `default` (the
+CLI's own, named in `value` when known). `served` lists `host` and, with a `sources` block, `sources`; an entry with
+`declared: true` means the project declares its own MCP entry of that name, and that one serves instead. `config` is
+the whole installation's, also beside one project: `status` (`in-force`, `pending`, `unknown`), `diskFingerprint` (the
+files on disk now) and, once the bot recorded a load, `loaded`: `{ fingerprint, at, by? }`, `by` being the user id of
+whoever ran the reload (none after a start). The example's directory holds no `state.json`, hence `unknown`.
+
 ## Repo mirrors
 
 Some repos a project needs live outside the App's installations (the HSX studio in the old
@@ -367,11 +563,89 @@ inside a project's sandbox.
   from the replica on the bot host's disk on a worker thread (`src/sources/worker.mjs` — a heavy
   `unanswered` over a 200 MB personal store takes about a second and must not stall Slack acks).
   The sandbox holds no copy of the server and mounts nothing for it. See `docs/sources.md`.
+- **Plugged tools** — for a project with a `tools` field (`RULES=1`, *Node tools* below): after `host` and
+  `sources`, one more server per tool, named after it. The sandbox's MCP configuration stays as it was.
+- **Three kinds.** The bot's own host tools read its state (`agents`, `get_task`, `brain_history`), exchange task
+  messages with another agent (`send_message`, `request_input`, `cancel_task`), or, where the bot writes its
+  configuration (`CONFIG_WRITES=1`), put a change before a person (`propose_change`). A plugged tool's server is no
+  host tool: what its calls do is its holder's. With `RULES=1` every call of a served server, host tools included, is
+  checked for the session that makes it ([`rules.md`](rules.md#what-is-checked-per-call-and-what-is-not)).
 - **A project's own server wins.** A project that declares an MCP server named `host` or `sources`
   keeps it; the bot registers nothing under that name.
 - **Restarts.** A reattached session keeps its registration (the CLI process is the same); a call the
   old bot never answered is answered by the new one. Every stdin write of a session is serialised —
   a tool answer can be tens of KB and two writes over `PIPE_BUF` to one FIFO could interleave.
+
+## Node tools (`tools`)
+
+A tool the node holds for its projects: an MCP server the bot reaches over HTTP and calls itself, from its own host,
+with a credential that stays on that host. Define it once in the registry's top-level `tools` list, then plug it into
+a project with the project's `tools` field. The bot serves each plugged tool to the project's new sessions as an MCP
+server named after it (*Host tools* above); the sandbox's MCP configuration does not change, and no credential goes
+into the sandbox. OpenSpec `shared-tools`; the parts are `src/nodetools.ts` and `src/toolserve.ts`.
+
+```json
+{
+  "tools": [
+    { "name": "monitoring", "url": "https://grafana.example/mcp", "headers": { "Authorization": "Bearer ${secret:MONITORING_TOKEN}" } },
+    { "name": "orders", "url": "https://gw.example/gw/orders/mcp", "oauth": { "tokenUrl": "https://id.example/oauth2/token", "scope": "gw/orders" }, "risky": true }
+  ],
+  "projects": [
+    { "slug": "shop", "repos": ["Bluefin/shop"], "tools": ["monitoring", "orders"] }
+  ]
+}
+```
+
+| Field of a `tools` entry | What |
+| --- | --- |
+| `name` | letters, digits, `-` and `_`; unique on the node; not beginning with `memory-` |
+| `url` | the `http(s)` address of the MCP server; no user or password in it |
+| `headers` | header values, naming credentials as `${NAME}` or `${secret:NAME}` |
+| `oauth` | instead of `headers`: a gateway route, as a project's `mcp` entry's (*The `oauth` object* above) |
+| `risky` | `true`: every call waits for a person's *Approve* in the conversation (ten minutes) |
+
+The load refuses an entry with a `command` (a command runs only in a sandbox, as a project's `mcp` entry), an unknown
+field, both `headers` and `oauth`, and a name used twice. It also refuses a tool whose `oauth` request is the one a
+project's `gateway-m2m` entry makes with the installation's client: that token is in the project's sandbox every turn.
+
+**A project's `tools` field.** `"<name>"` plugs in one of the node's own tools, `"<node>/<name>"` another node's, which
+only a project with an `organisation` may (*Organisations* below). The load refuses a name the node does not define, a
+name of the project's `mcp` entries, `host` or `sources`, and two tools of one name. Every project's memory is a tool
+of the node too, `memory-<slug>`: see [`memory.md`](memory.md#reading-another-projects-memory). A reload reaches new
+sessions; a running one keeps the servers it registered at its start, and a call of a tool the reload took out is
+refused `not plugged in`. The bot asks each plugged tool's server for its functions at start and at `/aven reload`,
+and again while it has none. Another node's tool lists the functions that node last said it opens to this one (kept in
+`catalogue.json`), and each of its calls is sent to that node, which decides it
+([`security.md`](security.md#tools-of-the-node)).
+
+**Where the credential lives.** At each call the bot resolves the headers on its own machine: `${NAME}` from its
+environment (`.env`), `${secret:NAME}` from the tool's own secret, `secrets/<tool>/<NAME>` in the installation
+directory. Put that one there on the machine that holds the tool:
+
+```
+orch secret set monitoring MONITORING_TOKEN
+```
+
+It asks for the value without echoing it (or reads it piped in); `orch secret unset monitoring MONITORING_TOKEN`
+takes it off (*A tool's secrets* below). An `oauth` tool's token is minted with the installation's pair
+(`GATEWAY_OAUTH_ID`/`_SECRET`) and kept in memory. A header whose value is not set fails the call before anything is
+sent, naming the reference. Whatever the server answers is passed on with every credential value taken out
+(`[redacted]`). See [`security.md`](security.md#tools-of-the-node).
+
+**`RULES=1`.** Both the list and the field load only with the rules on; otherwise the load fails, naming the field
+(here the list; a project's field alone reads `project "shop" "tools"`):
+
+> /srv/aven/projects.config.json: the registry's "tools" list loads only with RULES=1 — whether a session may call a
+> tool is decided by the rules, and they are off
+
+Plugging a tool in lets nobody call it. The node's operators may; for everyone else whose sessions should, an
+operator writes one rule ([`rules.md`](rules.md)):
+
+```
+aven allow project:shop call tool:monitoring
+```
+
+With `CONFIG_WRITES=1` the bot can also plug a tool in or take it out when asked (*Changes from the chat* below).
 
 ## Sources daemon (`SOURCES_DAEMON`, `sources.daemon`)
 
@@ -411,7 +685,7 @@ People ask the installation's agents from an MCP client of their own — `docs/a
 
 | Setting | Where | What |
 |---|---|---|
-| `AGENT_MCP_LISTEN` | `.env` | `host:port` the bot listens on; a bare port binds loopback. The path is `/mcp` (`GET /health` answers without a token). A non-loopback host is allowed and logged as a warning. |
+| `AGENT_MCP_LISTEN` | `.env` | `host:port` the bot listens on; a bare port binds loopback. The path is `/mcp` (`GET /health` answers without a token); with `RULES=1`, also `/mcp/<slug>` for each project with a `tools` field: that project's tools for a person's own client ([`agent-messaging.md`](agent-messaging.md#a-persons-own-client-at-a-projects-path)). A non-loopback host is allowed and logged as a warning. |
 | `AGENT_MCP_TOKEN` | `.env` | The bearer the gateway sends. Every other request gets 401 with no body. |
 | `user:<e-mail>`, `group:<name>` | a project's `messaging.accept` | Who of the people may ask this agent. Nobody by default; `*` does not cover people. |
 
@@ -448,6 +722,11 @@ no tool. With `prefixMode: always` and a target named `agents` the tools appear 
 reachable from the gateway and from nothing else; in a container deployment publish it to the gateway's
 network only.
 
+**A project's path** is one more target of the same shape, with the same three headers: `mcp: { host:
+"http://<bot-host>:<port>/mcp/caldora" }`. With `prefixMode: always` and a target named `caldora`, clients see its
+functions as `caldora_notes_search`. This target was not run through a gateway yet: the path was checked with the
+bearer and the headers sent straight to the listener.
+
 **Group names.** A group name may not contain `:`, `/` or `,`, nor start with whitespace (`GROUP_RE` in
 `src/messaging/protocol.ts`; compared lower-cased). A group in the header that breaks this is dropped
 silently; in an `accept` entry it fails the configuration load. An identity provider whose group claim looks
@@ -455,7 +734,8 @@ like `<project>:<role>` is therefore mapped at the gateway, as `:` → `-` above
 `group:caldora-dev`, never `group:caldora:dev`.
 
 **Gateway and bot on different hosts, no private network.** Keep the listener on loopback and publish one
-exact path through the bot host's existing TLS reverse proxy, passed to the listener's `/mcp`. Allow only the gateway's egress
+exact path through the bot host's existing TLS reverse proxy, passed to the listener's `/mcp` (and one more exact
+path per project whose path the gateway serves, passed to `/mcp/<slug>`). Allow only the gateway's egress
 address, turn buffering off, and give the proxy a read timeout above the endpoint's longest hold. A call is
 held up to 50 seconds (`waitSeconds`, `MAX_WAIT_MS` in `src/messaging/service.ts`); 75 s was used.
 
@@ -601,6 +881,281 @@ chat's Home page takes the same view as `/home` (`homeView` in `src/chat/core/in
 | Env | Default | Meaning |
 | --- | --- | --- |
 | `OPERATOR_CONTROLS` | unset (off) | `1` turns on the operators list and a project's model and effort from chat |
+
+## Rules (`RULES`)
+
+Off by default. OpenSpec `session-authority`; the kernel is `src/rules.ts`, the table and its journal
+`src/ruletable.ts`, the record `src/record.ts` (all pure or file-local, tested). With `RULES` unset nothing below is
+read, written or created, and every gate answers as it does today.
+
+**The table.** With `RULES=1` the node answers from one table of rules, `<who> <verb> <what>`: who may call a tool the
+bot serves, approve a risky call, read the rules, change them or the configuration, and what another node may ask of
+this one. Who may drive the agent, see a project or give an agent a task is still answered by the chat's gates and
+`messaging.accept`, as without the flag. Most of the table is **derived**: computed at each check from what already
+decides today, never stored, so it cannot drift from its source — a grant's rule ends with the grant, a reload's
+change counts at the next ask:
+
+| Source | Rules |
+| --- | --- |
+| a surface's home workspace, `workspaces` (`teamProjects`) | `<surface>:* see project:<p>`, `<surface>:<tenant>/* see …` for another workspace; none on a surface whose home is unresolved (it serves nobody) |
+| `teamAccess` (open, or an allow-list) | `… open` and `… write project:<p>` for `*` or for each listed user and admin |
+| `messaging.accept` | `project:<agent> open project:<p>`, `project:<inst>/<agent> open …` for another node's; `*` for every project whose sessions all ask from `<p>`'s own domain — the tenant their conversation keys carry, as the messaging service reads it (a project two workspaces share asks nobody); `mcp:<e-mail>`, `mcp:group:<g>` |
+| the project's MCP entries, the bot's host server, its `sources` block | `project:<p> call tool:<name>` |
+| a live `/aven grant` | `project:<p> call tool:github.<capability> until <end>` |
+| an organisation the node holds | `<org>:group:<operators> see context:<org>` |
+
+The node's operators (`OPERATOR_CONTROLS` above, the driver's own setting) need no rule: they own every thing on the
+node except a session, which is its owner's. An operator is also someone the home workspace lets drive: as the router
+asks the drive gate first today, an operator the home allow-list (`/aven users restrict`) leaves out is none. The one
+place this narrows today's answers: the operator verbs open to viewers (`usage`, `grant`, and with
+`OPERATOR_CONTROLS` `operators`, `model`, `effort`) answer such a person today and are refused by the table. A derived
+`write` counts only in the session's own conversation. `src/ruletable.equivalence.test.ts` asks every person,
+project and verb of prod- and home-shaped fixtures — and of a home on an allow-list, two surfaces whose `workspaces`
+block lists the web organisation, an unresolved home — of today's functions and of the table, with the flag on and
+off, in a grant and after it, and requires the same answers but those listed ask by ask.
+
+**The journal.** `rules.jsonl` in the installation directory holds the **written** rules and the revokes, one JSON line
+each, appended and never rewritten; it is replayed at every start. The table is the derived rules minus the revoked
+ones, plus the written rules still in force. A revoke of a derived rule outlives a reload (its source still gives it); a
+rule whose end passed while the bot was down simply no longer counts. A torn last line is skipped and the next append
+starts on a new line; a line of an unknown operation is skipped.
+
+**The record.** `record/<YYYY-MM>.jsonl`: one line per ask the node decided — when, which ask, by which way (`chat`,
+`cli`, `session`, `link`), the node, the person, session, speaker and approver, the verb and the thing, `done` or
+`refused`, and the rule (or `owner`/`operator`) that allowed it. Never a message's text, a tool's input or its answer.
+Best-effort, like the usage log: a write that fails is logged and the ask goes on.
+
+**Named operators first.** Rules need someone to write them, so a node where everyone is the operator — Slack's home
+workspace without `OPERATOR_CONTROLS=1` and a named operator — does not start with `RULES=1`; the boot stops with:
+
+> RULES=1 needs named operators, and everyone in the home workspace of slack is one here: start without RULES, set
+> OPERATOR_CONTROLS=1 and name one with `/aven operators add @person`, then set RULES=1 again
+
+A driver that names its operators (`TEAMS_OPERATORS`, `WEB_OPERATORS`, the web chat's local sign-in link) starts.
+
+**The commands and the check.** `allow`, `revoke` and `rules` in the chat and on the command line, the check of each
+call a session makes of a tool the bot serves it, approvals of risky calls, and the recipe for fewer rights than an
+operator: [`rules.md`](rules.md). Who may drive the agent is still answered by the chat's gates, as without the flag.
+
+| Env | Default | Meaning |
+| --- | --- | --- |
+| `RULES` | unset (off) | exactly `1` turns on the table, its commands and the per-call check, the journal (`rules.jsonl`), the record (`record/`) and the boot check above |
+
+## Organisations (`orgs.json`, `signins/`)
+
+A node joins an organisation so that the organisation's people and other nodes count here: a rule can name them
+(`bluefin:group:staff`, `nodes:bluefin`; [`rules.md`](rules.md#who)) and a project can belong to it. OpenSpec
+`organisation-membership`; the parts are `src/org/` and `src/avencli.ts`. It needs `RULES=1`; with the rules off the
+node counts none of the organisations it holds, and deletes nothing.
+
+**Joining.** On the node's machine:
+
+```
+aven login bluefin --entry bluefin.json
+```
+
+The command shows the organisation's entry (from the file, or from a hub's directory with `--hub <url>` or the hub of
+`HUB_URL`), asks you to confirm it, prints the provider's sign-in address (open it in a browser on this machine), and
+keeps the organisation once your sign-in verifies. On an organisation the node already holds it adds your sign-in.
+On a machine without a key file it first writes one, `hub-key.json` or the file `HUB_KEY_PATH` names, and where
+`.env` has no `HUB_KEY_PATH` yet it adds that line: every sign-in is bound to that key. With `--hub` on a node that is
+on no hub yet, it also claims the node's name at that hub and writes `INSTALLATION_ID` and `HUB_URL` into `.env`. No
+running bot is needed; a running one reads the organisations again. `aven status` shows each organisation with its
+id, who is signed in and until when; `aven logout bluefin` deletes the node's sign-ins there, then the organisation.
+
+**The entry** is six fields, written by the organisation:
+
+```json
+{
+  "name": "bluefin",
+  "issuer": "https://id.bluefin.example",
+  "clientId": "aven-nodes",
+  "operators": "aven-operators",
+  "groupsClaim": "groups",
+  "signInHours": 12
+}
+```
+
+| Field | What |
+| --- | --- |
+| `name` | 1 to 32 of `a-z`, `0-9` and `-`; not a word a rule begins with (`slack`, `teams`, `web`, `mcp`, `nodes`, `tool`, `session`, `project`, `context`, `node`) |
+| `issuer` | the provider's `https` issuer, without user, query or fragment |
+| `clientId` | the organisation's public client for nodes |
+| `operators` | the group whose members are the organisation's operators |
+| `groupsClaim` | the ID token's claim with a person's groups; default `groups` |
+| `signInHours` | how long a sign-in counts, 1 to 24; default 12 |
+
+The whole entry is the organisation's id (`aven status` shows it): an entry with any field changed is another
+organisation, which every node has to join again.
+
+**The node's own state.** `orgs.json` in the installation directory holds the organisations the node joined: each
+entry, where it came from, when and by whom. Only `aven login` and `aven logout` write it. `signins/<org>/` holds one
+file per sign-in (directory 0700, file 0600). Neither is in the ops repository, and `deploy.sh` `export` and `import`
+carry neither: they are true of this machine and its key only, so a rebuilt box joins again with `aven login`.
+
+**Signing in.** The sign-in is the authorization code with PKCE against the entry's issuer, a fresh login each time,
+asking for `openid email`, and `offline_access` where the provider's discovery document lists it. The code comes back
+to `http://localhost:8735/signin` (the port is fixed: `SIGNIN_PORT` in `src/org/node.ts`), which listens on loopback
+only while a sign-in waits, ten minutes at most. So the browser runs on the node's machine: the hub's sign-in page,
+for a browser elsewhere, is not built yet. On a server, forward the port from the machine your browser runs on before
+you open the address: `ssh -L 8735:localhost:8735 server.example`. Inside the quickstart's container the port cannot
+be reached from outside, so a sign-in cannot finish there yet. The node renews a sign-in at half its lifetime for as
+long as the provider renews it, and tells the operators when one made at the command line has an hour left without a
+renewal, and when it lapsed.
+
+**A project's `organisation` field** names the one organisation whose context holds the project, by the name the node
+joined it under: `"organisation": "bluefin"`. It gives nobody anything by itself. Only such a project may plug in
+another node's tool, and its memory belongs to that organisation. A project of an organisation the node has not joined
+loads, and the log of the start and of each reload says so:
+
+> project "caldora" is of the organisation "bluefin", which this node has not joined (aven login bluefin): nobody is in
+> that context here until it does
+
+**The provider's side.** The organisation registers one client for its nodes, used for nothing else: public, with no
+secret, with the redirect address `http://localhost:8735/signin` registered exactly as written (providers such as
+Cognito match it exactly). The ID token must carry a verified
+e-mail (an absent `email_verified` counts, `false` does not), `auth_time`, and the groups as a list of strings in the
+entry's `groupsClaim`. A provider that sends no `auth_time` gives no sign-in. What is known of each provider, read
+from its documentation and not tried here:
+
+| Provider | `groupsClaim` | `auth_time` | Note |
+| --- | --- | --- | --- |
+| Amazon Cognito | `cognito:groups` | sent | disabling a user revokes its refresh tokens |
+| Microsoft Entra ID | `groups` (object ids) | the optional claim `auth_time`, to add | over 200 groups the claim moves elsewhere, and the sign-in is refused: assign the client only the groups it needs; a refresh token needs `offline_access`; sends no `email_verified` |
+| Okta | `groups`, once configured | not known here: check that the ID token carries it | |
+| Keycloak | the claim you set up | not known here: check that the ID token carries it | |
+| Auth0 | a namespaced claim, set by an Action | not known here: check that the ID token carries it | |
+
+Google is not among them: its ID token carries no groups, and it wants a client secret even for an installed app.
+
+## Changes from the chat (`CONFIG_WRITES`)
+
+Off by default. OpenSpec `chat-write-path`: the edits are `src/changes.ts` (pure), the store and its history
+`src/confighistory.ts`, the one function every way in calls `src/changeconfig.ts`, the command line
+`src/changescli.ts` and `src/secretscli.ts` (all tested). The node changes its own `projects.config.json` when somebody
+asks: a tool plugged into a project or taken out, a project's last change undone, a new tool defined together with
+its plug.
+
+**The switch.** `CONFIG_WRITES=1` in `.env`, read once at boot. It is in force only together with `RULES=1` — the
+rules decide who may change what — and only while `projects.config.json` lies in the installation directory, where
+every file the bot writes lies. "In the installation directory" is judged on real paths: a config reached through a
+directory link that leads outside is outside, and a `projects.config.json` that is itself a link (into an ops
+checkout, say) keeps the switch off wherever it points, since the bot's rename would replace the link with a file.
+Set without either, or over such a link, it is off and the boot logs one warning that says why (for a config
+outside, both paths; for a link, the link and its target). Off, nothing below exists: no `orch plug`, `unplug` or
+`undo`, no history, and the bot reads and writes no file of its configuration beyond what a start and `/aven
+reload` read; the store and the start's completion look at the switch themselves too, so nothing writes the file
+with it off. It is an installation's own setting, never a rule: whether the process may rewrite the machine's file
+at all is the `.env`'s to say.
+
+**One function.** The chat, a proposal's Apply, the command line and another node all call `changeConfig(asks,
+via)`. The asks of one change are one person's, from one node, in one organisation, and a definition is always
+followed by the plug of its name: anything else is the caller's error, refused before anything is read or
+recorded. In order: the files on disk must be the ones in force (below); each ask is checked by the node's rules,
+with no record line yet — one ask not allowed refuses the whole change; each must fit (`changes.ts` `fits`),
+against the state the asks before it leave; then the store writes them; LAST, each ask's one record line. A
+change that was made gives each ask a `done` line; a refused one gives each ask a `refused` line — with no
+sentence for an ask the rules refused, and with the change's reason for one they let through (another ask not
+allowed, the misfit, the loader's message, the store's failure). So the `done` lines are exactly the history's
+lines, under the same ask ids. A refusal because the files are not in force is nobody's ask and has no line. By
+way of the link the ask's one line is the link's, and `changeConfig` writes none. A new tool is two asks, `change
+node` with the definition and `change project:<slug>` with its plug: both must be allowed for the same person,
+and they are written together.
+
+**The store is the same file.** The change's candidate is checked by the loader's own checks, those of the boot
+and `/aven reload` (`parseRegistry`), and a candidate that fails is refused with the loader's message and nothing is
+written. The bot writes the file's value, never the loaded registry: every field the change does not name stays as
+written — no prompt from `projects.d/` folded in, no default filled in. The file is two-space JSON with a final
+newline (the first change reformats a hand-formatted file once), written under a
+temporary name in its directory and renamed over it, with its mode kept. Right before the rename the files on disk
+are compared with the configuration in force once more, so a hand edit that landed while the change was being made
+is never overwritten (the change is refused with the reload sentence below). After the rename the registry is
+loaded from the file as a reload loads it; should that load fail on a file beside it (a prompt of `projects.d/`
+that cannot be read), the file is put back as it was, the lines taken out and the change refused, so the next
+boot loads what this one did.
+
+**Files changed since they were loaded.** While the fingerprint of `projects.config.json` and `projects.d/*.md` on
+disk differs from the one the bot recorded at its start or last reload (the inventory's `configFingerprint` and
+`configLoaded` in `state.json`), a change is refused, before anybody's ask is decided:
+
+> the configuration on disk is not the one in force: run /aven reload first
+
+A state with no recorded load counts as such a difference.
+
+**The history.** `projects.history.jsonl` beside the configuration: one JSON line per ask — `at`, `ask` (the id
+its record line carries), `on` (`project:<slug>` or `node`), for an add and its undo `project`, `edit`, and
+`before` and `after`: the project's `tools`, the tool's definition, or the added project, `null` for none. The
+lines of one change share their `at`. Who asked and who applied is the record's, under the same ask id, never
+repeated here. A change appends its lines and flushes them, then writes the file; if the write fails the lines are
+taken back out, never an earlier line. A torn last line is dropped. At start, before the registry is loaded and so
+before any turn or poller, the history's last change is checked against the file. In force: nothing happens. A
+definition as the last line: the append was cut short before its plug's line, so that change was not made and the
+line goes. Otherwise the change is completed only when the bot stopped between its lines and the file, which the
+loaded-config record tells: a change records its own load at its time, so a stop leaves the record of the load
+before it, earlier than the change and with the fingerprint of the files still on disk. A reload since (a later
+time) or a hand edit since (another fingerprint) is the operators', even one that put back exactly what the change
+replaced, and the file is left alone; a project the bot added and the operators removed in the files stays
+removed. A stop's change that cannot be written now (or would fail the checks) is not made: its lines go, with a
+warning, and the boot goes on. An unreadable history is logged and the boot goes on. `undo` restores the `before`
+of the project's last line, as a new change with its own line, so a second undo redoes; it is refused when the
+project's `tools` are no longer what that line left, and it never takes a definition away. A change completed at
+start has no record line: its ask was never answered, since the stop came before the record.
+
+**Where a change reaches.** As far as `/aven reload` does: the registry in force becomes what the file now loads to,
+and the loaded-config record names the change's time and the person who made it. Conversations started from then
+on have the change; a running conversation keeps the tools it registered at its start until it restarts, which
+the answer says, naming *Restart session*.
+
+**The command line.** `orch plug tool:<name> into project:<slug>`, `orch unplug tool:<name> from project:<slug>`,
+`orch undo project:<slug>`, and a new tool with its plug as `orch plug --define tracker.json into project:shop` (a
+JSON object: `name`, an `https` `url`, `headers` naming credentials as `${secret:NAME}`). The command writes no file
+of the configuration: it leaves a request in `control/` of the installation directory and prints the running bot's
+answer; the bot makes the change as one of the node's operators (`cli`), by way of `cli` in the record. Exit 0
+changed, 1 refused, 2 a text it cannot read or a bot that is not running (nothing is changed then or later).
+
+**A tool's secrets.** `orch secret set <tool> <NAME>` puts the value of the tool's `${secret:NAME}` on this machine,
+as `secrets/<tool>/<NAME>` in the installation directory (directories 0700, the file 0600): typed at a prompt that
+does not echo it, or piped in, its final line break stripped. It needs `RULES=1` and no running bot, and takes only
+a tool `projects.config.json` defines; the bot reads the value at each call of that tool, so it counts from the
+next one. `orch secret unset <tool> <NAME>` removes it, for any name. A new tool whose name still has values under
+`secrets/` — an earlier tool's — is refused until they are unset. A value is never printed, logged, recorded or
+written into the history; a definition that carries one is refused, saying to treat it as exposed.
+
+**In the chat.** `/aven plug tool:<name> [into project:<slug>]`, `/aven unplug tool:<name> [from project:<slug>]`,
+`/aven undo [project:<slug>]` (the project is the conversation's unless named), `/aven add project:<slug> [in
+context:<org>] repo:<owner>/<name> … [plug tool:<name> …]`, and a new tool with its plug as `/aven plug {…}` (the
+JSON object of the command line's `--define`). A change the typist may make is made at once and answered to them
+alone. Otherwise it becomes a *Proposed change* card in the conversation: what is asked, the project's tools before
+and after, who asked. Nothing changes until somebody presses **Apply**; the change is then that person's own ask,
+decided and recorded like any other, with the asker as its speaker. A refusal goes to the presser alone.
+**Dismiss** is the asker's, or anybody's who could apply it. A card waits seven days. With the switch off the four
+verbs are unknown commands, as today.
+
+**The agent proposes.** Where the switch is on, a session's `host` server has `propose_change`: the same edits, in
+the name of whoever spoke the turn. It only ever makes a card, even when the speaker could make the change, and the
+agent reads only that the proposal waits for a person. A shadow conversation has no such tool.
+
+**An added project** is a new entry of `projects.config.json` and nothing else: no sandbox, no clone, no channel.
+Its first message builds the sandbox and clones the repositories. The answer says where that message can be
+written: the Slack channel `<prefix><slug>` once somebody creates it and invites the bot, the web room `#<slug>`,
+no Teams channel until an operator binds one in the files, and nothing at all under a `workspaces` block until the
+project is listed there. Adding is a change of `node`, never of a project: a rule on a project lets nobody add one.
+`undo project:<slug>` takes an added project out again while it is as the add left it and has no sandbox yet.
+
+**Another node's project** is written `project:<node>/<slug>`, in each verb and in an add (`aven add
+project:server/caldora in context:bluefin repo:bluefin/caldora plug tool:monitoring`). The ask goes to that node
+over the link between member nodes, in the asker's name as the organisation's provider signed them in; that node's
+rules decide, its history and record keep the change, and this node records one line with the answer. A refusal
+reads `not allowed on <node>`. A typed change of another node's project is never a proposal here; an agent's
+`propose_change` for one is, and Apply sends the presser's own ask. A new tool is never defined from afar: its
+credential is put on the machine that will hold it, by somebody there.
+
+**Status.** Built: all of the above. Not built: `deploy.sh`'s import and export of the history (`projects.history.jsonl`
+stays on the machine with the configuration the bot writes).
+
+| Env | Default | Meaning |
+| --- | --- | --- |
+| `CONFIG_WRITES` | unset (off) | exactly `1`, with `RULES=1` and the config in the installation directory, lets the bot write its projects config when asked |
 
 ## Repo skills (`REPO_SKILLS`)
 

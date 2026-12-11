@@ -122,9 +122,9 @@ flowchart LR
 | `send_message(target, text, {skill?, taskId?})` — start a task (optionally asking for one of the target's skills), or reply on one | `request_input(question)` — ask back |
 | `get_task(taskId)` — state, last message (only in the conversation that sent it) | its final answer ends the task, once nothing is outstanding |
 | `cancel_task(taskId)` | if its project may send, the asking tools too (a chain) |
-| `agents(installation?)` — who accepts me: without an argument, every installation I can reach (mine first, then each pinned peer) with its cards or `offline`; each card lists the skills the agent offers | |
+| `agents(installation?)` — who accepts me: without an argument, every installation I can reach (mine first, then each pinned peer, then the member nodes of my project's organisation) with its cards or `offline`; each card lists the skills the agent offers | |
 
-A target is `bluefin/caldora`, or just `caldora` in the own installation. Every tool returns at once, and nobody waits with a turn open. The hub tells no installation who else is on it, so an agent learns its peers' names from `agents()` called without an argument, which lists the installations pinned in `hub.peers.json`.
+A target is `bluefin/caldora`, or just `caldora` in the own installation. Every tool returns at once, and nobody waits with a turn open. The hub tells no installation who else is on it, so an agent learns its peers' names from `agents()` called without an argument, which lists the installations pinned in `hub.peers.json` and, in an organisation, its member nodes ([Between member nodes](#between-member-nodes)).
 
 ## Skills: what an agent offers
 
@@ -236,6 +236,28 @@ sequenceDiagram
   A1-->>P: reply that uses caldora's answer
 ```
 
+## Between member nodes
+
+Installations that hold one organisation ([`hub.md`](hub.md#joining-a-hub): `RULES=1`, `aven login`, a hub) are
+member nodes to each other once each verified the other's sign-in ([`hub.md`](hub.md#the-link-between-member-nodes)).
+Nobody pins them. For an agent whose project names that organisation (`"organisation": "bluefin"`) and may send:
+
+- **`agents()` lists them.** After this installation and its pinned peers, each member node of the project's
+  organisation, with the cards it answered within 10 s, or `offline`. A member node that is also pinned is listed
+  once, among the member nodes. `agents("server")` asks one. A project of no organisation sees none.
+- **A card is what that node opens to this one.** `server` answers with a card for each of its projects that an
+  `open` rule in force there opens to the organisation, to one of its groups, or to a thing of the asking node: a
+  rule written on `server` (`aven allow nodes:bluefin open project:shop`), or one its `messaging.accept` derives
+  (`"accept": ["laptop/caldora"]` on `shop` opens it to `project:laptop/caldora`) while `laptop` is pinned in
+  `server`'s `hub.peers.json`. An entry that names a node nobody pinned counts for nothing: a member node proves a
+  key under a name nobody on `server` chose, and the entry would wait for whoever takes that name first. A card
+  names an agent of the node asked, or it is dropped. It says `accepting` without the daily limit, which counts per
+  asking agent at the task.
+- **A task still needs a pin and an `accept`.** `send_message` reaches this installation and the installations pinned
+  in `hub.peers.json`; a member node that is not pinned is an `unknown installation`. On the receiving side the
+  target's `accept` list decides every task, as for any peer, and its entry for another node counts only while that
+  node is pinned there. An `open` rule shows a card; it admits no task.
+
 ## A person's own agent asks inside its installation
 
 ```mermaid
@@ -296,7 +318,81 @@ sequenceDiagram
   `canceled: not accepted`.
 - **What a person is given.** Listing a person or a group gives them what this agent answers — and it
   leaves the installation, to the client they asked from. The agent works with its usual permissions, and
-  nobody approves on its behalf (*Guard rails* below applies as for any accepted sender).
+  nobody approves on its behalf (*Guard rails* below applies as for any accepted sender). Where `RULES=1` and
+  the project has a `tools` field, it also admits them to the project's path, below.
+
+### A person's own client at a project's path
+
+With `RULES=1`, the same endpoint serves `/mcp/<slug>` for each project with a `tools` field
+([`runtime-config.md`](runtime-config.md#node-tools-tools)): a person's own client — their coding agent in a
+terminal — calls the tools the project plugs in, with no task, turn or sandbox. While no project has a `tools`
+field, every such path is the 404 it always was.
+
+- **What it lists.** Each function of each tool in the project's `tools`, as `<tool>_<function>`: `notes_search`,
+  `monitoring_error_rate`. Nothing of the project's `mcp` entries or `sources` block. Not listed: a tool its holder
+  holds risky, and a name that two tools would produce or that an MCP client does not take.
+- **What it refuses.**
+  - Without the bearer: 401, before anything else is read.
+  - A project that does not exist, has no `tools` field, or does not accept the person: the same 404 with no body.
+  - No usable `x-mcp-user`: the list is empty, and a call reads `no identity`.
+  - A risky tool's function: `not approved` at once, as nobody can approve in a terminal.
+  - A name a reload took out: `not plugged in`.
+  - Plugged in is not allowed: a call that no rule of the node covers reads
+    ``not allowed: no rule lets this session call `tool:notes` ``, followed by who can allow it and a rule that
+    would (`allow project:caldora call tool:notes`). Another node's tool is decided by its holder
+    ([`hub.md`](hub.md#another-nodes-tools)).
+- **One session per person and project.** `mcp:<e-mail>:<slug>`, the e-mail lower-cased: all of a person's terminals
+  on a project are one session, which a rule can name:
+  `aven allow session:mcp:nora@bluefin.example:caldora call tool:notes for 1h`. Nothing of it is kept but the node's
+  record: a line for its admission and one per call.
+- **What accepting a person gives now.** A `user:` or `group:` entry in a project's `accept` admits that person to the
+  project's path as well as to its tasks. Admitted is not allowed: each call still needs a rule of the node, for the
+  project's sessions (`project:caldora call tool:notes`), for that session, or for that person.
+- **Never an operator.** The session's person is `mcp:<e-mail>`, never one of the node's operators, whatever e-mail
+  the headers name. It counts in an organisation only by `aven login <org>` at the node's command line: where the
+  endpoint listens on loopback and that person, and nobody else, is signed in there, a call of another node's tool
+  carries the proof of that sign-in. A sign-in from a chat never counts for it. Otherwise the call names
+  `mcp:<e-mail>`, whom the holder's rule for the organisation's nodes or for the calling project covers, and a rule
+  for a group does not; where signing in at the command line would help, the refusal says so.
+- **No `propose_change`.** The path serves the project's tools only. A change of the configuration from a terminal is
+  typed at the node's command line (`aven plug`, `aven add`; [`runtime-config.md`](runtime-config.md#changes-from-the-chat-config_writes)).
+
+Owen's laptop, its endpoint on loopback (`AGENT_MCP_LISTEN=127.0.0.1:3420`), the project `caldora` in Bluefin, which
+plugs in the laptop's own tool `notes` (one of the registry's `tools`) and `server`'s `monitoring`:
+
+```json
+{ "slug": "caldora", "repos": ["bluefin/caldora"], "organisation": "bluefin",
+  "tools": ["notes", "server/monitoring"],
+  "messaging": { "accept": ["user:owen@bluefin.example"] } }
+```
+
+```
+aven allow mcp:owen@bluefin.example call node
+```
+
+The rule lets Owen's session call the laptop's own tools (`node` is the whole node, [`rules.md`](rules.md)); the
+holder `server` decides `monitoring`. His `.mcp.json`, with the endpoint's bearer in his environment:
+
+```json
+{
+  "mcpServers": {
+    "caldora": {
+      "type": "http",
+      "url": "http://127.0.0.1:3420/mcp/caldora",
+      "headers": {
+        "Authorization": "Bearer ${AGENT_MCP_TOKEN}",
+        "x-mcp-user": "owen@bluefin.example"
+      }
+    }
+  }
+}
+```
+
+- **Only on one's own machine.** The example is for a loopback listener on the person's own machine, where the bearer
+  is already theirs. A node whose endpoint a gateway serves never hands its bearer to a client: there a person's
+  client goes through the gateway, which signs the person in and sets the headers.
+- **Trust.** What a tool answers comes into the client's context as a local MCP server's answer does. Connect a
+  project whose tools' holders you trust as you trust a local MCP server.
 
 ## Clarification
 

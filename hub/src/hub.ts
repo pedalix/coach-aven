@@ -6,6 +6,8 @@
 //   envelopes it cannot read only along those lists, and keeps them until the recipient acks.
 // - Presence and removals go only along relationships (N4); expiries go to the sender, by envelope id.
 // - It sees installations, never agents (N5), and decides nothing about which agent may ask which.
+// - A node lists itself under the id of each organisation it holds (OpenSpec `node-login`, D5); the hub
+//   sends that list to the nodes listed under the same id and to nobody else, and decides nothing by it.
 //
 // Stateless in memory on purpose: connections are found through their sockets' attachments
 // (WebSocket Hibernation), everything else is in SQLite (store.ts). So an eviction between messages
@@ -41,6 +43,9 @@ interface Attachment {
   /** The `allow` throttle: when this connection's current window started, and lists taken in it. */
   allowWindow?: number;
   allowCount?: number;
+  /** The same for `listing`, counted apart: a member's bot re-sends its allow list as listed nodes come and go. */
+  listingWindow?: number;
+  listingCount?: number;
 }
 
 /**
@@ -233,6 +238,7 @@ export class Hub extends DurableObject<Env> {
     if (frame.t === 'send') return this.route(ws, a.installation, frame.env);
     if (frame.t === 'ack') return this.store.ack(a.installation, frame.seq);
     if (frame.t === 'allow') return this.allow(ws, a, frame.installations);
+    if (frame.t === 'listing') return this.listing(ws, a, frame.orgs, frame.box);
     // a second `auth` on an authenticated socket changes nothing
   }
 
@@ -278,6 +284,8 @@ export class Hub extends DurableObject<Env> {
     const cfg = this.config();
     if (!cfg) return this.refuse(ws, 'bad config', name);
     const now = Date.now();
+    // A reserved name may come back with another key of its reservation (admit() moves the binding): a new `sign`.
+    const before = this.store.nameRow(name)?.key;
     const refusal = this.admit(cfg, name, key, a.ip ?? 'unknown', now);
     if (refusal) return this.refuse(ws, refusal, name);
     for (const other of this.ctx.getWebSockets()) {
@@ -296,32 +304,47 @@ export class Hub extends DurableObject<Env> {
       this.store.clearExpired(r.env_id);
     }
     for (const peer of this.edges(name)) this.presenceTo(peer);
+    // A list changes with a key in it too: the nodes listed beside this one (and this one, after its hello) get it
+    // now, not at the next listing that happens to change — this node's own next `listing` names the same set and
+    // changes nothing.
+    if (before !== undefined && before !== key) for (const l of this.store.listingsOf(name)) this.listedTo(l.org);
+  }
+
+  /**
+   * The throttle of whole-set lists, `allow` and `listing` each with a budget of its own, per connection; true when
+   * this list was one too many and the connection is closed (`allow throttled`). Not dropped silently: the bot
+   * believes it sent the list, and the hub would keep the stale one until the next reconnect. Closed instead, so
+   * the bot reconnects — after its backoff — and sends its lists once on the new connection, under a fresh budget. A
+   * bot sends them once per connection and again on a reload or a join that changed them, so this repeats only as
+   * fast as an operator acts, never in a loop. Apart, because a member's bot re-sends its allow list (at most once a
+   * minute) as nodes are listed and withdrawn under its organisation — which a stranger can do — and its own listing
+   * must not push those over the limit.
+   */
+  private throttled(ws: WebSocket, a: Attachment, kind: 'allow' | 'listing'): boolean {
+    const installation = a.installation!;
+    const now = Date.now();
+    const [window, taken] = kind === 'allow' ? [a.allowWindow, a.allowCount] : [a.listingWindow, a.listingCount];
+    const fresh = window === undefined || now - window >= ALLOW_WINDOW_MS;
+    const count = fresh ? 1 : (taken ?? 0) + 1;
+    const budget = kind === 'allow' ? { allowWindow: fresh ? now : window, allowCount: count } : { listingWindow: fresh ? now : window, listingCount: count };
+    ws.serializeAttachment({ ...a, ...budget } satisfies Attachment);
+    if (count <= ALLOW_PER_WINDOW) return false;
+    log('warn', `hub.${kind}.throttled`, { ...this.who(installation), max: ALLOW_PER_WINDOW });
+    ws.serializeAttachment({ ...this.att(ws), installation: undefined });
+    ws.close(4003, 'allow throttled');
+    for (const peer of this.edges(installation)) this.presenceTo(peer);
+    return true;
   }
 
   /**
    * A new allow list (N3): it governs envelopes routed from now on. Only views that change are sent: the
    * sender's own when one of its edges or the removals it hears of change, and a peer's only when its
    * edge with the sender changed — an installation that does not allow the sender hears nothing, not
-   * even an empty frame, however often the sender lists it. Throttled per connection: past the limit the
-   * connection is closed (`allow throttled`).
+   * even an empty frame, however often the sender lists it. Throttled per connection.
    */
   private allow(ws: WebSocket, a: Attachment, peers: string[]): void {
+    if (this.throttled(ws, a, 'allow')) return;
     const installation = a.installation!;
-    const now = Date.now();
-    const fresh = a.allowWindow === undefined || now - a.allowWindow >= ALLOW_WINDOW_MS;
-    const count = fresh ? 1 : (a.allowCount ?? 0) + 1;
-    ws.serializeAttachment({ ...a, allowWindow: fresh ? now : a.allowWindow, allowCount: count } satisfies Attachment);
-    if (count > ALLOW_PER_WINDOW) {
-      // Not dropped silently: the bot believes it sent the list, and the hub would keep the stale one until
-      // the next reconnect. Closed instead, so the bot reconnects — after its backoff — and sends its list
-      // once on the new connection, under a fresh budget. A bot sends one list per connection and one per
-      // reload that changed its pins, so this repeats only as fast as an operator reloads, never in a loop.
-      log('warn', 'hub.allow.throttled', { ...this.who(installation), max: ALLOW_PER_WINDOW });
-      ws.serializeAttachment({ ...this.att(ws), installation: undefined });
-      ws.close(4003, 'allow throttled');
-      for (const peer of this.edges(installation)) this.presenceTo(peer);
-      return;
-    }
     const max = this.config()?.limits.allowMax ?? peers.length;
     const wanted = peers.filter((p) => p !== installation);
     if (wanted.length > max) log('warn', 'hub.allow.capped', { ...this.who(installation), size: wanted.length, max });
@@ -337,6 +360,40 @@ export class Hub extends DurableObject<Env> {
     const changed = [...new Set([...edgesBefore, ...edgesAfter])].filter((p) => edgesBefore.has(p) !== edgesAfter.has(p));
     if (changed.length || !sameSet(heardBefore, list.filter((p) => tombstoned.has(p)))) this.presenceTo(installation);
     for (const p of changed) this.presenceTo(p);
+  }
+
+  /**
+   * A node's listings (OpenSpec `node-login`, D5): the whole set of organisation ids it is listed under, under the
+   * `allow` throttle (a budget of its own). Every connected node listed under an id whose list changed gets that
+   * list; the sender gets each of its own at once, changed or not, so a node that connects again learns them; nobody
+   * else hears anything. So an installation that never lists itself never gets a `listed` frame. Being listed routes
+   * nothing: who reaches whom stays with the allow lists, and who is a member node with the nodes' own proofs.
+   */
+  private listing(ws: WebSocket, a: Attachment, orgs: string[], box: string): void {
+    if (this.throttled(ws, a, 'listing')) return;
+    const name = a.installation!;
+    const { changed, refused } = this.store.setListings(name, orgs, box, Date.now());
+    if (refused.length) log('warn', 'hub.listing.capped', { ...this.who(name), refused: refused.length });
+    for (const org of changed) this.listedTo(org);
+    for (const l of this.store.listingsOf(name)) if (!changed.includes(l.org)) this.send(ws, this.listed(l.org));
+  }
+  private listed(org: string): Extract<HubFrame, { t: 'listed' }> {
+    const nodes = this.store.listedUnder(org).map((r) => ({ name: r.name, sign: r.sign, box: r.box, since: new Date(r.since).toISOString() }));
+    return { t: 'listed', org, nodes };
+  }
+  /**
+   * The list of `org`, to every connected node listed under it: each one's live connection (the most recently
+   * authenticated, as `socketOf`), found in one pass over the sockets — a list may name a thousand nodes.
+   */
+  private listedTo(org: string): void {
+    const frame = this.listed(org);
+    const want = new Set(frame.nodes.map((n) => n.name));
+    const live = new Map<string, { ws: WebSocket; at: number }>();
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = this.att(ws);
+      if (a.installation && want.has(a.installation) && (a.authedAt ?? 0) > (live.get(a.installation)?.at ?? -1)) live.set(a.installation, { ws, at: a.authedAt ?? 0 });
+    }
+    for (const { ws } of live.values()) this.send(ws, frame);
   }
 
   /** Whether an installation holds a name here now: reserved for keys, or bound, and not removed. */
@@ -379,9 +436,13 @@ export class Hub extends DurableObject<Env> {
     await this.ensureAlarm(row.expires_at);
   }
 
-  /** A released or revoked name: tombstoned, cut off, and reported to the installations that allow it. */
+  /**
+   * A released or revoked name: tombstoned, cut off, and reported to the installations that allow it. Its listings
+   * go with it, and the nodes listed beside it get their list without it.
+   */
   private removeName(name: string, reason: 'released' | 'revoked'): void {
     const allowers = this.store.allowedBy(name);
+    const listedUnder = this.store.listingsOf(name).map((l) => l.org);
     this.store.remove(name, new Date().toISOString(), reason);
     log('warn', 'hub.installation.removed', { ...this.who(name), reason });
     for (const ws of this.ctx.getWebSockets()) {
@@ -390,6 +451,7 @@ export class Hub extends DurableObject<Env> {
       ws.close(4003, 'removed');
     }
     for (const i of allowers) this.presenceTo(i);
+    for (const org of listedUnder) this.listedTo(org);
   }
 
   async webSocketClose(ws: WebSocket): Promise<void> {

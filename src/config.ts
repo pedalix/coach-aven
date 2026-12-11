@@ -1,8 +1,8 @@
 import { sandboxLimitsFromEnv, type SandboxLimits } from './sandboxlimits.js';
 import { parseSurfaces } from './chat/surfaces.js';
 import type { ChatDriverName } from './chat/drivers.js';
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { config as loadDotenv } from 'dotenv';
 import { isValidCliVersion } from './cliversion.js';
@@ -256,6 +256,15 @@ export interface Config {
   // OPERATOR_CONTROLS=1: named operators, a project's model and effort from chat, the operator's Home section
   // (OpenSpec operator-controls). Off → the earlier operator rule, no new verbs, the same Home and Session card.
   operatorControls: boolean;
+  // RULES=1: the written rules and their journal (rules.jsonl), the `allow`/`revoke`/`rules` commands, the check of
+  // every call the bot serves a session, approvals and the record (OpenSpec session-authority, D11). Off → none of
+  // it exists and nothing new is read or written; the boot stops where everyone is the node's operator (ruletable.ts).
+  rules: boolean;
+  // CONFIG_WRITES=1: the bot changes its own projects config when asked — a tool plugged in or out, a project's last
+  // change undone, from the chat, the command line or another node — and keeps `projects.history.jsonl` beside it
+  // (OpenSpec chat-write-path D14). In force only with RULES=1 and the config inside the installation directory
+  // (configWritesEnv); otherwise false, and the bot writes no file of its configuration.
+  configWrites: boolean;
   // Pin for the sandbox Claude Code CLI (x.y.z). Warm sandboxes converge to it in place at
   // chat prep / nightly housekeeping; the image build bakes the same pin. Unset → sandboxes
   // keep whatever their image shipped (and the daily drift check nags). See cliversion.ts.
@@ -503,6 +512,8 @@ export function loadConfig(): Config {
   const limits = sandboxLimitsFromEnv(); // a bad value stops the boot, host or no host
   const image = process.env.SANDBOX_IMAGE;
   if (!image) throw new Error('Missing required env var: SANDBOX_IMAGE (the image project containers are created from)');
+  // PROJECTS_CONFIG_PATH (relative → the installation directory), else projects.config.json there.
+  const projectsConfigPath = settingPath(process.env.PROJECTS_CONFIG_PATH) ?? projectsConfigDefault();
   return {
     sshDocker: sandboxHost ? { host: sandboxHost, runtime: sshRuntime, ...(limits ? { limits } : {}) } : undefined,
     sandboxDriver,
@@ -517,6 +528,8 @@ export function loadConfig(): Config {
     repoSkills: repoSkillsEnv(process.env.REPO_SKILLS),
     outboundFiles: outboundFilesEnv(process.env.OUTBOUND_FILES),
     operatorControls: operatorControlsEnv(process.env.OPERATOR_CONTROLS),
+    rules: rulesEnv(process.env.RULES),
+    configWrites: configWritesEnv(process.env, projectsConfigPath).on,
     claudeCliVersion: cliVersionEnv(),
     github: githubAuth(),
     ...(bitbucketAuth(process.env) ? { bitbucket: bitbucketAuth(process.env) } : {}),
@@ -541,8 +554,7 @@ export function loadConfig(): Config {
               .filter(Boolean),
           }
         : undefined,
-    // PROJECTS_CONFIG_PATH (relative → the installation directory), else projects.config.json there.
-    projectsConfigPath: settingPath(process.env.PROJECTS_CONFIG_PATH) ?? projectsConfigDefault(),
+    projectsConfigPath,
     messaging: messagingEnv(process.env),
     sentry: process.env.SENTRY_DSN
       ? {
@@ -585,5 +597,46 @@ export function autoStopMinutesEnv(raw: string | undefined): number {
 export const repoSkillsEnv = (v: string | undefined): boolean => (v ?? '').trim() === '1';
 /** OPERATOR_CONTROLS: exactly `1` → on (operator-controls); unset or anything else → off. */
 export const operatorControlsEnv = (v: string | undefined): boolean => (v ?? '').trim() === '1';
+/** RULES: exactly `1` → on (session-authority: the journal, the commands, the per-call check, approvals, the record); unset or anything else → off. */
+export const rulesEnv = (v: string | undefined): boolean => (v ?? '').trim() === '1';
+/**
+ * CONFIG_WRITES (OpenSpec chat-write-path D14): exactly `1` asks the bot to write its own projects config when a
+ * change is asked. A setting of the installation, never a rule: whether the process may rewrite the machine's file
+ * at all is the `.env`'s to say, where no ask writes. It is in force only with RULES=1 — the rules decide who may
+ * change what, and without them nobody would — and only while the config lies in the installation directory, where
+ * every file the bot writes lies (installation-directory). Set without either, it is off with one warning for the
+ * boot log that says why; unset (or anything but `1`), off and silent. "In the installation directory" is judged on
+ * real paths, where they exist: a directory inside that is a link to one outside would take the bot's writes (the
+ * config and the history beside it) outside. And the config itself must not be a link, wherever it points: the
+ * store's rename would replace the link with a file of its own, so the file the operators edit would stop getting
+ * the change and the link would be gone without a word. Over the environment and the two paths; reads only links.
+ */
+export function configWritesEnv(
+  env: Record<string, string | undefined>,
+  projectsConfigPath: string,
+  dir: string = installDir(env),
+): { on: boolean; warning?: string } {
+  if ((env.CONFIG_WRITES ?? '').trim() !== '1') return { on: false };
+  if (!rulesEnv(env.RULES)) {
+    return { on: false, warning: 'config: CONFIG_WRITES=1 does nothing without RULES=1 — the rules decide who may change the configuration; the bot writes no file of it' };
+  }
+  const path = resolve(projectsConfigPath);
+  const off = (why: string) => ({ on: false, warning: `config: CONFIG_WRITES=1 does nothing here — ${why}; the bot writes no file of the configuration` });
+  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    return off(`the projects config ${path} is a link (to ${readlinkSync(path)}), and the bot's write would replace the link with a file`);
+  }
+  const real = (p: string): string => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return p; // not there (yet): the path as written
+    }
+  };
+  const rel = relative(real(resolve(dir)), join(real(dirname(path)), basename(path)));
+  if (rel === '' || isAbsolute(rel) || rel.split(sep)[0] === '..') {
+    return off(`the projects config ${path} lies outside the installation directory ${resolve(dir)}, and the bot writes only there`);
+  }
+  return { on: true };
+}
 /** OUTBOUND_FILES: exactly `1` → on (outbound-files: the agent's outbox is posted into the thread); unset or anything else → off. */
 export const outboundFilesEnv = (v: string | undefined): boolean => (v ?? '').trim() === '1';

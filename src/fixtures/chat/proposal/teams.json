@@ -1,0 +1,312 @@
+{
+  "newTool": {
+    "card": {
+      "type": "AdaptiveCard",
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "version": "1.5",
+      "body": [
+        {
+          "type": "TextBlock",
+          "text": "🛠 **Proposed change:** `shop` on `server`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "• define `tracker` at `https://tracker.bluefin.example/mcp` (with a query, not shown)\n\n◦ headers: `Authorization`, `X-Org-Id`, `Accept`\n\n◦ secrets, kept on `server`: `TOKEN` set, `ORG\\_ID` **not set** — `aven secret set tracker ORG\\_ID` there\n\n• plug `tracker`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "Tools of `shop`: `monitoring`, `orders` → `monitoring`, `orders`, `tracker`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "_Asked by @Sam. Nothing changes until somebody who may make this change applies it._",
+          "wrap": true,
+          "isSubtle": true
+        }
+      ],
+      "actions": [
+        {
+          "type": "Action.Execute",
+          "title": "Apply",
+          "data": {
+            "action": "proposal_apply",
+            "value": "a1a1a1a1a1a1a1a1a1a1a1a1"
+          }
+        },
+        {
+          "type": "Action.Execute",
+          "title": "Dismiss",
+          "data": {
+            "action": "proposal_dismiss",
+            "value": "a1a1a1a1a1a1a1a1a1a1a1a1"
+          }
+        }
+      ]
+    }
+  },
+  "otherNode": {
+    "card": {
+      "type": "AdaptiveCard",
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "version": "1.5",
+      "body": [
+        {
+          "type": "TextBlock",
+          "text": "🛠 **Proposed change:** `clientsite` on `vm`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "• plug `server/monitoring`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "_Asked by @U0OWEN. Nothing changes until somebody who may make this change applies it._",
+          "wrap": true,
+          "isSubtle": true
+        }
+      ],
+      "actions": [
+        {
+          "type": "Action.Execute",
+          "title": "Apply",
+          "data": {
+            "action": "proposal_apply",
+            "value": "b2b2b2b2b2b2b2b2b2b2b2b2"
+          }
+        },
+        {
+          "type": "Action.Execute",
+          "title": "Dismiss",
+          "data": {
+            "action": "proposal_dismiss",
+            "value": "b2b2b2b2b2b2b2b2b2b2b2b2"
+          }
+        }
+      ]
+    }
+  },
+  "undo": {
+    "card": {
+      "type": "AdaptiveCard",
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "version": "1.5",
+      "body": [
+        {
+          "type": "TextBlock",
+          "text": "🛠 **Proposed change:** `shop` on `server`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "• undo the last change of `shop`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "Tools of `shop`: `monitoring`, `orders`, `tracker` → `monitoring`, `orders`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "_Asked in a session nobody owns. Nothing changes until somebody who may make this change applies it._",
+          "wrap": true,
+          "isSubtle": true
+        }
+      ],
+      "actions": [
+        {
+          "type": "Action.Execute",
+          "title": "Apply",
+          "data": {
+            "action": "proposal_apply",
+            "value": "c3c3c3c3c3c3c3c3c3c3c3c3"
+          }
+        },
+        {
+          "type": "Action.Execute",
+          "title": "Dismiss",
+          "data": {
+            "action": "proposal_dismiss",
+            "value": "c3c3c3c3c3c3c3c3c3c3c3c3"
+          }
+        }
+      ]
+    }
+  },
+  "addProject": {
+    "card": {
+      "type": "AdaptiveCard",
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "version": "1.5",
+      "body": [
+        {
+          "type": "TextBlock",
+          "text": "🛠 **Proposed change:** `clientsite` on `vm`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "• add `clientsite` in the context of `bluefin`\n\n◦ repositories: `bluefin/clientsite`, `bluefin/clientsite-theme`\n\n◦ plugs in: `server/monitoring`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "_Asked by @U0OWEN. Nothing changes until somebody who may make this change applies it._",
+          "wrap": true,
+          "isSubtle": true
+        }
+      ],
+      "actions": [
+        {
+          "type": "Action.Execute",
+          "title": "Apply",
+          "data": {
+            "action": "proposal_apply",
+            "value": "d4d4d4d4d4d4d4d4d4d4d4d4"
+          }
+        },
+        {
+          "type": "Action.Execute",
+          "title": "Dismiss",
+          "data": {
+            "action": "proposal_dismiss",
+            "value": "d4d4d4d4d4d4d4d4d4d4d4d4"
+          }
+        }
+      ]
+    }
+  },
+  "undoAdd": {
+    "card": {
+      "type": "AdaptiveCard",
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "version": "1.5",
+      "body": [
+        {
+          "type": "TextBlock",
+          "text": "🛠 **Proposed change:** `ops` on `server`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "• undo the add of `ops`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "_Asked by @Mira. Nothing changes until somebody who may make this change applies it._",
+          "wrap": true,
+          "isSubtle": true
+        }
+      ],
+      "actions": [
+        {
+          "type": "Action.Execute",
+          "title": "Apply",
+          "data": {
+            "action": "proposal_apply",
+            "value": "e5e5e5e5e5e5e5e5e5e5e5e5"
+          }
+        },
+        {
+          "type": "Action.Execute",
+          "title": "Dismiss",
+          "data": {
+            "action": "proposal_dismiss",
+            "value": "e5e5e5e5e5e5e5e5e5e5e5e5"
+          }
+        }
+      ]
+    }
+  },
+  "applied": {
+    "card": {
+      "type": "AdaptiveCard",
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "version": "1.5",
+      "body": [
+        {
+          "type": "TextBlock",
+          "text": "✅ **Applied:** `shop` on `server`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "• define `tracker` at `https://tracker.bluefin.example/mcp` (with a query, not shown)\n\n◦ headers: `Authorization`, `X-Org-Id`, `Accept`\n\n◦ secrets, kept on `server`: `TOKEN` set, `ORG\\_ID` **not set** — `aven secret set tracker ORG\\_ID` there\n\n• plug `tracker`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "Tools of `shop`: `monitoring`, `orders` → `monitoring`, `orders`, `tracker`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "_Asked by @Sam · Applied by @Mira — running conversations keep their tools until they restart_",
+          "wrap": true,
+          "isSubtle": true
+        }
+      ]
+    }
+  },
+  "dismissed": {
+    "card": {
+      "type": "AdaptiveCard",
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "version": "1.5",
+      "body": [
+        {
+          "type": "TextBlock",
+          "text": "🚫 **Dismissed:** `clientsite` on `vm`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "• plug `server/monitoring`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "_Asked by @U0OWEN · Dismissed by @U0OWEN_",
+          "wrap": true,
+          "isSubtle": true
+        }
+      ]
+    }
+  },
+  "expired": {
+    "card": {
+      "type": "AdaptiveCard",
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "version": "1.5",
+      "body": [
+        {
+          "type": "TextBlock",
+          "text": "⌛ **Expired:** `shop` on `server`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "• undo the last change of `shop`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "Tools of `shop`: `monitoring`, `orders`, `tracker` → `monitoring`, `orders`",
+          "wrap": true
+        },
+        {
+          "type": "TextBlock",
+          "text": "_Asked in a session nobody owns · Expired after seven days — nothing was changed_",
+          "wrap": true,
+          "isSubtle": true
+        }
+      ]
+    }
+  }
+}

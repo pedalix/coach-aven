@@ -2,19 +2,28 @@
 // The envelope travels with its payload in clear and is never serialized outside the process (D5). It
 // keeps the same records as the hub client: written before delivery, removed on ack, handed over again
 // by start() after a restart. It is also the transport every bot-side test runs on.
-import { parseAddress, type Envelope, type Payload } from './protocol.js';
+//
+// Nodes in one process (OpenSpec `node-login`, task 5.3): given a shared `LocalNodes`, the local transports
+// of several nodes carry the link's sealed envelopes to each other (`sendWire`, `onWire`) as the hub would,
+// so two nodes exchange a `do` and its `done` without a hub. Without one, nothing of this exists.
+import { parseAddress, type Envelope, type Payload, type WireEnvelope } from './protocol.js';
 import type { Delivery, OutboxRecord, PeerTransport, RecordStore, SendOutcome } from './transport.js';
+
+/** The local transports of the nodes in one process, by node name: what a sealed envelope between them goes through. */
+export type LocalNodes = Map<string, LocalTransport>;
 
 export class LocalTransport implements PeerTransport {
   readonly kind = 'local' as const;
   private handler?: (d: Delivery) => Promise<void>;
+  private wireHandler?: (wire: WireEnvelope) => Promise<void>;
   private seq: number;
 
   constructor(
     private readonly store: RecordStore,
-    private readonly o: { installation: string; now?: () => Date; onHandlerError?: (seq: number, err: unknown) => void },
+    private readonly o: { installation: string; now?: () => Date; onHandlerError?: (seq: number, err: unknown) => void; nodes?: LocalNodes },
   ) {
     this.seq = store.load().reduce((m, r) => Math.max(m, r.seq), 0);
+    o.nodes?.set(o.installation, this);
   }
 
   async send(env: Envelope, payload?: Payload): Promise<SendOutcome> {
@@ -39,7 +48,24 @@ export class LocalTransport implements PeerTransport {
   }
 
   presence(): { online: string[]; removed: [] } {
-    return { online: [this.o.installation], removed: [] };
+    return { online: this.o.nodes ? [...this.o.nodes.keys()] : [this.o.installation], removed: [] };
+  }
+
+  /**
+   * A sealed envelope to another node of this process, handed to its wire handler as the hub would deliver it:
+   * as JSON on the way, never the sender's object. Nothing durable: as on the hub, a `do` is sent once.
+   */
+  async sendWire(wire: WireEnvelope): Promise<SendOutcome> {
+    const to = wire.to === this.o.installation ? undefined : this.o.nodes?.get(wire.to);
+    if (!to) return { rejected: 'unknown installation' };
+    const copy = JSON.parse(JSON.stringify(wire)) as WireEnvelope;
+    setImmediate(() => void to.wireHandler?.(copy).catch((e) => to.o.onHandlerError?.(0, e)));
+    return { routed: true };
+  }
+
+  /** What takes the sealed envelopes other nodes of this process send this one. */
+  onWire(handler: (wire: WireEnvelope) => Promise<void>): void {
+    this.wireHandler = handler;
   }
 
   private async hand(rec: OutboxRecord): Promise<void> {

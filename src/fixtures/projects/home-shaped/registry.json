@@ -1,0 +1,29 @@
+{
+  "projects": [
+    {
+      "slug": "ops",
+      "repos": ["owen-example/ops"],
+      "gitFlow": "direct",
+      "deliverTo": ["slack", "web"],
+      "sources": {
+        "google": { "accounts": ["Owen@Harbor.example"], "kinds": ["gmail", "calendar"], "since": "2026-10-01" },
+        "msgraph": { "tenant": "0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D", "accounts": ["owen@bluefin.example"], "only": ["mail", "calendar"] },
+        "intervalMinutes": 15
+      },
+      "messaging": { "send": true, "accept": ["server/shop", "user:owen@harbor.example", "group:family"], "description": "Owen's own operations agent" },
+      "scrubSecrets": false
+    },
+    {
+      "slug": "caldora",
+      "repos": ["Bluefin/caldora"],
+      "driver": null,
+      "sandbox": { "dind": true },
+      "env": { "APP_ENV": "local" },
+      "mcp": [
+        { "name": "calendar", "command": "calendar-mcp", "args": ["--read-only"], "env": { "CALENDAR_TOKEN": "${CALENDAR_TOKEN}" } }
+      ],
+      "messaging": { "send": true, "accept": ["*"], "skills": ["review-*", "!review-legacy"] }
+    },
+    { "slug": "shop", "repos": ["Bluefin/shop"], "webRoom": true }
+  ]
+}

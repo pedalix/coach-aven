@@ -19,7 +19,7 @@
 import type { ChatAction, ChatDriver, ConvTarget, DialogRef, DriverCapabilities, Interaction, Mark, MsgRef } from '../driver.js';
 import type { DialogView, HomeView, MessageView, PrivateView } from '../views.js';
 import type { Tally } from '../../feedback.js';
-import { answerCard, renderDialogView, renderHomeView, renderMessageView, renderPrivateView, type AdaptiveCard } from './cards.js';
+import { answerCard, renderDialogView, renderHomeView, renderMessageView, renderPrivateView, type AdaptiveCard, type TeamsMessage } from './cards.js';
 import { splitText, teamsMentions, type MentionEntity } from './format.js';
 import { deepLink, targetId } from './keys.js';
 import { log } from '../../log.js';
@@ -135,6 +135,12 @@ export function teamsDriver(api: TeamsApi, opts: TeamsDriverOpts): TeamsChatDriv
       else unknown.add(id);
     }
   }
+  // A view as Teams shows it. A proposal card names its asker and whoever decided it in the card's own text, where no
+  // mention entity reaches: by the name the conversation's roster gives (`learn`), the plain id when it gives none.
+  async function render(conv: string, view: MessageView): Promise<TeamsMessage> {
+    if (view.kind === 'proposal') await learn(conv, [view.proposal.asker, view.by].flatMap((id) => (id ? [`<@${id}>`] : [])).join(' '));
+    return renderMessageView(view, (id) => people.get(id));
+  }
   function toActivity(m: { text?: string; card?: AdaptiveCard }): OutActivity {
     const t = m.text !== undefined ? teamsMentions(m.text, (id) => people.get(id)) : undefined;
     return {
@@ -176,7 +182,7 @@ export function teamsDriver(api: TeamsApi, opts: TeamsDriverOpts): TeamsChatDriv
   // the answer lands fresh after it, text then card, always together. Other text+card edits
   // (none today) take the same route: a pair in one edit is "multiple skype activities".
   async function edit(msg: MsgRef, thread: string | undefined, view: MessageView): Promise<void> {
-    const m = renderMessageView(view);
+    const m = await render(msg.conv, view);
     const target = targetId(msg.conv, thread);
     if (view.kind === 'answer' || (m.text !== undefined && m.card)) {
       await api.update(target, msg.id, toActivity({ text: DONE_RECEIPT }));
@@ -238,7 +244,7 @@ export function teamsDriver(api: TeamsApi, opts: TeamsDriverOpts): TeamsChatDriv
   const sendTo = async (conv: string, thread: string | undefined, m: { text?: string; card?: AdaptiveCard }): Promise<MsgRef> => (await deliver(conv, thread, m)).ref;
   // Deliver a view; an answer's card is remembered under the card message's id.
   async function deliverView(conv: string, thread: string | undefined, view: MessageView): Promise<MsgRef> {
-    const d = await deliver(conv, thread, renderMessageView(view));
+    const d = await deliver(conv, thread, await render(conv, view));
     if (view.kind === 'answer' && d.cardId) answerCards.set(keyOf({ conv, id: d.cardId }), view);
     return d.ref;
   }

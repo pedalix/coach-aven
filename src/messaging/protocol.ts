@@ -1,7 +1,8 @@
 // The messaging wire format (OpenSpec `agent-messaging`, design D2, D4, D5, D14; `hub-open-network`,
-// design N2, N3, N5): frames between a bot and the hub, the message a bot works with, the envelope on the
-// wire and what it seals, addresses, domains and the accept-pattern matcher. Pure, and it imports
-// nothing from `node:` (imports.test.ts): the hub (a Worker) shares it.
+// design N2, N3, N5; `node-login`, design D5, D9): frames between a bot and the hub, the message a bot
+// works with, the envelope on the wire and what it seals, addresses, domains, the accept-pattern matcher,
+// and an ask between nodes of an organisation. Pure, and it imports nothing from `node:` (imports.test.ts):
+// the hub (a Worker) shares it.
 //
 // Two shapes of one message:
 // - inside an installation, an `Envelope`: `<installation>/<agent>` addresses, method and task in clear.
@@ -37,7 +38,12 @@ export const AGENT_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 /** A tenant's domain tag: the first 8 hex of the SHA-256 of its tenant id (design D14). */
 const DOMAIN_RE = /^([a-z0-9-]{1,32})(?:~([0-9a-f]{8}))?$/;
 
-export const METHODS = ['ask', 'answer', 'cancel', 'agents', 'cards'] as const;
+/**
+ * `do` and `done` (OpenSpec `node-login`, design D9) carry an ask between nodes of an organisation that is
+ * no agent message, and its answer. Added within version 2: an earlier release drops them as any method it
+ * does not know, and is never sent them, since only a release that lists itself can be a member node.
+ */
+export const METHODS = ['ask', 'answer', 'cancel', 'agents', 'cards', 'do', 'done'] as const;
 export type Method = (typeof METHODS)[number];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -206,6 +212,134 @@ export interface Payload {
    * any string (capped): the receiver validates it, and answers a bad one `rejected: unknown skill`.
    */
   skill?: string;
+  // Between nodes of an organisation (OpenSpec `node-login`, design D7, D9), on every envelope there, agent
+  // messages included; never on one between installations paired outside an organisation, which therefore
+  // seals byte for byte as before. Each is checked for its shape only: whether the sender is a member node
+  // and the ask is allowed is the receiver's order (`link.ts`), not the wire's.
+  /** The organisation's id (OpenSpec `organisation`), in place of its name. */
+  org?: string;
+  /** The sending node's X25519 public key: a member node's changes only in an envelope signed with the key it proved. */
+  box?: string;
+  /** One proof of a sign-in on the sending node; opaque here, verified by the receiver against the entry it pinned. */
+  proof?: Record<string, unknown>;
+  /** The kernel's ask (`src/rules.ts` `Ask`); its id is the envelope's, which the signature covers. */
+  ask?: WireAsk;
+}
+
+// ── an ask between nodes (OpenSpec `node-login`, design D9, D12) ────────────────────────────────
+/**
+ * An organisation's id: the unpadded base64url SHA-256 of its entry (OpenSpec `organisation`), so 32
+ * bytes in the canonical spelling `KEY_RE` holds keys to. One id, one spelling: the hub files listings
+ * under it as a string.
+ */
+export const isOrgId = (s: unknown): s is string => str(s) && KEY_RE.test(s);
+/** The kernel's verbs (`src/rules.ts` `VERBS`, which imports nothing a sibling may): protocol.test.ts holds the two lists equal. */
+export const ACTS = ['call', 'see', 'change', 'open', 'watch', 'write', 'approve'] as const;
+export type Act = (typeof ACTS)[number];
+/** The kinds of thing (`src/rules.ts` `KINDS`): protocol.test.ts holds the two lists equal. */
+export const THING_KINDS = ['tool', 'session', 'project', 'context', 'node'] as const;
+export type ThingKind = (typeof THING_KINDS)[number];
+/** A thing of another node: `src/rules.ts`'s `Thing` with its node named, `name` empty for the whole node. */
+export interface NodeThing {
+  kind: ThingKind;
+  name: string;
+  node: string;
+}
+const THING_MAX = 512;
+/**
+ * A thing of another node in block 3's text form (`src/rules.ts`): `<kind>:<node>/<name>`, or `node:<node>`
+ * for the whole node. The node is an installation name, so `<name>@<host>` (another hub) stays refused, as
+ * in a target; a thing without a node is no thing of another node.
+ */
+export function parseNodeThing(s: unknown): NodeThing | undefined {
+  if (!str(s) || s.length > THING_MAX || /\s/.test(s)) return undefined;
+  const colon = s.indexOf(':');
+  const kind = THING_KINDS.find((k) => k === s.slice(0, colon));
+  if (colon < 0 || kind === undefined) return undefined;
+  const rest = s.slice(colon + 1);
+  if (kind === 'node') return INSTALLATION_RE.test(rest) ? { kind, name: '', node: rest } : undefined;
+  const slash = rest.indexOf('/');
+  const node = rest.slice(0, slash);
+  const name = rest.slice(slash + 1);
+  return slash > 0 && INSTALLATION_RE.test(node) && name !== '' ? { kind, name, node } : undefined;
+}
+export const formatNodeThing = (t: NodeThing): string => (t.kind === 'node' ? `node:${t.node}` : `${t.kind}:${t.node}/${t.name}`);
+
+/**
+ * What a change asks for (`src/rules.ts` `Edit`), in the text the receiver's rules read: a rule as
+ * `<who> <verb> <what>` with its end in milliseconds (exact, where the text form's `until` is a wall-clock
+ * minute in a zone), a tool as `tool:[<node>/]<name>`.
+ */
+export type WireEdit =
+  | { allow: { rule: string; until?: number } }
+  | { revoke: { rule: string; until?: number } }
+  | { addTool: string }
+  | { removeTool: string }
+  | { undoLast: true };
+/** The kernel's ask on the wire (D9): the model's `Ask`, field for field, its id, sender and organisation in the envelope. */
+export interface WireAsk {
+  /** Milliseconds since the epoch; the receiver's clock alone judges it. */
+  deadline: number;
+  /** For whom: a session's owner, or the person asking; none for nobody (a routine's session). */
+  person?: string;
+  /** The session that asks: its conversation key and project as its node says, and that node when it is not the sender. */
+  session?: { id: string; project: string; node?: string };
+  act: Act;
+  /** The thing, on the receiving node: `<kind>:<node>/<name>` (`parseNodeThing`). */
+  on: string;
+  edit?: WireEdit;
+  /** What the verb needs beyond its thing: a call's function and arguments, a write's text, a watch's position. */
+  input?: unknown;
+  /** For the record: who spoke in the session, and who approved a risky call. */
+  speaker?: string;
+  approver?: string;
+}
+/** A person as a node names them (an e-mail, a chat identity): one word, capped. */
+const PERSON_RE = /^\S{1,320}$/;
+const SESSION_ID_RE = /^\S{1,256}$/;
+const RULE_RE = /^\S+ \S+ \S+$/;
+const TOOL_RE = /^tool:\S+$/;
+const end = (x: unknown): x is number | undefined => x === undefined || nat(x);
+
+/** Exactly one of the five edits; anything else refused. */
+function parseEdit(x: unknown): WireEdit | undefined {
+  if (!obj(x) || Object.keys(x).length !== 1) return undefined;
+  const a = x as Any;
+  if (a.undoLast !== undefined) return a.undoLast === true ? { undoLast: true } : undefined;
+  if (a.addTool !== undefined || a.removeTool !== undefined) {
+    const tool: unknown = a.addTool ?? a.removeTool;
+    if (!str(tool) || tool.length > THING_MAX || !TOOL_RE.test(tool)) return undefined;
+    return a.addTool !== undefined ? { addTool: tool } : { removeTool: tool };
+  }
+  const r: unknown = a.allow ?? a.revoke;
+  if (!obj(r)) return undefined;
+  const { rule, until } = r as Any;
+  if (!str(rule) || rule.length > 1024 || !RULE_RE.test(rule) || !end(until)) return undefined;
+  const parsed = { rule, ...(until !== undefined ? { until: until as number } : {}) };
+  return a.allow !== undefined ? { allow: parsed } : { revoke: parsed };
+}
+
+function parseWireAsk(x: unknown): WireAsk | undefined {
+  if (!obj(x)) return undefined;
+  const a = x as Any;
+  if (!nat(a.deadline) || !(ACTS as readonly string[]).includes(a.act) || !parseNodeThing(a.on)) return undefined;
+  for (const k of ['person', 'speaker', 'approver'] as const) if (a[k] !== undefined && !(str(a[k]) && PERSON_RE.test(a[k]))) return undefined;
+  const s: Any = a.session;
+  const session = s === undefined || (obj(s) && str(s.id) && SESSION_ID_RE.test(s.id) && str(s.project) && AGENT_RE.test(s.project));
+  if (!session || (s?.node !== undefined && !(str(s.node) && INSTALLATION_RE.test(s.node)))) return undefined;
+  const edit = a.edit === undefined ? undefined : parseEdit(a.edit);
+  if (a.edit !== undefined && !edit) return undefined;
+  return {
+    deadline: a.deadline,
+    ...(a.person !== undefined ? { person: a.person } : {}),
+    ...(s !== undefined ? { session: { id: s.id, project: s.project, ...(s.node !== undefined ? { node: s.node } : {}) } } : {}),
+    act: a.act,
+    on: a.on,
+    ...(edit ? { edit } : {}),
+    ...(a.input !== undefined ? { input: a.input } : {}),
+    ...(a.speaker !== undefined ? { speaker: a.speaker } : {}),
+    ...(a.approver !== undefined ? { approver: a.approver } : {}),
+  };
 }
 
 export type ParsedWire =
@@ -267,6 +401,11 @@ export function parsePayload(x: unknown): Payload | undefined {
     if (!isDomain(d) || !strings(holders) || !holders.every(isDomain)) return undefined;
     marks[d] = [...holders];
   }
+  if (a.org !== undefined && !isOrgId(a.org)) return undefined;
+  if (a.box !== undefined && !(str(a.box) && KEY_RE.test(a.box))) return undefined;
+  if (a.proof !== undefined && !obj(a.proof)) return undefined;
+  const ask = a.ask === undefined ? undefined : parseWireAsk(a.ask);
+  if (a.ask !== undefined && !ask) return undefined;
   return {
     ...(a.message !== undefined ? { message: a.message } : {}),
     domain: a.domain,
@@ -277,6 +416,11 @@ export function parsePayload(x: unknown): Payload | undefined {
     // Kept even when malformed (a non-string, a bad id): the receiver answers `rejected: unknown skill`
     // rather than dropping the whole message, so the asker is told at once.
     ...(a.skill !== undefined ? { skill: (typeof a.skill === 'string' ? a.skill : JSON.stringify(a.skill) ?? '').slice(0, SKILL_ID_KEEP) } : {}),
+    // Only when present: an envelope in no organisation parses, and seals again, exactly as before.
+    ...(a.org !== undefined ? { org: a.org } : {}),
+    ...(a.box !== undefined ? { box: a.box } : {}),
+    ...(a.proof !== undefined ? { proof: a.proof } : {}),
+    ...(ask ? { ask } : {}),
   };
 }
 
@@ -300,6 +444,13 @@ export interface Removed {
   installation: string;
   at: string;
 }
+/** A node listed under an organisation id (OpenSpec `node-login`, D5): its name, its public keys, and since when (ISO). */
+export interface ListedNode {
+  name: string;
+  sign: string;
+  box: string;
+  since: string;
+}
 export type ClientFrame =
   /** The answer to the challenge (N2): the name claimed, the key that claims it, its signature. */
   | { t: 'auth'; v: number; name: string; key: string; sig: string }
@@ -309,7 +460,12 @@ export type ClientFrame =
   | { t: 'allow'; installations: string[] }
   /** `env` is routed on its clear header; the receiver opens it (and judges its version). */
   | { t: 'send'; env: Record<string, unknown> }
-  | { t: 'ack'; seq: number };
+  | { t: 'ack'; seq: number }
+  /**
+   * The organisation ids this node is listed under, with its box key (OpenSpec `node-login`, D5): the whole
+   * set, like `allow`; empty withdraws every listing. Sent only by a node that holds an organisation.
+   */
+  | { t: 'listing'; orgs: string[]; box: string };
 export type HubFrame =
   | { t: 'challenge'; nonce: string; now: string }
   /** `online` and `removed` only along relationships (N4): never a list of who is on the hub. */
@@ -319,7 +475,14 @@ export type HubFrame =
   | { t: 'rejected'; id: string; reason: string }
   /** By envelope id only (N5): the sender knows which of its tasks it belonged to. */
   | { t: 'expired'; id: string }
-  | { t: 'presence'; online: string[]; removed?: Removed[] };
+  | { t: 'presence'; online: string[]; removed?: Removed[] }
+  /** The nodes listed under one organisation id, in the order they were listed: only to the nodes listed there (D5). */
+  | { t: 'listed'; org: string; nodes: ListedNode[] };
+
+const listedNodes = (x: unknown): ListedNode[] | undefined =>
+  Array.isArray(x) && x.every((n) => obj(n) && str((n as Any).name) && INSTALLATION_RE.test((n as Any).name) && str((n as Any).sign) && KEY_RE.test((n as Any).sign) && str((n as Any).box) && KEY_RE.test((n as Any).box) && str((n as Any).since))
+    ? x.map((n) => ({ name: (n as Any).name, sign: (n as Any).sign, box: (n as Any).box, since: (n as Any).since }))
+    : undefined;
 
 const removedList = (x: unknown): Removed[] | undefined =>
   Array.isArray(x) && x.every((r) => obj(r) && str((r as Any).installation) && str((r as Any).at))
@@ -340,6 +503,10 @@ export function parseClientFrame(x: unknown): ClientFrame | undefined {
   }
   if (a.t === 'send') return obj(a.env) ? { t: 'send', env: a.env } : undefined;
   if (a.t === 'ack') return nat(a.seq) ? { t: 'ack', seq: a.seq } : undefined;
+  if (a.t === 'listing') {
+    const list: unknown = a.orgs;
+    return strings(list) && list.every(isOrgId) && str(a.box) && KEY_RE.test(a.box) ? { t: 'listing', orgs: [...new Set(list)].sort(), box: a.box } : undefined;
+  }
   return undefined;
 }
 
@@ -367,6 +534,10 @@ export function parseHubFrame(x: unknown): HubFrame | undefined {
       if (a.removed === undefined) return { t: 'presence', online: a.online };
       const removed = removedList(a.removed);
       return removed ? { t: 'presence', online: a.online, removed } : undefined;
+    }
+    case 'listed': {
+      const nodes = listedNodes(a.nodes);
+      return isOrgId(a.org) && nodes ? { t: 'listed', org: a.org, nodes } : undefined;
     }
     default:
       return undefined;

@@ -229,7 +229,9 @@ Last run, on 2026-12-10, with Quint 0.35.0:
   - *A project's memory* (`memory-<slug>`) is one more tool of its node to the model: plugged,
     opened by a rule and called as any tool, with no story of its own. That it reads the host's copy
     and returns no logged answers is `shared-tools`' requirement. That it belongs to its project's
-    organisation, which no tool of the model does, is the specification's.
+    organisation, which no tool of the model does, is the specification's: `reaches` and `available`
+    in `src/rules.ts` carry it as clauses marked *not in the model*, and `check-kernel.mjs` takes
+    each out in turn.
   - *A person's own client* at a project's path is one more session of the project to the model,
     with an owner and asks in the owner's name. That nobody watches, writes into or approves for it,
     the path, the functions it lists, the session's id and which sign-in counts for its person are
@@ -290,3 +292,34 @@ it. On 2026-12-10: 223 tasks; 166 need no other block, and the other 57 carry 80
 Change the model first. A new guard comes with a story that fails without it, and a line in
 `check-guards.mjs`. Then change the specifications. If a specification needs something the model
 forbids, one of the two is wrong: decide which before writing code.
+
+## Holding the code to the model
+
+The check in the code (`src/rules.ts`) mirrors the kernel function by function. Three things keep
+it there.
+
+- **The stories are tests.** A story of `stories.qnt` that a task names is a test of the same name
+  in `src/rules.test.ts`, over the same cast (`src/fixtures/model/cast.ts`).
+- **The model's own answers are replayed.** `oracle.qnt` runs the machine and, in the state before
+  every step, puts one ask to the model's `allowed` and `fits`, one session to `hostAllows`, and
+  every project and tool to `available`. `gen-samples.mjs` writes the answers to
+  `src/fixtures/model/samples.json.gz` (12 000 questions over 4 717 states), and
+  `src/rules.model.test.ts` requires the code to give the same answer to each, at every `npm test`.
+  A random ask is almost always refused for a dull reason, so most questions are shaped after a
+  rule in the table and a sign-in that is kept, with one thing wrong: the person, the node, the
+  organisation, the verb or the time. Half of the traces also put rules and sign-ins straight into
+  the state, because the machine rarely writes a rule on a whole node or one that has ended, and
+  a clause that no state exercises is a clause that nothing checks. Those states need not be
+  reachable: there the code is compared with the model as a function.
+- **The tests are shown to notice a broken check.** `check-kernel.mjs` takes one clause out of a
+  copy of `src/rules.ts` at a time (fifty-one of them: in `reaches`, `covers`, `allowed`, `fits`,
+  `available` and the check before a session asks) and requires a test to fail. It is to the code
+  what `check-guards.mjs` is to the model. On 2026-12-10 every clause was caught, fifty of them by
+  the replay alone. The last is not the model's to catch: nobody, in whose name a routine's
+  session asks, is never one of a node's operators, and the model's cast has no node where that
+  could be otherwise. A test in `src/rules.test.ts` holds it.
+
+After the model changes: `node openspec/model/gen-samples.mjs` (the same seed gives the same
+file), `npm test`, then `node openspec/model/check-kernel.mjs`, and commit the fixture. A
+difference the replay then shows is the code not having followed the model. A clause the last
+script reports as missed needs questions of that kind in `oracle.qnt`, not more of the same.

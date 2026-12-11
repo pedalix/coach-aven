@@ -1,7 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { formatThing, KINDS, parseRule, VERBS } from '../rules.js';
+import { generateKeyFile, open, seal } from './seal.js';
 import {
+  ACTS,
+  formatNodeThing,
+  isOrgId,
+  METHODS,
+  parseNodeThing,
+  THING_KINDS,
   accepts,
   acceptsPerson,
   parsePersonPattern,
@@ -181,4 +190,170 @@ test('frames — `auth` version 2; the version-1 shape is `auth-unsupported`; ma
   assert.deepEqual(parseHubFrame({ t: 'presence', online: ['home'] }), { t: 'presence', online: ['home'] });
   assert.equal(parseHubFrame({ t: 'gossip' }), undefined, 'a frame kind this side does not know is ignored');
   assert.equal(parseHubFrame({ t: 'deliver', seq: 1, env: 'x' }), undefined);
+});
+
+// ── OpenSpec `node-login`: the envelope's new fields, the listing frames, a thing of another node ────────
+/** An organisation's id as block 2 makes it: an unpadded base64url SHA-256 (the value hashed is made up). */
+const orgIdOf = (s: string): string => createHash('sha256').update(s).digest('base64url');
+const BLUEFIN = orgIdOf('coach-aven-org/1\nbluefin');
+const HARBOR = orgIdOf('coach-aven-org/1\nharbor');
+/** A box key's shape (32 bytes, canonical); made up. */
+const BOX = createHash('sha256').update('box of vm').digest('base64url');
+/** Today's frames as an installation in no organisation sends and receives them, one of every kind. */
+const TODAY_CLIENT_FRAMES = [
+  { t: 'auth', v: 2, name: 'home', key: KEY, sig: 's' },
+  { t: 'allow', installations: ['bluefin', 'northwind'] },
+  { t: 'send', env: FIXTURE.envelope },
+  { t: 'ack', seq: 3 },
+];
+const TODAY_HUB_FRAMES = [
+  { t: 'challenge', nonce: 'n0nce', now: '2026-12-10T08:00:00.000Z' },
+  { t: 'hello', now: '2026-12-10T08:00:00.000Z', online: ['bluefin'], removed: [{ installation: 'old', at: '2026-12-09T08:00:00.000Z' }] },
+  { t: 'deliver', seq: 1, env: FIXTURE.envelope },
+  { t: 'routed', id: '5f0c1d2e3a4b59687a6b5c4d' },
+  { t: 'rejected', id: '5f0c1d2e3a4b59687a6b5c4d', reason: 'backlog' },
+  { t: 'expired', id: '5f0c1d2e3a4b59687a6b5c4d' },
+  { t: 'presence', online: ['bluefin'] },
+  { t: 'presence', online: [], removed: [{ installation: 'old', at: '2026-12-09T08:00:00.000Z' }] },
+];
+
+test('A node in no organisation: today’s envelope, its sealed content and every frame parse and serialize byte for byte', () => {
+  const env = parseWireEnvelope(FIXTURE.envelope);
+  assert.ok(env.ok);
+  assert.equal(JSON.stringify(env.ok && env.env), JSON.stringify(FIXTURE.envelope));
+  const sealed = parseSealed(FIXTURE.sealed)!;
+  assert.equal(JSON.stringify(sealed), JSON.stringify(FIXTURE.sealed), 'no new key, not even an undefined one');
+  for (const k of ['org', 'box', 'proof', 'ask']) assert.equal(Object.hasOwn(sealed.payload, k), false, k);
+  const message: Envelope = { v: 2, id: '5f0c1d2e3a4b59687a6b5c4d', from: 'home/owen-ops', to: 'bluefin/caldora', method: 'ask', task: '0f1e2d3c4b5a69788796a5b4' };
+  assert.equal(JSON.stringify(sealedOf(message, parsePayload(FIXTURE.sealed.payload)!)), JSON.stringify(FIXTURE.sealed), 'what seal.ts encrypts is today’s text');
+  for (const f of TODAY_CLIENT_FRAMES) assert.equal(JSON.stringify(parseClientFrame(f)), JSON.stringify(f), f.t);
+  for (const f of TODAY_HUB_FRAMES) assert.equal(JSON.stringify(parseHubFrame(f)), JSON.stringify(f), f.t);
+});
+
+test('an envelope without `org` seals byte for byte as today; one between nodes carries `org`, `box`, `proof` and `ask` through the seal', () => {
+  const home = generateKeyFile();
+  const bluefin = generateKeyFile();
+  const header = { v: 2, id: '5f0c1d2e3a4b59687a6b5c4d', from: 'home', to: 'bluefin' };
+  const peer = [{ sign: home.signing.public, box: home.encryption.public }];
+  const today = open(seal(header, parseSealed(FIXTURE.sealed), { signing: home.signing, recipientBox: bluefin.encryption.public }), { senderKeys: peer, own: bluefin });
+  assert.ok(today.ok);
+  assert.equal(JSON.stringify(today.ok && today.content), JSON.stringify(FIXTURE.sealed));
+  const ask = { deadline: 1_765_353_720_000, person: 'owen@bluefin.example', act: 'call', on: 'tool:server/monitoring', input: { fn: 'status', args: {} } };
+  const between = { ...FIXTURE.sealed, method: 'do', payload: { domain: 'home', marks: {}, depth: 0, org: BLUEFIN, box: BOX, proof: { v: 1, org: BLUEFIN, salt: 's', first: 'h.p.s' }, ask } };
+  const opened = open(seal(header, parseSealed(between), { signing: home.signing, recipientBox: bluefin.encryption.public }), { senderKeys: peer, own: bluefin });
+  assert.ok(opened.ok);
+  assert.deepEqual(parseSealed(opened.ok && opened.content), between);
+});
+
+test('`do` and `done` are methods of version 2; today’s parser drops them, as it drops any method it does not know', () => {
+  // Version 2's methods before `node-login`: what every release before it checks a sealed method against.
+  const TODAY = ['ask', 'answer', 'cancel', 'agents', 'cards'];
+  assert.deepEqual(METHODS.slice(0, TODAY.length), TODAY, 'additive: the earlier methods keep their place and meaning');
+  const ask = { deadline: 1_765_353_720_000, act: 'see', on: 'context:laptop/bluefin' };
+  for (const method of ['do', 'done'] as const) {
+    const sealed = { ...FIXTURE.sealed, method, payload: { domain: 'home', marks: {}, depth: 0, org: BLUEFIN, ...(method === 'do' ? { ask } : { message: { ok: true } }) } };
+    assert.equal(parseSealed(sealed)?.method, method, `this release reads \`${method}\``);
+    assert.equal(TODAY.includes(method), false, `\`${method}\` is no method of today’s parser`);
+    assert.equal(parseSealed({ ...sealed, method: 'delegate' }), undefined, 'a method the parser does not know drops the envelope: what today’s parser does with `do`');
+  }
+});
+
+test('payload — `org` an organisation id, `box` a key, `proof` an object, `ask` the kernel’s; a bad one drops the envelope', () => {
+  const base = { domain: 'home', marks: {}, depth: 0 };
+  const ask = {
+    deadline: 1_765_353_720_000,
+    person: 'owen@bluefin.example',
+    session: { id: 'thread:1733832000.1234', project: 'caldora' },
+    act: 'call',
+    on: 'tool:server/monitoring',
+    input: ['status'],
+    speaker: 'mira@bluefin.example',
+    approver: 'owen@bluefin.example',
+  };
+  assert.deepEqual(parsePayload({ ...base, org: BLUEFIN, box: BOX, proof: { v: 1 }, ask: { ...ask, extra: 1 } }), { ...base, org: BLUEFIN, box: BOX, proof: { v: 1 }, ask });
+  assert.equal(isOrgId(BLUEFIN), true);
+  for (const bad of [
+    { org: 'bluefin' },
+    { org: BLUEFIN.slice(0, 42) + 'B' },
+    { box: 'short' },
+    { proof: 'h.p.s' },
+    { proof: [] },
+    { ask: { ...ask, act: 'delete' } },
+    { ask: { ...ask, deadline: '2026-12-10T08:00:00Z' } },
+    { ask: { ...ask, on: 'tool:monitoring' } },
+    { ask: { ...ask, on: undefined } },
+    { ask: { ...ask, person: 'Owen Example' } },
+    { ask: { ...ask, session: { id: 'thread:1', project: 'Caldora' } } },
+    { ask: { ...ask, session: { id: 'thread:1', project: 'caldora', node: 'server@hub.example' } } },
+    { ask: { ...ask, edit: { undoLast: false } } },
+  ]) assert.equal(parsePayload({ ...base, ...bad }), undefined, JSON.stringify(bad));
+  assert.deepEqual(parsePayload({ ...base, ask: { ...ask, session: { id: 'thread:1733832000.1234', project: 'shop', node: 'server' } } })?.ask?.session, { id: 'thread:1733832000.1234', project: 'shop', node: 'server' }, 'the session’s node, when it is named');
+});
+
+test('payload — an edit: a rule as `<who> <verb> <what>` with its end in milliseconds, a tool, or the last step undone', () => {
+  const base = { domain: 'home', marks: {}, depth: 0, org: BLUEFIN };
+  const ask = { deadline: 1_765_353_720_000, act: 'change', on: 'project:laptop/caldora' };
+  for (const edit of [
+    { allow: { rule: 'bluefin:mira@bluefin.example change project:caldora', until: 1_765_360_000_000 } },
+    { revoke: { rule: 'nodes:bluefin open project:caldora' } },
+    { addTool: 'tool:server/monitoring' },
+    { removeTool: 'tool:notes' },
+    { undoLast: true },
+  ]) assert.deepEqual(parsePayload({ ...base, ask: { ...ask, edit } })?.ask?.edit, edit, JSON.stringify(edit));
+  for (const edit of [
+    { allow: { rule: 'nodes:bluefin open project:caldora until 10:00' } },
+    { allow: { rule: 'nodes:bluefin open project:caldora', until: -1 } },
+    { revoke: 'nodes:bluefin open project:caldora' },
+    { addTool: 'project:caldora' },
+    { addTool: 'tool:notes', removeTool: 'tool:notes' },
+    {},
+  ]) assert.equal(parsePayload({ ...base, ask: { ...ask, edit } }), undefined, JSON.stringify(edit));
+});
+
+test('a thing of another node — block 3’s text form `<kind>:<node>/<name>`, read as block 3 reads it; `<name>@<host>` stays refused', () => {
+  assert.deepEqual([...ACTS], [...VERBS], 'the verbs are the kernel’s');
+  assert.deepEqual([...THING_KINDS], [...KINDS], 'the kinds are the kernel’s');
+  for (const text of ['tool:server/monitoring', 'session:server/thread:1733832000.1234', 'project:laptop/caldora', 'context:laptop/bluefin', 'node:laptop']) {
+    const thing = parseNodeThing(text);
+    assert.ok(thing, text);
+    const kernel = parseRule(`nodes:bluefin see ${text}`, 0, 'UTC');
+    assert.ok(!('error' in kernel), text);
+    assert.deepEqual(thing, !('error' in kernel) && kernel.on, `${text}: as the rules read it`);
+    assert.equal(formatNodeThing(thing!), text);
+    assert.equal(formatThing(thing!), text, 'and as the rules write it');
+  }
+  assert.deepEqual(parseNodeThing('session:server/thread:1733832000.1234'), { kind: 'session', name: 'thread:1733832000.1234', node: 'server' });
+  assert.deepEqual(parseNodeThing('tool:server/a/b'), { kind: 'tool', name: 'a/b', node: 'server' }, 'the node ends at the first `/`');
+  for (const otherHub of ['tool:server@hub.example/monitoring', 'project:laptop@hub.example/caldora', 'session:server@hub.example/thread:1', 'node:laptop@hub.example']) {
+    assert.equal(parseNodeThing(otherHub), undefined, otherHub);
+  }
+  for (const bad of ['tool:monitoring', 'node', 'tool:/monitoring', 'tool:server/', 'session:thread:1/x', 'Tool:server/x', 'agent:server/x', 'tool:Server/x', 'tool:server/a b', `tool:server/${'x'.repeat(512)}`, 7, undefined]) {
+    assert.equal(parseNodeThing(bad), undefined, String(bad));
+  }
+});
+
+test('frames — `listing`: the whole set of organisation ids and the box key; `listed`: one id’s nodes with their keys and times', () => {
+  assert.deepEqual(parseClientFrame({ t: 'listing', orgs: [HARBOR, BLUEFIN, HARBOR], box: BOX, extra: 1 }), { t: 'listing', orgs: [BLUEFIN, HARBOR].sort(), box: BOX });
+  assert.deepEqual(parseClientFrame({ t: 'listing', orgs: [], box: BOX }), { t: 'listing', orgs: [], box: BOX }, 'empty withdraws every listing');
+  for (const bad of [{ orgs: ['bluefin'] }, { orgs: BLUEFIN }, { box: undefined }, { box: 'short' }]) {
+    assert.equal(parseClientFrame({ t: 'listing', orgs: [BLUEFIN], box: BOX, ...bad }), undefined, JSON.stringify(bad));
+  }
+  const node = { name: 'server', sign: KEY, box: BOX, since: '2026-12-10T08:00:00.000Z' };
+  assert.deepEqual(parseHubFrame({ t: 'listed', org: BLUEFIN, nodes: [{ ...node, proof: 'x' }] }), { t: 'listed', org: BLUEFIN, nodes: [node] }, 'only the known fields');
+  for (const bad of [{ org: 'bluefin' }, { nodes: [{ ...node, name: 'server@hub.example' }] }, { nodes: [{ ...node, sign: 'short' }] }, { nodes: [{ ...node, since: 1 }] }, { nodes: {} }]) {
+    assert.equal(parseHubFrame({ t: 'listed', org: BLUEFIN, nodes: [node], ...bad }), undefined, JSON.stringify(bad));
+  }
+});
+
+test('What the hub sees: an ask between nodes shows it the two names, the envelope id and its size, as an agent message does', () => {
+  const vm = generateKeyFile();
+  const server = generateKeyFile();
+  const ask = { deadline: 1_765_353_720_000, person: 'owen@bluefin.example', session: { id: 'thread:1733832000.1234', project: 'caldora' }, act: 'open', on: 'project:server/shop', input: 'Which orders failed today?' };
+  const sealed = { from: 'link', to: 'link', method: 'do', task: '0f1e2d3c4b5a69788796a5b4', payload: { domain: 'vm', marks: {}, depth: 0, org: BLUEFIN, box: vm.encryption.public, proof: { v: 1, org: BLUEFIN }, ask } };
+  const wire = seal({ v: 2, id: '5f0c1d2e3a4b59687a6b5c4d', from: 'vm', to: 'server' }, parseSealed(sealed), { signing: vm.signing, recipientBox: server.encryption.public });
+  assert.deepEqual(Object.keys(wire).sort(), Object.keys(FIXTURE.envelope).sort());
+  const parsed = parseWireEnvelope(wire);
+  assert.ok(parsed.ok);
+  assert.deepEqual(parsed.ok && parsed.env, wire);
+  for (const hidden of [BLUEFIN, 'owen@bluefin.example', 'shop', 'caldora', 'thread:', 'Which orders', '"do"']) assert.equal(JSON.stringify(wire).includes(hidden), false, hidden);
 });

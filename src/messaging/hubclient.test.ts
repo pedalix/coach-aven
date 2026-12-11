@@ -2,7 +2,7 @@
 // challenge signature (seal.ts) — the Worker itself is tested in workerd (hub/test/).
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Store } from '../state.js';
@@ -13,6 +13,15 @@ import type { EventSink } from './events.js';
 import type { Envelope, Payload, Sealed, WireEnvelope } from './protocol.js';
 import type { OutTask } from './records.js';
 import { TASK_EXPIRY_MS } from './expiry.js';
+import type { Authority } from '../authority.js';
+import type { KeysOf } from '../org/proof.js';
+import { DO_MS, linkSealed } from './link.js';
+import { createNodeLink, type NodeLink } from './nodelink.js';
+import { isMember } from './nodes.js';
+import { ALLOW_EVERY_MS, type Peers } from './peers.js';
+import { parseSealed, type ListedNode } from './protocol.js';
+import { MIN, T0, entryFor, join as joinOrg, leave as leaveOrg, listing, machine, renew, sealAs, signIn, type Machine } from '../fixtures/messaging/nodes.js';
+import { allowingAuthority, contextsOf, machineKeys, proofOfMachine } from '../fixtures/messaging/nodelinks.js';
 
 const HOME = generateKeyFile();
 const BLUEFIN = generateKeyFile();
@@ -474,4 +483,478 @@ test('a peer named like an Object.prototype member: `constructor` unpinned is un
   assert.deepEqual(hub.last.frames('ack'), [{ t: 'ack', seq: 30 }]);
   assert.match(sink.lines.find((l) => l.includes('hub.envelope.bad_signature'))!, /from=constructor .*key=unpinned/);
   c.stop();
+});
+
+// ── an installation in no organisation: today's frames, byte for byte (OpenSpec `node-login`, task 4.3) ──────────
+// The session below runs on fixed inputs (src/fixtures/messaging/hub-frames.noorg.json), so every frame the client
+// sends is the same at each run: the challenge's signature is Ed25519's (deterministic), the outbox's envelope was
+// sealed once. Its frames were recorded with the client as it was before the link existed; `UPDATE_SNAPSHOTS=1`
+// records them again, on purpose only.
+const NOORG = new URL('../fixtures/messaging/hub-frames.noorg.json', import.meta.url);
+interface NoOrgFixture {
+  _comment: string;
+  home: KeyFile;
+  pins: Record<'bluefin' | 'northwind', { sign: string; box: string }>;
+  outbox: WireEnvelope;
+  inbound: WireEnvelope;
+  frames: string[];
+}
+const noOrg = (): NoOrgFixture => JSON.parse(readFileSync(NOORG, 'utf8')) as NoOrgFixture;
+
+/** One scripted session of `home`, which holds no organisation: what its client sends, as the raw text of each frame. */
+async function noOrgSession(fx: NoOrgFixture, over: Partial<ConstructorParameters<typeof HubClient>[0]> = {}): Promise<string[]> {
+  const conns: FakeConn[] = [];
+  const socket = (): HubSocket => {
+    const c = new FakeConn();
+    conns.push(c);
+    setImmediate(() => c.push({ t: 'challenge', nonce: 'nonce-1', now: new Date().toISOString() }));
+    return c;
+  };
+  let peers: Record<string, { sign: string; box: string }[]> = { bluefin: [fx.pins.bluefin], northwind: [fx.pins.northwind] };
+  const TASK_ID = '0f1e2d3c4b5a69788796a5b4';
+  const store = memoryStore([{ seq: 7, env: { v: 2, id: fx.outbox.id, from: 'home/owen-ops', to: 'bluefin/caldora', method: 'ask', task: TASK_ID }, wire: fx.outbox, at: '2026-12-10T09:00:00.000Z' }]);
+  const c = new HubClient({ url: 'wss://hub.example', installation: 'home', keys: fx.home, peers: () => peers, store, socket, sink: events(), random: () => 0.5, ...over });
+  const delivered: string[] = [];
+  c.onDeliver(async (d) => void delivered.push(`${d.env.from} ${d.env.method}`));
+  c.start();
+  await flush();
+  const conn = conns[0]!;
+  conn.push({ t: 'hello', now: new Date().toISOString(), online: ['bluefin'], removed: [] });
+  await flush();
+  conn.push({ t: 'routed', id: fx.outbox.id });
+  conn.push({ t: 'deliver', seq: 1, env: fx.inbound });
+  await flush();
+  conn.push({ t: 'deliver', seq: 1, env: fx.inbound }); // the ack was lost: acked again, handled once
+  await flush();
+  conn.push({ t: 'presence', online: ['bluefin', 'northwind'] });
+  // A list the hub sends no installation in no organisation: nothing follows from it.
+  conn.push({ t: 'listed', org: 'A'.repeat(43), nodes: [{ name: 'bluefin', sign: fx.pins.bluefin.sign, box: fx.pins.bluefin.box, since: '2026-12-10T09:00:00.000Z' }] });
+  await flush();
+  c.refreshAllow(); // a reload that changed nothing
+  peers = { bluefin: [fx.pins.bluefin] };
+  c.refreshAllow(); // a reload that dropped northwind: at once, as today
+  await flush();
+  c.stop();
+  assert.deepEqual(delivered, ['bluefin/caldora answer'], 'the delivered answer reached the handler once');
+  return conn.raw;
+}
+
+test("An installation in no organisation sends today's frames, byte for byte, and a reload's allow list at once", async () => {
+  const fx = noOrg();
+  const frames = await noOrgSession(fx);
+  if (process.env.UPDATE_SNAPSHOTS === '1') writeFileSync(NOORG, `${JSON.stringify({ ...fx, frames }, null, 2)}\n`);
+  assert.deepEqual(frames, noOrg().frames);
+  assert.deepEqual(frames.map((f) => (JSON.parse(f) as { t: string }).t), ['auth', 'allow', 'send', 'ack', 'ack', 'allow'], 'no listing; the reload\'s list right after it');
+});
+
+test("An installation with the link but in no organisation sends today's frames, byte for byte", async () => {
+  const fx = noOrg();
+  const store = new Store(join(mkdtempSync(join(tmpdir(), 'aven-hubclient-')), 'state.json'));
+  const link = createNodeLink({ node: 'home', state: store, contexts: () => [], authority: () => undefined, keysOf: machineKeys, alert: () => assert.fail('nothing to tell') });
+  link.attach({ keys: fx.home, peers: () => ({ bluefin: [fx.pins.bluefin] }), transport: { sendWire: async () => ({ rejected: 'unused' }), presence: () => ({ online: [] }) } });
+  assert.deepEqual(await noOrgSession(fx, { link }), fx.frames);
+  assert.deepEqual(store.linkListed(), [], 'nothing listed, nothing written');
+});
+
+// ── nodes of an organisation at one hub (OpenSpec `node-login`, tasks 4.3, 4.4, 6.1) ─────────────────────────────
+// A fake hub that routes between several clients as the Worker does: an envelope reaches a node whose allow list
+// names its sender, presence is told along allow lists that name each other, and a node's `listing` files it under
+// each organisation id, the list of an id going to every node listed there on each change. The nodes are the link's
+// test machines (src/fixtures/messaging/nodes.ts): real key files, real proofs from in-memory providers, verified by
+// `proven`. The clock is mocked from 09:05 on the day of the sign-ins; a changed allow list waits its minute.
+class MeshHub {
+  readonly conns = new Map<string, FakeConn>();
+  readonly allows = new Map<string, string[]>();
+  readonly lists = new Map<string, Map<string, ListedNode>>();
+  readonly online = new Map<string, string>();
+  private seq = 0;
+  readonly socket = (url: string): HubSocket => {
+    const name = new URL(url).searchParams.get('as')!;
+    const c = new FakeConn();
+    const send = c.send.bind(c);
+    c.send = (data: string) => {
+      send(data);
+      if (data !== 'ping') setImmediate(() => this.handle(name, c, JSON.parse(data) as Record<string, unknown>));
+    };
+    setImmediate(() => c.push({ t: 'challenge', nonce: 'n', now: new Date().toISOString() }));
+    return c;
+  };
+  private keyOf = new Map<string, string>();
+  private handle(name: string, c: FakeConn, f: Record<string, unknown>): void {
+    if (f.t === 'auth') {
+      this.conns.set(name, c);
+      this.keyOf.set(name, String(f.key));
+      c.push({ t: 'hello', now: new Date().toISOString(), online: this.onlineFor(name), removed: [] });
+      return this.tell();
+    }
+    if (this.conns.get(name) !== c) return;
+    if (f.t === 'allow') {
+      this.allows.set(name, f.installations as string[]);
+      return this.tell();
+    }
+    if (f.t === 'listing') {
+      const orgs = f.orgs as string[];
+      const touched = new Set<string>(orgs);
+      for (const [org, nodes] of this.lists) if (nodes.has(name) && !orgs.includes(org)) (nodes.delete(name), touched.add(org));
+      for (const org of orgs) {
+        const nodes = this.lists.get(org) ?? new Map<string, ListedNode>();
+        this.lists.set(org, nodes);
+        nodes.set(name, { name, sign: this.keyOf.get(name)!, box: String(f.box), since: nodes.get(name)?.since ?? new Date().toISOString() });
+      }
+      for (const org of touched) {
+        const nodes = [...(this.lists.get(org)?.values() ?? [])].sort((a, b) => a.since.localeCompare(b.since) || a.name.localeCompare(b.name));
+        for (const n of nodes) this.conns.get(n.name)?.push({ t: 'listed', org, nodes });
+      }
+      return;
+    }
+    if (f.t === 'send') {
+      const env = f.env as WireEnvelope;
+      const to = this.conns.get(env.to);
+      if (!to || !(this.allows.get(env.to) ?? []).includes(name)) return c.push({ t: 'rejected', id: env.id, reason: 'unknown installation' });
+      c.push({ t: 'routed', id: env.id });
+      to.push({ t: 'deliver', seq: ++this.seq, env: { ...env, from: name } });
+    }
+  }
+  private onlineFor(name: string): string[] {
+    const mine = this.allows.get(name) ?? [];
+    return [...this.conns.keys()].filter((o) => o !== name && mine.includes(o) && (this.allows.get(o) ?? []).includes(name));
+  }
+  /** Presence along allow lists that name each other, to each node whose view changed. */
+  private tell(): void {
+    for (const [name, c] of this.conns) {
+      const now = JSON.stringify(this.onlineFor(name));
+      if (this.online.get(name) === now) continue;
+      this.online.set(name, now);
+      c.push({ t: 'presence', online: JSON.parse(now) as string[] });
+    }
+  }
+  drop(name: string): void {
+    this.conns.delete(name);
+    this.online.delete(name);
+    this.tell();
+  }
+}
+
+interface MeshNode {
+  m: Machine;
+  path: string;
+  store: Store;
+  link: NodeLink;
+  c: HubClient;
+  conn(hub: MeshHub): FakeConn;
+}
+interface BotOptions {
+  /** Its authority (none: an accepted ask is `refused: not allowed`), and the asks of `call tool` it acted on. */
+  authority?: Authority;
+  acted?: string[];
+  keysOf?: KeysOf;
+  peers?: () => Peers;
+  onDeliver?: (d: Delivery) => Promise<void>;
+  socket?: (url: string) => HubSocket;
+}
+/** A node's bot: its state.json at `path`, its link and its hub client, started. */
+function bot(hub: MeshHub, m: Machine, path: string, o: BotOptions = {}): MeshNode {
+  const store = new Store(path);
+  const peers = o.peers ?? (() => ({}));
+  const link = createNodeLink({ node: m.name, state: store, contexts: () => contextsOf(m), authority: () => o.authority, keysOf: o.keysOf ?? machineKeys, proofOf: proofOfMachine(m), alert: () => {} });
+  if (o.acted) link.onAsk('call tool', (a) => (o.acted!.push(a.id), `called ${a.on.name} for ${a.person}`));
+  const c = new HubClient({ url: 'wss://hub.example', installation: m.name, keys: m.keys, peers, store: store.messagingRecords('hub'), socket: o.socket ?? hub.socket, sink: events(), random: () => 0.5, link });
+  link.attach({ keys: m.keys, peers, transport: c });
+  c.onDeliver(o.onDeliver ?? (async () => {}));
+  c.start();
+  return { m, path, store, link, c, conn: (h) => h.conns.get(m.name)! };
+}
+/** Real time for the crypto (a proof's verification digests its entry), the mocked clock standing still. */
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 60; i++) await new Promise((r) => setImmediate(r));
+};
+/** Real turns until `cond` holds (a proof's verification runs on the threadpool, slower under load), then `what` is asserted. */
+const settleUntil = async (cond: () => boolean, what: string): Promise<void> => {
+  for (let i = 0; i < 10_000 && !cond(); i++) await new Promise((r) => setImmediate(r));
+  assert.ok(cond(), what);
+};
+const scratchState = (name: string): string => join(mkdtempSync(join(tmpdir(), `aven-mesh-${name}-`)), 'state.json');
+
+test('A node is listed once per organisation it holds: one listing with each id, again when they change, withdrawn when none is left — after a restart too', async (t: TestContext) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: T0 + 5 * MIN });
+  const laptop = machine('laptop');
+  const bluefin = await joinOrg(laptop, entryFor('bluefin', 'idpBluefin'));
+  const harbor = await joinOrg(laptop, entryFor('harbor', 'idpHarbor'));
+  await signIn(laptop, 'bluefin', 'owen', T0);
+  const hub = new MeshHub();
+  const path = scratchState('laptop');
+  const n = bot(hub, laptop, path);
+  await settle();
+  const listings = () => n.conn(hub).frames('listing');
+  assert.deepEqual(listings(), [{ t: 'listing', orgs: [bluefin, harbor].sort(), box: laptop.keys.encryption.public }], 'after authentication: each id once, with the box key');
+  assert.deepEqual([...hub.lists.keys()].sort(), [bluefin, harbor].sort());
+  assert.deepEqual(n.store.linkListed(), [bluefin, harbor].sort());
+  n.c.refreshListing(); // told, with nothing changed
+  assert.equal(listings().length, 1, 'the same set is not sent again');
+  leaveOrg(laptop, 'harbor');
+  n.c.refreshListing();
+  assert.deepEqual(listings().at(-1), { t: 'listing', orgs: [bluefin], box: laptop.keys.encryption.public });
+  // It leaves Bluefin while the bot is down: the next connection withdraws the listing it kept.
+  n.c.stop();
+  hub.drop('laptop');
+  leaveOrg(laptop, 'bluefin');
+  const again = bot(hub, laptop, path);
+  await settle();
+  assert.deepEqual(again.conn(hub).frames('listing'), [{ t: 'listing', orgs: [], box: laptop.keys.encryption.public }]);
+  assert.deepEqual(new Store(path).linkListed(), [], 'withdrawn: a later start in no organisation sends today\'s frames');
+  assert.deepEqual(hub.lists.get(bluefin)?.size ?? 0, 0);
+  again.c.stop();
+});
+
+test('Two nodes become member nodes to each other: listed, allowed within the minute, introduced on presence; a restart keeps the table; a renewed sign-in sends nothing', async (t: TestContext) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: T0 + 5 * MIN });
+  const server = machine('server');
+  const laptop = machine('laptop');
+  const bluefin = await joinOrg(server, entryFor('bluefin', 'idpBluefin'));
+  await joinOrg(laptop, entryFor('bluefin', 'idpBluefin'));
+  await signIn(server, 'bluefin', 'mira', T0);
+  const owens = await signIn(laptop, 'bluefin', 'owen', T0);
+  const hub = new MeshHub();
+  const s = bot(hub, server, scratchState('server'));
+  await settle();
+  t.mock.timers.tick(MIN); // laptop lists itself a minute after server
+  const lpath = scratchState('laptop');
+  let l = bot(hub, laptop, lpath);
+  await settle();
+  assert.deepEqual(hub.lists.get(bluefin) && [...hub.lists.get(bluefin)!.keys()], ['server', 'laptop']);
+  // Each heard the list naming the other; a changed allow list waits its minute after the hello's.
+  assert.deepEqual(l.conn(hub).frames('allow'), [{ t: 'allow', installations: [] }]);
+  t.mock.timers.tick(66_000);
+  await settle();
+  assert.deepEqual(l.conn(hub).frames('allow').at(-1), { t: 'allow', installations: ['server'] });
+  assert.deepEqual(s.conn(hub).frames('allow').at(-1), { t: 'allow', installations: ['laptop'] });
+  // Each sees the other online; laptop, listed later, introduces itself; server answers with its proof.
+  await settleUntil(() => isMember(l.store.linkNodes(), 'server', bluefin, Date.now()) && isMember(s.store.linkNodes(), 'laptop', bluefin, Date.now()), 'each counts the other');
+  await settle();
+  assert.equal(l.conn(hub).frames('send').length, 1, 'one introduction from laptop');
+  assert.equal(s.conn(hub).frames('send').length, 1, "server's answer, and no introduction of its own");
+  const at = Date.now();
+  assert.ok(isMember(l.store.linkNodes(), 'server', bluefin, at), 'laptop counts server');
+  assert.ok(isMember(s.store.linkNodes(), 'laptop', bluefin, at), 'server counts laptop');
+  assert.equal(l.store.linkNodes().server!.sign, server.keys.signing.public);
+  assert.equal(s.store.linkNodes().laptop!.box, laptop.keys.encryption.public);
+
+  // A restart: the table is laptop's state.json, and it introduces itself to nobody it counts.
+  l.c.stop();
+  hub.drop('laptop');
+  assert.ok(isMember(new Store(lpath).linkNodes(), 'server', bluefin, at), 'kept across the restart');
+  l = bot(hub, laptop, lpath);
+  await settle();
+  assert.deepEqual(l.conn(hub).frames('allow'), [{ t: 'allow', installations: ['server'] }], 'its member node on the hello\'s list at once');
+  assert.deepEqual(l.conn(hub).frames('send'), [], 'no introduction after a restart');
+  assert.ok(isMember(l.store.linkNodes(), 'server', bluefin, at));
+
+  // A renewed sign-in: nothing is sent for it, whatever happens next on the connection.
+  const before = l.conn(hub).sent.length;
+  renew(laptop, owens, Date.now());
+  l.c.refreshListing();
+  l.conn(hub).push({ t: 'presence', online: ['server'] });
+  await settle();
+  assert.deepEqual(l.conn(hub).sent.slice(before), [], 'no frame for a renewal');
+  l.c.stop();
+  s.c.stop();
+});
+
+// ── the link's own envelopes through the hub client (OpenSpec `node-login`, tasks 4.1, 5.3; design D9, D10) ─────
+/** Bluefin's two nodes, each signed in: Mira on `server`, Owen on `laptop`; and `stray`, whose entry a lying directory gave it, at another provider. */
+async function bluefinNodes(): Promise<{ server: Machine; laptop: Machine; stray: Machine; org: string }> {
+  const [server, laptop, stray] = [machine('server'), machine('laptop'), machine('stray')];
+  const org = await joinOrg(server, entryFor('bluefin', 'idpBluefin'));
+  await joinOrg(laptop, entryFor('bluefin', 'idpBluefin'));
+  await joinOrg(stray, entryFor('bluefin', 'idpEve'));
+  await signIn(server, 'bluefin', 'mira', T0);
+  await signIn(laptop, 'bluefin', 'owen', T0);
+  await signIn(stray, 'bluefin', 'eve', T0);
+  return { server, laptop, stray, org };
+}
+/** An agent message (`ask`) from `from` to server's `notes`, sealed by hand; in Bluefin's name with `from`'s proof when `org` is given. */
+function messageTo(to: Machine, from: string, signing: KeyFile, envId: string, org?: { id: string; proof: unknown; box: string }): WireEnvelope {
+  const p: Payload = { ...payload({ domain: from }), ...(org ? { org: org.id, box: org.box, proof: org.proof as Record<string, unknown> } : {}) };
+  return sealAs({ from, to: to.name, box: to.keys.encryption.public, signing: signing.signing, id: envId, sealed: { from: 'caldora', to: 'notes', method: 'ask', task: TASK, payload: p } });
+}
+/** One node's client alone at a hub the test plays by hand: its connections in order; `hello` answers the last one's auth. */
+function aloneAtHub(m: Machine, path: string): MeshNode & { conns: FakeConn[]; hello(online: string[]): Promise<FakeConn> } {
+  const conns: FakeConn[] = [];
+  const socket = (): HubSocket => {
+    const c = new FakeConn();
+    conns.push(c);
+    setImmediate(() => c.push({ t: 'challenge', nonce: 'n', now: new Date().toISOString() }));
+    return c;
+  };
+  const n = bot(new MeshHub(), m, path, { socket });
+  return {
+    ...n,
+    conns,
+    async hello(online) {
+      await settleUntil(() => conns.at(-1)?.frames('auth').length === 1, 'the client answered the challenge');
+      const c = conns.at(-1)!;
+      c.push({ t: 'hello', now: new Date().toISOString(), online, removed: [] });
+      await flush();
+      return c;
+    },
+  };
+}
+
+test("Outside the organisation's asks, through the hub client: a listed node's message made in no organisation, and one made in Bluefin's name by a node that is no member node, are dropped and acked; a pinned peer's reaches the handler as today; a reload's allow list waits its minute", async (t: TestContext) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: T0 + 5 * MIN });
+  const { server, stray, org } = await bluefinNodes();
+  let peers: Peers = { northwind: pin(NORTHWIND) };
+  const delivered: string[] = [];
+  const hub = new MeshHub();
+  const s = bot(hub, server, scratchState('server'), { peers: () => peers, onDeliver: async (d) => void delivered.push(`${d.env.from} ${d.env.method}`) });
+  await settleUntil(() => hub.lists.get(org)?.has('server') === true, 'listed'); // the hub's own list went out: ours is the last
+  const conn = s.conn(hub);
+  conn.push({ t: 'listed', org, nodes: [listing(server, T0), listing(stray, T0 + MIN)] });
+  conn.push({ t: 'deliver', seq: 1, env: messageTo(server, 'stray', stray.keys, '1'.repeat(24)) });
+  conn.push({ t: 'deliver', seq: 2, env: messageTo(server, 'stray', stray.keys, '2'.repeat(24), { id: org, proof: stray.signIns[0]!.proof, box: stray.keys.encryption.public }) });
+  conn.push({ t: 'deliver', seq: 3, env: messageTo(server, 'northwind', NORTHWIND, '3'.repeat(24)) });
+  await settleUntil(() => conn.frames('ack').length === 3, 'each acked');
+  assert.deepEqual(conn.frames('ack').map((f) => f.seq).sort(), [1, 2, 3]);
+  assert.deepEqual(delivered, ['northwind/caldora ask'], 'only the pinned peer\'s message started anything');
+  // D6: in an organisation a reload's allow list is paced like any change (its last one went with the `hello`).
+  const allows = () => conn.frames('allow').map((f) => f.installations);
+  const sent = allows().length;
+  peers = { northwind: pin(NORTHWIND), bluefin: pin(BLUEFIN) };
+  s.c.refreshAllow();
+  assert.equal(allows().length, sent, 'not at once');
+  t.mock.timers.tick(ALLOW_EVERY_MS);
+  assert.deepEqual(allows().slice(sent), [['bluefin', 'northwind', 'stray']], 'one list, its minute after the last');
+  s.c.stop();
+});
+
+test('A `do` delivered twice around a restart, through the hub client: acted on once, answered once, acked on both connections; an agent message that cannot be verified now is not acked, and is taken when delivered again', async (t: TestContext) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: T0 + 5 * MIN });
+  const { server, laptop, org } = await bluefinNodes();
+  const { authority, recorded } = allowingAuthority();
+  const acted: string[] = [];
+  const delivered: string[] = [];
+  let keysDown = false;
+  let unread = 0;
+  const keysOf: KeysOf = (entry, kids) => (keysDown ? (unread++, Promise.reject(new Error('The keys of bluefin\'s provider cannot be read.'))) : machineKeys(entry, kids));
+  const o: BotOptions = { authority, acted, keysOf, onDeliver: async (d) => void delivered.push(`${d.env.from} ${d.env.method}`) };
+  const hub = new MeshHub();
+  const path = scratchState('server');
+  const list = { t: 'listed', org, nodes: [listing(server, T0), listing(laptop, T0 + MIN)] };
+  const ID = 'a1b2c3d4e5f60718293a4b5c';
+  const ask = sealAs({
+    from: 'laptop', to: 'server', box: server.keys.encryption.public, signing: laptop.keys.signing, id: ID,
+    sealed: linkSealed('do', ID, { domain: 'laptop', marks: {}, depth: 0, org, box: laptop.keys.encryption.public, proof: laptop.signIns[0]!.proof, ask: { deadline: Date.now() + DO_MS, person: laptop.signIns[0]!.person, act: 'call', on: 'tool:server/notes' } }),
+  });
+  const message = messageTo(server, 'laptop', laptop.keys, 'b'.repeat(24), { id: org, proof: laptop.signIns[0]!.proof, box: laptop.keys.encryption.public });
+
+  let s = bot(hub, server, path, o);
+  await settleUntil(() => hub.lists.get(org)?.has('server') === true, 'listed');
+  const first = s.conn(hub);
+  first.push(list);
+  first.push({ t: 'deliver', seq: 1, env: ask });
+  await settleUntil(() => first.frames('ack').length === 1, 'acked');
+  assert.deepEqual([acted, first.frames('send').length], [[ID], 1], 'acted on, and answered');
+  keysDown = true;
+  first.push({ t: 'deliver', seq: 2, env: message });
+  await settleUntil(() => unread === 1, 'its proof met the provider down');
+  await settle();
+  assert.deepEqual([first.frames('ack').map((f) => f.seq), delivered], [[1], []], 'not acked, nothing delivered');
+
+  // The bot restarts; the hub hands both over again on the new connection.
+  s.c.stop();
+  hub.drop('server');
+  keysDown = false;
+  s = bot(hub, server, path, o);
+  await settleUntil(() => hub.conns.get('server') !== undefined && hub.conns.get('server') !== first && hub.conns.get('server')!.frames('listing').length === 1, 'listed again');
+  await settle(); // the hub's own list went out: ours is the last
+  const second = s.conn(hub);
+  second.push(list);
+  second.push({ t: 'deliver', seq: 1, env: ask });
+  second.push({ t: 'deliver', seq: 2, env: message });
+  await settleUntil(() => second.frames('ack').length === 2, 'both acked');
+  assert.deepEqual(acted, [ID], 'acted on once');
+  assert.deepEqual(second.frames('send'), [], 'and answered once');
+  assert.deepEqual(delivered, ['laptop/caldora ask'], 'the message taken now');
+  assert.deepEqual(recorded.map((r) => [r.ask, r.via]), [[ID, 'link']]);
+  s.c.stop();
+});
+
+test('An ask whose connection dropped before the hub answered is not told `rejected`: its `done` on the next connection is its answer; without one, `no answer` at the deadline; the hub\'s rejection and `not connected` end it at once', async (t: TestContext) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: T0 + 5 * MIN });
+  const { server, laptop, org } = await bluefinNodes();
+  const lpath = scratchState('laptop');
+  new Store(lpath).setLinkNodes({ server: { sign: server.keys.signing.public, box: server.keys.encryption.public, since: T0, orgs: { [org]: server.signIns[0]!.until } } });
+  const l = aloneAtHub(laptop, lpath);
+  // server, by hand: its link reads what reaches it, and keeps the `done`s it sends.
+  const { authority } = allowingAuthority();
+  const answers: WireEnvelope[] = [];
+  const sl = createNodeLink({ node: 'server', state: new Store(scratchState('server')), contexts: () => contextsOf(server), authority: () => authority, keysOf: machineKeys, proofOf: proofOfMachine(server), alert: () => {} });
+  sl.attach({ keys: server.keys, peers: () => ({}), transport: { sendWire: async (w) => (answers.push(w), { routed: true }), presence: () => ({ online: ['laptop'] }) } });
+  sl.listed({ org, nodes: [listing(server, T0), listing(laptop, T0 + MIN)] });
+  sl.onAsk('call tool', (a) => `called ${a.on.name}`);
+  const owen = laptop.signIns[0]!.person;
+  const callNotes = (deadline?: number) => l.link.send('server', { act: 'call', on: 'tool:server/notes', ...(deadline ? { deadline } : {}) }, { person: owen });
+
+  // Lost after it left: the hub routed it, server acted and answered; the answer comes on the next connection.
+  let conn = await l.hello(['server']);
+  const asked = callNotes();
+  const out = conn.frames('send').at(-1)!.env as WireEnvelope;
+  conn.drop(1006);
+  await sl.inbound(out);
+  assert.equal(answers.length, 1, 'server acted on it');
+  t.mock.timers.tick(1_000); // the client's backoff
+  conn = await l.hello(['server']);
+  conn.push({ t: 'deliver', seq: 1, env: answers[0] });
+  assert.deepEqual(await asked, { ok: true, result: 'called notes' });
+
+  // Lost, and nothing ever comes back: `no answer` at its deadline, never `rejected`.
+  const silent = callNotes(Date.now() + 5_000);
+  conn.drop(1006);
+  t.mock.timers.tick(1_000);
+  conn = await l.hello(['server']);
+  t.mock.timers.tick(5_000);
+  assert.deepEqual(await silent, { ended: 'no answer' });
+
+  // The hub's rejection: at once.
+  const refused = callNotes();
+  conn.push({ t: 'rejected', id: (conn.frames('send').at(-1)!.env as WireEnvelope).id, reason: 'unknown installation' });
+  assert.deepEqual(await refused, { rejected: 'unknown installation' });
+  // Not connected: nothing sent, said at once.
+  l.c.stop();
+  assert.deepEqual(await callNotes(), { rejected: 'not connected' });
+});
+
+test('Agent messages to a node that is no pinned peer, through the hub client: to a member node with Bluefin\'s id, laptop\'s box and one proof (the question with its deadline); to a listed node that never proved itself, nothing; to one whose proof ended, an introduction and nothing else', async (t: TestContext) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: T0 + 5 * MIN });
+  const { server, laptop, stray, org } = await bluefinNodes();
+  const lpath = scratchState('laptop');
+  const row = { sign: server.keys.signing.public, box: server.keys.encryption.public, since: T0, orgs: { [org]: server.signIns[0]!.until } };
+  new Store(lpath).setLinkNodes({ server: row });
+  const l = aloneAtHub(laptop, lpath);
+  const conn = await l.hello(['server', 'stray']);
+  conn.push({ t: 'listed', org, nodes: [listing(server, T0), listing(laptop, T0 + MIN), listing(stray, T0 + 2 * MIN)] });
+  const env = (to: string, method: 'ask' | 'agents'): Envelope => ({ v: 2, id: id(), from: 'laptop/owen-ops', to: `${to}/${method === 'agents' ? 'agents' : 'notes'}`, method, task: TASK });
+  const sends = () => conn.frames('send').map((f) => f.env as WireEnvelope);
+  const openAt = (w: WireEnvelope, m: Machine) => {
+    const o = open(w, { senderKeys: [{ sign: laptop.keys.signing.public, box: laptop.keys.encryption.public }], own: m.keys });
+    assert.ok(o.ok);
+    return parseSealed(o.content)!;
+  };
+
+  assert.deepEqual(await l.c.send(env('stray', 'ask'), payload({ domain: 'laptop' })), { rejected: 'stray is not a member node of bluefin' });
+  assert.equal(sends().length, 0, 'nothing leaves laptop');
+
+  void l.c.send(env('server', 'ask'), payload({ domain: 'laptop' }));
+  void l.c.send(env('server', 'agents'), payload({ domain: 'laptop', message: {} }));
+  const [ask, question] = sends().map((w) => openAt(w, server));
+  assert.deepEqual([ask!.payload.org, ask!.payload.box, typeof ask!.payload.proof], [org, laptop.keys.encryption.public, 'object'], 'carried to a member node');
+  assert.equal(JSON.stringify(ask!.payload.proof), JSON.stringify(laptop.signIns[0]!.proof), 'exactly one proof: Owen\'s sign-in');
+  assert.equal(typeof (question!.payload.message as { deadline?: unknown }).deadline, 'number', 'the question carries its deadline');
+
+  // A pair that fell silent: the message names no organisation, and the table keeps server where its proof ended.
+  l.store.setLinkNodes({ server: { ...row, orgs: { [org]: Date.now() - MIN } } });
+  assert.deepEqual(await l.c.send(env('server', 'ask'), payload({ domain: 'laptop' })), { rejected: "server is no member node of bluefin until it answers this node's introduction: ask again" });
+  const intro = openAt(sends().at(-1)!, server);
+  assert.deepEqual([sends().length, intro.method, intro.payload.ask, intro.payload.org], [3, 'do', undefined, org], 'an introduction, and nothing else');
+  l.c.stop();
 });

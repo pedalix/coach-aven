@@ -4,7 +4,7 @@
 // wiring in events.ts/commands.ts stays thin.
 
 import type { RoutineRecord, PrWatch } from '../../state.js';
-import type { AnswerOpts, FollowUp, ProjectStatus, RateMeta, SessionPanelInfo, StatusReport, TrailMeta } from '../views.js';
+import type { AnswerOpts, FollowUp, ProjectStatus, ProposalCard, ProposalEdit, RateMeta, SessionPanelInfo, StatusReport, TrailMeta } from '../views.js';
 import { operatorControls, type OperatorPart, type OperatorProject } from '../../operators.js';
 import { MARKED_EVENT } from '../driver.js';
 import type { ProjectConfig, ProjectsRegistry } from '../../projects.js';
@@ -835,6 +835,8 @@ export function sessionPanelBlocks(info: SessionPanelInfo, value: string): any[]
     `*Repos:* ${repos}`,
     `*Tools (MCP):* ${mcp}`,
     `*Session:* ${session}`,
+    // With RULES=1 only: the id a rule names the session by (`session:<id>`) and its owner, as `allow` writes a person.
+    ...(info.session ? [`*Session id:* ${code(info.session.id)}`, `*Owner:* ${info.session.owner !== undefined ? code(info.session.owner) : '_nobody_'}`] : []),
     `*Turn running:* ${info.turnInFlight ? 'yes' : 'no'}`,
     info.prCreated ? `*PR:* opened from this thread` : '',
   ]
@@ -926,7 +928,7 @@ export function packSections(bullets: string[], max = 2900): string[] {
 
 // The "How to use me" cheat-sheet, one bullet per entry (CLAUDE.md: every user-facing change
 // lands here). Exported so the Home-tab packing test can assert nothing is dropped or split.
-export function homeBullets(opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean } = {}): string[] {
+export function homeBullets(opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean } = {}): string[] {
   return [
     ...(opts.messaging
       ? [
@@ -966,6 +968,19 @@ export function homeBullets(opts: { messaging?: boolean; outboundFiles?: boolean
           `• *Operators* — \`${CMD} operators\` lists who may run the operator commands; \`${CMD} operators add @person\` / \`remove @person\` change the list. While nobody is named, everyone in the home workspace is an operator; the first \`add\` makes it a list, the person who ran it included. An operator also gets a *🛠 Operator* section at the bottom of this tab — who the operators are, *🔄 Reload config*, and per project its model, effort and grants with controls to change them — and the same controls for the thread's project on the *⚙️ Session* card. _(Operators only.)_`,
         ]
       : []),
+    // RULES=1 (OpenSpec session-authority) and CONFIG_WRITES in force (chat-write-path): each line exists only where the
+    // router answers its verbs. The grammar is rulescommands.ts' and changes.ts' parseChange — every example here parses
+    // there (blocks.test.ts); `<kind>:<node>/<name>` is the rules' own way to name another node's thing (node-login 7.3).
+    ...(opts.rules
+      ? [
+          `• *Rules* — what people and sessions may do on this node is one table of rules. \`${CMD} rules\` lists those that reach this channel's project, \`${CMD} rules node\` those of the whole node. \`${CMD} allow @Mira approve session:<id> for 2h\` writes one (a session's id and owner are on its *⚙️ Session* card), and \`${CMD} revoke slack:* write project:shop\` takes one out, a derived one too. Another node's thing is written \`<kind>:<node>/<name>\`: \`${CMD} allow project:vm/clientsite call tool:tracker\` lets the sessions of \`clientsite\` on \`vm\` call this node's \`tracker\`. Who may: the node's operators, a session's owner for that session, and whoever a rule lets change the thing; the answer is yours alone.`,
+        ]
+      : []),
+    ...(opts.writes
+      ? [
+          `• *Change a project's tools* — \`${CMD} plug tool:tracker\` plugs one of this node's tools into this channel's project, \`${CMD} unplug tool:tracker\` takes it out and \`${CMD} undo\` takes back the project's last change; another project is named at the end (\`${CMD} unplug tool:tracker from project:shop\`, \`${CMD} undo project:shop\`), another node's tool as \`tool:<node>/<name>\` (\`${CMD} plug tool:server/monitoring\`). \`${CMD} add project:<slug> [in context:<org>] repo:<repo> [repo:<repo> …] [plug tool:<name> …]\` adds a project. A change the rules let you make is made at once; any other waits as a *🛠 Proposed change* card in the conversation until somebody who may make it presses *Apply* (or *Dismiss*; it expires after seven days) — except on another node's project (\`project:<node>/<slug>\`), where that node decides at once. Either way the answer is yours alone.`,
+        ]
+      : []),
     '• *Connected sources* — projects with linked mail, chat or calendar archives are pulled every 15 minutes on the bot host and scrubbed before anything reaches me; ask me about a thread or a meeting and I cite the original.',
     '• *Pasted secrets stay here* — passwords, tokens, API keys and connection strings in what you type are redacted to `[REDACTED:…]` before the model sees them (same secret → same tag, so I can still tell them apart). Prefer linking to a vault entry over pasting a credential; if I ask for one, give me a *reference*, not the value.',
   ];
@@ -976,7 +991,7 @@ export function homeBullets(opts: { messaging?: boolean; outboundFiles?: boolean
 // registry — a client workspace must not see the fleet. The empty subset renders
 // onboardingHomeBlocks instead (see events.ts).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack block union
-export function homeBlocks(projects: ProjectConfig[], prefix: string, opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; operator?: OperatorPart; notice?: string } = {}): any[] {
+export function homeBlocks(projects: ProjectConfig[], prefix: string, opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean; operator?: OperatorPart; notice?: string } = {}): any[] {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const blocks: any[] = [
     { type: 'header', text: { type: 'plain_text', text: '🧭 CoachAven' } },
@@ -1004,7 +1019,13 @@ export function homeBlocks(projects: ProjectConfig[], prefix: string, opts: { me
   // list grew (and `CMD` can be longer than `/aven` on a dev install: every occurrence
   // widens the text), at which point views.publish rejected the whole view and the Home
   // tab spun forever for everyone — so the layout is computed, not assumed.
-  const bullets = homeBullets({ ...(opts.messaging ? { messaging: true } : {}), ...(opts.outboundFiles ? { outboundFiles: true } : {}), ...(opts.operatorControls ? { operatorControls: true } : {}) });
+  const bullets = homeBullets({
+    ...(opts.messaging ? { messaging: true } : {}),
+    ...(opts.outboundFiles ? { outboundFiles: true } : {}),
+    ...(opts.operatorControls ? { operatorControls: true } : {}),
+    ...(opts.rules ? { rules: true } : {}),
+    ...(opts.writes ? { writes: true } : {}),
+  });
   blocks.push(
     { type: 'divider' },
     { type: 'section', text: { type: 'mrkdwn', text: '*How to use me*' } },
@@ -1213,3 +1234,72 @@ export function heldAskBlocks(v: HeldView): any[] {
   return blocks;
 }
 
+
+// ── a change of the configuration held for a person's Apply (OpenSpec chat-write-path D8) ──────────
+// The node, the project, the edits — a new tool by its address without the query, its headers' names and its
+// secrets marked set or not, never a value — the project's tools before and after for the session's own project,
+// and who asked; Apply / Dismiss while pending (action ids proposal_apply / proposal_dismiss, value = the
+// proposal's id), who decided it once decided.
+type ProposalView = Extract<import('../views.js').MessageView, { kind: 'proposal' }>;
+// Slack's three control characters, escaped in what a definition wrote: a header named `<!here>` stays text. A
+// backtick becomes U+02CB, which looks like one, so a name cannot close its code span and write mrkdwn of its own;
+// the view already showed its newlines and bidi controls as text (views.ts shownText).
+const slackEsc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const code = (s: string): string => `\`${slackEsc(s).replace(/`/g, '\u02cb')}\``;
+const codes = (xs: readonly string[]): string => (xs.length ? xs.map(code).join(', ') : '_none_');
+const PROPOSAL_HEAD: Record<ProposalView['state'], string> = { pending: '🛠 Proposed change', applied: '✅ Applied', dismissed: '🚫 Dismissed', expired: '⌛ Expired' };
+const PROPOSAL_SECTION_MAX = 3000;
+// The notification's line: plain, as a phone shows it.
+export function proposalText(v: ProposalView): string {
+  return `${PROPOSAL_HEAD[v.state]}: ${slackEsc(v.proposal.project)} on ${slackEsc(v.proposal.node)}`;
+}
+function proposalEditLines(e: ProposalEdit, p: ProposalCard): string[] {
+  if ('plug' in e) return [`• plug ${code(e.plug)}`];
+  if ('unplug' in e) return [`• unplug ${code(e.unplug)}`];
+  if ('undo' in e) return ['project' in e ? `• undo the add of ${code(e.project)}` : `• undo the last change of ${code(p.project)}`];
+  if ('add' in e) {
+    const a = e.add;
+    return [
+      `• add ${code(a.slug)} ${a.organisation !== undefined ? `in the context of ${code(a.organisation)}` : 'as a local project'}`,
+      `    ◦ repositories: ${codes(a.repos)}`,
+      `    ◦ plugs in: ${codes(a.plug)}`,
+    ];
+  }
+  const d = e.define;
+  const unset = d.secrets.filter((s) => !s.set);
+  return [
+    `• define ${code(d.name)} at ${d.address ? `${code(d.address)}${d.query ? ' (with a query, not shown)' : ''}` : '_no valid address_'}`,
+    ...(d.headers.length ? [`    ◦ headers: ${codes(d.headers)}`] : []),
+    ...(d.secrets.length
+      ? [`    ◦ secrets, kept on ${code(p.node)}: ${d.secrets.map((s) => `${code(s.name)} ${s.set ? 'set' : '*not set*'}`).join(', ')}${unset.length ? ` — ${unset.map((s) => code(`aven secret set ${d.name} ${s.name}`)).join(', ')} there` : ''}`]
+      : []),
+  ];
+}
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack block union
+export function proposalBlocks(v: ProposalView): any[] {
+  const p = v.proposal;
+  const lines = [`*${PROPOSAL_HEAD[v.state]}:* ${code(p.project)} on ${code(p.node)}`, ...p.edits.flatMap((e) => proposalEditLines(e, p))];
+  if (p.tools) lines.push(`Tools of ${code(p.project)}: ${codes(p.tools.before)} → ${codes(p.tools.after)}`);
+  const asked = p.asker ? `Asked by <@${p.asker}>` : 'Asked in a session nobody owns';
+  // Slack refuses a section past 3000 characters: each line is a section of its own, so none can push another off
+  // the card, and a line longer still (a definition with a great many headers) is cut where it says so.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const blocks: any[] = lines.map((t) => ({ type: 'section', text: { type: 'mrkdwn', text: t.length > PROPOSAL_SECTION_MAX ? `${t.slice(0, PROPOSAL_SECTION_MAX - 20)}… _(cut short)_` : t } }));
+  if (v.state === 'pending') {
+    blocks.push(
+      { type: 'context', elements: [{ type: 'mrkdwn', text: `${asked}. Nothing changes until somebody who may make this change applies it.` }] },
+      {
+        type: 'actions',
+        elements: [
+          { type: 'button', text: { type: 'plain_text', text: 'Apply' }, style: 'primary', action_id: 'proposal_apply', value: p.id },
+          { type: 'button', text: { type: 'plain_text', text: 'Dismiss' }, action_id: 'proposal_dismiss', value: p.id },
+        ],
+      },
+    );
+  } else {
+    const outcome = v.state === 'expired' ? 'Expired after seven days — nothing was changed' : `${v.state === 'applied' ? 'Applied' : 'Dismissed'}${v.by ? ` by <@${v.by}>` : ''}`;
+    // The note may be another node's answer, written there: escaped, so it links and mentions nobody.
+    blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `${asked} · ${outcome}${v.note ? ` — ${slackEsc(v.note)}` : ''}` }] });
+  }
+  return blocks;
+}

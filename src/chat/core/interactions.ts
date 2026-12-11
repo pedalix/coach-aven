@@ -14,7 +14,8 @@ import { DEFAULT_GRANT_MS, type CapabilityName } from '../../grants.js';
 import type { Config } from '../../config.js';
 import type { Store } from '../../state.js';
 import { resolveBySlug, teamProjects, type ProjectConfig, type RegistryRef } from '../../projects.js';
-import { normalizeTenant } from '../../teamkeys.js';
+import { normalizeTenant, splitTeam } from '../../teamkeys.js';
+import { personOf } from '../../ruletable.js';
 import { keyFor } from '../surfaces.js';
 import type { ChatDriverName } from '../drivers.js';
 import type { TurnEngine } from '../../turn.js';
@@ -32,6 +33,7 @@ import type { Actor, ChatAction, ChatDriver, DialogSubmit } from '../driver.js';
 import type { ActorGate } from './gates.js';
 import type { Messaging } from '../../messaging/service.js';
 import type { HomeView, MessageView, PrivateView } from '../views.js';
+import { applyProposal, CHANGES_OFF, dismissProposal, type ChangesChat, type Decided } from './changecommands.js';
 
 export interface InteractionDeps {
   cfg: Config;
@@ -52,6 +54,12 @@ export interface InteractionDeps {
   operate?: Operate;
   // Where a project's own conversation is, for a grant pressed on the Home (operator-controls D7).
   projectConv?: (d: ChatDriver, project: ProjectConfig, tenant: string | undefined) => Promise<string | undefined>;
+  // With RULES=1 only: this surface's own name, as the rules name its people (`slack:U0MIRA`) — who pressed a risky
+  // call's Approve or Refuse (session-authority D7). Absent: no call ever waits for an approval.
+  rules?: { surface: ChatDriverName };
+  // A proposal card's Apply and Dismiss (OpenSpec chat-write-path D8; changecommands.ts): built only where the
+  // installation lets the bot write its configuration. Absent: a press answers that changes are off.
+  changes?: ChangesChat;
 }
 
 export type ActionHandler = (a: ChatAction, d: ChatDriver) => Promise<void>;
@@ -154,6 +162,28 @@ export function createInteractions(deps: InteractionDeps): Interactions {
     if (a.msg) await d.update(a.msg, { kind: 'text', text: '⌛ Proposals were retired — nothing was sent' }).catch(() => {});
   };
 
+  // A change of the configuration's card (chat-write-path D8): Apply and Dismiss are decided by changecommands.ts —
+  // who may is the node's authority's, not the drive gate's, as for an approval. A refusal is the presser's alone;
+  // a decision marks the proposal's own card, where it was posted: not the message pressed, which a re-posted card
+  // or a web client's request names (the value is the id alone, D8).
+  const decideProposal =
+    (applied: boolean): ActionHandler =>
+    async (a, d) => {
+      if (!servedTenant(a.actor.tenant)) return;
+      const user = a.actor.user;
+      if (!user || !a.value) return;
+      const changes = deps.changes;
+      const r: Decided = !changes
+        ? { reply: CHANGES_OFF }
+        : await (async () => {
+            const who = { user, ...(a.actor.tenant ? { tenant: a.actor.tenant } : {}), ...(homeTeamId ? { home: homeTeamId } : {}) };
+            return applied ? applyProposal(a.value, who, changes) : dismissProposal(a.value, who, changes);
+          })();
+      const at = r.at ?? a.msg;
+      if (r.card && at) await d.update(at, r.card).catch((e) => log.error(`proposal ${a.value}: card update: ${e instanceof Error ? e.message : String(e)}`));
+      if (r.reply) await d.reply(a, { kind: 'text', text: r.reply }, { replace: false }).catch(() => {});
+    };
+
   // The ⚙️ Session card of a conversation, for this person: an operator's carries the project's controls
   // (operator-controls); `note` is the outcome of a control just pressed on it.
   const sessionPanel = (key: string, project: ProjectConfig, who: Pick<Actor, 'tenant' | 'user'>, value: string, note?: string): Extract<PrivateView, { kind: 'sessionPanel' }> => {
@@ -170,6 +200,12 @@ export function createInteractions(deps: InteractionDeps): Interactions {
         prCreated: !!chat?.prCreated,
         ...(cfg.operatorControls && deps.operate?.isOperator(who) ? { operator: deps.operate.project(project.slug) } : {}),
         ...(note ? { note } : {}),
+        // With RULES=1: the id a rule names this session by, and its owner as kept on the record (session-authority D5).
+        // The owner only to a presser of the key's own workspace: a client person pressing ⚙️ Session on a home thread
+        // of a shared channel must not learn a home person's id (session_panel checks only that the presser is served).
+        ...(deps.rules
+          ? { session: { id: key, ...(chat?.owner && normalizeTenant(splitTeam(key).tenantId, homeTeamId) === normalizeTenant(who.tenant, homeTeamId) ? { owner: chat.owner } : {}) } }
+          : {}),
       },
       value,
     };
@@ -180,6 +216,8 @@ export function createInteractions(deps: InteractionDeps): Interactions {
     held_dismiss: decideHeld(false),
     dispatch_send: retiredProposal,
     dispatch_dismiss: retiredProposal,
+    proposal_apply: decideProposal(true),
+    proposal_dismiss: decideProposal(false),
 
     // ✖ Cancel → abort that turn (the queued next one then starts). Steering → gated.
     cancel_turn: async (a, d) => {
@@ -283,7 +321,8 @@ export function createInteractions(deps: InteractionDeps): Interactions {
         await d.update({ conv: pending.channel, id: a.msg.id }, { kind: 'text', text: `▶️ Running on *${slug}*…` }).catch(() => {});
       }
       const pickKey = keyFor(surface, tenant, homeTeamId, `dm:${pending.channel}:${slug}`);
-      await engine.liveTurn(d, pending.channel, undefined, undefined, pickKey, project, pending.question);
+      // The person who wrote the parked DM speaks this turn and owns the session it opens (session-authority D5).
+      await engine.liveTurn(d, pending.channel, undefined, undefined, pickKey, project, pending.question, undefined, { asker: pending.user });
     },
 
     // ⚙️ Session → this conversation's status card, privately, inside its thread. Read-only,
@@ -372,7 +411,7 @@ export function createInteractions(deps: InteractionDeps): Interactions {
       const key = keyFor(surface, tenant, homeTeamId, `autofix:${v.repo}:${v.number}:${v.slug}`);
       if (engine.hasKey(key)) return; // a fix is already running for this PR
       // automatic: it pushes commits on its own — an agent-messaging answer never folds into it (D11).
-      await engine.liveTurn(d, v.channel, undefined, undefined, key, project, autofixPrompt(v.repo, v.number), undefined, { automatic: true });
+      await engine.liveTurn(d, v.channel, undefined, undefined, key, project, autofixPrompt(v.repo, v.number), undefined, { automatic: true, asker: a.actor.user });
     },
 
     // Memory topic → that section file, privately (journal copy first, no sandbox wake).
@@ -395,8 +434,18 @@ export function createInteractions(deps: InteractionDeps): Interactions {
 
     // Option control → toggle/select; single-select resolves on click, multi on Submit.
     answer_q: async (a, d) => {
-      if (!(await cleared(a, d))) return; // answering steers the running turn
       const v = parse<{ qid: string; qi: number; oi: number }>(a.value);
+      // A risky call's approval (session-authority D7) is no agent's question: pressing either button is an `approve`
+      // ask on the session, which the node's authority decides — the drive gate neither lets it through nor stops it —
+      // and a person who may not is told so, alone. The engine answers undefined for any other question.
+      const approval = v && deps.rules && a.actor.user
+        ? engine.questions.answerApproval?.(v.qid, personOf(deps.rules.surface, a.actor.tenant, a.actor.user, homeTeamId), v.oi)
+        : undefined;
+      if (approval) {
+        if (!approval.ok) await d.reply(a, { kind: 'text', text: approval.why }, { replace: false }).catch(() => {});
+        return;
+      }
+      if (!(await cleared(a, d))) return; // answering steers the running turn
       if (!v) return;
       const entry = engine.questions.get(v.qid);
       if (!entry || entry.done) {
@@ -478,6 +527,7 @@ export function createInteractions(deps: InteractionDeps): Interactions {
       const project = slug ? resolveBySlug(reg.current, slug) : undefined;
       if (!project) return;
       await engine.liveTurn(d, meta.channel, undefined, meta.threadTs, meta.key, project, prompt, undefined, {
+        asker: s.actor.user, // the person who submitted the dialog speaks the turn
         ytDraftFor: meta.t,
         autoPost: now
           ? async (text) => {
@@ -550,7 +600,7 @@ export function createInteractions(deps: InteractionDeps): Interactions {
       await d.reply(a, sessionPanel(key, project, a.actor, value, text), { replace: true }).catch(() => {});
     } else await d.reply(a, { kind: 'text', text }, { replace: false }).catch(() => {});
   };
-  actions.op_reload = (a, d) => operatorAction(a, d, true, async (op) => op.reload(a.actor.tenant));
+  actions.op_reload = (a, d) => operatorAction(a, d, true, async (op) => op.reload(a.actor.tenant, a.actor.user));
   actions.op_set = async (a, d) => {
     const c = parseOperatorChoice(a.value);
     if (!c) return;
@@ -576,6 +626,10 @@ export function createInteractions(deps: InteractionDeps): Interactions {
           ...(deps.reg.current.projects.some((p) => p.messaging !== undefined) ? { messaging: true } : {}),
           ...(cfg.outboundFiles ? { outboundFiles: true } : {}),
           ...(cfg.operatorControls ? { operatorControls: true } : {}),
+          // The sheet teaches a verb exactly where the commands' router answers it: the router's own deps say so
+          // (`rules` with RULES=1; `changes` where CONFIG_WRITES is in force, config.ts configWritesEnv).
+          ...(deps.rules ? { rules: true } : {}),
+          ...(deps.changes ? { writes: true } : {}),
           ...(operatorPartFor(who, note)),
         }
       : { kind: 'onboarding' };

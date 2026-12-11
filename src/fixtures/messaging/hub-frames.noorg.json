@@ -1,0 +1,50 @@
+{
+  "_comment": "An installation in no organisation at the hub (OpenSpec node-login, task 4.3): the frames its hub client sends in one scripted session (hubclient.test.ts, \"today's frames\"), recorded with the client as it was before the link between nodes existed, and held byte for byte since. The inputs are fixed so the frames are: home's key file (a test key made for this fixture alone), the pins of bluefin and northwind, an envelope left in the outbox and one delivered. Fictional installations and values. Re-record on purpose only, with UPDATE_SNAPSHOTS=1.",
+  "home": {
+    "v": 1,
+    "signing": {
+      "public": "IAdiDUj_AL3z_nJG_PoL8gdq_qlFb8ltgNXkOt_vqlI",
+      "private": "tD1de1MwKcLxDpOxV1gBcZD3AiRdiVdy1yVRhPfloYM"
+    },
+    "encryption": {
+      "public": "0xA_FyOHRL2tXS2M4i3JVAKbUQGm_B1076w6k11o90w",
+      "private": "sDLRrAgVSd7GJgnvSI7i4w-e7H8eCXR8idGtHJ4DWEQ"
+    }
+  },
+  "pins": {
+    "bluefin": {
+      "sign": "Gr_eEgCcq2Jx6ipfqPaMz7gW358hHo5lZX6UoYuqhhU",
+      "box": "fftumrqIBmpFuz6Dnp2Iq7NLXlKDkIScoxI9gJjZtm0"
+    },
+    "northwind": {
+      "sign": "Hk5JgijFMCN1bcPzCsVdIEoYOcDqw1H5ZP2jn1yR3OU",
+      "box": "jHtok1XAwmBEapi-_xbbnNWOkQchF6EuiVQwd0RublI"
+    }
+  },
+  "outbox": {
+    "v": 2,
+    "id": "5f0c1d2e3a4b59687a6b5c4d",
+    "from": "home",
+    "to": "bluefin",
+    "eph": "OpC0EATiCZ_SWTAH2TPTOoKbHKg_nce3D33OPzpKRR8",
+    "ct": "z4xA1PYlQv9ycdBIzT3gDmKgclPsla0A0qZXRdbBbVgFhJYj2IK2MSU89KByNZty6cFQumHskgDwewfp0NeL9F-TkAQwNKWIm4nG3dyzUygU40UvE7tmNm9QV4pAwj6c7tAJpl1aFmU9AkSbZD1H_gbOnXHa385DWuZPjdL_URCDHVUM7CaG7JTB0SRyjRXXo4NyGclKzqQwjUmkxHsSoOtrDTJ3WzqrOC0uSnIWgGAuBfTsuUWCyt9xg0Eo_KdHM5LdrrP-ALDSSFgv7FHXd1HLRxyThnp1bfb9z4uh77oZw99Gja97MKazIuaGingB2odezpVRzkjAWVJ9AorFVbV0AG3jSWHJBNJLCtsxyWfwaR6lcTwKFrFPcGDD6IauLU41x5ga2UXbkvuEZj-1j3Z9sdxVROrNPGocVO9Pv3RrzNB4sddKpHq4yNHljQ",
+    "sig": "72CApwLwhvslj8nFKoGF27iWRQgyHKqz_GMFqJR87pJNy5itbki2-lrBK-PmwgmO6kaKJLZptP5kJxgIT2j2Bw"
+  },
+  "inbound": {
+    "v": 2,
+    "id": "6a1b2c3d4e5f60718293a4b5",
+    "from": "bluefin",
+    "to": "home",
+    "eph": "0A3LOdzTHyyaY_I5mWybMpNEKVLWrD45v1MT68r3Wmg",
+    "ct": "flcIRBxFRrO14_YbkPZZFCWtxHB7q3zmgYgs2iEzA01wJlq2bbrE9DfNvQlWXZTaaHpI3PLkjvXSvRecH6Jf83CZwSV0MbdEhhqhAw7W7miO4nRPn0hSxou8tebjnVzioV1a28Wl0J7MTvpRZo0xHBmka0MAfTyrWnHSoE-l1haru8BwvhMZ-rkHYFuz2TRl1hMINbf8Y2MKx4Z00GxW5zU7uayOTKvpTZs-VSoZUYtc7yOw9in69U9-zSaMoBAMsQvDe2otvVwzCbhpkk5PItZYMbKFj1RTjd29ZRIdt9SD3XNCIkeRUakWnpZIBUCq_qxYIS88nSEcRao7kTQlWHNx57131zHXLam2Q0D2lRPK6H1yr82bqABbM4OQSou26_gySFlFudA2aqkH6WXsUNCzBqXsM2a1eyFf4g_kgFx4-NPW6dTpUV6KZEWYuZVyS0ROyDDVedJkG9u_f-ot6tbMRPNtRNSaxq-HJbuKtr0r2i39Fb9rM5v6et9RTCuxJLUCy2pRuNxZqw",
+    "sig": "TdWD7BY2f7sVs3pgQszz-tYS3BMeALM0q8IBIDULyCwxbhcvmzLc4Wefb_7wbKJrQNlQBN2D-VbRdNR8fjCqCg"
+  },
+  "frames": [
+    "{\"t\":\"auth\",\"v\":2,\"name\":\"home\",\"key\":\"IAdiDUj_AL3z_nJG_PoL8gdq_qlFb8ltgNXkOt_vqlI\",\"sig\":\"75X7AiBhGPVE4IKM2ew_7eMFdCdhyHV8QrPZm2pDRN5-C49H5fdq-CnFglg7v68OpH-k9HLC17xp82nsGD6mCQ\"}",
+    "{\"t\":\"allow\",\"installations\":[\"bluefin\",\"northwind\"]}",
+    "{\"t\":\"send\",\"env\":{\"v\":2,\"id\":\"5f0c1d2e3a4b59687a6b5c4d\",\"from\":\"home\",\"to\":\"bluefin\",\"eph\":\"OpC0EATiCZ_SWTAH2TPTOoKbHKg_nce3D33OPzpKRR8\",\"ct\":\"z4xA1PYlQv9ycdBIzT3gDmKgclPsla0A0qZXRdbBbVgFhJYj2IK2MSU89KByNZty6cFQumHskgDwewfp0NeL9F-TkAQwNKWIm4nG3dyzUygU40UvE7tmNm9QV4pAwj6c7tAJpl1aFmU9AkSbZD1H_gbOnXHa385DWuZPjdL_URCDHVUM7CaG7JTB0SRyjRXXo4NyGclKzqQwjUmkxHsSoOtrDTJ3WzqrOC0uSnIWgGAuBfTsuUWCyt9xg0Eo_KdHM5LdrrP-ALDSSFgv7FHXd1HLRxyThnp1bfb9z4uh77oZw99Gja97MKazIuaGingB2odezpVRzkjAWVJ9AorFVbV0AG3jSWHJBNJLCtsxyWfwaR6lcTwKFrFPcGDD6IauLU41x5ga2UXbkvuEZj-1j3Z9sdxVROrNPGocVO9Pv3RrzNB4sddKpHq4yNHljQ\",\"sig\":\"72CApwLwhvslj8nFKoGF27iWRQgyHKqz_GMFqJR87pJNy5itbki2-lrBK-PmwgmO6kaKJLZptP5kJxgIT2j2Bw\"}}",
+    "{\"t\":\"ack\",\"seq\":1}",
+    "{\"t\":\"ack\",\"seq\":1}",
+    "{\"t\":\"allow\",\"installations\":[\"bluefin\"]}"
+  ]
+}

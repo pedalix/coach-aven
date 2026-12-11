@@ -6,12 +6,20 @@
 //
 //   { "registration": "open" | "closed",
 //     "reserved": { "<name>": { "sign": [{ "key": "<b64url>", "notAfter"?: "<ISO>" }] } | null },
-//     "limits"?: { "claimsPerIpPerDay": 5, "idleDays": 180, ... } }
+//     "limits"?: { "claimsPerIpPerDay": 5, "idleDays": 180, ... },
+//     "orgs"?: { "<organisation>": { "name": "<organisation>", "issuer": …, "clientId": …, "operators": … } } }
 //
 // A version-1 configuration (`{"installations": …}`) is refused, loudly: read as version 2 it would be an
 // open hub with nothing reserved — the opposite of what its operator wrote. So is any key this parser
 // does not know, at every level: a misspelt `"registraton": "closed"` must not leave a hub open.
+//
+// `orgs` is the directory (OpenSpec `organisation-membership`, design D3): the entries the hub's operator
+// wrote, served at `GET /orgs/<name>` and trusted by a newcomer once, before it pins one. Each goes through
+// the one validation a node applies to an entry from a file (`src/org/entry.ts`), and a bad one makes the
+// whole configuration invalid, as any other mistake here does. Organisation names are a namespace of their
+// own: an installation may hold the hub name `bluefin` whatever `orgs` says.
 import { INSTALLATION_RE, KEY_RE } from '../../src/messaging/protocol.js';
+import { parseOrgEntry, type OrgEntry } from '../../src/org/entry.js';
 
 export interface SignKey {
   /** Ed25519 public key, raw 32 bytes, base64url (what `orch hub keygen` prints). */
@@ -47,6 +55,8 @@ export interface HubConfig {
   /** Reserved names → their keys, or null: reserved for nobody. */
   reserved: Record<string, SignKey[] | null>;
   limits: Limits;
+  /** The directory: organisation names → their entries, defaults filled in. Absent when the configuration has none, so it parses as before. */
+  orgs?: Record<string, OrgEntry>;
 }
 /** Reserved for nobody on every hub: the bot's default INSTALLATION_ID, and the hub's own name. */
 export const BUILT_IN_RESERVED = ['local', 'hub'] as const;
@@ -66,7 +76,7 @@ export function parseHubConfig(raw: string | undefined): HubConfig {
   if (Object.hasOwn(j, 'installations')) {
     throw new Error('HUB_CONFIG is in the version-1 shape ({"installations": …}); version 2 is {"registration": "open"|"closed", "reserved": {"<name>": {"sign": [{"key": …}]} | null}, "limits"?: {…}} — see docs/hub.md');
   }
-  onlyKeys(j, ['registration', 'reserved', 'limits'], 'the configuration');
+  onlyKeys(j, ['registration', 'reserved', 'limits', 'orgs'], 'the configuration');
   const registration = j.registration ?? 'open';
   if (registration !== 'open' && registration !== 'closed') throw new Error(`HUB_CONFIG: registration must be "open" or "closed", not ${JSON.stringify(registration)}`);
   const rawReserved = j.reserved ?? {};
@@ -101,8 +111,25 @@ export function parseHubConfig(raw: string | undefined): HubConfig {
     if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) throw new Error(`HUB_CONFIG: limit ${k} must be a positive integer`);
     limits[k as keyof Limits] = v;
   }
-  return { registration, reserved, limits };
+  if (j.orgs === undefined) return { registration, reserved, limits };
+  if (!isObject(j.orgs)) throw new Error('HUB_CONFIG: orgs must be an object of organisation names');
+  const orgs: Record<string, OrgEntry> = {};
+  for (const [name, v] of Object.entries(j.orgs)) {
+    let entry: OrgEntry;
+    try {
+      entry = parseOrgEntry(v);
+    } catch (e) {
+      throw new Error(`HUB_CONFIG: orgs.${name}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    // The key is the name a node asks for: an entry filed under another name would be pinned under the wrong one.
+    if (entry.name !== name) throw new Error(`HUB_CONFIG: orgs.${name} holds the entry of ${JSON.stringify(entry.name)}`);
+    orgs[name] = entry;
+  }
+  return { registration, reserved, limits, orgs };
 }
+
+/** The directory's entry for `name`, if the configuration holds one (own keys only, as `reservation`). */
+export const orgEntry = (cfg: HubConfig, name: string): OrgEntry | undefined => (cfg.orgs && Object.hasOwn(cfg.orgs, name) ? cfg.orgs[name] : undefined);
 
 /**
  * A name's reservation: its keys, null (nobody), or undefined (not reserved). Always through this: any

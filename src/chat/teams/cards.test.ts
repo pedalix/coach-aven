@@ -7,6 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import type { ProjectConfig } from '../../projects.js';
 import type { DialogView, HomeView, MessageView, PrivateView } from '../views.js';
 import { renderDialogView, renderHomeView, renderMessageView, renderPrivateView } from './cards.js';
+import { CARDS } from '../../fixtures/chat/proposal/cases.js';
 
 const SNAP = new URL('../../fixtures/chat/teams/cards.json', import.meta.url).pathname;
 const UPDATE = process.env.UPDATE_SNAPSHOTS === '1';
@@ -146,4 +147,43 @@ test('the operator read-out on the Home card and the Session card', async () => 
   const card = JSON.stringify(renderPrivateView({ kind: 'sessionPanel', info: { ...info, operator: p }, value: '{}' }));
   assert.match(card, /🛠 \*\*Operator\*\*/);
   assert.doesNotMatch(JSON.stringify(renderPrivateView({ kind: 'sessionPanel', info, value: '{}' })), /Operator/);
+});
+
+// chat-write-path 4.4: the proposal card in each state (src/fixtures/chat/proposal/cases.ts, shared with Slack and the
+// web), with Slack's action ids and value. Re-snapshot on purpose with UPDATE_SNAPSHOTS=1.
+test('the proposal card is pinned: Apply and Dismiss carry the proposal’s id alone while pending; the outcome once decided', () => {
+  const SNAP = new URL('../../fixtures/chat/proposal/teams.json', import.meta.url).pathname;
+  const people: Record<string, string> = { U0SAM: 'Sam', U0MIRA: 'Mira' };
+  const got = Object.fromEntries(Object.entries(CARDS).map(([k, v]) => [k, renderMessageView(v, (id) => people[id])]));
+  if (UPDATE || !existsSync(SNAP)) writeFileSync(SNAP, JSON.stringify(got, null, 2) + '\n');
+  assert.deepEqual(got, JSON.parse(readFileSync(SNAP, 'utf8')));
+  const actions = (k: string) => (got[k]!.card?.actions ?? []).map((a: { data: { action: string; value: string } }) => [a.data.action, a.data.value]);
+  assert.deepEqual(actions('newTool'), [['proposal_apply', 'a1'.repeat(12)], ['proposal_dismiss', 'a1'.repeat(12)]]);
+  for (const k of ['applied', 'dismissed', 'expired']) assert.deepEqual(actions(k), [], `${k}: no controls`);
+  assert.equal(got.newTool!.text, undefined, 'a card alone: Teams edits a card, never a text and a card together');
+  // A card carries no mention entities: a person is named as the driver's roster knows them, by id when it does not.
+  const said = (k: string) => JSON.stringify(got[k]!.card!.body);
+  assert.match(said('newTool'), /Asked by @Sam\./);
+  assert.match(said('applied'), /Applied by @Mira/);
+  assert.match(said('dismissed'), /Dismissed by @U0OWEN/);
+  const foot = renderMessageView(CARDS.newTool!, () => 'S*m [x](https://evil.example)').card!.body.at(-1).text as string;
+  assert.ok(foot.includes(String.raw`@S\*m \[x\]\(https://evil.example\)`), `a name writes no markdown of its own: ${foot}`);
+});
+
+// session-authority 4.7, chat-write-path 4.7: the Home card with the rules on and writes let, and the ⚙️ Session card
+// with the session's id and owner — a golden file of their own (cards.json above stays today's); re-snapshot on
+// purpose with UPDATE_SNAPSHOTS=1.
+test('the Home card with the rules on and writes let; the Session card with the session’s id and owner', () => {
+  const SNAP = new URL('../../fixtures/chat/rules/teams.json', import.meta.url).pathname;
+  const info = { slug: 'shop', repos: ['bluefin/shop'], mcp: ['tracker'], hasSession: true, sessionSince: '2026-12-10T09:30:00Z', turnInFlight: false, prCreated: false };
+  const got = {
+    home: renderHomeView({ ...homes.home!, rules: true, writes: true } as HomeView),
+    sessionPanel: renderPrivateView({ kind: 'sessionPanel', info: { ...info, session: { id: 'thread:m1', owner: 'teams:29:1owen' } }, value: '{}' }),
+    sessionPanelNobody: renderPrivateView({ kind: 'sessionPanel', info: { ...info, session: { id: 'cron:r1:shop' } }, value: '{}' }),
+  };
+  if (UPDATE || !existsSync(SNAP)) writeFileSync(SNAP, JSON.stringify(got, null, 2) + '\n');
+  assert.deepEqual(got, JSON.parse(readFileSync(SNAP, 'utf8')));
+  assert.deepEqual(renderHomeView({ ...homes.home!, rules: false, writes: false } as HomeView), renderHomeView(homes.home!), 'off: today’s Home card');
+  assert.deepEqual(renderPrivateView({ kind: 'sessionPanel', info, value: '{}' }), renderPrivateView({ kind: 'sessionPanel', info: { ...info }, value: '{}' }));
+  assert.doesNotMatch(JSON.stringify(renderPrivateView({ kind: 'sessionPanel', info, value: '{}' })), /session id|owner/);
 });

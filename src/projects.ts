@@ -17,6 +17,8 @@ import {
 import { log } from './log.js';
 import { bitbucketRepos, repoProblems } from './repohost.js';
 import { validateComposerAuth, type ComposerAuthConfig } from './composerauth.js';
+import { nodeToolsOf, parseNodeTools, parsePluggedTools, toolTokensInSandboxes, type NodeTool } from './nodetools.js';
+import { orgNameError } from './org/entry.js';
 
 // Registry of the projects the bot serves. ONE bot, MANY channels: each Slack channel
 // is bound to a project, and each project gets its OWN isolated sandbox (proj-<slug>).
@@ -118,6 +120,16 @@ export interface ProjectConfig {
   // time, so `/aven reload` changes what the next call may do. Refused on a project several tenants
   // share — its domain would be ambiguous (src/messaging/config.ts).
   messaging?: MessagingConfig;
+  // The tools its new sessions reach through the bot (OpenSpec shared-tools D3): `"notes"` for one of the node's
+  // own (the registry's `tools` list), `"server/monitoring"` for another node's. Checked at load by nodetools.ts'
+  // parsePluggedTools and kept as written — the form a change edits, records and compares (config-writes D6).
+  // Plugging one in writes no rule (D4): the rules decide each call. Loads only with RULES=1.
+  tools?: string[];
+  // The ONE organisation whose context holds this project (OpenSpec organisation-membership), by the name the
+  // node joined it under (`aven login <organisation>`). Absent: a local project, which is every project today.
+  // The field gives nobody anything by itself: what the organisation's people and nodes may do here is the
+  // rules' decision. A name the node has not joined loads, and `unjoined` names it for the boot log.
+  organisation?: string;
 }
 
 // A workspaces entry: the short form is just the slug list; the object form adds
@@ -136,6 +148,19 @@ export interface ProjectsRegistry {
   // tenants (sharing is a data-model capability, deliberately not a built feature);
   // pollers act for the slug's OWNER tenant only — see projectOwnerTeam.
   workspaces?: Record<string, WorkspaceEntry>;
+  // The node's tools (OpenSpec shared-tools D2): MCP servers the bot itself calls over HTTP, with a credential
+  // that stays on this machine (nodetools.ts). They belong to the node, not to a project. Loads only with RULES=1.
+  tools?: NodeTool[];
+}
+
+/**
+ * The projects of an organisation this node has not joined, one sentence each, for the boot log (and a reload's):
+ * such a project loads, and until the node joins nothing of that organisation is believed here.
+ */
+export function unjoined(reg: ProjectsRegistry, held: readonly string[]): string[] {
+  return reg.projects
+    .filter((p) => p.organisation !== undefined && !held.includes(p.organisation))
+    .map((p) => `project "${p.slug}" is of the organisation "${p.organisation}", which this node has not joined (aven login ${p.organisation}): nobody is in that context here until it does`);
 }
 
 /** The privilege warnings for a loaded registry, from the process settings (logged at boot and at /aven reload). */
@@ -173,7 +198,9 @@ export interface RegistryRef {
   current: ProjectsRegistry;
 }
 
-// `env` is read for checks only (the installation gateway client, BITBUCKET_TOKEN, composerAuth refs); tests inject it.
+// The registry in force: the file read, then parseRegistry's checks, then the prompts beside it. Boot and
+// `/aven reload` call this. `env` is read for checks only (the installation gateway client, BITBUCKET_TOKEN,
+// composerAuth refs, RULES); tests inject it.
 export function loadProjects(path: string, env: Record<string, string | undefined> = process.env): ProjectsRegistry {
   if (!existsSync(path)) {
     throw new Error(
@@ -181,7 +208,30 @@ export function loadProjects(path: string, env: Record<string, string | undefine
         `projects.config.json (or set PROJECTS_CONFIG_PATH).`,
     );
   }
-  const reg = JSON.parse(readFileSync(path, 'utf8')) as ProjectsRegistry;
+  const reg = parseRegistry(readFileSync(path, 'utf8'), path, env);
+  // System prompts live as markdown files BESIDE the config — projects.d/<slug>.md —
+  // instead of multi-KB one-line JSON strings (diffable, editable, no JSON escaping).
+  // A file, when present and non-empty, WINS over the JSON `systemPrompt` field (kept as
+  // a fallback so older configs keep working). Stray files for unknown slugs are ignored.
+  const promptDir = join(dirname(path), 'projects.d');
+  for (const p of reg.projects) {
+    const f = join(promptDir, `${p.slug}.md`);
+    if (existsSync(f)) {
+      const body = readFileSync(f, 'utf8').trim();
+      if (body) p.systemPrompt = body;
+    }
+  }
+  return reg;
+}
+
+/**
+ * The registry a configuration's text describes, through every check the boot and `/aven reload` apply — so an
+ * edit checks its candidate with the loader's own checks and messages before it writes anything (OpenSpec
+ * `config-writes` D5). Reads no file and no process.env: `path` only names the file in the messages, and the
+ * prompts in projects.d/ are the loader's to add. A fresh object every call: the checks normalise in place.
+ */
+export function parseRegistry(json: string, path: string, env: Record<string, string | undefined>): ProjectsRegistry {
+  const reg = JSON.parse(json) as ProjectsRegistry;
   if (!Array.isArray(reg.projects) || reg.projects.length === 0) {
     throw new Error(`${path}: expected { "projects": [ … ] } with at least one project`);
   }
@@ -204,6 +254,11 @@ export function loadProjects(path: string, env: Record<string, string | undefine
       throw new Error(
         `${path}: project "${p.slug}" gitFlow must be one of ${GIT_FLOWS.map((f) => `"${f}"`).join(', ')}, got ${JSON.stringify(p.gitFlow)}`,
       );
+    }
+    // One organisation's name, never a list: a project is held by one context (organisation-membership).
+    if (p.organisation !== undefined) {
+      const bad = orgNameError(p.organisation);
+      if (bad) throw new Error(`${path}: project "${p.slug}" "organisation" must be one organisation's name: ${bad}`);
     }
     if (p.webRoom !== undefined && typeof p.webRoom !== 'boolean') {
       throw new Error(`${path}: project "${p.slug}" webRoom must be true or false, got ${JSON.stringify(p.webRoom)}`);
@@ -305,6 +360,7 @@ export function loadProjects(path: string, env: Record<string, string | undefine
         `give each entry its own route's audience or scope, or a project its own GATEWAY_OAUTH_<SLUG>_* pair`,
     );
   }
+  loadTools(reg, path, env);
   // The workspaces block (when present) must reference real slugs — a typo would
   // silently hide a project from its tenant, so fail the boot instead.
   if (reg.workspaces) {
@@ -329,19 +385,41 @@ export function loadProjects(path: string, env: Record<string, string | undefine
       }
     }
   }
-  // System prompts live as markdown files BESIDE the config — projects.d/<slug>.md —
-  // instead of multi-KB one-line JSON strings (diffable, editable, no JSON escaping).
-  // A file, when present and non-empty, WINS over the JSON `systemPrompt` field (kept as
-  // a fallback so older configs keep working). Stray files for unknown slugs are ignored.
-  const promptDir = join(dirname(path), 'projects.d');
-  for (const p of reg.projects) {
-    const f = join(promptDir, `${p.slug}.md`);
-    if (existsSync(f)) {
-      const body = readFileSync(f, 'utf8').trim();
-      if (body) p.systemPrompt = body;
-    }
-  }
   return reg;
+}
+
+// The registry's `tools` list and each project's `tools` field, through nodetools.ts, in place. Only with RULES=1
+// (shared-tools D13): whether a session may call a plugged tool is the rules' per-call decision, so without them a
+// `tools` field fails the load rather than load undecided. RULES is read as config.ts' `rulesEnv` reads it, not
+// imported: importing config.ts loads .env. Absent fields stay absent — a registry without one loads as before,
+// with the flag or without. Another node's tool (`<node>/<name>`) loads only in a project of an organisation
+// (its `organisation` field): a local project reaches this node's tools alone.
+function loadTools(reg: ProjectsRegistry, path: string, env: Record<string, string | undefined>): void {
+  const plugging = reg.projects.filter((p) => p.tools !== undefined);
+  if (reg.tools === undefined && !plugging.length) return;
+  if ((env.RULES ?? '').trim() !== '1') {
+    const field = reg.tools !== undefined ? `the registry's "tools" list` : `project "${plugging[0]!.slug}" "tools"`;
+    throw new Error(`${path}: ${field} loads only with RULES=1 — whether a session may call a tool is decided by the rules, and they are off`);
+  }
+  try {
+    const own = parseNodeTools(reg.tools);
+    if (reg.tools !== undefined) reg.tools = own;
+    // the node's own tools are the defined ones and each project's memory, `memory-<slug>` (shared-tools D19)
+    const all = nodeToolsOf({ tools: own, projects: reg.projects });
+    for (const p of plugging) parsePluggedTools(p.tools, { slug: p.slug, organisation: p.organisation, mcp: (p.mcp ?? []).map((s) => s.name) }, all);
+  } catch (e) {
+    throw new Error(`${path}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  // A tool's token that a project's gateway entry also gets would be a file in that project's sandbox
+  // (nodetools.ts toolTokensInSandboxes): the credential would leave its holder after all.
+  const [same] = toolTokensInSandboxes(reg.tools ?? [], reg.projects, env);
+  if (same) {
+    throw new Error(
+      `${path}: tool "${same.tool}" asks the token that project "${same.slug}" mcp "${same.mcp}" gets from the installation gateway client ` +
+        `(${INSTALLATION_OAUTH_ENV.id}) — that token is a file in the project's sandbox, and a tool's credential stays with the bot; ` +
+        `give the tool its own route's audience or scope, or the project its own GATEWAY_OAUTH_<SLUG>_* pair`,
+    );
+  }
 }
 
 export function resolveByChannel(

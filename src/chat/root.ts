@@ -10,20 +10,33 @@
 // connection or listener → pollers → retention → graceful shutdown.
 
 import { checkLocalDocker } from '../sshdocker.js';
-import type { Config } from '../config.js';
+import { configWritesEnv, type Config } from '../config.js';
+import { completeHistory } from '../confighistory.js';
+import { CHANGE_OP, handleChangeRequest } from '../changescli.js';
 import { Store } from '../state.js';
 import { homeWorkspaceWarning, loadProjects, registryPrivilegeWarnings, type RegistryRef } from '../projects.js';
 import { createTurnEngine, type TurnEngine } from '../turn.js';
 import { createChannels, type Channels, type ChannelsOptions } from '../channels.js';
 import { createPollers, ROUTINE_TZ, type Pollers } from '../pollers.js';
 import { createHostRouter } from '../hostrouter.js';
+import { loadedFingerprint, recordLoad } from './core/operate.js';
 import { messagingRuntime, type MessagingRuntime } from '../messaging/runtime.js';
+import { memberNodes } from '../messaging/service.js';
+import { createCatalogue } from '../catalogue.js';
+import { cataloguePath, installDir } from '../paths.js';
+import { signInsOf } from '../org/node.js';
 import { UsageLog } from '../metering.js';
+import { createPlane, type Plane } from '../plane.js';
+import { CONTEXTS_OP, handleContextsRequest } from '../avencli.js';
+import { RULES_OP, handleRulesRequest } from '../rulescli.js';
+import { openTasksOf } from './core/rulescommands.js';
+import { agentProposals, sessionCardPoster, type ChangesChat } from './core/changecommands.js';
+import { secretIsSet } from '../inventorycli.js';
 import { log } from '../log.js';
 import type { ChatDriver } from './driver.js';
 import type { ChatDriverName } from './drivers.js';
 import type { DriverFor } from './surfaces.js';
-import { setAlertSink, type AlertLevel } from './slack/blocks.js';
+import { alertOps, setAlertSink, type AlertLevel } from './slack/blocks.js';
 
 /** What the root hands every surface once the shared pieces exist. */
 export interface SharedDeps {
@@ -38,6 +51,10 @@ export interface SharedDeps {
   driverFor: DriverFor;
   /** This surface's name in conversation keys: undefined for the default surface (its keys keep today's shapes). */
   surface?: ChatDriverName;
+  /** The control plane (src/plane.ts): present only with `RULES=1`. */
+  plane?: Plane;
+  /** The chat's changes of the configuration on this surface (core/changecommands.ts): present only where the bot may write its file (`CONFIG_WRITES`). */
+  changes?: ChangesChat;
 }
 
 /** A surface after its handlers are wired: how to open and close it. */
@@ -63,6 +80,10 @@ export interface PreparedSurface {
   hasHome: boolean;
   /** Operator alerts to this surface's alert channel, when it has one; the root fans every alert out to all of them. */
   alerts?: (text: string, level: AlertLevel) => void;
+  /** The operators this surface names itself (TEAMS_OPERATORS, WEB_OPERATORS and the web's sign-in link); absent where the driver names nobody (Slack). The rules read it (src/ruletable.ts). */
+  isOperator?: (user: string | undefined) => boolean;
+  /** The id of the chat's ONE local person, where it signs in one and tells nobody apart (the web chat under `WEB_AUTH=link` or `none`); absent where the chat knows who is who. */
+  onePerson?: string;
   /** Wire the surface's handlers over the shared pieces. */
   wire(shared: SharedDeps): Promise<WiredSurface>;
 }
@@ -90,12 +111,25 @@ export interface RunChatOptions {
   /** Tests: the plugins to use instead of the drivers' modules, and a store on a throwaway path. */
   plugins?: Partial<Record<ChatDriverName, SurfacePlugin>>;
   store?: Store;
+  /** Tests: the environment the control plane finds the installation directory in. */
+  env?: Record<string, string | undefined>;
 }
 
 export async function runChat(cfg: Config, defaultName: ChatDriverName, options: RunChatOptions = {}): Promise<void> {
   const names: ChatDriverName[] = [defaultName, ...cfg.chatSurfaces.filter((n) => n !== defaultName)];
-  const reg: RegistryRef = { current: loadProjects(cfg.projectsConfigPath) };
+  // The config this start loads (OpenSpec agent-inventory D5), fingerprinted BEFORE the load: a file that changes in
+  // between reads as a pending reload in the inventory, never as in force. Best-effort (operate.ts recordLoad): the
+  // load alone decides whether the bot starts.
   const store = options.store ?? new Store();
+  // Where the bot may write its configuration (CONFIG_WRITES, OpenSpec chat-write-path D6, D14): a change the last
+  // run stopped in the middle of is completed first, from its history, BEFORE this start's load is recorded (the
+  // previous load's record is what tells a stop from a hand edit). Set but not in force: one line says why.
+  const writes = configWritesEnv(options.env ?? process.env, cfg.projectsConfigPath);
+  if (writes.warning) log.warn(writes.warning);
+  if (cfg.configWrites) completeHistory(cfg.projectsConfigPath, options.env ?? process.env, store);
+  const fingerprint = loadedFingerprint(cfg.projectsConfigPath, 'start');
+  const reg: RegistryRef = { current: loadProjects(cfg.projectsConfigPath) };
+  recordLoad(store, fingerprint, 'start'); // a start: no person
   // Every surface prepared before any starts (D7): a missing setting fails the boot naming the surface.
   const surfaces = new Map<ChatDriverName, PreparedSurface>();
   for (const name of names) {
@@ -107,14 +141,93 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
     }
   }
   const def = surfaces.get(defaultName)!;
+  // The control plane (src/plane.ts): nothing without `RULES=1`. With it, a node where everyone would be an operator
+  // does not start (the error names what to set), and the node's authority exists before anything can ask it.
+  const plane = await createPlane({
+    cfg, store, reg, tz: ROUTINE_TZ, ...(options.env ? { env: options.env } : {}),
+    alert: (text) => alertOps(text),
+    surfaces: names.map((name) => {
+      const s = surfaces.get(name)!;
+      return { name, home: () => s.homeTenantId(), ...(s.isOperator ? { isOperator: s.isOperator } : {}), ...(s.onePerson ? { onePerson: s.onePerson } : {}) };
+    }),
+  });
 
   // Bot-served MCP servers (hostrouter.ts): `host` (agent messaging's tools) and the channel-served
   // `sources` are answered by this process over each session's control channel.
   // Agent messaging (OpenSpec agent-messaging): the shadow conversations' hooks go into the engine,
   // the service is started once the engine exists. Nothing reaches it without a `messaging` block.
-  const messaging = messagingRuntime({ cfg, store, reg, home: () => def.homeTenantId(), platform: defaultName });
-  const hostRoutes = createHostRouter({ tz: ROUTINE_TZ, messaging: messaging.messaging });
-  const engine = createTurnEngine(cfg, store, reg, { hostRoutes, shadow: messaging.turnDeps });
+  // With the plane: the link between nodes rides the runtime's transport, a project's plugged tools are routes of its
+  // sessions, and every call a session makes on a served route is put to the node's authority first.
+  const runtime = messagingRuntime({
+    cfg, store, reg, home: () => def.homeTenantId(), platform: defaultName,
+    // With the plane: the link, and the member nodes whose question the service answers (what this node opens) and asks.
+    ...(plane ? { link: plane.link, nodes: memberNodes({ link: plane.link, state: store, contexts: () => plane.contexts(), node: plane.node, functions: (t) => plane.tools.ownFunctions(t.name) }) } : {}),
+    // A person's own client at a project's path of the people's endpoint (shared-tools D14): the project's plugged tools,
+    // each call decided by the node's authority as that person's session of the project.
+    ...(plane ? { projects: { registry: () => reg.current, authority: plane.authority, tools: plane.tools, signIns: (org: string) => signInsOf(org, { dir: installDir(options.env ?? process.env) }) } } : {}),
+  });
+  // What the organisations' other nodes open to this one, kept per holder (shared-tools D6): asked at start, at a
+  // reload, and afresh for a change that plugs another node's tool in; another node's plugged tool lists what the
+  // kept answer says. Nothing is asked, and no file written, while no project plugs another node's tool.
+  const catalogue = plane
+    ? createCatalogue({ path: cataloguePath(options.env), node: plane.node, projects: () => reg.current.projects, orgs: () => plane.contexts(), ask: async (holder, org) => (await runtime.messaging()?.question(holder, org))?.tools })
+    : undefined;
+  if (plane && catalogue) {
+    plane.opens(catalogue.askCatalogue);
+    // What another node's tool lists is the kept answer; a call of it is sent to its holder by the plane (shared-tools 4.1).
+    plane.remote({ functions: catalogue.functions, risky: catalogue.risky, riskyTool: catalogue.riskyTool });
+  }
+  // The node's organisations are read at start, at `/aven reload` and when the command line says they changed
+  // (`aven login`, `aven logout`): after each read the node lists itself at the hub again, or withdraws.
+  const orgsRead = async (): Promise<void> => {
+    await plane?.reload();
+    runtime.orgsChanged();
+  };
+  const messaging: MessagingRuntime = plane
+    ? {
+        ...runtime,
+        reload: () => {
+          void orgsRead().catch((e) => log.error(`organisations: ${e instanceof Error ? e.message : String(e)}`));
+          // The registry in force has been swapped by now: what its plugged tools list is asked again (shared-tools D3).
+          void plane.tools.refresh();
+          void catalogue?.refresh();
+          return runtime.reload();
+        },
+      }
+    : runtime;
+  // What the command line asks the running bot (`control/`): each request's owner answers it.
+  if (plane) {
+    // The plugged tools' functions are listed at start, so the first session does not wait for them.
+    void plane.tools.refresh();
+    plane.onRequest(CONTEXTS_OP, async (body) => {
+      const answer = await handleContextsRequest(body, plane);
+      runtime.orgsChanged();
+      return answer;
+    });
+    plane.onRequest(RULES_OP, (body) => handleRulesRequest(body, plane.authority, { tz: ROUTINE_TZ, tasks: openTasksOf(runtime.messaging, store) }));
+    const changes = plane.changes;
+    if (changes) plane.onRequest(CHANGE_OP, (body) => handleChangeRequest(body, { change: changes.change, history: () => changes.store.history(), node: plane.node, remote: changes.remote.cli }));
+  }
+  // The chat's changes of the configuration (CONFIG_WRITES): one composition per surface over the plane's one way in.
+  const changesFor = (surface: ChatDriverName): ChangesChat | undefined =>
+    plane?.changes
+      ? {
+          node: plane.node, surface, authority: plane.authority, change: plane.changes.change, config: plane.changes.store, proposals: store,
+          sandboxes: () => store.projectSlugs(), secretSet: secretIsSet(options.env ?? process.env), remote: plane.changes.remote.chat,
+          // What the organisation's other nodes open, as kept: no question is asked for it.
+          ...(catalogue ? { kept: (org: string) => plane.authority.facts(Date.now()).nodes.flatMap((h) => (catalogue.kept(h, org)?.tools ?? []).map((t) => `${h}/${t.name}`)) } : {}),
+        }
+      : undefined;
+  // The agent's `propose_change`: a card in the session's conversation, asked in the name of whoever spoke the turn.
+  const agentChanges = changesFor(defaultName);
+  const turns: { engine?: TurnEngine } = {};
+  const hostRoutes = createHostRouter({
+    tz: ROUTINE_TZ, messaging: messaging.messaging, ...(plane ? { tools: plane.tools } : {}),
+    ...(agentChanges ? { proposals: agentProposals(agentChanges, { speaker: (key) => turns.engine?.turnOn(key)?.speaker, post: sessionCardPoster(store, (ref) => driverFor(ref)) }) } : {}),
+  });
+  // The default surface names a session's owner when its key names none (session-authority D5).
+  const engine = createTurnEngine(cfg, store, reg, { hostRoutes, shadow: messaging.turnDeps, surface: defaultName, ...(plane ? { authority: plane.authority } : {}) });
+  turns.engine = engine;
   // One channel directory per surface: each reads its own driver's binding of a project.
   const channelsOf = new Map<ChatDriverName, Channels>();
   for (const [name, s] of surfaces) channelsOf.set(name, createChannels(reg, () => s.homeTenantId(), { ...(s.channelsOptions ?? {}), binding: name }));
@@ -127,6 +240,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
     return s.driverFor(ref.tenantId);
   };
   messaging.start({ engine, driverFor, usageLog: new UsageLog(), tz: ROUTINE_TZ });
+  void catalogue?.refresh();
   const pollers = createPollers(cfg, store, reg, driverFor, engine, channelsOf.get(defaultName)!, () => def.homeTenantId(), {
     channelsFor: (name) => channelsOf.get(name),
     defaultSurface: defaultName,
@@ -137,7 +251,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
 
   const wired = new Map<ChatDriverName, WiredSurface>();
   for (const [name, s] of surfaces) {
-    wired.set(name, await s.wire({ cfg, store, reg, engine, channels: channelsOf.get(name)!, pollers, messaging, driverFor, ...(name === defaultName ? {} : { surface: name }) }));
+    wired.set(name, await s.wire({ cfg, store, reg, engine, channels: channelsOf.get(name)!, pollers, messaging, driverFor, ...(name === defaultName ? {} : { surface: name }), ...(plane ? { plane } : {}), ...(changesFor(name) ? { changes: changesFor(name)! } : {}) }));
   }
 
   // Recovery order matters: reattach the turns that were RUNNING first, then replay the journaled
@@ -194,6 +308,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
     if (stopping) return;
     stopping = true;
     log.info(`${sig} — closing ${[...wired.values()].map((w) => w.closing).join(', ')} and exiting (in-flight turns recover on the next boot)`);
+    plane?.stop();
     void Promise.all([...wired.values()].map((w) => w.stop())).finally(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref(); // if the close wedges, exit anyway
   };

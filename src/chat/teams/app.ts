@@ -27,6 +27,7 @@ import { cardKeyOf, signActivity } from './cardsig.js';
 import { scrubText } from '../../scrub.js';
 import { withNetRetry } from '../../netretry.js';
 import { log } from '../../log.js';
+import { openTasksOf } from '../core/rulescommands.js';
 
 /**
  * The Teams surface (OpenSpec multi-driver-installation D2): prepared by the composition root
@@ -147,13 +148,16 @@ export const teamsSurface: SurfacePlugin = {
       channelsOptions: { boundOnly: hasReplyChains },
       hasHome: true,
       ...(alertSink ? { alerts: alertSink } : {}),
-      async wire({ cfg, store, reg, engine, channels, pollers, messaging, surface }: SharedDeps): Promise<WiredSurface> {
+      isOperator,
+      async wire({ cfg, store, reg, engine, channels, pollers, messaging, surface, plane, changes }: SharedDeps): Promise<WiredSurface> {
+      // The control plane (RULES=1): the node's authority answers `/allow|revoke|rules` and a risky call's approval.
+      const rules = plane ? { authority: plane.authority, surface: 'teams' as const, tasks: openTasksOf(messaging.messaging, store) } : undefined;
       const actor = createActorGate(store, tenantId);
       const servedTenant = (t: string | undefined) => t === tenantId;
       const operate = createOperate({ cfg, store, reg, pollers, homeTeamId: tenantId, isOperator, configuredOperators: teams.operators, onReload: () => messaging.reload(), ...(surface ? { surface } : {}) });
-      const core = createInteractions({ cfg, store, reg, engine, homeTeamId: tenantId, servedTenant, actor, prefixFor: () => '', messaging: messaging.messaging, operate, projectConv: (d, project, tenant) => channels.channelIdForSlug(d, project, tenant), ...(surface ? { surface } : {}) });
+      const core = createInteractions({ cfg, store, reg, engine, homeTeamId: tenantId, servedTenant, actor, prefixFor: () => '', messaging: messaging.messaging, operate, projectConv: (d, project, tenant) => channels.channelIdForSlug(d, project, tenant), ...(surface ? { surface } : {}), ...(rules ? { rules } : {}), ...(changes ? { changes } : {}) });
       const messages = createMessages({ store, reg, engine, channels, homeTeamId: tenantId, actor, parkDmPick: core.parkDmPick, ...(surface ? { surface } : {}) });
-      const commands = createCommands({ cfg, store, reg, engine, channels, pollers, homeTeamId: tenantId, isOperator, configuredOperators: teams.operators, operate, home: core.home, onReload: () => messaging.reload(), asks: messaging.asks, ...(surface ? { surface } : {}) });
+      const commands = createCommands({ cfg, store, reg, engine, channels, pollers, homeTeamId: tenantId, isOperator, configuredOperators: teams.operators, operate, home: core.home, onReload: () => messaging.reload(), asks: messaging.asks, ...(surface ? { surface } : {}), ...(rules ? { rules } : {}), ...(changes ? { changes } : {}) });
 
       registerEvents(app as unknown as TeamsAppLike, {
         tenantId,

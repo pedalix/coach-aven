@@ -6,6 +6,7 @@
 import type { Config } from '../../config.js';
 import type { Store } from '../../state.js';
 import { loadProjects, registryPrivilegeWarnings, teamProjects, type ProjectConfig, type RegistryRef } from '../../projects.js';
+import { configFingerprint } from '../../inventory.js';
 import { normalizeTenant } from '../../teamkeys.js';
 import type { ChatDriverName } from '../drivers.js';
 import { ROUTINE_TZ, type Pollers } from '../../pollers.js';
@@ -34,8 +35,8 @@ export interface Operate {
   /** The rule's inputs for this tenant: the flag, home or not, the driver's setting, the chat list. */
   ctx(tenant: string | undefined): OperatorCtx;
   isOperator(actor: Pick<Actor, 'tenant' | 'user'>): boolean;
-  /** `/aven reload`: swap the registry; the reply's text. A failure leaves the old registry in place. */
-  reload(tenant: string | undefined): string;
+  /** `/aven reload`: swap the registry and record the load with who asked (`by`, the platform's user id); the reply's text. A failure leaves the old registry, and the old record, in place. */
+  reload(tenant: string | undefined, by?: string): string;
   /** Start (or extend) a grant, announced in `conv`; the reply's text. */
   grant(d: ChatDriver, project: ProjectConfig, capability: CapabilityName, ms: number, by: string, conv: string, tid: string | undefined): Promise<string>;
   /** End a grant early through the pollers' end path (the notice goes where the grant was made). */
@@ -48,6 +49,32 @@ export interface Operate {
   project(slug: string): OperatorProject;
   /** The operator's Home section for this person, or undefined when they get none (flag off, not an operator). */
   part(actor: Pick<Actor, 'tenant' | 'user'>, note?: string): OperatorPart | undefined;
+}
+
+// ── the loaded-config record (OpenSpec agent-inventory D5), at a start (root.ts) and a reload ──
+// Best-effort: the load alone decides whether a start or a reload works, as it did before the record. A file the
+// fingerprint cannot read (one the load never reads: a prompt of a slug the registry does not list) is a warning, and
+// the record is removed — unknown, never another load's value read as this one's; a state that cannot be written is
+// a warning too, after the swap, so the reply and the reload's re-evaluation (`onReload`) are what they were.
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** The registry's fingerprint (inventory.ts configFingerprint), taken BEFORE the load; undefined when it cannot be taken. */
+export function loadedFingerprint(registryPath: string, when: 'start' | 'reload'): string | undefined {
+  try {
+    return configFingerprint(registryPath);
+  } catch (e) {
+    log.warn(`${when}: the config is not fingerprinted, the inventory will say unknown — ${why(e)}`);
+    return undefined;
+  }
+}
+
+/** Record the load now in force: its fingerprint, the time and, for a reload, who asked (`by`). */
+export function recordLoad(store: Pick<Store, 'setConfigLoaded'>, fingerprint: string | undefined, when: 'start' | 'reload', by?: string): void {
+  try {
+    store.setConfigLoaded(fingerprint ? { fingerprint, at: new Date().toISOString(), ...(by ? { by } : {}) } : undefined);
+  } catch (e) {
+    log.warn(`${when}: the loaded config is not recorded — ${why(e)}`);
+  }
 }
 
 export function createOperate(deps: OperateDeps): Operate {
@@ -71,11 +98,15 @@ export function createOperate(deps: OperateDeps): Operate {
     // No restart: everything holds the RegistryRef and reads `.current` per use. Scope honesty: prompts/MCP are baked
     // into a session at openChat, so running conversations keep their current setup until their persistent claude
     // process ends — new sessions pick up the new config immediately.
-    reload(tenant) {
+    reload(tenant, by) {
       try {
         const before = reg.current.projects.map((p) => p.slug);
+        // Fingerprinted before the load, as at start (root.ts): a file changed in between reads as pending, never in force.
+        const fingerprint = loadedFingerprint(cfg.projectsConfigPath, 'reload');
         const next = loadProjects(cfg.projectsConfigPath);
         reg.current = next;
+        // The registry in force is the new one: the inventory compares the files on disk with this (agent-inventory D5).
+        recordLoad(store, fingerprint, 'reload', by);
         for (const w of registryPrivilegeWarnings(next)) log.warn(w);
         const after = next.projects.map((p) => p.slug);
         const added = after.filter((s) => !before.includes(s));

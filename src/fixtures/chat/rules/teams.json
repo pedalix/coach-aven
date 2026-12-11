@@ -1,0 +1,53 @@
+{
+  "home": {
+    "text": "**CoachAven — your coding agent**\n\n**Projects**\n- **alpha** — Org/alpha\n- **beta** — Org/beta, Org/beta-web _(no Teams channel bound yet)_\n\n**How to use me**\n\n• **Build / collaborate** — @-mention me with a task in a project's channel. I answer in the reply chain; keep replying there (no need to mention me again) and I remember the conversation.\n\n• **Quick private answer** — `@CoachAven /<your question>` in a project's channel: I answer you alone (a message only you see, or our 1:1 chat).\n\n• **Our 1:1 chat** — message me directly; if this installation serves several projects, I show a picker.\n\n• **Schedule a digest** — `/schedule weekdays 9:00 | what to report` in a project's channel posts a recurring read-only summary there; `/schedule task weekdays 19:30 | what to do` runs a job that may edit and commit as the project's instructions say; manage with `/routines` (`/routines all` lists every job of this installation). A routine's result opens a reply chain — reply there to continue with its context.\n\n• **Share files** — upload them in our 1:1 chat, paste images anywhere, or attach documents to a channel message with a word of text; I read them as part of the task. If I cannot use a file, I say which one and why. _(Voice/video not supported yet.)_\n\n• **Jot a note** — start a message with `!` and I stay out of it (no agent run).\n\n• **Stop me** — **✖ Cancel** on the status card.\n\n• **See how I got there** — **🧭 Show steps** on the status card (live) or a finished answer opens the tool-by-tool trail in a dialog.\n\n• **Background agents** — if a background subagent I started is still running when I answer, a **🔔 Background update** follows in the reply chain once it finishes. (A sandbox nobody is using may be put to sleep after a while; background work still running then ends with it.)\n\n• **Long tasks** — I won't cut a long task off: past ~15 minutes the status card turns into **🌙 Working in the background** (**🧭 Show steps** and **✖ Cancel** still work), and the answer arrives as a new message in the reply chain.\n\n• **Review a PR** — `/review <PR url or #number> [low|med|high]` posts a read-only review in the channel; `/review auto on|off [effort]` reviews new PRs automatically.\n\n• **Watch a PR** — `/autofix <PR>` pings the channel on CI failures and new reviews with a **Fix** button (`/autofix off <PR>` / `list`).\n\n• **Auto-investigate support tickets** — tag a YouTrack ticket with the agreed label and I open a reply chain in the matching project's channel: the ticket card (**🔍 Full ticket** for the whole thing), a read-only investigation, then a ping to the owners. Reply there to dig deeper or to have the fix implemented as a pull request, or **📝 Report to YouTrack** to post an internal comment back after you review the draft. _(Only for projects with a YouTrack mapping.)_\n\n• **What's here** — `/access` shows this channel's repos and tools.\n\n• **Inspect my context** — `/memory` shows what I have learned (`/memory <topic>`, `/memory live`, `/memory log`); `/prompt` shows my system prompt.\n\n• **Memory upkeep** — automatic, nothing to switch on: at night I tidy a project's memory when my own check finds problems in it (records without a kind or status, duplicates for one ticket, personal data).\n\n• **Sandbox upkeep** — automatic, nothing to switch on: at night I clean the sandbox of a project that had a turn since the last pass; `/housekeeping` for the last pass, `/housekeeping now` to run one.\n\n• **Status** — `/status` for a live view of sandboxes, sessions and open PRs — and (operators) the Claude subscription quota, on an installation that runs on a subscription token.\n\n• **Check or restart a conversation** — **⚙️ Session** on a finished answer shows the session, repos, tools and PR, with **🔄 Restart session** to start the next message fresh.\n\n• **Tell me if it landed** — **👍 Helped** / **👎 Missed** on every answer; a thumbs-down asks what went wrong in a dialog.\n\n• **Usage** — `/usage [days]` for token, cost and turn totals per project (and per routine), plus how many answers helped and what those cost. _(Operators only.)_\n\n• **Who may drive me** — `/users` shows who may (everyone in a bound channel, by default); the operators can `restrict` to an allowlist and manage it with `allow @person` / `deny @person` (a real mention) / `open`.\n\n• **Reload config** — `/reload` re-reads the project registry without a restart; applies to new conversations. _(Operators only.)_\n\n• **Lift a limit for a while** — `/grant workflows [30m|2h]` in a project channel lets my GitHub token change CI workflows for that project, `/grant actions [30m|2h]` lets it start, re-run and cancel workflow runs (a deploy, say), from the next message, 30 minutes by default and 4 hours at most; the channel sees when it starts and ends. `/grant` lists what is granted, `/grant <capability> off` ends one early. _(Operators only.)_\n\n• **Rules** — what people and sessions may do on this node is one table of rules. `/rules` lists those that reach this channel's project, `/rules node` those of the whole node. `/allow @Mira approve session:<id> for 2h` (a real mention) writes one (a session's id and owner are on its **⚙️ Session** card), and `/revoke teams:* write project:shop` takes one out, a derived one too. Another node's thing is written `<kind>:<node>/<name>`: `/allow project:vm/clientsite call tool:tracker` lets the sessions of `clientsite` on `vm` call this node's `tracker`. Who may: the operators, a session's owner for that session, and whoever a rule lets change the thing; the answer is yours alone.\n\n• **Change a project's tools** — `/plug tool:tracker` plugs one of this node's tools into this channel's project, `/unplug tool:tracker` takes it out and `/undo` takes back the project's last change; another project is named at the end (`/unplug tool:tracker from project:shop`, `/undo project:shop`), another node's tool as `tool:<node>/<name>` (`/plug tool:server/monitoring`). `/add project:<slug> [in context:<org>] repo:<repo> [repo:<repo> …] [plug tool:<name> …]` adds a project. A change the rules let you make is made at once; any other waits as a **🛠 Proposed change** card in the conversation until somebody who may make it presses **Apply** (or **Dismiss**; it expires after seven days) — except on another node's project (`project:<node>/<slug>`), where that node decides at once. Either way the answer is yours alone.\n\n• **Connected sources** — projects with linked mail, chat or calendar archives are pulled regularly and scrubbed before anything reaches me; ask me about a conversation or a meeting and I cite the original.\n\n• **Pasted secrets stay here** — passwords, tokens, API keys and connection strings in what you type are redacted to `[REDACTED:…]` before the model sees them. Prefer a vault reference to a pasted credential.\n\n_In a channel, commands are `@CoachAven /verb …`; in our 1:1 chat or a reply chain, `/verb …`._"
+  },
+  "sessionPanel": {
+    "card": {
+      "type": "AdaptiveCard",
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "version": "1.5",
+      "body": [
+        {
+          "type": "TextBlock",
+          "text": "⚙️ **Session — shop**\n\n- repos: bluefin/shop\n\n- tools: tracker\n\n- session: since 2026-12-10T09:30:00Z\n\n- session id: `thread:m1`\n\n- owner: `teams:29:1owen`\n\n- turn: idle\n\n- PR: none",
+          "wrap": true
+        }
+      ],
+      "actions": [
+        {
+          "type": "Action.Execute",
+          "title": "🔄 Restart session",
+          "data": {
+            "action": "session_restart",
+            "value": "{}"
+          }
+        }
+      ]
+    }
+  },
+  "sessionPanelNobody": {
+    "card": {
+      "type": "AdaptiveCard",
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "version": "1.5",
+      "body": [
+        {
+          "type": "TextBlock",
+          "text": "⚙️ **Session — shop**\n\n- repos: bluefin/shop\n\n- tools: tracker\n\n- session: since 2026-12-10T09:30:00Z\n\n- session id: `cron:r1:shop`\n\n- owner: nobody\n\n- turn: idle\n\n- PR: none",
+          "wrap": true
+        }
+      ],
+      "actions": [
+        {
+          "type": "Action.Execute",
+          "title": "🔄 Restart session",
+          "data": {
+            "action": "session_restart",
+            "value": "{}"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -11,7 +11,18 @@ state.json
 state.json.tmp
 queue.jsonl
 projects.config.json
+/projects.history.jsonl
 /projects.d
+# the node's control-plane state (rules, record, requests, organisations, sign-ins, its key, tools' credentials)
+/rules.jsonl
+/record
+/control
+/orgs.json
+/signins
+/hub-key.json
+/catalogue.json
+/calls.json
+/secrets
 drafts
 usage
 feedback

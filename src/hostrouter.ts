@@ -6,6 +6,8 @@
 //                 send_message, get_task, cancel_task, agents with `send`, request_input in a shadow
 //                 conversation. Nothing without the block (the dispatch primitive's propose/registry,
 //                 once served here behind DISPATCH, are retired: OpenSpec `retire-agent-dispatch`).
+//                 `brain_history` outside a shadow conversation, and there too `propose_change` where the
+//                 installation lets the bot write its configuration (`proposals`, chat-write-path D9).
 //                 Registered when the session opens: an open session gets new tools after a restart.
 //   • `sources` — a project with a `sources` block: the sources tool table over the replica on this
 //                 disk, answered on a worker thread (sources/worker.mjs). Bucket 2: only sources
@@ -13,13 +15,23 @@
 //                 tools/calls go to the daemon that holds the data (sources/daemonclient.ts); the
 //                 static answers (initialize, tools/list) stay on the worker, so a session opens
 //                 even while the daemon is away.
+//   • one per tool the project plugs in (its `tools` field, OpenSpec shared-tools D3), after these two,
+//                 named after the tool: the handshake answered here, `tools/list` and `tools/call` by
+//                 toolserve.ts, which knows the node's own tools, a project's memory and another node's.
+//                 Only with the tool server (`tools`), which the composition root builds with the rules
+//                 (RULES=1) and only then: the per-call seam at turn.ts' `sessionFor` decides every call
+//                 before it reaches the route. The sandbox's MCP configuration does not change.
 // A project that declares its own MCP server under either name keeps it; the bot registers nothing
-// under that name, so the two never compete.
+// under that name, so the two never compete. Which names a project gets is `servedServers`, the one
+// rule the inventory (inventory.ts) lists them by — the bot's own two; a plugged tool is not among them,
+// since plugging writes no rule (shared-tools D4) and ruletable.ts derives `call` rules from that list.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { ProjectConfig } from './projects.js';
-import { mcpServer, type HostCaller, type HostServerRoute, type JsonRpc } from './hosttools.js';
+import { APPROVAL_MS, mcpServer, proposeChangeTool, relayServer, type HostCaller, type HostServerRoute, type JsonRpc, type Propose } from './hosttools.js';
+import { DO_MS } from './messaging/link.js';
+import { entryOf, type ToolServer } from './toolserve.js';
 import { sourcesTimezone, SOURCES_SERVER_NAME } from './sources/mcp.js';
 import { replicaDir } from './sources/paths.js';
 import { forwardToDaemon } from './sources/daemonclient.js';
@@ -39,6 +51,10 @@ export const HOST_TIMEOUT_MS = 30_000;
 export const SOURCES_TIMEOUT_MS = 90_000;
 /** The bot gives up on a sources call a little before the CLI does, so the agent reads our error, not a bare timeout. */
 export const SOURCES_CALL_MS = 85_000;
+/** A plugged tool's call ends five seconds before the link's deadline (shared-tools D9), on its holder as from afar. */
+export const TOOL_CALL_MS = DO_MS - 5_000;
+/** The CLI's limit for a plugged tool's server: the deadline and ten seconds (D8); a risky one's adds the approval's wait. */
+export const TOOL_TIMEOUT_MS = DO_MS + 10_000;
 
 export interface HostRouter {
   routesFor(caller: HostCaller, project: ProjectConfig): HostServerRoute[];
@@ -57,6 +73,14 @@ export interface HostRouterDeps {
   messaging?: () => Messaging | undefined;
   /** How many turns a conversation had after a moment (default: the installation's usage log). */
   laterTurns?: LaterTurns;
+  /** The projects' plugged tools (toolserve.ts): built with the rules only, beside the engine's authority. Absent → no plugged route. */
+  tools?: ToolServer;
+  /**
+   * The agent's proposals (chat-write-path D9; chat/core/changecommands.ts `agentProposals`): given only where the
+   * installation lets the bot write its configuration (CONFIG_WRITES in force). Absent → no `propose_change`, and
+   * every session's routes are today's.
+   */
+  proposals?: Propose;
 }
 
 // "What followed": the turns the usage log holds for that conversation after the answer. One read per call.
@@ -75,6 +99,19 @@ export function declares(project: ProjectConfig, name: string): boolean {
   return (project.mcp ?? []).some((s) => s.name === name);
 }
 
+/**
+ * Pure: the bot's own servers a new conversation of this project registers, by name — `host` unless the project
+ * declares a server of that name, `sources` for a project with a `sources` block unless it declares one. The one
+ * place this is decided: the router builds these routes, the inventory lists them (OpenSpec agent-inventory D3),
+ * so the two cannot drift. What `host` carries (messaging, brain_history) depends on the caller and is the router's.
+ */
+export function servedServers(project: ProjectConfig): string[] {
+  return [
+    ...(!declares(project, HOST_SERVER_NAME) ? [HOST_SERVER_NAME] : []),
+    ...(project.sources !== undefined && !declares(project, SOURCES_SERVER_NAME) ? [SOURCES_SERVER_NAME] : []),
+  ];
+}
+
 export function createHostRouter(d: HostRouterDeps): HostRouter {
   const replicaPath = d.replicaPath ?? ((slug: string) => join(replicaDir(slug), REPLICA_FILE));
   const sources = d.sources ?? sourcesWorker(d.tz ?? sourcesTimezone());
@@ -83,17 +120,20 @@ export function createHostRouter(d: HostRouterDeps): HostRouter {
   return {
     routesFor(caller, project) {
       const routes: HostServerRoute[] = [];
+      const served = servedServers(project);
       const shadow = parseShadowKey(caller.conversationKey) !== undefined;
       const m = project.messaging !== undefined ? d.messaging?.() : undefined;
-      if (!declares(project, HOST_SERVER_NAME)) {
+      if (served.includes(HOST_SERVER_NAME)) {
         const tools = [
           ...(m ? messagingTools(caller, m, { send: project.messaging!.send === true, shadow }) : []),
           // Not in a shadow conversation: its asker is another domain's agent, and the history is this project's.
           ...(!shadow ? brainTools(caller, (later ??= d.laterTurns ?? laterFromUsage())) : []),
+          // Not there either: no person reads a shadow conversation, so nobody would see the proposal (D9).
+          ...(!shadow && d.proposals ? [proposeChangeTool(caller, d.proposals)] : []),
         ];
         if (tools.length) routes.push({ name: HOST_SERVER_NAME, timeoutMs: HOST_TIMEOUT_MS, handle: mcpServer(HOST_SERVER_NAME, tools) });
       }
-      if (project.sources !== undefined && !declares(project, SOURCES_SERVER_NAME)) {
+      if (project.sources !== undefined && served.includes(SOURCES_SERVER_NAME)) {
         const db = replicaPath(project.slug);
         const daemon = project.sources.daemon;
         routes.push({
@@ -102,8 +142,28 @@ export function createHostRouter(d: HostRouterDeps): HostRouter {
           handle: daemon ? (m) => daemonRoute(m, daemon, project.slug, sources, forward) : (m) => sourcesRoute(m, db, project.slug, sources),
         });
       }
+      if (d.tools) for (const entry of project.tools ?? []) routes.push(pluggedRoute(project, entry, d.tools));
       return routes;
     },
+  };
+}
+
+/**
+ * The route of one tool the project plugs in (shared-tools D3, D8): named after the tool, `node` its holder when
+ * another node's, `risky` as its holder holds it (the session's seam then waits for an approval, and the CLI's limit
+ * grows by that wait), `plugged` so that it is never served past the seam. What it lists and how its call runs are
+ * the tool server's; a call of another node's tool carries what the seam let out to it.
+ */
+function pluggedRoute(project: ProjectConfig, entry: string, tools: ToolServer): HostServerRoute {
+  const { name, node } = entryOf(entry);
+  const risky = tools.risky(project, entry);
+  return {
+    name,
+    timeoutMs: TOOL_TIMEOUT_MS + (risky ? APPROVAL_MS : 0),
+    ...(node !== undefined ? { node } : {}),
+    ...(risky ? { risky: true as const } : {}),
+    plugged: true,
+    handle: relayServer(name, () => tools.functions(project, entry), (fn, args, ctx) => tools.call(project, entry, fn, args, TOOL_CALL_MS, ctx?.sent && { ...ctx.sent, ...(ctx.requestId ? { requestId: ctx.requestId } : {}) })),
   };
 }
 

@@ -41,6 +41,12 @@ export interface OutTask {
   surface?: string;
   /** The asking conversation. */
   key: string;
+  /**
+   * Who spoke the turn that asked (session-authority D5), when a person did: the turn that delivers the answer into
+   * their conversation carries them as its speaker again, so its calls are checked in their name. Absent for a
+   * routine's ask, and on a task recorded before the field existed (delivered as before).
+   */
+  speaker?: string;
   reply: ReplyTarget;
   /** `<installation>/<agent>`. */
   target: string;

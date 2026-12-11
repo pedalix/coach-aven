@@ -1,0 +1,268 @@
+// The control plane's composition (src/plane.ts): nothing without `RULES=1`; with it the boot stop, the node's
+// authority over the registry in force, and the organisations the node holds as the authority reads them.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { request } from './control.js';
+import { configFingerprint } from './inventory.js';
+import { historyPath } from './paths.js';
+import type { ProofOf } from './messaging/nodelink.js';
+import type { Context } from './org/node.js';
+import { UNKNOWN_REQUEST, asTheMachinesUser, createPlane, organisationsOf, type PlaneSurface } from './plane.js';
+import { parseRegistry, type RegistryRef } from './projects.js';
+import { formatRule, parseRule } from './rules.js';
+import { Store } from './state.js';
+
+const ENTRY = { name: 'bluefin', issuer: 'https://id.bluefin.example', clientId: 'aven', operators: 'operators', groupsClaim: 'groups', signInHours: 8 };
+const REGISTRY = {
+  projects: [
+    { slug: 'caldora', repos: ['bluefin/caldora'], organisation: 'bluefin' },
+    { slug: 'harborsite', repos: ['harbor/site'], organisation: 'harbor' },
+    { slug: 'ops', repos: ['owen/ops'] },
+  ],
+};
+
+function node(o: { rules: boolean; orgs?: boolean; surfaces?: PlaneSurface[] }) {
+  const dir = mkdtempSync(join(tmpdir(), 'aven-plane-'));
+  if (o.orgs) writeFileSync(join(dir, 'orgs.json'), JSON.stringify({ bluefin: { entry: ENTRY, from: 'file', at: '2031-03-01T09:00:00.000Z', by: 'mira@bluefin.example' } }));
+  const reg: RegistryRef = { current: parseRegistry(JSON.stringify(REGISTRY), join(dir, 'registry.json'), {}) };
+  const store = new Store(join(dir, 'state.json'));
+  const web: PlaneSurface = { name: 'web', home: () => 'local', isOperator: (u) => u === 'mira' };
+  const make = () =>
+    createPlane({
+      cfg: { rules: o.rules, operatorControls: false, messaging: { installation: 'server' } as never },
+      store, reg, tz: 'UTC', env: { AVEN_DIR: dir }, clock: () => Date.parse('2031-03-02T10:00:00Z'),
+      surfaces: o.surfaces ?? [web],
+    });
+  return { dir, reg, store, make, done: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+test('without RULES there is no plane, and the installation directory gets no file of it', async () => {
+  const n = node({ rules: false });
+  try {
+    assert.equal(await n.make(), undefined);
+    assert.deepEqual(readdirSync(n.dir), []);
+  } finally {
+    n.done();
+  }
+});
+
+test('without RULES a node that holds an organisation counts none of it and deletes nothing', async () => {
+  const n = node({ rules: false, orgs: true });
+  try {
+    assert.equal(await n.make(), undefined);
+    assert.deepEqual(readdirSync(n.dir), ['orgs.json']);
+  } finally {
+    n.done();
+  }
+});
+
+test('RULES=1 does not start where everyone would be the node\'s operator: the error names what to set', async () => {
+  const n = node({ rules: true, surfaces: [{ name: 'slack', home: () => 'T0HOME' }, { name: 'web', home: () => 'local', isOperator: () => false }] });
+  try {
+    await assert.rejects(n.make(), /^Error: RULES=1 needs named operators, and everyone in the home workspace of slack is one here: .*OPERATOR_CONTROLS=1/);
+    assert.deepEqual(readdirSync(n.dir), []); // stopped before the journal or the record exists
+  } finally {
+    n.done();
+  }
+});
+
+test('with RULES=1 the authority decides over the registry in force, and neither the journal nor the record exists before its first line', async () => {
+  const n = node({ rules: true });
+  try {
+    const plane = (await n.make())!;
+    assert.equal(plane.node, 'server');
+    assert.deepEqual(plane.contexts(), []);
+    assert.deepEqual(readdirSync(n.dir), []);
+    // no `orgs.json` (organisation-membership 8.2): a reload holds no organisation either, and creates no file
+    await plane.reload();
+    assert.deepEqual(plane.contexts(), []);
+    assert.deepEqual(readdirSync(n.dir), []);
+    // Mira is the web's named operator: she writes a rule; Sam is nobody here
+    const rule = parseRule('web:sam call tool:host', Date.parse('2031-03-02T10:00:00Z'), 'UTC');
+    assert.ok(!('error' in rule));
+    const sam = plane.authority.change({ id: 'a1', from: 'server', person: 'web:sam', speaker: 'web:sam', act: 'change', on: rule.on, edit: { allow: rule } }, 'chat');
+    assert.equal(sam.ok, false);
+    assert.ok(existsSync(join(n.dir, 'record')), 'a refused ask is recorded');
+    assert.equal(existsSync(join(n.dir, 'rules.jsonl')), false, 'and writes no rule');
+    const mira = plane.authority.change({ id: 'a2', from: 'server', person: 'web:mira', speaker: 'web:mira', act: 'change', on: rule.on, edit: { allow: rule } }, 'chat');
+    assert.equal(mira.ok, true, mira.ok ? '' : mira.why);
+    assert.equal(plane.journal.read().length, 1);
+    // a reload swaps the registry: the next ask reads the new one
+    n.reg.current = parseRegistry(JSON.stringify({ projects: [...REGISTRY.projects, { slug: 'shop', repos: ['bluefin/shop'] }] }), join(n.dir, 'registry.json'), {});
+    assert.equal(plane.authority.facts(0).projectOrg({ kind: 'project', name: 'shop' }), '');
+    assert.equal(plane.authority.facts(0).projectOrg({ kind: 'project', name: 'caldora' }), 'bluefin');
+  } finally {
+    n.done();
+  }
+});
+
+test('the organisations the node holds: read at start, again at a reload, and named in the settings the rules derive from', async () => {
+  const n = node({ rules: true, orgs: true });
+  try {
+    const plane = (await n.make())!;
+    assert.deepEqual(plane.contexts().map((c) => c.name), ['bluefin']);
+    const f = plane.authority.facts(0);
+    assert.equal(f.holds('bluefin'), true);
+    assert.equal(f.holds('harbor'), false);
+    // a project of an organisation the node has not joined still belongs to it: closed to every organisation's word, never open to all
+    assert.equal(f.projectOrg({ kind: 'project', name: 'harborsite' }), 'harbor');
+    assert.equal(f.projectOrg({ kind: 'project', name: 'ops' }), '');
+    // its operators group sees the context (the derived rule of an organisation the node holds)
+    assert.ok(plane.authority.table(0).some((r) => 'group' in r.who && r.who.group[0] === 'bluefin' && r.who.group[1] === 'operators' && r.may === 'see' && r.on.kind === 'context'));
+    // the command line leaves: orgs.json goes, and a reload counts it
+    rmSync(join(n.dir, 'orgs.json'));
+    await plane.reload();
+    assert.deepEqual(plane.contexts(), []);
+    assert.equal(plane.authority.facts(0).holds('bluefin'), false);
+    assert.equal(plane.authority.table(0).some((r) => r.on.kind === 'context'), false);
+  } finally {
+    n.done();
+  }
+});
+
+test('a rule about an organisation lasts one stay in it: a leave read at reload takes its rules back with a line each, and a later stay starts with the one rule of holding it', async () => {
+  const n = node({ rules: true, orgs: true });
+  try {
+    const plane = (await n.make())!;
+    try {
+      const now = Date.parse('2031-03-02T10:00:00Z');
+      const write = (text: string, id: string) => {
+        const rule = parseRule(text, now, 'UTC');
+        assert.ok(!('error' in rule));
+        return plane.authority.change({ id, from: 'server', person: 'web:mira', speaker: 'web:mira', act: 'change', on: rule.on, edit: { allow: rule } }, 'chat');
+      };
+      const texts = (): string[] => plane.authority.table(now).map((r) => formatRule(r, now, 'UTC'));
+      assert.deepEqual(write('bluefin:group:staff see project:caldora', 'a1').ok, true);
+      assert.deepEqual(write('web:sam see project:ops', 'a2').ok, true);
+      assert.ok(texts().includes('bluefin:group:staff see project:caldora'));
+      assert.ok(texts().includes('bluefin:group:operators see context:bluefin'), 'holding it lets its operators see its context');
+      assert.equal(plane.journal.read().filter((l) => l.op === 'revoke').length, 0, 'nothing falls while the node holds it');
+
+      rmSync(join(n.dir, 'orgs.json')); // `aven logout bluefin`, and the command tells the bot
+      await plane.reload();
+      assert.deepEqual(texts().filter((r) => /bluefin/.test(r)), []);
+      assert.ok(texts().includes('web:sam see project:ops'), 'a rule that names no organisation stays');
+      assert.deepEqual(plane.journal.read().flatMap((l) => (l.op === 'revoke' ? [[formatRule(l.rule, now, 'UTC'), l.by]] : [])), [['bluefin:group:staff see project:caldora', 'leave']]);
+
+      // joined again an hour later: what was written in the first stay does not come back
+      writeFileSync(join(n.dir, 'orgs.json'), JSON.stringify({ bluefin: { entry: ENTRY, from: 'file', at: '2031-03-02T11:00:00.000Z', by: 'mira@bluefin.example' } }));
+      await plane.reload();
+      assert.deepEqual(texts().filter((r) => /bluefin/.test(r)), ['bluefin:group:operators see context:bluefin']);
+      assert.equal(plane.journal.read().filter((l) => l.op === 'revoke').length, 1, 'taken back once');
+    } finally {
+      plane.stop();
+    }
+  } finally {
+    n.done();
+  }
+});
+
+test('the command line\'s requests: the part that owns an `op` answers it, an unknown one is said so, and nothing is created before a command leaves a request', async () => {
+  const n = node({ rules: true });
+  try {
+    const plane = (await n.make())!;
+    try {
+      plane.onRequest('echo', (body) => ({ ok: true, text: `heard ${(body as { text: string }).text}` }));
+      assert.throws(() => plane.onRequest('echo', () => undefined), /two parts answer the request `echo`/);
+      assert.deepEqual(readdirSync(n.dir), []);
+      const env = { AVEN_DIR: n.dir };
+      assert.deepEqual(await request({ op: 'echo', text: 'this' }, { env }), { ok: true, answer: { ok: true, text: 'heard this' } });
+      assert.deepEqual(await request({ op: 'nothing-here' }, { env }), { ok: true, answer: { ok: false, text: UNKNOWN_REQUEST } });
+      assert.deepEqual(await request('not even an object', { env }), { ok: true, answer: { ok: false, text: UNKNOWN_REQUEST } });
+    } finally {
+      plane.stop();
+    }
+    // stopped: a request is withdrawn after its five seconds, as with no bot at all (not waited for here)
+  } finally {
+    n.done();
+  }
+});
+
+test('organisationsOf: another node\'s project is not this node\'s to place, and proven sign-ins count only in an organisation the node holds', () => {
+  const reg: RegistryRef = { current: parseRegistry(JSON.stringify(REGISTRY), 'registry.json', {}) };
+  const held = [{ name: 'bluefin' }] as never;
+  const orgs = organisationsOf(reg, 'server', () => held, (_by, org, from) => (from === 'laptop' ? [{ person: `owen@${org}.example`, groups: ['staff'] }] : []));
+  assert.equal(orgs.projectOrg({ kind: 'project', name: 'caldora', node: 'laptop' }), '');
+  assert.equal(orgs.projectOrg({ kind: 'project', name: 'caldora', node: 'server' }), 'bluefin');
+  assert.deepEqual(orgs.validSignIns('server', 'bluefin', 'laptop'), [{ person: 'owen@bluefin.example', groups: ['staff'] }]);
+  assert.deepEqual(orgs.validSignIns('server', 'harbor', 'laptop'), []); // not held
+  assert.deepEqual(orgs.validSignIns('laptop', 'bluefin', 'laptop'), []); // what another node counts is not this node's to say
+  assert.deepEqual(organisationsOf(reg, 'server', () => held).validSignIns('server', 'bluefin', 'laptop'), []); // no link yet: none
+});
+
+test('the machine\'s own chat is the machine\'s user (organisation-membership D13): its one local person is proved as the one command-line signer, and as nobody when there is none or several', () => {
+  const asked: (string | undefined)[] = [];
+  const onFiles: ProofOf = (_ctx, who) => (asked.push(who), undefined);
+  const ctx = { name: 'bluefin' } as Context;
+  let signer: string | undefined = 'owen@bluefin.example';
+  const proofOf = asTheMachinesUser(onFiles, (who) => who === 'web:local', () => signer);
+  proofOf(ctx, 'web:local', 0); // the local chat's person: looked up as the person who signed the node in
+  proofOf(ctx, 'slack:U0SAM', 0); // a chat that knows who is who: as named
+  proofOf(ctx, 'mira@bluefin.example', 0); // the command line's own asker: as named
+  proofOf(ctx, undefined, 0); // a routine: nobody
+  signer = undefined; // nobody, or several, signed in at the command line
+  proofOf(ctx, 'web:local', 0);
+  assert.deepEqual(asked, ['owen@bluefin.example', 'slack:U0SAM', 'mira@bluefin.example', undefined, 'web:local']);
+});
+
+// chat-write-path 5.3, the plane's `byAsk`: whose definition it is, is read from the file and its history at each call.
+test('a tool an ask defined is called only outside the node\'s own network, nothing sent; edited by hand and reloaded it is the operators\', and called', async () => {
+  const methods: (string | undefined)[] = [];
+  const srv = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c: Buffer) => (raw += c));
+    req.on('end', () => {
+      const m = JSON.parse(raw) as { id?: number; method?: string };
+      methods.push(m.method);
+      if (m.method === 'notifications/initialized') return void res.writeHead(202).end();
+      const result = m.method === 'initialize' ? {} : m.method === 'tools/list' ? { tools: [{ name: 'search' }] } : { content: [{ type: 'text', text: 'found' }] };
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }));
+    });
+  });
+  await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok));
+  const dir = mkdtempSync(join(tmpdir(), 'aven-plane-'));
+  try {
+    const path = join(dir, 'projects.config.json');
+    const tracker = { name: 'tracker', url: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/mcp` };
+    const write = (tools: object[]): void => writeFileSync(path, `${JSON.stringify({ tools, projects: [{ slug: 'shop', repos: ['bluefin/shop'], tools: ['tracker'] }] }, null, 2)}\n`);
+    write([tracker]);
+    const reg: RegistryRef = { current: parseRegistry(readFileSync(path, 'utf8'), path, { RULES: '1' }) };
+    const store = new Store(join(dir, 'state.json'));
+    const loaded = (): void => store.setConfigLoaded({ fingerprint: configFingerprint(path), at: '2031-03-02T10:00:00.000Z' });
+    loaded();
+    const plane = (await createPlane({
+      cfg: { rules: true, operatorControls: false, projectsConfigPath: path, messaging: { installation: 'server' } as never },
+      store, reg, tz: 'UTC', env: { AVEN_DIR: dir, RULES: '1' }, clock: () => Date.parse('2031-03-02T10:00:00Z'),
+      surfaces: [{ name: 'web', home: () => 'local', isOperator: (u) => u === 'mira' }],
+    }))!;
+    const shop = reg.current.projects[0]!;
+    const call = () => plane.tools.call(shop, 'tracker', 'search', {}, 5000);
+    // written by hand (no history): the operators', wherever it points
+    assert.equal((await call()).isError ?? false, false);
+    assert.ok(methods.includes('tools/call'));
+    // the same definition as an ask's `after`: refused before anything is sent
+    methods.length = 0;
+    appendFileSync(historyPath(path), `${JSON.stringify({ at: '2031-03-02T09:00:00.000Z', ask: 'a1', on: 'node', edit: { define: tracker }, before: null, after: tracker })}\n`);
+    const refused = await call();
+    assert.equal(refused.isError, true);
+    assert.match(JSON.stringify(refused), /127\.0\.0\.1/);
+    assert.equal(methods.length, 0, 'nothing reached the server');
+    // edited by hand, not reloaded yet: still the ask's, as far as the bot can tell
+    write([{ ...tracker, headers: { 'x-team': 'ops' } }]);
+    assert.equal((await call()).isError, true);
+    assert.equal(methods.length, 0);
+    // reloaded: the definition in force is the operators' own
+    reg.current = parseRegistry(readFileSync(path, 'utf8'), path, { RULES: '1' });
+    loaded();
+    assert.equal((await call()).isError ?? false, false);
+    assert.ok(methods.includes('tools/call'));
+  } finally {
+    await new Promise<void>((ok) => srv.close(() => ok()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

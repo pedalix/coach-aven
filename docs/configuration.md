@@ -53,6 +53,8 @@ session was opened with, and an existing container keeps the `sandbox` options i
 | `REPO_SKILLS` | off | `1`: a multi-repo project's sessions load each repo's own skills (`--add-dir` per repo). New sessions only. [Repo skills](runtime-config.md#repo-skills-repo_skills). |
 | `OUTBOUND_FILES` | off | `1`: files the agent saves in a turn's outbox are posted into the thread after its answer (Slack, web; not Teams yet). New sessions get the prompt paragraph, every turn the directory. [Outbound files](runtime-config.md#outbound-files-outbound_files). |
 | `OPERATOR_CONTROLS` | off | `1`: operators are a named list kept in chat beside the driver's own setting (`/aven operators`), and an operator sets a project's model and effort from chat (`/aven model`, `/aven effort`; new sessions only). [Operator controls](runtime-config.md#operator-controls-operator_controls). |
+| `RULES` | off | Exactly `1`: the node's written rules and their journal, the `allow`, `revoke` and `rules` commands, the check of every call the bot serves a session, approvals and the record; it also lets the `tools` fields of `projects.config.json` load. The boot stops where everyone would be the node's operator. Read once at boot. [Rules](runtime-config.md#rules-rules). |
+| `CONFIG_WRITES` | off | Exactly `1`, with `RULES=1` and `projects.config.json` in the installation directory (its real path, and not a link): the bot changes its own projects config when asked (a tool plugged in or out, a project's last change undone, a new tool with its plug) and keeps `projects.history.jsonl` beside it; `orch plug`, `unplug` and `undo` ask the running bot. Set without either: off, with one boot warning. Read once at boot. [Changes from the chat](runtime-config.md#changes-from-the-chat-config_writes). |
 
 ### Sandboxes
 
@@ -260,6 +262,8 @@ the boot (or keeps the old config, on reload) naming the project.
 | `scrubSecrets` | boolean | `true` | Redacts secrets from what people type before it reaches the model; `false` opts out. | new sessions |
 | `sources` | object | — | Mail, chat, calendars, trackers and recorded calls ingested for the project, and an optional `daemon` (`url`, `tokenEnv`). [Sources → Config](sources.md#config). | each poll; the tools at session open |
 | `messaging` | object | — | Agent messaging: `send`, `accept`, `description`, `skills`, caps. Refused on a project several workspaces share. [Agent messaging](agent-messaging.md#turning-it-on). | read per call |
+| `tools` | string[] | — | The node's tools the project's sessions reach through the bot: `"<name>"` for one of this node's (the top-level `tools` list), `"<node>/<name>"` for another node's (only for a project of an organisation). Plugging one in writes no rule: the rules decide each call. Loads only with `RULES=1`; an unknown name, a name given twice, two entries served under one name, or the name of one of the project's `mcp` entries, `host` or `sources` fails the load. [Node tools](runtime-config.md#node-tools-tools). | new sessions |
+| `organisation` | string | — | The one organisation whose context holds the project, by the name the node joined it under (`aven login <organisation>`). Absent: a local project. One name, never a list; a name the node has not joined loads and is named once in the boot log. The field gives nobody anything by itself: the rules decide what the organisation's people and nodes may do. [Organisations](runtime-config.md#organisations-orgsjson-signins). |
 
 The top-level **`workspaces`** block (optional) maps a tenant id (the tenant the chat surface reports: a Slack
 team `T…` or enterprise `E…`) to the projects it may see: either a slug list or `{ "projects": [ … ], "channelPrefix": "…" }`,
@@ -267,6 +271,12 @@ where `channelPrefix` overrides `SLACK_CHANNEL_PREFIX` for that workspace (`""` 
 slug). Absent, the home workspace owns every project; present, membership is explicit-only, and an
 unknown slug stops the boot. The first workspace listing a slug owns it for the pollers.
 [Multi-workspace installs](multitenancy.md#enabling-multi-workspace-installs-operator-steps).
+
+The top-level **`tools`** list (optional, loads only with `RULES=1`) defines the node's tools, each
+`{ "name", "url", "headers" or "oauth", "risky" }`: MCP servers the bot itself calls over HTTP for the
+sessions of the projects that plug them in. A tool's credential stays on the bot's machine and never enters
+a sandbox, so a tool that asks the same token as a project's gateway entry on the installation's client
+(`GATEWAY_OAUTH_ID`) fails the load. [Rules](runtime-config.md#rules-rules).
 
 Settings of the deploy tooling (`deploy.env`, `compose/.env`: `CHAT_DRIVER`, the pinned version) are not
 read by the bot; they are in [`infra/deploy/README.md`](../infra/deploy/README.md).

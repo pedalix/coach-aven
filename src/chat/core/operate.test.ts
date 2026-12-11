@@ -1,21 +1,30 @@
 // The operator's controls without any chat platform (OpenSpec operator-controls): what the Home and the Session
-// card carry for whom, and that a press does what the command does — after checking the operator rule again.
+// card carry for whom, and that a press does what the command does — after checking the operator rule again. At the
+// end: the config a start and a reload record (OpenSpec agent-inventory).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Store } from '../../state.js';
 import type { Config } from '../../config.js';
 import type { TurnEngine } from '../../turn.js';
+import { createChannels } from '../../channels.js';
 import type { ChatAction, ChatDriver } from '../driver.js';
 import type { HomeView, PrivateView } from '../views.js';
+import { createCommands } from './commands.js';
 import { createActorGate } from './gates.js';
 import { createInteractions } from './interactions.js';
 import { createOperate } from './operate.js';
+import type { ChangesChat } from './changecommands.js';
+import { runChat, type SurfacePlugin } from '../root.js';
+import { configFingerprint } from '../../inventory.js';
+import { loadProjects, type ProjectsRegistry } from '../../projects.js';
+import { createAuthority } from '../../authority.js';
+import { rulesAtBoot, type NodeSettings } from '../../ruletable.js';
 
-function setup(o: { flag?: boolean; projectConv?: boolean } = {}) {
+function setup(o: { flag?: boolean; projectConv?: boolean; rules?: boolean; writes?: boolean; servedAlso?: string } = {}) {
   const store = new Store(join(mkdtempSync(join(tmpdir(), 'aven-operate-')), 'state.json'));
   const calls: { op: string; args: unknown[] }[] = [];
   const d = new Proxy({}, { get: (_t, op: string) => async (...args: unknown[]) => (calls.push({ op, args }), undefined) }) as unknown as ChatDriver;
@@ -31,11 +40,16 @@ function setup(o: { flag?: boolean; projectConv?: boolean } = {}) {
     reg: reg as never,
     engine,
     homeTeamId: 'H',
-    servedTenant: (t) => t === 'H' || t === 'C',
+    // `C` is the client workspace of most cases; `servedAlso` a client id of Slack's shape (T…), which a key carries.
+    servedTenant: (t) => t === 'H' || t === 'C' || (!!o.servedAlso && t === o.servedAlso),
     actor: createActorGate(store, 'H'),
     prefixFor: () => 'aven-',
     operate,
     ...(o.projectConv === false ? {} : { projectConv: async (_d: ChatDriver, p: { slug: string }) => `C_${p.slug}` }),
+    // As the drivers' composition roots pass them: `rules` with RULES=1, `changes` where CONFIG_WRITES is in force. The
+    // Home and the card read only whether each is there.
+    ...(o.rules ? { rules: { surface: 'slack' as const } } : {}),
+    ...(o.writes ? { changes: {} as ChangesChat } : {}),
   });
   const homes = () => calls.filter((c) => c.op === 'publishHome').map((c) => c.args[1] as Extract<HomeView, { kind: 'home' }>);
   const replies = () => calls.filter((c) => c.op === 'reply').map((c) => { const v = c.args[1] as { text?: string; info?: { note?: string } }; return v.text ?? v.info?.note ?? ''; });
@@ -100,6 +114,86 @@ test('a client workspace never gets the section', async () => {
   const t = setup();
   await t.core.home({ tenant: 'C', user: 'UCLIENT' }, t.d);
   assert.equal(t.homes()[0].operator, undefined);
+});
+
+// session-authority 4.7, chat-write-path 4.7: the Home teaches the rules' verbs and the changes' exactly where the
+// commands' router answers them — its own `rules` and `changes` — and the ⚙️ Session card names the session's id and
+// owner with the rules on. Without either, the Home view and the card carry nothing new.
+test('the Home view says the rules are on and writes are let exactly where the router answers those verbs', async () => {
+  const keys = async (o: { rules?: boolean; writes?: boolean }) => {
+    const t = setup({ flag: false, ...o });
+    await t.core.home({ tenant: 'H', user: 'UDANA' }, t.d);
+    await t.core.home({ tenant: 'C', user: 'UCLIENT' }, t.d);
+    return t.homes().map((h) => Object.keys(h).sort().join(' '));
+  };
+  assert.deepEqual(await keys({}), ['kind prefix projects', 'kind prefix projects'], 'off: today\'s Home view');
+  assert.deepEqual(await keys({ rules: true }), ['kind prefix projects rules', 'kind prefix projects rules']);
+  assert.deepEqual(await keys({ rules: true, writes: true }), ['kind prefix projects rules writes', 'kind prefix projects rules writes']);
+  // The web serves the same view itself (homeView): the same two fields.
+  const v = setup({ flag: false, rules: true, writes: true }).core.homeView({ tenant: 'H', user: 'UDANA' });
+  assert.ok(v.kind === 'home' && v.rules === true && v.writes === true);
+});
+
+test('the ⚙️ Session card shows the session\'s id and its owner with the rules on, and nothing new without them', async () => {
+  const panel = (key: string) => press('session_panel', JSON.stringify({ key, channel: 'C_THREAD', threadTs: '1.0' }));
+  for (const rules of [false, true]) {
+    const t = setup({ flag: false, rules });
+    t.store.patchChat('thread:1.0', 'atlas', { sessionId: 's1', owner: 'slack:U0OWEN' });
+    t.store.patchChat('cron:r1:atlas', 'atlas', { sessionId: 's2' }); // a routine's session: nobody's
+    await t.core.actions.session_panel(panel('thread:1.0'), t.d);
+    await t.core.actions.session_panel(panel('cron:r1:atlas'), t.d);
+    await t.core.actions.session_panel(panel('thread:2.0'), t.d); // no session yet
+    const infos = t.calls.filter((c) => c.op === 'postPrivate').map((c) => (c.args[2] as Extract<PrivateView, { kind: 'sessionPanel' }>).info);
+    assert.equal(infos.length, 3);
+    if (!rules) {
+      for (const i of infos) assert.equal('session' in i, false, 'off: the card as it was');
+      continue;
+    }
+    assert.deepEqual(infos.map((i) => i.session), [{ id: 'thread:1.0', owner: 'slack:U0OWEN' }, { id: 'cron:r1:atlas' }, { id: 'thread:2.0' }]);
+  }
+});
+
+// In a channel a client workspace shares with the home one, a client person may press ⚙️ Session on a home thread:
+// the card names the session but not its home owner. On a thread of the client's own workspace, the owner is shown.
+test('the ⚙️ Session card shows the owner only to a presser of the session\'s own workspace', async () => {
+  const t = setup({ flag: false, rules: true, servedAlso: 'T0HARBOR' });
+  t.store.patchChat('thread:1.0', 'atlas', { sessionId: 's1', owner: 'slack:U0OWEN' });
+  t.store.patchChat('T0HARBOR:thread:3.0', 'atlas', { sessionId: 's3', owner: 'slack:T0HARBOR/U0MIRA' });
+  const panel = (key: string, tenant: string, user: string) => press('session_panel', JSON.stringify({ key, channel: 'C_THREAD', threadTs: '1.0' }), { tenant, user });
+  await t.core.actions.session_panel(panel('thread:1.0', 'C', 'U0EVE'), t.d); // a client person, a home thread
+  await t.core.actions.session_panel(panel('thread:1.0', 'T0HARBOR', 'U0EVE'), t.d);
+  await t.core.actions.session_panel(panel('thread:1.0', 'H', 'U0SAM'), t.d); // a home person, a home thread
+  await t.core.actions.session_panel(panel('T0HARBOR:thread:3.0', 'T0HARBOR', 'U0NORA'), t.d); // the client's own thread
+  await t.core.actions.session_panel(panel('T0HARBOR:thread:3.0', 'H', 'U0SAM'), t.d); // the home side of a client thread
+  const infos = t.calls.filter((c) => c.op === 'postPrivate').map((c) => (c.args[2] as Extract<PrivateView, { kind: 'sessionPanel' }>).info);
+  assert.deepEqual(infos.map((i) => i.session), [
+    { id: 'thread:1.0' },
+    { id: 'thread:1.0' },
+    { id: 'thread:1.0', owner: 'slack:U0OWEN' },
+    { id: 'T0HARBOR:thread:3.0', owner: 'slack:T0HARBOR/U0MIRA' },
+    { id: 'T0HARBOR:thread:3.0' },
+  ]);
+});
+
+// The owner the card names is the one the rules decide by: the authority's `owner` fact over the same store, for each
+// session the card is pressed on by its own workspace ('' there is a session nobody owns: the card names nobody).
+test('the ⚙️ Session card\'s owner is the owner the rules see', async () => {
+  const t = setup({ flag: false, rules: true, servedAlso: 'T0HARBOR' });
+  t.store.setOperators([DANA]); // RULES=1 on Slack needs a named operator (ruletable.ts namedOperatorsStop)
+  t.store.patchChat('thread:1.0', 'atlas', { sessionId: 's1', owner: 'slack:U0OWEN' });
+  t.store.patchChat('thread:2.0', 'atlas', { sessionId: 's2' }); // a thread whose record keeps no owner
+  t.store.patchChat('T0HARBOR:thread:3.0', 'atlas', { sessionId: 's3', owner: 'slack:T0HARBOR/U0MIRA' });
+  const settings: NodeSettings = { installation: 'laptop', surfaces: [{ name: 'slack', home: 'H' }], operatorControls: true };
+  const booted = rulesAtBoot(true, t.store, settings, { AVEN_DIR: mkdtempSync(join(tmpdir(), 'aven-operate-rules-')) })!;
+  const reg = { projects: [{ slug: 'atlas', repos: ['Org/atlas'] }] } as ProjectsRegistry;
+  const authority = createAuthority({ settings, registry: () => reg, state: t.store, journal: booted.journal, record: booted.record, clock: () => Date.now(), tz: 'UTC' });
+  const facts = authority.facts(Date.now());
+  for (const [key, tenant] of [['thread:1.0', 'H'], ['thread:2.0', 'H'], ['T0HARBOR:thread:3.0', 'T0HARBOR']] as const) {
+    await t.core.actions.session_panel(press('session_panel', JSON.stringify({ key, channel: 'C_THREAD', threadTs: '1.0' }), { tenant, user: 'U0SAM' }), t.d);
+    const info = (t.calls.filter((c) => c.op === 'postPrivate').at(-1)!.args[2] as Extract<PrivateView, { kind: 'sessionPanel' }>).info;
+    assert.equal(info.session?.id, key);
+    assert.equal(info.session?.owner ?? '', facts.owner({ kind: 'session', name: key }), key);
+  }
 });
 
 test('a control pressed by someone who is no longer an operator changes nothing and says so', async () => {
@@ -184,4 +278,181 @@ test('a control naming a project outside the presser\'s workspace, or a value th
   assert.deepEqual(t.store.listGrants(), []);
   assert.match(t.replies()[0], /No project `elsewhere` here/);
   assert.equal(t.replies().length, 1);
+});
+
+// ── the loaded-config record (OpenSpec agent-inventory D5, tasks 3.2, 3.4) ──────────────────────────────────────
+// Over a real registry on disk: what a start (the composition root) and a reload record, and that they write nothing
+// else to the state — the reply, the registry swap and every other record as they were.
+
+const SHOP = { slug: 'shop', repos: ['Harbor/shop'], slackChannel: 'C0SHOP' };
+const BOOKING = { slug: 'booking', repos: ['Harbor/booking'] };
+
+function installation() {
+  const dir = mkdtempSync(join(tmpdir(), 'aven-loaded-'));
+  const path = join(dir, 'projects.config.json');
+  writeFileSync(path, JSON.stringify({ projects: [SHOP] }));
+  mkdirSync(join(dir, 'projects.d'));
+  writeFileSync(join(dir, 'projects.d', 'shop.md'), 'You work on the Harbor shop.\n');
+  const statePath = join(dir, 'state.json');
+  // Every kind of record a running installation holds (none that retention or a load would drop): a start and a reload
+  // must leave each byte of them as it is.
+  const now = new Date().toISOString();
+  const seed = {
+    projects: { shop: { slug: 'shop', repo: 'Harbor/shop', sandboxName: 'proj-shop' } },
+    chats: { 'thread:1733832000.0001': { threadTs: 'thread:1733832000.0001', slug: 'shop', owner: 'slack:U0OWEN', sessionId: 's', updatedAt: now } },
+    teamAccess: { T0BLUEFIN: { mode: 'allowlist', users: ['U0MIRA'], admins: [] } },
+    routines: { r1: { id: 'r1', slug: 'shop', channel: 'C0SHOP', cron: '0 9 * * 1-5', tz: 'Europe/Zurich', spec: 'weekdays 9:00', prompt: 'what changed', enabled: true, createdBy: 'U0OWEN', createdAt: now } },
+    grants: { 'shop:workflows': { slug: 'shop', capability: 'workflows', at: now, until: now, by: 'U0OWEN', channel: 'C0SHOP' } },
+    operators: [{ user: 'U0OWEN', by: 'U0OWEN', at: now }],
+    projectSettings: { shop: { model: { value: 'opus', by: 'U0OWEN', at: now } } },
+    reviewedPrs: { 'Harbor/shop#7': now },
+  };
+  writeFileSync(statePath, JSON.stringify(seed));
+  const cfg = { projectsConfigPath: path, operatorControls: true, chatSurfaces: [], sandbox: { namePrefix: 'proj-', workDir: '/w', autoStopMinutes: 1 }, sandboxDriver: 'ssh-docker', messaging: { installation: 'local' } } as unknown as Config;
+  /** state.json as it is on disk, without the loaded-config record. */
+  const rest = () => {
+    const { configLoaded: _, ...others } = JSON.parse(readFileSync(statePath, 'utf8')) as Record<string, unknown>;
+    return others;
+  };
+  return { dir, path, statePath, seed, cfg, rest };
+}
+
+const quietSurface: SurfacePlugin = {
+  name: 'slack',
+  async prepare() {
+    return {
+      name: 'slack',
+      homeTenantId: () => 'T0HARBOR',
+      driverFor: () => ({}) as never,
+      hasHome: false, // no recovery, no pollers: what the start itself writes
+      async wire() {
+        return { start: async () => {}, stop: async () => {}, closing: 'the test transport' };
+      },
+    };
+  },
+};
+
+test('Scenario: A start — the record carries the registry\'s fingerprint and the start\'s time, and no person; nothing else in the state changes', async () => {
+  const t = installation();
+  const store = new Store(t.statePath);
+  const before = Date.now();
+  await runChat(t.cfg, 'slack', { store, plugins: { slack: quietSurface } });
+  const rec = new Store(t.statePath).getConfigLoaded();
+  assert.deepEqual(Object.keys(rec ?? {}), ['fingerprint', 'at'], 'no person');
+  assert.equal(rec?.fingerprint, configFingerprint(t.path));
+  assert.ok(Date.parse(rec!.at) >= before && Date.parse(rec!.at) <= Date.now());
+  assert.deepEqual(t.rest(), t.seed, 'every other record as it was');
+});
+
+test('a reload records the config it loaded and who asked; the reply text and the registry swap are what they were, and nothing else in the state changes', () => {
+  const t = installation();
+  const store = new Store(t.statePath);
+  const reg = { current: loadProjects(t.path) };
+  const operate = createOperate({ cfg: t.cfg, store, reg, pollers: { endGrant: async () => {} } as never, homeTeamId: 'T0HARBOR' });
+  writeFileSync(t.path, JSON.stringify({ projects: [SHOP, BOOKING] }));
+  const before = Date.now();
+  const reply = operate.reload('T0HARBOR', 'U0OWEN');
+  assert.equal(reply, ':arrows_counterclockwise: Config reloaded — 2 project(s) (added: booking). New prompts/MCP apply to new sessions; running conversations keep their current setup.');
+  assert.deepEqual(reg.current, loadProjects(t.path), 'the registry in force is the new one');
+  const rec = new Store(t.statePath).getConfigLoaded();
+  assert.deepEqual({ ...rec, at: undefined }, { fingerprint: configFingerprint(t.path), at: undefined, by: 'U0OWEN' });
+  assert.ok(Date.parse(rec!.at) >= before && Date.parse(rec!.at) <= Date.now());
+  assert.deepEqual(t.rest(), t.seed, 'every other record as it was');
+});
+
+// The person a reload records is the one who typed `/aven reload` or pressed the Home's reload button: the two callers
+// of Operate.reload (commands.ts, interactions.ts) hand it on.
+test('a reload a person asks for — `/aven reload` typed, the Home\'s reload pressed — records that person', async () => {
+  const t = installation();
+  const store = new Store(t.statePath);
+  store.setOperators([{ user: 'U0OWEN', by: 'U0OWEN', at: new Date().toISOString() }, { user: 'U0MIRA', by: 'U0OWEN', at: new Date().toISOString() }]);
+  const reg = { current: loadProjects(t.path) };
+  const operate = createOperate({ cfg: t.cfg, store, reg, pollers: { endGrant: async () => {} } as never, homeTeamId: 'T0HARBOR' });
+  const said: string[] = [];
+  const d = new Proxy({}, { get: (_t, op: string) => async (...args: unknown[]) => void (op === 'reply' && said.push((args[1] as { text: string }).text)) }) as unknown as ChatDriver;
+  const commands = createCommands({ cfg: t.cfg, store, reg, engine: {} as TurnEngine, channels: createChannels(reg, () => 'T0HARBOR'), pollers: {} as never, homeTeamId: 'T0HARBOR', operate });
+  await commands.run({ text: 'reload', conv: 'C0SHOP', actor: { tenant: 'T0HARBOR', user: 'U0OWEN' }, ctx: undefined }, d);
+  assert.match(said[0] ?? '', /^:arrows_counterclockwise: Config reloaded — 1 project\(s\)\./, 'the command reloaded');
+  assert.equal(store.getConfigLoaded()?.by, 'U0OWEN', '/aven reload');
+  const core = createInteractions({ cfg: t.cfg, store, reg, engine: {} as TurnEngine, homeTeamId: 'T0HARBOR', servedTenant: (x) => x === 'T0HARBOR', actor: createActorGate(store, 'T0HARBOR'), prefixFor: () => 'aven-', operate });
+  await core.actions.op_reload(press('op_reload', 'home', { tenant: 'T0HARBOR', user: 'U0MIRA', home: true }), d);
+  assert.equal(store.getConfigLoaded()?.by, 'U0MIRA', "the Home's reload button");
+});
+
+// The record is best-effort (operate.ts recordLoad): the load alone decides whether a start or a reload works, as it
+// did before the record.
+test('a reload whose record cannot be written answers, swaps and re-evaluates as before; so does a start', async () => {
+  const t = installation();
+  const store = new Store(t.statePath);
+  store.setConfigLoaded = () => {
+    throw new Error('EROFS: read-only file system');
+  };
+  const reg = { current: loadProjects(t.path) };
+  let reevaluated = 0;
+  const operate = createOperate({ cfg: t.cfg, store, reg, pollers: { endGrant: async () => {} } as never, homeTeamId: 'T0HARBOR', onReload: () => (reevaluated++, ['1 open task re-checked']) });
+  writeFileSync(t.path, JSON.stringify({ projects: [SHOP, BOOKING] }));
+  assert.equal(
+    operate.reload('T0HARBOR', 'U0OWEN'),
+    ':arrows_counterclockwise: Config reloaded — 2 project(s) (added: booking). New prompts/MCP apply to new sessions; running conversations keep their current setup.\nAgent messaging: 1 open task re-checked.',
+  );
+  assert.deepEqual(reg.current, loadProjects(t.path));
+  assert.equal(reevaluated, 1, "the reload's re-evaluation ran");
+  await runChat(t.cfg, 'slack', { store, plugins: { slack: quietSurface } }); // resolves: the start went on
+  assert.deepEqual(JSON.parse(readFileSync(t.statePath, 'utf8')), t.seed, 'nothing written');
+});
+
+test('a projects.d that is a file: the start and the reload work as today and record the registry\'s fingerprint', async () => {
+  const t = installation();
+  rmSync(join(t.dir, 'projects.d'), { recursive: true });
+  writeFileSync(join(t.dir, 'projects.d'), 'not a directory\n');
+  const store = new Store(t.statePath);
+  await runChat(t.cfg, 'slack', { store, plugins: { slack: quietSurface } });
+  assert.equal(store.getConfigLoaded()?.fingerprint, configFingerprint(t.path));
+  const operate = createOperate({ cfg: t.cfg, store, reg: { current: loadProjects(t.path) }, pollers: { endGrant: async () => {} } as never, homeTeamId: 'T0HARBOR' });
+  assert.match(operate.reload('T0HARBOR', 'U0OWEN'), /^:arrows_counterclockwise: Config reloaded — 1 project\(s\)\./);
+  assert.deepEqual({ ...store.getConfigLoaded(), at: undefined }, { fingerprint: configFingerprint(t.path), at: undefined, by: 'U0OWEN' });
+});
+
+// A prompt file of a slug the registry does not list is never read by the load, but is part of the fingerprint: one
+// that cannot be read stops neither, and the record goes — unknown, not the earlier load's value read as this one's.
+test(
+  'a prompt file the fingerprint cannot read: the start and the reload work as today, and the record is removed until a load can be fingerprinted again',
+  { skip: process.getuid?.() === 0 && 'root reads a file whatever its mode' },
+  async () => {
+    const t = installation();
+    const locked = join(t.dir, 'projects.d', 'caldora.md');
+    writeFileSync(locked, 'Not a project here.\n');
+    chmodSync(locked, 0o000);
+    assert.throws(() => configFingerprint(t.path), /EACCES/);
+    const store = new Store(t.statePath);
+    store.setConfigLoaded({ fingerprint: 'a'.repeat(64), at: '2026-12-09T09:00:00.000Z' }); // an earlier start's
+    await runChat(t.cfg, 'slack', { store, plugins: { slack: quietSurface } });
+    assert.equal(new Store(t.statePath).getConfigLoaded(), undefined, 'the start: no record');
+    const reg = { current: loadProjects(t.path) };
+    const operate = createOperate({ cfg: t.cfg, store, reg, pollers: { endGrant: async () => {} } as never, homeTeamId: 'T0HARBOR' });
+    writeFileSync(t.path, JSON.stringify({ projects: [SHOP, BOOKING] }));
+    assert.match(operate.reload('T0HARBOR', 'U0OWEN'), /^:arrows_counterclockwise: Config reloaded — 2 project\(s\) \(added: booking\)\./);
+    assert.deepEqual(reg.current.projects.map((p) => p.slug), ['shop', 'booking']);
+    assert.equal(new Store(t.statePath).getConfigLoaded(), undefined, 'the reload: no record');
+    chmodSync(locked, 0o644);
+    operate.reload('T0HARBOR', 'U0OWEN');
+    assert.equal(new Store(t.statePath).getConfigLoaded()?.fingerprint, configFingerprint(t.path));
+    assert.deepEqual(t.rest(), t.seed, 'nothing else written');
+  },
+);
+
+test('Scenario: A reload that fails — the record still carries the fingerprint and time of the last successful load, and the previous registry stays', () => {
+  const t = installation();
+  const store = new Store(t.statePath);
+  const reg = { current: loadProjects(t.path) };
+  const operate = createOperate({ cfg: t.cfg, store, reg, pollers: { endGrant: async () => {} } as never, homeTeamId: 'T0HARBOR' });
+  operate.reload('T0HARBOR', 'U0OWEN');
+  const good = store.getConfigLoaded();
+  const current = reg.current;
+  writeFileSync(t.path, JSON.stringify({ projects: [{ slug: 'shop', repos: [] }] }));
+  const reply = operate.reload('T0HARBOR', 'U0MIRA');
+  assert.match(reply, /each project needs a "slug" and at least one repo[\s\S]*_The previous config stays active\._$/);
+  assert.equal(reg.current, current);
+  assert.deepEqual(new Store(t.statePath).getConfigLoaded(), good);
+  assert.deepEqual(t.rest(), t.seed);
 });
