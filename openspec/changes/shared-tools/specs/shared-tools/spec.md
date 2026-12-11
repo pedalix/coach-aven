@@ -35,13 +35,21 @@ true` SHALL mark a tool whose every call waits for an approval. A tool SHALL bel
 The bot SHALL call a tool's server itself, from its own host, with the credential its own machine holds,
 minting a gateway route's token as `gateway-auth` does and keeping it in memory. No credential or token of
 a tool SHALL be written into a sandbox, an envelope, a chat, a log or the record; a result that contains
-one SHALL carry it redacted.
+one SHALL carry it redacted. A tool that asks the token a project's gateway entry gets from the same client
+SHALL fail the load.
 
 #### Scenario: A call from another node
 
 - **WHEN** a session of `caldora` on `laptop` calls `monitoring`, which `server` holds
 - **THEN** the token is read only on `server`; `laptop`'s sandbox and the envelope hold the function's name,
   its arguments and its result, and nothing of the credential
+
+#### Scenario: A token a sandbox would also hold
+
+- **WHEN** `server`'s registry defines the tool `orders` with the `oauth` request that `shop`'s gateway entry
+  `gw` also makes with the installation's client
+- **THEN** the load fails naming `orders`, `shop` and `gw`: every turn writes that token into `shop`'s
+  sandbox, where it would open `orders` past the rules
 
 #### Scenario: A gateway route as a tool
 
@@ -270,8 +278,10 @@ has ended, no answer, or too large. A missing tool and a missing rule SHALL read
 ### Requirement: A refusal says when signing in could help
 
 When a holder refuses a call and the session's owner has no sign-in in the project's organisation on the
-calling node, the tool's error SHALL add that the owner is not signed in there, and name
-`/aven login <organisation>`. It SHALL add nothing the holder said.
+calling node, the tool's error SHALL add that the owner is not signed in there and name `/aven login
+<organisation>`; for a session at a project's path it SHALL instead name `aven login <organisation>` at the
+node's command line, only where the endpoint listens on loopback and no sign-in made there is in force, and
+otherwise add nothing. It SHALL add nothing the holder said.
 
 #### Scenario: An owner who never signed in
 
@@ -377,11 +387,84 @@ kept answers with their time. These SHALL be fields added within the document's 
 - **WHEN** a program written for version 1 of the document reads one with tools
 - **THEN** every field it knew is present with its meaning
 
+### Requirement: A project's memory is a tool of its node
+
+The bot SHALL hold one more tool for each project of its node: `memory-<slug>`, which reads that project's
+memory as the host mirrors it, with one function that lists its records and one that returns a record. It
+SHALL be plugged in, opened by a rule, called and recorded as any tool of the node, shown in the picture only
+where a project plugs it in or a rule names it, and SHALL NOT be risky. The `tools` list SHALL refuse a name
+that begins with `memory-`.
+
+#### Scenario: The neighbour's memory
+
+- **WHEN** `ops` on `laptop` says `"tools": ["memory-caldora"]`, `laptop` holds `project:ops call
+  tool:memory-caldora`, and Sam's session of `ops` asks for caldora's record `refunds.md`
+- **THEN** the agent reads the record's text with its kind, its status and its provenance, and `laptop`'s
+  record holds the call
+
+#### Scenario: Plugged, and no rule
+
+- **WHEN** `memory-caldora` is plugged into `ops` and no rule covers Sam's session
+- **THEN** the call is refused `not allowed` and recorded, and nothing of caldora's memory is returned
+
+#### Scenario: From another node
+
+- **WHEN** `server` holds `bluefin:group:staff call tool:memory-shop`, `clientsite` on `vm` plugs in
+  `server/memory-shop`, and Owen's session of `clientsite` lists shop's records
+- **THEN** `server` answers from its own copy, and `vm` holds nothing of shop's memory but the results its
+  sessions were given
+
+#### Scenario: A name the bot keeps
+
+- **WHEN** `laptop`'s `tools` list defines a tool named `memory-notes`
+- **THEN** the load fails naming it, and says that names beginning with `memory-` are the bot's
+
+#### Scenario: A project that wrote nothing
+
+- **WHEN** `clientsite` never wrote a memory record and a session elsewhere lists `memory-clientsite`
+- **THEN** the list is empty
+
+### Requirement: The memory tool reads the host's copy and nothing else
+
+The memory tool SHALL answer from the host's copy of the project's records and its index alone. It SHALL
+start no turn, read no sandbox and change no record, and SHALL NOT return the project's logged answers or
+which turns used a record. A record that does not exist SHALL be a tool error naming it.
+
+#### Scenario: No logged answers
+
+- **WHEN** a session of `ops` reads caldora's record of a ticket that has two logged answers
+- **THEN** it gets the record and its provenance, and none of the questions and answers logged in caldora's
+  conversations
+
+#### Scenario: A turn that has not ended
+
+- **WHEN** a turn of `caldora` changed `refunds.md` in its sandbox and has not ended
+- **THEN** the tool returns the copy the host took after the last turn that ended
+
+#### Scenario: The project's own sessions
+
+- **WHEN** a session of `caldora` reads its own memory
+- **THEN** it reads it in its sandbox as today, and `brain_history` answers as today
+
+### Requirement: A project's memory stays in its organisation
+
+The memory tool of a project of an organisation SHALL belong to that organisation, as its project does: only a
+project of that organisation or of none SHALL plug it in, no rule or ask in another organisation's name SHALL reach
+it, and no answer, catalogue or list of tools given in another organisation's name or to a session of another
+organisation's project SHALL name it.
+
+#### Scenario: Harbor's memory beside a Bluefin project
+
+- **WHEN** `laptop` holds Bluefin's `caldora` and Harbor's `harborsite`, and holds `bluefin:group:staff call node`
+- **THEN** the answer to Bluefin's question lists no `memory-harborsite`, a call of it in Bluefin's name is refused
+  `not allowed`, a `tools` field of `caldora` that names it fails the load, and `caldora`'s `propose_change` never
+  names it
+
 ### Requirement: Without tools nothing changes
 
 A registry without a `tools` field SHALL give every session today's servers and the sandbox today's MCP
-configuration, and its node SHALL ask no member node what it opens and answer that question with no tool.
-A `tools` field SHALL load only with `RULES=1`.
+configuration, and its node SHALL ask no member node what it opens and answer that question with no tool
+but a project's memory that a `call` rule opens. A `tools` field SHALL load only with `RULES=1`.
 
 #### Scenario: Today's installation
 

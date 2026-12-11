@@ -51,8 +51,11 @@ See proposal.md for why. What exists today:
 ## Decisions
 
 **D1. `aven` is a second `bin` name for `src/cli.ts`.** The new verbs are commander commands
-beside the old ones; the image puts `aven` on the `PATH`. *Rejected:* a second program (two
-release trains, the configuration read twice); renaming `orch` (breaks runbooks and `deploy.sh`).
+beside the old ones; the image puts `aven` on the `PATH`. An installation run from the image under
+compose types them as `docker compose exec bot aven <verb>`, in the bot's container with its files,
+and the quickstart's compose file publishes the sign-in's port on the host's loopback.
+*Rejected:* a second program (two release trains, the configuration read twice); renaming `orch`
+(breaks runbooks and `deploy.sh`).
 
 **D2. `aven start [driver]` runs the web chat when no driver is named,** as the quickstart's
 compose file does: a new machine has no Slack or Teams app. *Rejected:* a setting that names the
@@ -78,9 +81,14 @@ the command refuses first, as `organisation` says, and claims no name: for as lo
 exists, a new machine sets `RULES=1` before its first `aven login`. On a fresh machine with
 `--hub`, it then makes a key in memory (`keygen.ts`), connects once to claim the name, and only
 then writes the key file (mode 0600) and `INSTALLATION_ID`, `HUB_URL` and `HUB_KEY_PATH` into the
-installation's `.env`. A hub with closed registration gets the `reserved` entry printed, as
-`orch hub keygen` does. Without `--hub` and hub settings, a node can still join from `--entry`; it
-is then listed nowhere. The code of a sign-in comes back at the loopback address when the browser
+installation's `.env`. The name is `--name`, else the installation's own (an `INSTALLATION_ID`
+other than the placeholder `local`), else the host name; an installation that has a name claims
+that one only, so a claim never renames it: its rules, its record and its messaging addresses all
+carry the name. A hub with closed registration gets the `reserved` entry printed, as
+`orch hub keygen` does, and the key that entry names is kept; a name reserved for other keys is
+taken, like any taken name. Without `--hub` and hub settings, a node can still join from `--entry`;
+it is then listed nowhere, and still gets its key (`hub-key.json`, `HUB_KEY_PATH`) at its first
+login, because a sign-in commits to the node's signing key. The code of a sign-in comes back at the loopback address when the browser
 is on the node's machine. Otherwise it comes through the hub's page, to whoever holds the node's
 connection: the command itself when no bot runs (it connects for the wait), else the bot, which
 hands a code whose state it did not issue to the command that left a request for that state, and
@@ -91,8 +99,9 @@ running bot (the first draft: a fresh machine has no bot yet).
 **D5. Listings are filed under the organisation's id.** Block 2 defines it: a hash of the whole
 entry the node pinned. The envelope's `org` is the same id. Two organisations at one provider are
 not listed together, and a newcomer that a lying directory gave another entry (R1), in any field,
-is never listed with the real nodes. New client frame `listing {orgs}` (the
-whole set, like `allow`; empty withdraws all); new hub frame `listed {org, nodes: [{name, sign,
+is never listed with the real nodes. New client frame `listing {orgs, box}` (the
+whole set, like `allow`, with the node's box key, which `auth` does not carry; empty withdraws all and still
+names the box); new hub frame `listed {org, nodes: [{name, sign,
 box, since}]}`, sent to every connected node listed under that id on each change. Store:
 `listings(org, name, box, since)`; the signing key comes from `names`. At most 16 listings per name
 and 1000 names per id, the oldest kept. *Rejected:* the provider alone (two organisations at one
@@ -101,7 +110,10 @@ be listed with the real nodes).
 
 **D6. A listed node joins the allow list.** Routing and presence at the hub stay as they are. The
 allow list puts pinned peers first, then member nodes, then listed nodes in the order they were listed, so a
-flood of new listings crowds out only the newest; it is sent at most once a minute. A listed node
+flood of new listings crowds out only the newest. After authentication it is sent at once. A node in no
+organisation sends a reload's list at once, as today; a node in an organisation sends a changed list (pins,
+member or listed nodes) at most once a minute, so that a churn of listings and a reload together stay inside the
+hub's ten lists in ten minutes, and sends none when nothing changed. A listed node
 is heard only for asks in its organisation (D9, step 4). *Rejected:* a hub rule that nodes listed
 under one id reach each other: a second routing rule, and the hub's code deciding who is heard.
 
@@ -168,8 +180,13 @@ off; an agent message waits in the outbox as today. *Rejected:* retries with the
 receiver would have to keep every answer to repeat it.
 
 **D11. Answers say little.** `done` carries `ok` with a result, or `refused` with one of `not a
-member`, `not allowed`, `too large`. A missing thing and a missing rule are both `not allowed`, so
-nobody maps a node by asking. Content over 256 KiB (`MAX_TEXT`) is refused before sealing and
+member`, `not allowed`, `too large`, and for a call `not approved` (the holder holds the tool risky and the
+ask names nobody who approved: `shared-tools` D11). A missing thing and a missing rule are both `not allowed`, so
+nobody maps a node by asking. A refusal by the act itself, after the check let the ask through, may add one
+sentence for the asker (`why`, at most 500 characters: a change that no longer fits, `chat-write-path` D15),
+kept in the record too; a refusal before the check, or by it, says nothing more. What an ask carries beyond its
+thing (`input`: a call's function and arguments, a project to add, which the kernel has no edit for) is read by
+the act alone. Content over 256 KiB (`MAX_TEXT`) is refused before sealing and
 dropped on arrival. The asker uses an answer only from a member node. *Rejected:* telling `no such thing`
 apart.
 
@@ -187,6 +204,12 @@ on: <node>/<project>, person: owner of the asking conversation, session}`, and t
 `rules.check`, where block 3's derived rules carry the accept lists. Depth, skills and the daily
 budget stay. `agents` lists a member node with the projects it opens (D14). *Rejected:* accept
 lists and rules side by side for member nodes: two answers to one question.
+An accept entry that names another node (`<node>/<agent>`) counts only while that node's key is pinned
+by hand, in the rule it derives and in the service's acceptance alike: a member node proves a key under a
+name nobody here chose, so an entry for a name nobody pinned would wait for whoever takes it first. A
+member node is opened by a written rule, checked when it is written (*A rule names another node only
+once it proved itself*). *Rejected:* checking the entry when the configuration loads: the first claimant
+is in the table by the next reload, and the entry would count for it.
 
 **D14. A question is not an ask.** Before a node can ask, it has to learn what there is to ask
 for, and no rule can be written for that: the answer is the rules. So a member node may put one
@@ -234,8 +257,14 @@ model's `available` reads the holder's rules directly; D14 is how a node learns 
 - [Listing flood on an open hub: many names listed under one id] → lists grow; at 1000 a newer
   listing is refused, so a newcomer may not be listed. Oldest kept; closed registration or an own
   hub ends it. Accepted for an open hub.
+- [Listing fan-out] → every change sends the whole list (up to 1000 entries) to each connected node listed
+  under the id, and the listing budget (10 in 10 minutes) is per connection, so a claimed name that lists and
+  withdraws itself under a public id, reconnecting, drives that traffic about ten times a connection.
+  Accepted for an open hub, beside the flood; closed registration or an own hub ends it.
 - [Ask flood from a listed node] → bounded by the hub's pair quota (200 envelopes, 10 MB); each
-  costs a signature check, since proofs are verified after the cheap checks.
+  costs a signature check and a proof verification; its id is written to `state.json` only once
+  the sender's proof verifies, before anything is acted on, so a node that proves nothing cannot
+  fill the list of ids seen.
 - [Clocks] → deadlines are minutes and proofs end on the clock; the hub's 30 s skew warning
   stays, and `aven status` shows the skew the hub reported.
 - [A hub that lies about a node at first sight] → a node that never met `server` takes the key the

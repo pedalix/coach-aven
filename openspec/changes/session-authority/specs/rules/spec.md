@@ -271,7 +271,7 @@ the node the ask comes from; `nodes:<org>` only for asks from another node.
 
 ### Requirement: A session has an owner and a turn has a speaker
 
-A session's owner SHALL be the person whose message opened it, kept when the session restarts. A session a
+A session's owner SHALL be the person whose message or own client opened it, kept when the session restarts. A session a
 routine, a poller or another agent's task opened SHALL have none, and its turns no speaker. Every other turn SHALL
 keep its speaker, the person whose message or button started it, across a restart and in the queue. The node's
 operators SHALL own every other thing on it, the command line included, and SHALL write the rules of its sessions.
@@ -312,6 +312,12 @@ nothing for running on the node.
 - **WHEN** `sources` is plugged into `caldora`, `project:caldora call tool:sources` was revoked, and Owen, the
   node's operator, and Sam each have a session of `caldora`
 - **THEN** Owen's session may call `sources` and Sam's may not (`pluggedIsNotAllowedTest`, `ownerRightsOnlyTest`)
+
+#### Scenario: A person's own client
+
+- **WHEN** Nora's coding agent connects to `/mcp/caldora` on `laptop` (`shared-tools`)
+- **THEN** the session `mcp:nora@bluefin.example:caldora` is owned by `mcp:nora@bluefin.example`, who is the
+  speaker of each of its requests, and it is never a session nobody owns
 
 #### Scenario: A routine is nobody
 
@@ -367,8 +373,8 @@ as today; `allow` and `revoke` SHALL refuse a rule about such a tool, saying whe
 
 A tool SHALL be risky only where its holder's definition says so; what the tool says of itself SHALL NOT count. A
 risky call SHALL wait for an approval, in the session's conversation, by somebody who may approve for the session.
-It SHALL be refused on a refusal, after 10 minutes, after a restart of the bot, and in a session with no
-conversation.
+It SHALL be refused on a refusal, after 10 minutes, after a restart of the bot, in a session with no conversation,
+and in a session that opened before the tool was marked risky.
 
 #### Scenario: The owner approves
 
@@ -396,6 +402,13 @@ conversation.
 
 - **WHEN** a session answering another agent's task calls a risky tool
 - **THEN** the call is refused at once
+
+#### Scenario: Marked risky while a session runs
+
+- **WHEN** the holder marks a tool risky while Sam's session, which called it before, is open, and the session
+  calls it again
+- **THEN** the call is refused, nobody is asked, and the agent reads that a new conversation waits for the
+  approval: this session's calls of the tool have no time to wait for a person
 
 ### Requirement: An approval shows what it approves
 
@@ -490,7 +503,8 @@ SHALL count as owned, whatever that node says.
 #### Scenario: Another node's routine
 
 - **WHEN** Owen, on `laptop`, allows `session:server/cron:r1:shop` to call a tool of `laptop` with no end
-- **THEN** it is refused, naming the 4-hour limit (`endlessRuleOnlyForOwnRoutineTest`)
+- **THEN** the rule lasts 30 minutes, as for an owned session, and the same rule `for 6h` is refused, naming the
+  4-hour limit: only `laptop`'s own routine takes a rule without an end (`endlessRuleOnlyForOwnRoutineTest`)
 
 ### Requirement: The commands are the same everywhere
 

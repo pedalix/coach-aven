@@ -2,10 +2,10 @@
 
 ## Purpose
 
-How a node changes its own configuration when somebody asks: the tools plugged into a project, and a new tool
-defined on the node, each changed by a `change` ask that the node's rules decide and its record keeps, with a
-history, undo, a proposal in the chat that waits for somebody who may make the change, and credentials named,
-never carried.
+How a node changes its own configuration when somebody asks: a project added to the node, the tools plugged into a
+project, and a new tool defined on the node, each changed by a `change` ask that the node's rules decide and its
+record keeps, with a history, undo, a proposal in the chat that waits for somebody who may make the change, also
+for another node's project, and credentials named, never carried.
 
 ## ADDED Requirements
 
@@ -20,8 +20,8 @@ The bot SHALL write its configuration only when the installation's `.env` sets `
 - **WHEN** `CONFIG_WRITES=1` is set and `PROJECTS_CONFIG_PATH` names a file outside the installation directory
 - **THEN** the boot logs one warning that names both paths, and the bot writes no configuration
 
-### Requirement: A change to a project is one of three edits
-A change to what a project is made of SHALL be one of three edits to its `tools`: plug a tool in, take one out (`unplug`), or `undo` its last change. Each SHALL be a `change` ask on `project:<slug>`, allowed by `rules`, written to their record, and carried out by the same code whether it comes from the chat, the command line or another node.
+### Requirement: A change to a node's projects is one of four edits
+A change to a node's projects SHALL be one of four edits: `add` a project, plug a tool into one, take one out (`unplug`), or `undo` a project's last change. Plug, unplug and the `undo` of either SHALL be a `change` ask on `project:<slug>`. Each edit SHALL be allowed by `rules`, written to their record, and carried out by the same code whether it comes from the chat, the command line or another node.
 
 #### Scenario: From the command line
 - **WHEN** Owen, an operator of `laptop`, runs `aven unplug tool:notes from project:caldora` there
@@ -31,8 +31,50 @@ A change to what a project is made of SHALL be one of three edits to its `tools`
 - **WHEN** Mira asks from `server` to plug `notes` into Harbor's `harborsite` on `laptop`
 - **THEN** `laptop` answers `not allowed`, nothing is written, and its record keeps the refusal
 
+### Requirement: A project is added by a change on its node
+`add`, and the `undo` of one, SHALL be a `change` ask on `node`, so whoever may change the node may add a project to it. The organisation named by `in context:<org>` SHALL be a field of the edit, not the thing asked about: one the node holds, and, for an ask from another node, none or the one the ask is made in. Such an ask SHALL undo only the add of a project of that organisation or of none.
+
+#### Scenario: On the new machine
+- **WHEN** Owen, the operator of `vm`, runs `aven add project:clientsite in context:bluefin repo:bluefin/clientsite plug tool:server/monitoring` there, and `server` opens `monitoring` to Bluefin
+- **THEN** `vm`'s configuration has `clientsite` with that repository, `"organisation": "bluefin"`, `server/monitoring` in its `tools` and every other field at its default, and the answer says it is reached in the web room `#clientsite`
+
+#### Scenario: A rule on a project is not enough
+- **WHEN** a rule lets Sam change `shop` on `server`, and nothing more, and he types `/aven add project:clientsite in context:bluefin repo:bluefin/clientsite` in `server`'s chat
+- **THEN** it becomes a proposal: an add is a change of the node, and a rule on a project covers that project and its sessions, not the node
+
+#### Scenario: Changing a context is not adding to it
+- **WHEN** Owen let Bluefin's operators change `context:bluefin` on `laptop`, and Mira asks from `server` to add `clientsite` there in `context:bluefin`
+- **THEN** `laptop` answers `not allowed` and nothing is written: an add is a change of the node, which a rule on a context does not cover
+
+#### Scenario: Not in another organisation's context
+- **WHEN** a rule on `laptop` lets Bluefin's operators change `node`, and Mira asks from `server`, in Bluefin's name, to add `clientsite` in `context:harbor`
+- **THEN** `laptop` refuses it and nothing is written: an add in Bluefin's name never lands in Harbor's context
+
+#### Scenario: Not another organisation's project
+- **WHEN** Owen added `harborsite` to Harbor's context on `laptop`, a rule there lets Bluefin's operators change `node`, and Mira asks from `server`, in Bluefin's name, to undo that add
+- **THEN** `laptop` refuses it as for a project it does not have, and nothing is written
+
+### Requirement: An added project has its slug, its repositories and its plugs
+`add` SHALL write the slug, the repositories and the tools it plugs, each checked as `plug` is, and leave every other field at the registry's default. It SHALL refuse a slug the node has, or still has a sandbox for; from another node the refusal SHALL name neither. Its answer SHALL say where the project is reached, or that nothing reaches it yet.
+
+#### Scenario: A slug the node cannot take
+- **WHEN** Owen, on `laptop`, asks to add `caldora`, or a project `Client Site`
+- **THEN** both are refused, the first naming the project `laptop` has, the second the form a slug takes, and nothing is written
+
+#### Scenario: A name that still has a sandbox here
+- **WHEN** `vm`'s operators took `clientsite` out of the files, `state.json` still has its sandbox, and Owen asks on `vm` to add `clientsite` again
+- **THEN** the change is refused, saying that `vm` still has a sandbox of that name and to choose another slug: the new project would get what that sandbox holds
+
+#### Scenario: A slug another organisation has
+- **WHEN** a rule on `laptop` lets Bluefin's operators change `node`, and Mira asks from `server`, in Bluefin's name, to add `harborsite`, Harbor's project there
+- **THEN** the change is refused with "the slug is not available on laptop", naming no project, organisation or sandbox
+
+#### Scenario: Nothing reaches it yet
+- **WHEN** Owen adds `clientsite` to `vm`, whose only surface is Teams
+- **THEN** `clientsite` is added, and the answer says that no channel reaches it until `vm`'s operators bind one in the files
+
 ### Requirement: A tool is plugged in only when the project can have it
-`plug` SHALL add a name to the project's `tools` only for a tool the node's own `tools` list defines, or for `<node>/<tool>` when the project belongs to an organisation and that node, asked for this change, lists the tool as opened to the organisation (`shared-tools`). It SHALL refuse, saying why, any other tool and a tool already plugged in.
+`plug` SHALL add a name to the project's `tools` only for one of the node's own tools (one its `tools` list defines, or `memory-<slug>` of one of its projects, `shared-tools`), or for `<node>/<tool>` when the project belongs to an organisation and that node, asked for this change, lists the tool as opened to the organisation (`shared-tools`). It SHALL refuse, saying why, any other tool and a tool already plugged in.
 
 #### Scenario: Not opened
 - **WHEN** Mira applies a proposal to plug `laptop/notes` into `shop` and no rule on `laptop` opens `notes` to Bluefin
@@ -87,6 +129,10 @@ Before it writes anything, the bot SHALL check the configuration the edit would 
 - **WHEN** a new tool's name contains `/`
 - **THEN** the change is refused with the loader's message and `projects.config.json` is byte for byte what it was
 
+#### Scenario: An added project's repositories
+- **WHEN** an `add` names two repositories that would share one checkout directory
+- **THEN** the change is refused with the loader's message, as a hand-written project with those two would fail the boot, and nothing is written
+
 ### Requirement: No edit over files that changed since they were loaded
 The bot SHALL refuse an edit while the configuration files on disk differ from the configuration in force, and SHALL say to run `/aven reload` first.
 
@@ -95,7 +141,7 @@ The bot SHALL refuse an edit while the configuration files on disk differ from t
 - **THEN** the change is refused with "the configuration on disk is not the one in force: run /aven reload first", and neither file is written
 
 ### Requirement: Every change is in the node's history
-For each change it makes, the bot SHALL append one line to `projects.history.jsonl` beside `projects.config.json`: the time, the ask's id, the thing changed, the edit, and before and after it the project's `tools` or the tool's definition. Who asked and who applied SHALL be read from the record line with the same ask id, not repeated in the history.
+For each change it makes, the bot SHALL append one line to `projects.history.jsonl` beside `projects.config.json`: the time, the ask's id, the thing changed, the edit, and before and after it the project's `tools`, the tool's definition, or for an `add` and its undo the project as the file has it. Who asked and who applied SHALL be read from the record line with the same ask id, not repeated in the history.
 
 #### Scenario: One change, two lines
 - **WHEN** Mira applies Sam's request to plug `laptop/notes` into `shop`
@@ -104,6 +150,10 @@ For each change it makes, the bot SHALL append one line to `projects.history.jso
 #### Scenario: Stopped between the line and the file
 - **WHEN** the bot stops after appending a history line and before writing `projects.config.json`
 - **THEN** at the next start the file is completed from that line, and the change is in force before the first turn
+
+#### Scenario: An added project
+- **WHEN** Owen adds `clientsite` to Bluefin's context on `vm` with `server/monitoring` plugged in
+- **THEN** the history gains one line on `node` that names `clientsite`, with no project before and the project after, and the record one line for the same ask: the plug is part of the add, not a change of its own
 
 ### Requirement: Undo restores the project's tools before its last change
 `undo` SHALL restore the project's `tools` to what they were before its last change in the history, as a new change with its own line. It SHALL be refused when the project has no change in the history, or when its `tools` differ from what that change left. It SHALL NOT remove a tool's definition from the node.
@@ -124,6 +174,29 @@ For each change it makes, the bot SHALL append one line to `projects.history.jso
 - **WHEN** `tracker` was defined and plugged into `shop` together, and Mira applies `undo` for `shop`
 - **THEN** shop's `tools` no longer name `tracker`, and `tracker` stays defined on `server`, plugged in nowhere
 
+### Requirement: An added project is taken out only before it has a sandbox
+`undo` of an `add` SHALL take the project out only while the project is as the add left it and the node has built no sandbox for it; a session of a person's own client builds none. Once a sandbox exists it SHALL be refused, saying that removing a project is the work of its node's operators in the files.
+
+#### Scenario: Before it has a sandbox
+- **WHEN** `clientsite` was added to `vm`, nobody has written in its conversation, and Owen runs `aven undo project:clientsite` on `vm`
+- **THEN** `clientsite` is gone from `vm`'s configuration, and the history holds the add and the undo
+
+#### Scenario: Only a person's own client used it
+- **WHEN** after `clientsite` was added to `vm`, Nora's own coding agent called its tools at `/mcp/clientsite` as the session `mcp:nora@bluefin.example:clientsite`, no conversation of it ran, and Owen runs the same `undo`
+- **THEN** `clientsite` is gone from `vm`'s configuration: that session built no sandbox
+
+#### Scenario: Once it has a sandbox
+- **WHEN** Sam's message in the room `#clientsite` opened a session that built its sandbox, and Owen then runs the same `undo`
+- **THEN** the undo is refused, saying that removing `clientsite` is the work of `vm`'s operators in the files, and nothing is written
+
+#### Scenario: Asked as a change of the project
+- **WHEN** a rule lets Sam change `clientsite` on `vm`, and nothing more, the project's last line is its add, and Sam types `/aven undo` in the room `#clientsite`
+- **THEN** it becomes a proposal: the undo of an add is a change of the node, not of the project
+
+#### Scenario: Undo once the add is undone
+- **WHEN** the add of `clientsite` was undone on `vm`, and Owen runs `aven undo project:clientsite` again
+- **THEN** it is refused, saying `vm` has no project `clientsite`: `aven add` makes it again
+
 ### Requirement: A change reaches new sessions
 A change SHALL be in force for every session that starts after it, as after `/aven reload`. A running session SHALL keep the tools it started with. The answer SHALL say so and name how to restart the session.
 
@@ -131,8 +204,12 @@ A change SHALL be in force for every session that starts after it, as after `/av
 - **WHEN** `notes` is taken out of `caldora` while a conversation in caldora runs
 - **THEN** the answer says running conversations keep their tools until they restart, and a conversation started after the change has no `notes`
 
+#### Scenario: Nothing is built when a project is added
+- **WHEN** `clientsite` is added to `vm`
+- **THEN** the bot creates no channel, sandbox or clone; the first message in its conversation opens a session, which builds the sandbox and the clone as for a project its operators added in the files
+
 ### Requirement: A change asked in the chat is made by somebody who may make it
-A change typed in the chat by somebody whom `rules` let make it SHALL be made at once. Any other change asked in the chat SHALL become a proposal. Apply SHALL make it only when `rules` let the person who pressed it make every ask it needs then and they still fit; the record SHALL name that person and the asker.
+A change for this node typed in the chat by somebody whom `rules` let make it SHALL be made at once, and any other change for this node asked in the chat SHALL become a proposal; one typed for another node SHALL be the typist's own ask to that node. Apply SHALL be the presser's own asks to the node that decides, made only when that node's `rules` let the presser make every one of them then and they still fit; the record SHALL name the presser and the asker.
 
 #### Scenario: Asked by one, applied by another
 - **WHEN** Owen opened `notes` to Bluefin's nodes, Sam types `/aven plug tool:laptop/notes` in a thread of `shop`, and Mira, an operator of `server`, presses Apply
@@ -142,8 +219,12 @@ A change typed in the chat by somebody whom `rules` let make it SHALL be made at
 - **WHEN** Sam presses Apply on his own proposal
 - **THEN** Sam alone is told the change is not his to make, nothing is written, and the proposal keeps waiting
 
+#### Scenario: Typed for another node
+- **WHEN** Sam types `/aven plug tool:laptop/notes into project:vm/clientsite` in a thread of `shop` on `server`, and `vm`'s rules do not let him
+- **THEN** `vm` answers `not allowed`, Sam reads it, and no proposal is made
+
 ### Requirement: A proposal waits in its conversation
-A proposal SHALL be shown in its conversation with the project, the edits, the asker and Apply and Dismiss, and SHALL survive a restart. The asker, or anybody who could apply it, SHALL be able to dismiss it. After seven days it SHALL expire. An expired, dismissed or applied proposal SHALL NOT apply.
+A proposal SHALL be shown in its conversation with the node, the project, the edits, the asker and Apply and Dismiss, and SHALL survive a restart. The asker, or anybody who could apply it, SHALL be able to dismiss it; for a proposal another node decides, the asker or one of this node's operators. After seven days it SHALL expire. An expired, dismissed or applied proposal SHALL NOT apply.
 
 #### Scenario: After a restart
 - **WHEN** the bot restarts while Sam's proposal waits, and Mira then presses Apply
@@ -154,14 +235,29 @@ A proposal SHALL be shown in its conversation with the project, the edits, the a
 - **THEN** she is told it has expired, and the card says so
 
 ### Requirement: Apply makes what the proposal showed
-A proposal SHALL keep the project's `tools` as they were when it was shown, and what they would become. Apply SHALL be refused, saying that the project changed since, when the project's `tools` then differ from those kept.
+A proposal for the session's own project SHALL keep that project's `tools` as they were when it was shown and what they would become. Apply SHALL be refused, saying that the project changed since, when the project's `tools` then differ from those kept.
 
 #### Scenario: Changed in between
 - **WHEN** Sam's proposal showed `shop` going from `monitoring` and `orders` to those two and `laptop/notes`, Mira then takes `orders` out of `shop`, and Owen presses Apply
 - **THEN** nothing is written, and Owen is told that `shop` changed since the proposal and to ask again
 
+### Requirement: A proposal for another project shows only its edits
+For a project other than the session's own, on its node or another, the proposal SHALL show the node, the project and the edits and nothing the project has, and the tool SHALL answer nothing about that project but whether the proposal was made. Nothing of that project SHALL be asked or kept for the proposal: at Apply, the deciding node's own checks SHALL refuse what no longer fits, to the presser alone.
+
+#### Scenario: Another organisation's project on the same node
+- **WHEN** `laptop` holds Bluefin's `caldora` and Harbor's `harborsite`, and the agent of `caldora` proposes plugging `notes` into `harborsite`
+- **THEN** the card in caldora's thread shows `laptop`, `harborsite` and `plug notes`, and neither the card nor the tool's answer names a tool `harborsite` has or could plug in
+
+#### Scenario: Another node's project changed in between
+- **WHEN** a proposal to plug `server/orders` into `vm/clientsite` waits, `server/orders` is plugged into `clientsite` on `vm` meanwhile, and Owen presses Apply
+- **THEN** `vm` refuses it as already plugged in, Owen alone reads that, and nothing is written
+
+#### Scenario: The slug taken in between
+- **WHEN** a proposal to add `clientsite` to `vm` waits, and `vm`'s operators add a project `clientsite` in the files and reload
+- **THEN** Apply is refused, saying the slug `clientsite` is not available on `vm`, and nothing is written
+
 ### Requirement: The agent proposes and never applies
-With writes let, the bot SHALL offer a session one tool to propose a change to its own project. The proposal SHALL name the turn's speaker as the asker, or nobody in a session nobody owns, and SHALL wait for a person. The tool SHALL take no project as input, SHALL NOT be offered where no person sees the conversation, and SHALL NOT apply anything.
+With writes let, the bot SHALL give a session one tool to propose a change: to its own project, unless the call names another project of its node, a member node's project (`<node>/<slug>`) or a project to add. The proposal SHALL name the turn's speaker as the asker, or nobody in a session nobody owns, and SHALL wait for a person. The tool SHALL NOT be given where no person sees the conversation, and SHALL NOT apply anything.
 
 #### Scenario: "Add it"
 - **WHEN** Sam asks the agent of `shop` to add `notes`, and the agent proposes plugging `laptop/notes`
@@ -171,8 +267,12 @@ With writes let, the bot SHALL offer a session one tool to propose a change to i
 - **WHEN** a session answers a task another agent sent
 - **THEN** it has no proposal tool
 
+#### Scenario: A project on another node
+- **WHEN** Owen, in a session of `caldora` on `laptop`, asks the agent to add `clientsite` on `vm` with server's monitoring plugged in, and the agent proposes it
+- **THEN** the card in Owen's thread shows `vm`, `clientsite` in Bluefin's context, its repository and `server/monitoring`, and nothing reaches `vm` until a person presses Apply
+
 ### Requirement: A change from another node is decided where the project is
-A change asked from another node SHALL be decided by the node that has the project, with its `rules` and the same checks as a local change. The node asking SHALL be taken as the one its name was first proved as (`node`). A leave SHALL NOT undo the changes made from afar: they stay on the record, and `undo` or `unplug` is the remedy.
+A change asked from another node SHALL be decided by the node that has the project, or will have it for an `add`, with its `rules` and the same checks as a local change. The node asking SHALL be taken as the one its name was first proved as (`node`). A leave SHALL NOT undo the changes made from afar: they stay on the record, and `undo` or `unplug` is the remedy.
 
 #### Scenario: An organisation's operator from afar
 - **WHEN** Owen let Bluefin's operators change Bluefin's context on `laptop`, and Mira asks from `server` to take `notes` out of `caldora`
@@ -181,6 +281,10 @@ A change asked from another node SHALL be decided by the node that has the proje
 #### Scenario: After a leave
 - **WHEN** Harbor's operators changed `harborsite` from afar, `laptop` then left Harbor and joined it again, and a node under Harbor's name asks to plug `notes` into `harborsite`
 - **THEN** the ask is refused, because the rule that let Harbor's operators change the context went with the leave, and their earlier changes are still in force and on the record
+
+#### Scenario: A project added from afar
+- **WHEN** Owen wrote on `vm` the rule `bluefin:owen@bluefin.example change node`, and on `laptop` presses Apply on his agent's proposal to add `clientsite` to `vm`
+- **THEN** `vm` decides the ask with its own rules and checks, asks `server` whether it opens `monitoring` to Bluefin, adds `clientsite`, and its history and record hold one change on `node` with Owen as the person and `laptop` as the node it came from
 
 ### Requirement: A secret's value is put on the machine by a person
 A person SHALL put a tool's secret on the machine that holds the tool with `aven secret set <tool> <NAME>` and remove it with `aven secret unset <tool> <NAME>`; no chat and no other node SHALL carry a value. When the bot calls a tool it SHALL read `${secret:NAME}` from that tool's own secrets, at each call, so a value set is used from the next call.
@@ -192,6 +296,10 @@ A person SHALL put a tool's secret on the machine that holds the tool with `aven
 #### Scenario: The bot is stopped
 - **WHEN** Mira runs `aven secret set tracker TOKEN` while `server`'s bot is stopped
 - **THEN** the value is kept, and the bot's first call of `tracker` after its start carries it
+
+#### Scenario: Added from afar, its secret not set
+- **WHEN** Owen adds `clientsite` to `vm` from `laptop` with `vm`'s own tool `tracker` plugged in, and `tracker`'s `TOKEN` has no value on `vm`
+- **THEN** the answer and `vm`'s picture list `TOKEN` as unset on `vm`, and only `aven secret set tracker TOKEN` run on `vm` sets it: no chat command and no ask from `laptop` can
 
 ### Requirement: The picture shows names without values
 Wherever the bot shows a tool's definition, in a proposal or in the node's picture (`inventory`), it SHALL list the credential names the definition uses and say which have no value on the machine that holds the tool. It SHALL NOT show a value.

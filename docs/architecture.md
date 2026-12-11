@@ -46,7 +46,7 @@ A rule's end is written `until <time>`; the commands also take `for 30m` or `for
 | | Is one of | |
 |---|---|---|
 | **who** | a person the node knows from its own chat · a member of an organisation · a group of an organisation · one session, or the sessions of a project or a node · the organisation's other nodes | People are named by their organisation's provider; sessions by where they run. |
-| **verb** | `call` · `see` · `change` · `open` · `watch` · `write` · `approve` | Call a tool. See a thing: what it has and who can reach it. Change it: its tools, its rules. Open a session with a project's agent. Watch a session, write into it, approve its risky call. |
+| **verb** | `call` · `see` · `change` · `open` · `watch` · `write` · `approve` | Call a tool. See a thing: what it has and who can reach it. Change it: its tools, its rules, a node's projects. Open a session with a project's agent. Watch a session, write into it, approve its risky call. |
 | **what** | a tool · a session · a project · an organisation's context on the node · the node | Each lives on exactly one node. |
 
 Rules only permit. There is no deny and no precedence: without a rule the answer is no. A node keeps
@@ -176,7 +176,8 @@ sign-in's lifetime, twelve hours unless an organisation's entry says otherwise, 
 - Each node keeps its own configuration and rules and is the authority for them. There is no
   central database and no central copy: one of the organisation's operators, signed in on any of
   its nodes, asks the others from there.
-- Every change is an ask, checked and recorded by the node it changes, and can be undone.
+- Every change is an ask, checked and recorded by the node it changes, and can be undone; an added
+  project only before the node built a sandbox for it.
 - A node writes three files of its own: the **journal**, the rules people wrote; the **record**,
   every ask and its answer, with no content; and, where the bot may write its configuration, the
   configuration's **history**, from which the last change is undone.
@@ -184,6 +185,9 @@ sign-in's lifetime, twelve hours unless an organisation's entry says otherwise, 
   configuration: no backup carries them, and a rebuilt machine joins again.
 - A secret's value never travels through a chat or between nodes. A person puts it on the machine
   that uses it, for the one tool that uses it; asks carry names.
+- A person's own client leaves nothing on the node but the record's lines: its session has no
+  conversation, sandbox, queue line or usage record. A project's memory, called as the tool
+  `memory-<slug>`, is read from the copy the node's host already keeps; nothing new is stored for it.
 
 ## Blocks
 
@@ -193,9 +197,9 @@ sign-in's lifetime, twelve hours unless an organisation's entry says otherwise, 
 | 2 | **Organisation** | who | An organisation's entry, in the hub's directory or given directly; a node's contexts; the sign-in bound to the node's key; how another node verifies it; leaving. | `organisation-membership` |
 | 3 | **Rules** | rule, the check | One table and one check on a node. Its first rules are read from the configuration an installation already has, so nothing changes; a session gets an owner; `allow`, `revoke`, `rules`. Works on one installation whose operators are named. | `session-authority` |
 | 4 | **Node** | ask, between nodes | `aven login`, `aven logout`, `aven start`, `aven status`. The organisation's nodes find each other and ask each other; `aven inventory --org` is the picture across them, for a node nobody can reach by SSH too. | `node-login` |
-| 5 | **Shared tools** | `call`, across nodes | A node's agents use the tools other nodes open to them; the credential stays with its holder. | `shared-tools` |
-| 6 | **Changes from the chat** | `change` | "Add this tool to that project" in the chat: the bot proposes, somebody who may make the change applies it; every change is recorded and can be undone. | `chat-write-path` |
-| 7 | **Shared sessions** | `watch`, `write`, `approve` | A session's owner lets somebody in, from the same node or from another. A session of the node a person runs on their own machine is shared like any other; a coding agent that node did not start stays out of reach. | `shared-sessions` |
+| 5 | **Shared tools** | `call`, across nodes | A node's agents use the tools other nodes open to them; the credential stays with its holder. A project's memory is one more tool of its node, `memory-<slug>`, and a person's own client reaches a project's plugged tools at `/mcp/<slug>` of the people's endpoint, each call decided as any session's. | `shared-tools` |
+| 6 | **Changes from the chat** | `change` | "Add this tool to that project" in the chat: the bot proposes, somebody who may make the change applies it; every change is recorded and can be undone. "Add a project", on this node or another, is a change of the node that will have it, undone only before that node built a sandbox for it; the agent may propose for another project too, and its card then shows only the edits. | `chat-write-path` |
+| 7 | **Shared sessions** | `watch`, `write`, `approve` | A session's owner lets somebody in, from the same node or from another. A session of the node a person runs on their own machine is shared like any other; a coding agent that node did not start cannot be watched, written into or approved for, and its connection to a project's path is a session that only calls tools (block 5). | `shared-sessions` |
 
 All seven are specified: proposal, requirements, design and tasks, in `openspec/changes/`. None is
 built, and none is approved for building.
@@ -213,13 +217,13 @@ that the tasks can be put in an order.
 | 1 | `agent-inventory` | 25 | 25 | nothing |
 | 2 | `organisation-membership` | 35 | 34 | block 4 |
 | 3 | `session-authority` | 30 | 27 | block 1, block 2 |
-| 4 | `node-login` | 33 | 24 | block 1, block 2, block 3 |
-| 5 | `shared-tools` | 20 | 9 | block 1, block 2, block 3, block 4 |
-| 6 | `chat-write-path` | 33 | 19 | block 1, block 2, block 3, block 4, block 5 |
+| 4 | `node-login` | 34 | 25 | block 1, block 2, block 3 |
+| 5 | `shared-tools` | 30 | 16 | block 1, block 2, block 3, block 4 |
+| 6 | `chat-write-path` | 41 | 20 | block 1, block 2, block 3, block 4, block 5 |
 | 7 | `shared-sessions` | 28 | 19 | block 2, block 3, block 4 |
 
-On 2026-12-10: 204 tasks, 157 of which need no other block. Which task completes which
-interface, and which of the other 47 wait for it, is in
+On 2026-12-10: 223 tasks, 166 of which need no other block. Which task completes which
+interface, and which of the other 57 wait for it, is in
 [`openspec/model/README.md`](../openspec/model/README.md#the-tasks-across-the-blocks).
 
 ## Decisions
@@ -268,8 +272,10 @@ interface, and which of the other 47 wait for it, is in
 | A project belongs to one organisation's context, or to none. | Proposed. |
 | Each node keeps its own configuration, as files with a local history, and is the authority for it. No central database. | Proposed. |
 | A secret's value never travels through a chat or between nodes. A new tool is defined from the chat only on the node that will hold its credential; the value is put there by a person, and belongs to that one tool. | Proposed. |
-| A change asked in the chat by somebody who may not make it waits as a proposal, and is applied only while the project is as the proposal showed it. | Proposed. |
-| A session on a person's own machine is opened in the web chat of the node they run there. No terminal client: no story needs one yet. | Proposed. |
+| A change for this node asked in the chat by somebody who may not make it, and anything the agent proposes, waits as a proposal; Apply is the presser's own asks to the node that decides. A proposal for the session's own project is applied only while the project is as the proposal showed it; one for any other project shows only its edits, and the deciding node's checks at Apply are the guard. A change typed for another node is the typist's own ask. | Proposed. |
+| Adding a project is a `change` on its node, never on a context or a project: it chooses repositories, and with them what the node's credential reaches, a layer of the prompt and a sandbox on the node's model credit. From another node it lands only in the organisation the ask is made in, or in none. It builds nothing itself, and is undone only before the node built a sandbox for it. *Rejected:* an add on an organisation's context: too small a right to choose what the node's credential reaches. | Proposed. |
+| A project's memory is read from another project, another node or a person's own client as one more tool of its node, `memory-<slug>`: read-only over the host's copy, never risky, open only by a rule, and never across organisations. *Rejected:* `see` on the project: the rules read from today's configuration give it to whoever may read along in the project's conversations, so on the day rules are turned on a memory would be open to people nobody decided about. | Proposed. |
+| A session on a person's own machine is opened in the web chat of the node they run there. Their own client, such as a coding agent in a terminal, works beside the node: at `/mcp/<slug>` of the people's endpoint it reaches the project's plugged tools that are not risky, as a session of the project with no conversation, which nobody watches, writes into or approves for. Its person is never one of the node's operators, and counts in an organisation only by the one sign-in made at the node's command line, where the endpoint listens on loopback. No terminal client of the node's own (`aven watch`, `aven open`): the web chat on the same machine already shows and drives a session. | Proposed. |
 | One rollout flag for the whole target, `RULES=1`. Organisations are off until a node joins one, and joining needs the flag. Whether the bot writes its configuration is each installation's own setting, `CONFIG_WRITES=1`. | Proposed. |
 | The five risks above are accepted. | R1: accepted by the maintainer (2026-12-10), without its second half, a node met under another's name, which is proposed with the other four. |
 
@@ -287,7 +293,9 @@ interface, and which of the other 47 wait for it, is in
 the attackers built in: a hub that lies, replays and forges; a provider run by an attacker; a
 member node that asserts what it likes; a person who signs in on the wrong machine; the clock. Sixty-six
 stories play the scenarios of the vision and the attacks on them; a script removes each of the
-forty-nine guards in turn and checks that a story fails. It checks the design, not the code.
+forty-nine guards in turn and checks that a story fails. It checks the design, not the code. Adding
+a project is not modelled; to the model a project's memory is one more tool, and a person's own
+client one more session of the project.
 
 ## Patterns from other open projects
 

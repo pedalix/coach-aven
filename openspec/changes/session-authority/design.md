@@ -45,19 +45,23 @@ type Verb = 'call' | 'see' | 'change' | 'open' | 'watch' | 'write' | 'approve';
 type Thing = { kind: 'tool' | 'session' | 'project' | 'context' | 'node'; name: string; node?: string }; // no node: this one
 type Who = { local: string } | { member: [org: string, email: string] } | { group: [org: string, name: string] }
          | { from: Thing } | { nodes: string };
-interface Rule { who: Who; may: Verb; on: Thing; since: string; until?: string; by: string; source: string }
+interface Rule { who: Who; may: Verb; on: Thing; since: number; until?: number; by: string; source?: string } // source: a derived rule's
 interface Ask { id: string; from: string; org?: string; person?: string;      // person: a session's owner, or the asker
                 session?: { id: string; project: string }; act: Verb; on: Thing; // project: the sending node's word
                 conversation?: string;                                           // where a person's ask was made
                 edit?: { allow: Rule } | { revoke: Rule } }                       // block 6 adds its edits
-interface Facts {
-  node: string; now: number;
-  operator(person: string): boolean;                           // the node's operators, and `cli`
-  sessionOwner(id: string): string | undefined;                // this node's sessions; none: nobody's (D5)
-  contextOf(project: string): string | undefined;              // who.context; none: a local project
+interface Facts {                                               // `src/rules.ts` is the reference
+  node: string; nodes: readonly string[]; now: number; maxGrant: number;
+  operator(person: string): boolean;                           // the node's operators, and `cli`; never an `mcp:` person
+  sessionProject(session: Thing): string;                      // this node's sessions; '' for none
+  owner(session: Thing): string;                               // '' only for a session nobody owns (D5)
+  projectOrg(project: Thing): string;                          // who.context; '' for a local project
   holds(org: string): boolean;                                 // who.context: the node holds the organisation
-  heard(node: string, org?: string): boolean;                  // who.verify: a member node; no org: a pinned peer
-  groups(org: string, node: string, person: string): ReadonlySet<string> | undefined; // who.verify; none: no proof
+  validSignIns(by: string, org: string, node: string): readonly SignIn[]; // who.verify: what `by` verified for `node`
+  plugged(project: Thing): ReadonlySet<string>;                // the tools plugged into a project
+  risky(tool: Thing): boolean;                                 // the holder's word
+  lastToolEdit(project: Thing): boolean;                       // block 6: a tool edit to undo
+  peer(node: string): boolean;                                 // a pinned peer, heard in no organisation's name
   localGroups(person: string): ReadonlySet<string>;            // what the node's own endpoint said of the person
 }
 allowed(ask: Ask, rules: Rule[], facts: Facts): { ok: true; by: 'owner' | 'operator' | Rule } | { ok: false };
@@ -84,11 +88,11 @@ calls the functions that decide today, so it cannot drift from them:
 
 | Source | Derived rules |
 |---|---|
-| the node's operators (`isOperatorNow`) | none: they own everything on the node but sessions, and write a session's rules by the check's second clause |
+| the node's operators (`isOperatorNow`, and the home drive gate in front of it) | none: they own everything on the node but sessions, and write a session's rules by the check's second clause. An operator the home allow-list leaves out is none, as the router asks the actor gate before the operator one |
 | an organisation the node holds (`who.context`) | `<org>:group:<its operators group> see context:<org>` |
 | `workspaces`, `teamProjects` | `<s>:[<T>/]* see project:<p>` for each project `p` tenant `T` serves |
 | `teamAccess` (`effectiveAccess`) | open: `<s>:[<T>/]* open project:<p>` and `… write project:<p>`; allow-list: the same per listed user and admin |
-| `messaging.accept` of `p` | `<inst>/<agent>` → `project:<inst>/<agent> open project:<p>`; `<agent>` → `project:<agent> open …`; `*` → `project:<q> open …` per project `q` of `p`'s domain; `user:<e>` → `mcp:<e> open …`; `group:<g>` → `mcp:group:<g> open …` |
+| `messaging.accept` of `p` | `<inst>/<agent>` → `project:<inst>/<agent> open project:<p>`; `<agent>` → `project:<agent> open …`; `*` → `project:<q> open …` per project `q` all of whose sessions' conversation keys (each chat workspace serving it, its shadow conversations) carry `p`'s domain, as `domainOfKey` reads them; `user:<e>` → `mcp:<e> open …`; `group:<g>` → `mcp:group:<g> open …` |
 | tools plugged into `p` today (`mcp` entries; `host`, `sources` as `routesFor` registers them) | `project:<p> call tool:<name>`; a `tools` field (`shared-tools`) derives none |
 | live grants (`activeGrants`) | `project:<p> call tool:github.<capability> until <end>` |
 
@@ -139,7 +143,9 @@ authority at some later boot).
 **D5. Owner and speaker, always written.** `ChatRecord.owner` (a `<surface>:<id>`) is set when a person's message
 creates the `ChatRecord` and never changes; `restartSession` keeps it; a `ChatRecord` a routine, a poller or another
 agent's task creates gets none, and its turns no speaker. A turn the bot starts in an owned session (a queued turn,
-restart recovery) carries the speaker of the turn it continues. The speaker is `TurnOpts.asker`, now also kept in
+restart recovery) carries the speaker of the turn it continues. A session of a person's own client
+(`shared-tools` D15) has no `ChatRecord`: its owner `mcp:<e-mail>` is read from its id `mcp:<e-mail>:<slug>`, and
+each of its requests has that owner as its speaker. The speaker is `TurnOpts.asker`, now also kept in
 the engine's `current` map, `inflight.speaker` and `QueuedTurn.speaker` (replay passes it). Bucket 2: nothing reads
 them without the flag, and sessions opened before it is turned on have owners. *Rejected:* an owner per turn
 (rights per turn wait for a consumer).
@@ -279,6 +285,10 @@ it reads the contexts; the model's nodes always name their operators.
   production with no `rules differ` line, then the switch; every existing test and Slack call snapshot unchanged.
 - **[Names] An organisation named like a surface or a kind cannot be named in a rule.** → Block 2 refuses such
   names (assumed of `who.entry`).
+- **[Viewer-level operator verbs] With the home workspace on an allow-list, an operator it leaves out runs `usage`
+  and `grant` (and with `OPERATOR_CONTROLS` `operators`, `model`, `effort`) today; the table, which has one operator
+  level, refuses them.** → Accepted as a narrowing at step 2: it takes rights away and gives none. The equivalence
+  test lists these asks one by one (`RESTRICTED.known`), so nothing else can hide behind it.
 
 ## Migration Plan
 
@@ -291,7 +301,9 @@ it reads the contexts; the model's nodes always name their operators.
    users`, `/aven operators`, `/aven access`); that after `revoke project:<p> call tool:sources` a second test
    account's session is refused and the node's operator's is not; that a 30-minute grant to one session works and
    ends; that a node's operator enters a session only after writing a rule; that a restart keeps all of it; and that
-   the record holds the lines.
+   the record holds the lines. A scratch node that serves nobody may run `RULES=1` on a release that has step 2
+   ahead of this canary, to build and smoke-test the other blocks' scenarios; an installation that serves people
+   follows these steps.
 4. Prod: `RULES=1` after the canary. Nothing to migrate: an empty journal is today.
 5. Rollback: unset `RULES`; the journal and the record stay on disk, unread. Steps 1 and 2 roll back with the
    release; older releases ignore the new fields.

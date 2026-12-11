@@ -26,19 +26,18 @@ the bot as `orch <driver>` does, and as `orch web` when no driver is named.
 
 ### Requirement: `aven login` puts a machine on a hub
 
-When the node holds no hub name and `--hub` is given, `aven login` SHALL first claim the name given
-by `--name`, the host name by default, at that hub with a new key; then write the key file,
-readable by its owner only, and put the name, the hub and the key file's path in the installation's
+When the node holds no hub name and `--hub` is given, `aven login` SHALL first claim a name at that
+hub with a new key: `--name`, else the installation's own name, else the host name. It SHALL then
+write the key file and put the name, the hub and the key file's path in the installation's
 settings. It SHALL claim and write nothing when the name is taken or the join would be refused
-(`organisation`). It SHALL NOT connect to the hub as the node while the node's bot holds that
-connection.
+(`organisation`), and SHALL NOT connect to the hub as the node while its bot holds that connection.
 
 #### Scenario: A fresh machine
 
 - **WHEN** Owen runs `aven login bluefin --hub wss://hub.example` on `vm`, which has `RULES=1` and no
   hub settings
 - **THEN** the hub holds the name `vm` for the new key, and the installation's settings name `vm`,
-  the hub and the key file before the sign-in starts
+  the hub and the key file, readable by its owner only, before the sign-in starts
 
 #### Scenario: Rules off
 
@@ -51,6 +50,19 @@ connection.
 - **WHEN** another installation holds `vm` on that hub
 - **THEN** the command writes nothing, starts no sign-in, and asks for another name with `--name`
 
+#### Scenario: An installation with its own name
+
+- **WHEN** `laptop`'s settings name it `laptop` (`INSTALLATION_ID`) and Owen runs
+  `aven login bluefin --hub wss://hub.example` there, on a machine whose host name is another
+- **THEN** the name claimed is `laptop`; and with `--name vm` nothing is claimed or written, and the
+  command says that the node is named `laptop`: a claim never renames an installation
+
+#### Scenario: A closed hub
+
+- **WHEN** the hub claims no new names
+- **THEN** the command prints the entry its operator can reserve for the node's key, keeps that
+  key, writes no hub name and starts no sign-in
+
 #### Scenario: A bot already running on the hub
 
 - **WHEN** Mira runs `aven login bluefin` on `server` while its bot is connected to the hub
@@ -61,7 +73,8 @@ connection.
 
 - **WHEN** Owen runs `aven login bluefin --entry bluefin.json` on a machine with no hub settings
   and no `--hub`
-- **THEN** the node joins `bluefin`, and `aven status` says that it is listed on no hub
+- **THEN** the node joins `bluefin`, its key is written for its sign-ins, and `aven status` says
+  that it is listed on no hub
 
 ### Requirement: `aven login` joins an organisation or adds a sign-in
 
@@ -124,8 +137,8 @@ does not run SHALL read them when it starts.
 ### Requirement: `aven status` shows the node's organisations
 
 `aven status` SHALL print, for each organisation the node holds: its id, the people signed in on
-this node and when each sign-in ends, and every node listed for that organisation with whether it
-is a member node and until when. It SHALL read the installation's files only, whether or not the bot
+this node and when each sign-in ends, and every node of its table of nodes in that organisation
+(the nodes that proved themselves to it) with whether it is a member node and until when. It SHALL read the installation's files only, whether or not the bot
 runs.
 
 #### Scenario: A member node whose proof ended
@@ -310,7 +323,8 @@ once. Only keys pinned for the name in `hub.peers.json` SHALL replace a kept key
 
 A rule SHALL name a session or a project of another node only when the node that keeps the rule
 keeps a key for that node's name. Otherwise writing it SHALL be refused, saying that the node has
-not proved itself here.
+not proved itself here. An entry of the configuration that names another node (`messaging.accept`)
+SHALL count only while that node's key is pinned by hand.
 
 #### Scenario: A name nobody proved
 
@@ -318,6 +332,13 @@ not proved itself here.
   counted a `buildbox` as a member node
 - **THEN** the rule is refused, and a node that takes the name `buildbox` later finds no rule waiting
   for it
+
+#### Scenario: An entry waiting for a name
+
+- **WHEN** `shop` on `server` accepts `buildbox/ops`, nobody pinned a `buildbox` there, and a member
+  of Bluefin names a node `buildbox` and proves itself to `server`
+- **THEN** no rule opens `shop` to it and its task is not accepted; the entry counts once `server`'s
+  operator pins `buildbox`'s key, and no longer when the pin is taken out
 
 ### Requirement: One envelope for every ask
 
@@ -409,6 +430,13 @@ until the deadline, and drop an ask whose deadline lies beyond the bot's task ex
 - **WHEN** an ask reaches `server` after its deadline
 - **THEN** `server` drops it without acting or answering
 
+#### Scenario: Too late by the time it is proved
+
+- **WHEN** an ask reaches `server` in time, and its deadline passes while `server` waits for the
+  provider's keys to verify its proof
+- **THEN** `server` does not act on it, answers nothing and records no line, as for one that arrived
+  too late
+
 #### Scenario: Listed but no member node
 
 - **WHEN** `laptop` lets Bluefin's nodes call `notes`, and `stray`, listed under Bluefin's id with
@@ -439,7 +467,8 @@ on the node that sent it.
 ### Requirement: Every ask gets one answer or none
 
 A node SHALL answer an ask it opened at most once: `ok` with its result, or `refused` with a reason
-that does not tell whether the thing exists. An answer to a member node SHALL carry the answerer's
+that does not tell whether the thing exists. Only to an asker its check let through MAY it add one
+sentence saying why the ask was not carried out. An answer to a member node SHALL carry the answerer's
 proof, and an asker SHALL use only an answer from a member node. The link SHALL retry nothing and SHALL
 NOT send content over 256 KiB.
 
@@ -453,6 +482,11 @@ NOT send content over 256 KiB.
 
 - **WHEN** Owen asks `server` about a project that does not exist, and about one he has no rule for
 - **THEN** both answers are `refused` with the same reason
+
+#### Scenario: Why a change was not made
+
+- **WHEN** a rule on `vm` lets Owen change its node, and Owen asks from `laptop` to add a project whose slug `vm` already has
+- **THEN** `vm` answers `refused: not allowed` with one sentence saying that the slug is not available there, and Sam, whom no rule lets change `vm`, gets `refused: not allowed` and nothing more for the same ask
 
 #### Scenario: An answer from a node that is no member node
 
