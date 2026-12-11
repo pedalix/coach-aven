@@ -256,7 +256,9 @@ model's `available` reads the holder's rules directly; D14 is how a node learns 
   withdraws itself under a public id, reconnecting, drives that traffic about ten times a connection.
   Accepted for an open hub, beside the flood; closed registration or an own hub ends it.
 - [Ask flood from a listed node] → bounded by the hub's pair quota (200 envelopes, 10 MB); each
-  costs a signature check, since proofs are verified after the cheap checks.
+  costs a signature check and a proof verification; its id is written to `state.json` only once
+  the sender's proof verifies, before anything is acted on, so a node that proves nothing cannot
+  fill the list of ids seen.
 - [Clocks] → deadlines are minutes and proofs end on the clock; the hub's 30 s skew warning
   stays, and `aven status` shows the skew the hub reported.
 - [A hub that lies about a node at first sight] → a node that never met `server` takes the key the
