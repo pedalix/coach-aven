@@ -123,12 +123,13 @@ async function record(dir: string, name: string, run: (t: Twin) => Promise<void>
 }
 
 const restrict = (t: Twin, team = CLIENT) => t.store.setTeamAccess(team, { mode: 'allowlist', users: [], admins: ['U_ADMIN'] });
-const cmd = (text: string, o: { team?: string; channel?: string; user?: string } = {}) => ({
+const cmd = (text: string, o: { team?: string; channel?: string; user?: string; handle?: string } = {}) => ({
   command: CMD,
   text,
   team_id: o.team ?? HOME,
   channel_id: o.channel ?? 'C_HOME',
   user_id: o.user ?? 'U_HUMAN',
+  ...(o.handle ? { user_name: o.handle } : {}),
   api_app_id: 'A0TWIN',
   trigger_id: 'trig.c',
   response_url: 'http://127.0.0.1:1/noop',
@@ -328,6 +329,16 @@ OC('oc-operators-first-add', async (t) => {
 });
 OC('oc-operators-not-a-mention', async (t) => {
   await t.receiver.send(cmd('operators add milo'));
+  assert.deepEqual(t.store.listOperators(), []);
+});
+// Slack hands a slash command's text over as typed: a person picked from the `@` list is a plain handle. The
+// typist's own is in the payload beside their id, so it names them; anybody else's is answered with the form that works.
+OC('oc-operators-own-handle', async (t) => {
+  await t.receiver.send(cmd('operators add @dana', { handle: 'dana' }));
+  assert.deepEqual(t.store.listOperators().map((e) => [e.user, e.by]), [['U_HUMAN', 'U_HUMAN']]);
+});
+OC('oc-operators-plain-handle', async (t) => {
+  await t.receiver.send(cmd('operators add @milo', { handle: 'dana' }));
   assert.deepEqual(t.store.listOperators(), []);
 });
 OC('oc-operators-remove-last', async (t) => {

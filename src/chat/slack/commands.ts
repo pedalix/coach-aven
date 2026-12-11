@@ -4,6 +4,7 @@
 
 import type bolt from '@slack/bolt';
 import { tenantOf } from '../../teamkeys.js';
+import { ownHandleAsMention } from '../../mention.js';
 import { createCommands, type CommandDeps } from '../core/commands.js';
 import { slackDriver, type SlackActionCtx } from './driver.js';
 import { CMD } from './blocks.js';
@@ -21,7 +22,9 @@ export function registerCommands(app: bolt.App, deps: CommandDeps): void {
     });
     const ctx: SlackActionCtx = { respond: respond as SlackActionCtx['respond'] };
     await core.run(
-      { text: command.text ?? '', conv: command.channel_id, actor: { tenant, user: command.user_id }, ctx },
+      // The text comes as typed (the manifest's `should_escape` is off: a URL or a JSON argument must arrive as
+      // written), so a person picked from the `@` list is a plain handle. The typist's own is in the payload.
+      { text: ownHandleAsMention(command.text ?? '', command.user_name, command.user_id), conv: command.channel_id, actor: { tenant, user: command.user_id }, ctx },
       slackDriver(client),
     );
   });

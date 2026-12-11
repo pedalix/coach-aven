@@ -11,6 +11,8 @@
 // flip to `/aven users restrict` later without us touching state by hand.
 // An explicit record (managed via `/aven users`) overrides the default either way.
 
+import { MENTION_RE, noMention } from './mention.js';
+
 export interface TeamAccess {
   mode: 'open' | 'allowlist';
   users: string[]; // may drive (admins always may, listed or not)
@@ -48,8 +50,9 @@ export function deniedText(a: TeamAccess): string {
 }
 
 // `/aven users …` argument grammar. `allow`/`deny` take a mention in the core's `<@id>` form
-// (Slack's slash payload escapes it as `<@U…|name>` or `<@U…>`; the Teams adapter rewrites a
-// person's `<at>…</at>` to `<@29:…>`); `open`/`restrict` flip the mode; bare = list.
+// (mention.ts: the Slack driver hands the typist's own handle over as one, anybody else is typed
+// as `<@U…>`; the Teams adapter rewrites a person's `<at>…</at>` to `<@29:…>`); `open`/`restrict`
+// flip the mode; bare = list.
 export type UsersCmd =
   | { action: 'list' }
   | { action: 'allow'; userId: string }
@@ -58,15 +61,13 @@ export type UsersCmd =
   | { action: 'restrict' }
   | { action: 'error'; message: string };
 
-const MENTION_RE = /<@([^>|\s]+)(?:\|[^>]*)?>/;
-
 export function parseUsersCmd(rest: string): UsersCmd {
   const [action, ...tail] = rest.trim().split(/\s+/).filter(Boolean);
   if (!action) return { action: 'list' };
   if (action === 'open' || action === 'restrict') return { action };
   if (action === 'allow' || action === 'deny') {
     const m = MENTION_RE.exec(tail.join(' '));
-    if (!m) return { action: 'error', message: `Usage: \`/aven users ${action} @user\` (a real @-mention).` };
+    if (!m) return { action: 'error', message: noMention(`/aven users ${action}`, '@user', tail.join(' ')) };
     return { action, userId: m[1] };
   }
   return { action: 'error', message: 'Usage: `/aven users` · `allow @user` · `deny @user` · `open` · `restrict`' };

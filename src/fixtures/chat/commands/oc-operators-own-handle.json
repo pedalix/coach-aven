@@ -1,0 +1,14 @@
+{
+  "calls": [
+    {
+      "method": "respond",
+      "token": "",
+      "payload": {
+        "response_type": "ephemeral",
+        "text": "✅ <@U_HUMAN> is an operator. Operators are now a named list: <@U_HUMAN> — everyone else in this workspace no longer is one."
+      }
+    }
+  ],
+  "engine": [],
+  "pollers": []
+}
