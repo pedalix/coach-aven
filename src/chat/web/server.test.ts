@@ -15,7 +15,7 @@ import { History } from './history.js';
 import { allowLocalFiles } from '../../attachments.js';
 import { webDriver } from './driver.js';
 import { log } from '../../log.js';
-import { createWebServer, keyMatches, LOCAL_USER, type WebServer } from './server.js';
+import { COMMAND_THREAD_NOTE, createWebServer, keyMatches, LOCAL_USER, type WebServer } from './server.js';
 import { csrfToken, sealSession, SESSION_COOKIE, type Identity, type Oidc, type Session } from './auth.js';
 import { buttonSig } from './buttons.js';
 
@@ -196,6 +196,15 @@ test('with a session: a forged POST is rejected and stores nothing; a proper pos
   assert.equal(topId.thread, topId.id);
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(h.rec.calls.at(-1), { kind: 'command', args: { text: 'status', conv: 'room:alpha', thread: topId.id } });
+  // A plain line typed into that thread is not dropped without a word (no conversation is bound to it, so the core
+  // would): its typist alone reads where the agent listens, and the core is not asked.
+  const before = h.rec.calls.length;
+  const lost = await post('/post', { conv: 'room:alpha', thread: topId.id, text: 'and what does that mean?' }, { cookie, 'x-csrf': token });
+  assert.equal(lost.status, 200);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(h.rec.calls.length, before, 'the core hears nothing of it');
+  const note = h.history.conversation('room:alpha').all().at(-1)!;
+  assert.deepEqual([note.thread, note.visibleTo, note.priv], [topId.id, 'u1', { kind: 'text', text: COMMAND_THREAD_NOTE }]);
   // In a private conversation there are no threads: the replies stay in the conversation.
   const pc = await post('/post', { conv: 'pc:u1:alpha', text: '/status' }, { cookie, 'x-csrf': token });
   assert.equal(pc.status, 200);

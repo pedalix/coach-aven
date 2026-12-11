@@ -7,7 +7,7 @@
 //
 // Golden-tested: src/chat/web/webviews.test.ts pins every kind (src/fixtures/chat/web/views.json).
 
-import type { DialogView, HomeView, MessageView, PrivateView } from '../views.js';
+import { decidedAt, proposalWaits, type DialogView, type HomeView, type MessageView, type PrivateView } from '../views.js';
 import type { ProjectConfig } from '../../projects.js';
 import { fmtElapsed, prUrls } from '../../format.js';
 import { plural, shortRepo } from '../slack/blocks.js';
@@ -132,7 +132,7 @@ function renderProposal(v: Extract<MessageView, { kind: 'proposal' }>, c: Render
   });
   const asked = p.asker ? `Asked by ${person(p.asker)}` : 'Asked in a session nobody owns';
   const outcome = v.state === 'expired' ? 'Expired after seven days — nothing was changed' : `${v.state === 'applied' ? 'Applied' : 'Dismissed'}${v.by ? ` by ${person(v.by)}` : ''}`;
-  const foot = v.state === 'pending' ? `${asked}. Nothing changes until somebody who may make this change applies it.` : `${asked} · ${outcome}${v.note ? ` — ${v.note}` : ''}`;
+  const foot = v.state === 'pending' ? h`${asked}. ${proposalWaits(p, code)}` : `${asked} · ${outcome}${v.at ? `, ${decidedAt(v.at)}` : ''}${v.note ? ` — ${v.note}` : ''}`;
   return {
     html: h`<div class="card proposal"><p>${PROPOSAL_HEAD[v.state]}: ${code(p.project)} on ${code(p.node)}</p><ul class="edits">${edits}</ul>${p.tools ? h`<p>Tools of ${code(p.project)}: ${codes(p.tools.before)} → ${codes(p.tools.after)}</p>` : ''}<p class="meta">${foot}</p></div>${v.state === 'pending' ? actions([btn('Apply', 'proposal_apply', p.id, 'primary'), btn('Dismiss', 'proposal_dismiss', p.id)]) : raw('')}`,
     text: `${PROPOSAL_HEAD[v.state]}: ${p.project} on ${p.node}`,

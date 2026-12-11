@@ -62,7 +62,22 @@ export interface ProposalCard {
   tools?: { before: string[]; after: string[] };
   /** Who asked: the platform's user id in the conversation; none: nobody (a session nobody owns). */
   asker?: string;
+  /** Another node decides (`node` is not this one): Apply sends the presser's own ask there (D19). */
+  far?: true;
 }
+
+/**
+ * What a waiting card says of who makes it happen, with the node's name as the renderer marks up code. On this node:
+ * its operators, or whom a rule lets (the kernel's two ways; "somebody who may" left a reader asking who). On
+ * another node: whoever presses asks that node in their own name, and its rules decide.
+ */
+export function proposalWaits<T>(p: Pick<ProposalCard, 'node' | 'far'>, code: (s: string) => T): (string | T)[] {
+  if (!p.far) return ["Nothing changes until one of this node's operators, or somebody a rule lets, presses Apply."];
+  return ['Apply asks ', code(p.node), ' in the name of whoever presses it: nothing changes unless ', code(p.node), ' lets them.'];
+}
+
+/** When a card was decided, as its footer says it: `2026-12-11 08:57 UTC`. A card states what was done then; a later change does not rewrite it. */
+export const decidedAt = (iso: string): string => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 
 /** Whether `tool` has a value for its secret `name` on this machine (secrets.ts: `secretValue(tool, name) !== undefined`). A yes or a no: never the value. */
 export type SecretSet = (tool: string, name: string) => boolean;
@@ -82,6 +97,7 @@ export function proposalCard(p: ChangeProposal, node: string, secretSet: SecretS
     edits: p.asks.map((a) => proposalEdit(a.edit, secretSet, far)),
     ...(p.shown ? { tools: { before: p.shown.before.map(shownText), after: p.shown.after.map(shownText) } } : {}),
     ...(p.asker ? { asker: p.asker } : {}),
+    ...(far !== undefined ? { far: true as const } : {}),
   };
 }
 
@@ -222,8 +238,9 @@ export type MessageView =
   | { kind: 'heldAsk'; held: HeldCard; state: 'pending' | 'sent' | 'dismissed'; by?: string; note?: string }
   // A change of the configuration held for a person's Apply (chat-write-path D8): the node, the project, the edits and
   // who asked, with Apply / Dismiss (`proposal_apply` / `proposal_dismiss`, value = the id) while pending; once
-  // decided or expired, who decided it and the outcome.
-  | { kind: 'proposal'; proposal: ProposalCard; state: ProposalState; by?: string; note?: string }
+  // decided or expired, who decided it and the outcome; for one somebody applied or dismissed also when (`at`, an
+  // ISO time): the card says what was done then, and nothing rewrites it when the project changes later.
+  | { kind: 'proposal'; proposal: ProposalCard; state: ProposalState; by?: string; at?: string; note?: string }
   // PR feedback on a watched PR (CI, reviews) with the 🔧 Fix control.
   | { kind: 'autofixNotice'; watch: PrWatch; notes: string[] }
   // A support ticket's one-line thread header, and the card that opens its thread.

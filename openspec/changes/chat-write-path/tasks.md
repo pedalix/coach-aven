@@ -180,11 +180,11 @@
 
 ## 7. The ops repository
 
-- [ ] 7.1 `infra/deploy/deploy.sh`: `import` pulls `projects.history.jsonl` when the machine has it; `export` counts
+- [x] 7.1 `infra/deploy/deploy.sh`: `import` pulls `projects.history.jsonl` when the machine has it; `export` counts
       the machine's lines, refuses when the overlay's copy has fewer, and never uploads the history;
       `runtime-files` prints `pulled projects.history.jsonl`. Tests in `src/chat/teams/deploy.test.ts`: the
       refusal, the import, today's export with no history, and the `runtime-files` output
-- [ ] 7.2 `infra/README.md`: import before export once the bot writes; `secrets/` stays on the machine. Checked
+- [x] 7.2 `infra/README.md`: import before export once the bot writes; `secrets/` stays on the machine. Checked
       against 7.1's tests
 
 ## 8. Rollout

@@ -82,7 +82,7 @@ export const CARDS: Record<string, MessageView> = {
   undo: { kind: 'proposal', proposal: card(STORED.undo), state: 'pending' },
   addProject: { kind: 'proposal', proposal: card(STORED.addProject), state: 'pending' },
   undoAdd: { kind: 'proposal', proposal: card(STORED.undoAdd), state: 'pending' },
-  applied: { kind: 'proposal', proposal: card(STORED.newTool), state: 'applied', by: 'U0MIRA', note: 'running conversations keep their tools until they restart' },
-  dismissed: { kind: 'proposal', proposal: card(STORED.otherNode), state: 'dismissed', by: 'U0OWEN' },
+  applied: { kind: 'proposal', proposal: card(STORED.newTool), state: 'applied', by: 'U0MIRA', at: '2026-12-10T14:05:09.000Z', note: 'running conversations keep their tools until they restart' },
+  dismissed: { kind: 'proposal', proposal: card(STORED.otherNode), state: 'dismissed', by: 'U0OWEN', at: '2026-12-10T14:06:00.000Z' },
   expired: { kind: 'proposal', proposal: card(STORED.undo), state: 'expired' },
 };

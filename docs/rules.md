@@ -102,7 +102,8 @@ operator writes the rule on `server`.
 workspaces that see a project, a workspace's access list, `messaging.accept`, the tools the bot serves a project (its
 `mcp` entries, `host`, its `sources` block), a live `/aven grant`, and an organisation the node holds. A reload or a
 grant counts at the next check. The full list is in [`runtime-config.md`](runtime-config.md#rules-rules). A project's
-`tools` field derives no rule: plugging a tool in does not let anyone call it.
+`tools` field derives no rule: plugging a tool in does not let anyone call it. The answer to the plug says so while no
+rule opens the tool to the project's sessions, and names the rule that would (`allow project:shop call tool:notes`).
 
 **Written.** `allow` writes a rule into `rules.jsonl`, with who wrote it and when. The table is the derived rules,
 minus the revoked ones, plus the written rules still in force.

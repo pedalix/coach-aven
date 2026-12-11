@@ -271,7 +271,7 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
     // Where an added project is reached, as this node's own surfaces bind a conversation to a project (D16).
     const reached = (slug: string): string =>
       reachedText(slug, node, { surfaces: deps.surfaces.map((s) => s.name), slackPrefix: env.SLACK_CHANNEL_PREFIX || 'aven-', workspaces: reg.current.workspaces !== undefined });
-    const base = { authority: decided, store: configStore, facts, env, clock, reached };
+    const base = { authority: decided, store: configStore, facts, env, clock, reached, projectCalls: (project: string, tool: string) => decided.projectCalls(project, tool) };
     const changeConfig = createChangeConfig(base);
     const change = createChange({ ...base, opens: async (holder, org) => opens?.(holder, org) });
     // A change may plug a tool in: its functions are listed again, as at a reload, before a session wants them.

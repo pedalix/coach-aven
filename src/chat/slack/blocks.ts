@@ -4,7 +4,7 @@
 // wiring in events.ts/commands.ts stays thin.
 
 import type { RoutineRecord, PrWatch } from '../../state.js';
-import type { AnswerOpts, FollowUp, ProjectStatus, ProposalCard, ProposalEdit, RateMeta, SessionPanelInfo, StatusReport, TrailMeta } from '../views.js';
+import { decidedAt, proposalWaits, type AnswerOpts, type FollowUp, type ProjectStatus, type ProposalCard, type ProposalEdit, type RateMeta, type SessionPanelInfo, type StatusReport, type TrailMeta } from '../views.js';
 import { operatorControls, type OperatorPart, type OperatorProject } from '../../operators.js';
 import { MARKED_EVENT } from '../driver.js';
 import type { ProjectConfig, ProjectsRegistry } from '../../projects.js';
@@ -1287,7 +1287,7 @@ export function proposalBlocks(v: ProposalView): any[] {
   const blocks: any[] = lines.map((t) => ({ type: 'section', text: { type: 'mrkdwn', text: t.length > PROPOSAL_SECTION_MAX ? `${t.slice(0, PROPOSAL_SECTION_MAX - 20)}… _(cut short)_` : t } }));
   if (v.state === 'pending') {
     blocks.push(
-      { type: 'context', elements: [{ type: 'mrkdwn', text: `${asked}. Nothing changes until somebody who may make this change applies it.` }] },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: `${asked}. ${proposalWaits(p, code).join('')}` }] },
       {
         type: 'actions',
         elements: [
@@ -1299,7 +1299,7 @@ export function proposalBlocks(v: ProposalView): any[] {
   } else {
     const outcome = v.state === 'expired' ? 'Expired after seven days — nothing was changed' : `${v.state === 'applied' ? 'Applied' : 'Dismissed'}${v.by ? ` by <@${v.by}>` : ''}`;
     // The note may be another node's answer, written there: escaped, so it links and mentions nobody.
-    blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `${asked} · ${outcome}${v.note ? ` — ${slackEsc(v.note)}` : ''}` }] });
+    blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `${asked} · ${outcome}${v.at ? `, ${decidedAt(v.at)}` : ''}${v.note ? ` — ${slackEsc(v.note)}` : ''}` }] });
   }
   return blocks;
 }

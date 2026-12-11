@@ -589,6 +589,21 @@ describe('sessionCall: the seam of a session\'s tools/call', () => {
     assert.equal(lines.find((l) => l.on === 'tool:weather')!.why, '`tool:weather` is not plugged into `project:shop`');
   });
 
+  test('projectCalls: whether every session of a project may call a tool, whoever opened it — a served tool by its derived rule, a plugged one only once a rule names the project; no record line', () => {
+    const s = home();
+    const a = s.boot();
+    const n = s.lines().length;
+    assert.equal(a.projectCalls('shop', 'sources'), true, 'what the bot serves the project: its derived rule');
+    assert.equal(a.projectCalls('shop', 'notes'), false, 'plugged in, and no rule: only a session an operator owns calls it');
+    assert.ok(a.change(edit('slack:U0MIRA', 'allow', `session:${SAM_THREAD} call tool:notes for 1h`), 'chat').ok);
+    assert.equal(a.projectCalls('shop', 'notes'), false, 'a rule for one session opens the tool to that session alone');
+    assert.ok(a.change(edit('slack:U0MIRA', 'allow', 'project:shop call tool:notes'), 'chat').ok);
+    assert.equal(a.projectCalls('shop', 'notes'), true);
+    assert.equal(a.projectCalls('caldora', 'notes'), false, "another project's sessions are not covered by it");
+    assert.equal(a.projectCalls('shop', 'orders'), false, 'and no other tool is');
+    assert.equal(s.lines().length, n + 2, "the two rules' lines alone: nobody asked for a call");
+  });
+
   test('the approver is kept only where an approval counts: a call of a tool that is not risky names none', () => {
     const s = home();
     s.boot().sessionCall({ id: 'c1', session: SAM_THREAD, tool: tool('sources'), speaker: 'slack:U0SAM', approver: 'slack:U0SAM' });

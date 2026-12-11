@@ -276,6 +276,7 @@ test('writeAndUndoTest (its chat half) — Sam asks for `tracker` in shop and Mi
   const applied = m.updates()[0]!;
   assert.ok(applied.kind === 'proposal');
   assert.deepEqual([applied.state, applied.by, applied.proposal.asker], ['applied', 'U0MIRA', 'U0SAM']);
+  assert.match(applied.at!, /^2026-12-10T14:\d\d:\d\d\.\d{3}Z$/, 'a decided card says when: nothing rewrites it when the project changes later');
   assert.match(applied.note!, /^Done: plugged `tracker` into `shop`/);
   assert.equal(m.store.getProposal(first)?.state, 'applied');
   assert.equal(await m.type('U0SAM', 'undo'), PROPOSED);

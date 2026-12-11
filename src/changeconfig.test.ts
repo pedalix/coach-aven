@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { createAuthority, type Authority } from './authority.js';
-import { asksFor, createChange, createChangeConfig, reachedText, type ChangeConfig, type ConfigAsk, type FitsFacts, type Opens } from './changeconfig.js';
+import { asksFor, createChange, createChangeConfig, reachedText, type ChangeConfig, type ChangeConfigDeps, type ConfigAsk, type FitsFacts, type Opens } from './changeconfig.js';
 import type { ConfigEdit, ConfigJson, HistoryLine, ToolDefinition } from './changes.js';
 import { configText, createConfigStore, readHistory, type ConfigStore } from './confighistory.js';
 import { configFingerprint } from './inventory.js';
@@ -22,7 +22,7 @@ import { historyPath } from './paths.js';
 import { loadProjects, type ProjectsRegistry } from './projects.js';
 import type { RecordLine, Via } from './record.js';
 import { CLI_PERSON, rulesAtBoot, type NodeSettings } from './ruletable.js';
-import { parseRule, type Thing } from './rules.js';
+import { parseRule, type Thing, type Verdict } from './rules.js';
 import { runSecretSet } from './secretscli.js';
 import { Store } from './state.js';
 
@@ -272,6 +272,57 @@ test('Scenario: A running conversation — taking a tool out says running conver
     'Conversations started from now on have it; a conversation already running keeps the tools it started with until it restarts (Restart session).',
   ].join('\n'));
   assert.deepEqual(toolsOf(n, 'shop'), ['monitoring']);
+});
+
+// ── what a plug's answer says of who may call the tool (docs/rules.md: plugging a tool in lets nobody call it) ──────
+/** The node's one function as the composition root builds it (plane.ts): with the authority's word on who may call a plugged tool. */
+const answering = (n: Node, projectCalls: ChangeConfigDeps['projectCalls'] = (p, t) => n.authority.projectCalls(p, t), authority: ChangeConfigDeps['authority'] = n.authority): ChangeConfig =>
+  createChangeConfig({ authority, store: n.store, facts: () => ({ node: 'server', held: [], sandboxes: [] }), env: n.env, clock: () => T0, projectCalls });
+/** `server` with `orders` still to plug into shop. */
+const ORDERS_OUT: ConfigJson = { ...SERVER, projects: SERVER.projects.map((p) => (p.slug === 'shop' ? { ...p, tools: ['monitoring'] } : p)) };
+const WHO_MAY = /Who may call/;
+
+test('a plug\'s answer says who may call the tool while no rule opens it to the project\'s sessions, with the rule that would; once one does, it says no more', () => {
+  const n = node(ORDERS_OUT);
+  const change = answering(n);
+  const plug = () => change(n.asks({ plug: 'orders' }, 'shop', { person: CLI_PERSON }), 'cli');
+  const r = plug();
+  assert.ok(r.ok, r.ok ? '' : r.why);
+  assert.equal(r.ok ? r.text : '', [
+    'Done: plugged `orders` into `shop` (its tools: `monitoring`, `orders`).',
+    'Conversations started from now on have it; a conversation already running keeps the tools it started with until it restarts (Restart session).',
+    "Who may call `orders`: a session that one of this node's operators opened. Anybody else's session, and a routine's, needs a rule: `allow project:shop call tool:orders` lets every session of `shop` call it.",
+  ].join('\n'));
+  allow(n, 'project:shop call tool:orders');
+  assert.ok(change(n.asks({ unplug: 'orders' }, 'shop', { person: CLI_PERSON }), 'cli').ok);
+  const again = plug();
+  assert.ok(again.ok);
+  assert.doesNotMatch(again.ok ? again.text : '', WHO_MAY, 'a rule lets every session of shop call it');
+  assert.equal(n.records().filter((l) => l.act === 'call').length, 0, 'the question is nobody\'s ask: no record line');
+});
+
+test('who may call is said of this node\'s own tools to an asker on this node: an added project\'s plugs like a plug, never another node\'s tool, never over the link', () => {
+  // A project added with one of the node's tools: the same sentence, for the new project.
+  const n = node(SERVER);
+  const added = answering(n)(asksFor({ edit: { add: { slug: 'clientsite', repos: ['Bluefin/clientsite'], plug: ['monitoring'] } }, project: { kind: 'project', name: 'clientsite' } }, { from: 'server', person: CLI_PERSON }, [], () => 'a-add'), 'cli');
+  assert.ok(added.ok, added.ok ? '' : added.why);
+  assert.match(added.ok ? added.text : '', /Who may call `monitoring`: .*`allow project:clientsite call tool:monitoring` lets every session of `clientsite` call it\.$/);
+
+  // Another node's tool: whether a session may call it is its holder's to say.
+  const vm = node(VM, settingsOf('vm', 'U0OWEN'), { held: ['bluefin'], catalogues: { server: [{ name: 'monitoring' }] } });
+  const far = createChangeConfig({ authority: vm.authority, store: vm.store, facts: () => ({ node: 'vm', held: ['bluefin'], sandboxes: [], catalogues: { server: [{ name: 'monitoring' }] } }), env: vm.env, clock: () => T0, projectCalls: () => false })(
+    asksFor({ edit: { add: { slug: 'clientsite', organisation: 'bluefin', repos: ['Bluefin/clientsite'], plug: ['server/monitoring'] } }, project: { kind: 'project', name: 'clientsite' } }, { from: 'vm', person: CLI_PERSON }, [], () => 'a-far'), 'cli');
+  assert.ok(far.ok, far.ok ? '' : far.why);
+  assert.doesNotMatch(far.ok ? far.text : '', WHO_MAY);
+
+  // Over the link the asker reads what changed, and nothing of this node's rules (the check is let through here: the link's own tests decide it).
+  const link = node(ORDERS_OUT);
+  const let_: ChangeConfigDeps['authority'] = { check: (): Verdict => ({ ok: true, by: 'operator' }), record: () => undefined };
+  const asks = link.asks({ plug: 'orders' }, 'shop', { person: 'bluefin:owen@bluefin.example' });
+  const heard = answering(link, () => false, let_)(asks, 'link');
+  assert.ok(heard.ok, heard.ok ? '' : heard.why);
+  assert.doesNotMatch(heard.ok ? heard.text : '', WHO_MAY);
+  assert.match(heard.ok ? heard.text : '', /^Done: plugged `orders` into `shop`/);
 });
 
 test('fits runs on the state the asks before it leave: a definition whose name the loader refuses is refused by the loader\'s check, with its message, and nothing is written', () => {

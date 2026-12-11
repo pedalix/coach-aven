@@ -18,8 +18,11 @@ anything that names a host, a tenant, a customer or a person belongs in the ops 
 
 **When the bot writes its own configuration** (`CONFIG_WRITES=1`, `docs/runtime-config.md`), the box's
 `projects.config.json` can be newer than the ops repo's. Import before you change anything: run
-`npm run ops -- <slug> import`, commit what it pulled, then edit and `export`. An `export` from a
-stale checkout puts back what the bot changed.
+`npm run ops -- <slug> import`, commit what it pulled, then edit and `export`. `import` also pulls
+`projects.history.jsonl`, the bot's own record of the changes it made; `export` never uploads that
+file, and it refuses while the box's copy has more lines than the checkout's, because its
+`projects.config.json` would put back what the bot changed. The refusal names the two counts and the
+way out: import, commit, export.
 
 **What stays on the machine.** `secrets/` (a tool's credentials, set with `aven secret set` on the
 box), `rules.jsonl`, `record/`, `control/`, `orgs.json`, `signins/`, `catalogue.json` and `calls.json`
