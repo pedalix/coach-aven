@@ -303,10 +303,24 @@ test('export refuses while the box has changes the overlay lacks, and uploads no
     assert.equal(readFileSync(`${box.overlay}/${HISTORY}`, 'utf8'), lines(2));
     assert.equal(readFileSync(`${box.overlay}/projects.config.json`, 'utf8'), '{"projects":["as the bot left it"]}\n');
     assert.match(pulled.stderr, /projects\.history\.jsonl/, 'the pulled history shows in the drift');
+    assert.doesNotMatch(pulled.stderr, /add projects\.history\.jsonl/, 'git tracks it here already: `commit -a` takes it');
     box.commit('import from the box');
     const went = deploySh(slug, ['export'], box.env);
     assert.equal(went.status, 0, went.stderr);
     assert.equal(readFileSync(`${box.dir}/${HISTORY}`, 'utf8'), lines(2));
+  } finally { dropOverlay(slug); }
+});
+
+test('the first import of a history says to add it: `commit -a` takes no file git does not track yet (chat-write-path D13)', () => {
+  const slug = `zz-history-first-${process.pid}`, box = runningBox(slug);
+  try {
+    writeFileSync(`${box.dir}/projects.config.json`, '{"projects":["as the bot left it"]}\n');
+    writeFileSync(`${box.dir}/.env`, 'A=box\n');
+    writeFileSync(`${box.dir}/github-app-private-key.pem`, 'not a key\n');
+    writeFileSync(`${box.dir}/${HISTORY}`, lines(1));
+    const pulled = deploySh(slug, ['import'], box.env);
+    assert.equal(pulled.status, 0, pulled.stderr);
+    assert.match(pulled.stderr, /review, then: git -C \S+ add projects\.history\.jsonl && git -C \S+ commit -am 'import from box' && git -C \S+ push/);
   } finally { dropOverlay(slug); }
 });
 

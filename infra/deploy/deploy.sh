@@ -244,7 +244,13 @@ cmd_import() {
   ok "runtime pulled into $RUNTIME_DIR"
   if [[ -n "$(git -C "$RUNTIME_DIR" status --porcelain)" ]]; then
     git -C "$RUNTIME_DIR" status --short >&2
-    warn "the box differs from the ops repo — review, then: git -C $RUNTIME_DIR commit -am 'import from box' && git -C $RUNTIME_DIR push"
+    # `commit -a` takes no file git does not track yet, and the history is one the first time the bot wrote: left
+    # out of the commit it would be on this disk alone, where the next export still counts it.
+    local add=""
+    if [[ -f "$RUNTIME_DIR/$HISTORY_FILE" ]] && ! git -C "$RUNTIME_DIR" ls-files --error-unmatch "$HISTORY_FILE" >/dev/null 2>&1; then
+      add="git -C $RUNTIME_DIR add $HISTORY_FILE && "
+    fi
+    warn "the box differs from the ops repo — review, then: ${add}git -C $RUNTIME_DIR commit -am 'import from box' && git -C $RUNTIME_DIR push"
   else
     ok "ops repo already matches the box"
   fi
