@@ -836,6 +836,10 @@ setting, everyone in the home workspace. Nobody outside the home workspace is ev
   it, and from that moment everyone else in the home workspace stops being an operator (the reply says so, with the
   list). A person named in the config cannot be removed in chat; the last operator cannot be removed when the config
   names none. Going back to "everyone" is a hand edit of `operators` in `state.json`, on purpose.
+  A Slack slash command hands its text over as typed, so a person picked from the `@` list arrives as a plain
+  handle. Your own handle names you (`add @owen`, typed by Owen). Anybody else is named by member ID,
+  `add <@U…>` (their profile → ⋮ → *Copy member ID*); a plain handle is answered with that form. The same holds
+  for `/aven users allow` and `deny`.
 - The web chat has no mentions to type, so there the list is read-only and operators come from `WEB_OPERATORS`.
 
 The operator verbs — `reload`, `usage`, `asks`, `grant`, and the two below — all use this one rule.

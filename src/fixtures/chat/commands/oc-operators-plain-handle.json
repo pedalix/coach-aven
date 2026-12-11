@@ -1,0 +1,14 @@
+{
+  "calls": [
+    {
+      "method": "respond",
+      "token": "",
+      "payload": {
+        "response_type": "ephemeral",
+        "text": "`@milo` reached me as plain text, not as a mention, so I cannot tell who that is. Name them by member ID: `/aven operators add <@U…>` (Slack: their profile → ⋮ → *Copy member ID*)."
+      }
+    }
+  ],
+  "engine": [],
+  "pollers": []
+}

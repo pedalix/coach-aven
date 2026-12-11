@@ -11,6 +11,7 @@
 
 import { CLI_EFFORT_LEVELS, CLI_MODEL_NAMES, defaultEffortFor } from './cliversion.js';
 import { CAPABILITIES, DEFAULT_GRANT_MS, activeGrants, type GrantRecord } from './grants.js';
+import { MENTION_RE, noMention } from './mention.js';
 
 /** One chat-listed operator, as state.json keeps it. */
 export interface OperatorEntry {
@@ -44,15 +45,13 @@ export type OperatorsCmd =
   | { action: 'remove'; userId: string }
   | { action: 'error'; message: string };
 
-// The core's mention form, as access.ts reads it: `<@id>` or Slack's `<@id|name>`.
-const MENTION_RE = /<@([^>|\s]+)(?:\|[^>]*)?>/;
 
 export function parseOperatorsCmd(rest: string, cmd: string): OperatorsCmd {
   const [action, ...tail] = rest.trim().split(/\s+/).filter(Boolean);
   if (!action) return { action: 'list' };
   if (action === 'add' || action === 'remove') {
     const m = MENTION_RE.exec(tail.join(' '));
-    if (!m) return { action: 'error', message: `Usage: \`${cmd} operators ${action} @person\` (a real @-mention).` };
+    if (!m) return { action: 'error', message: noMention(`${cmd} operators ${action}`, '@person', tail.join(' ')) };
     return { action, userId: m[1] };
   }
   return { action: 'error', message: `Usage: \`${cmd} operators\` · \`add @person\` · \`remove @person\`` };
