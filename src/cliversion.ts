@@ -30,7 +30,7 @@
 
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 
-export const PROBED_CLI_VERSIONS: readonly string[] = ['2.1.282', '2.1.292', '2.1.314'];
+export const PROBED_CLI_VERSIONS: readonly string[] = ['2.1.282', '2.1.292', '2.1.314', '2.1.332'];
 
 // What an operator may set for a project from chat (OpenSpec `operator-controls` D4): the model names and the
 // effort levels the pinned CLI takes on its command line (`--model <alias>`, `--effort <level>`; read from the
