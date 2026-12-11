@@ -174,7 +174,7 @@ test('addNeedsAnApplierTest', () => {
   const n = node(SERVER);
   const before = readFileSync(n.path);
   const r = chat(n, SAM, SAM, 'shop', { define: TRACKER });
-  assert.deepEqual(r, { ok: false, why: 'not allowed: you may not change `node`, so nothing of this change was made' });
+  assert.deepEqual(r, { ok: false, why: "not allowed: you are not one of this node's operators, and no rule lets you change `node`, so nothing of this change was made" });
   assert.deepEqual(readFileSync(n.path), before);
   assert.deepEqual(n.history(), []);
   // Both asks refused by the rules, each recorded as the check left it.
@@ -187,7 +187,7 @@ test('a refusal writes nothing and is recorded: Sam, whom no rule lets change sh
   const n = node(SERVER);
   const before = readFileSync(n.path);
   const r = chat(n, SAM, SAM, 'shop', { plug: 'monitoring' });
-  assert.deepEqual(r, { ok: false, why: 'not allowed: you may not change `project:shop`' });
+  assert.deepEqual(r, { ok: false, why: "not allowed: you are not one of this node's operators, and no rule lets you change `project:shop`" });
   assert.deepEqual(readFileSync(n.path), before);
   assert.equal(existsSync(historyPath(n.path)), false, 'no history file');
   const [line, ...more] = n.records();
@@ -217,13 +217,13 @@ test('Scenario: May change the project, not the node — a person whom a rule le
   allow(n, `${SAM} change project:shop`);
   const before = readFileSync(n.path);
   const r = chat(n, SAM, SAM, 'shop', { define: TRACKER });
-  assert.deepEqual(r, { ok: false, why: 'not allowed: you may not change `node`, so nothing of this change was made' });
+  assert.deepEqual(r, { ok: false, why: "not allowed: you are not one of this node's operators, and no rule lets you change `node`, so nothing of this change was made" });
   assert.deepEqual(readFileSync(n.path), before);
   assert.deepEqual(n.history(), []);
   // Both asks refused: the definition by the rules, the plug they let through because its partner was not allowed.
   assert.deepEqual(n.records().filter((l) => l.via === 'chat' && l.person === SAM).map((l) => [l.on, l.answer, l.why]), [
     ['node', 'refused', undefined],
-    ['project:shop', 'refused', 'not allowed: you may not change `node`, so nothing of this change was made'],
+    ['project:shop', 'refused', "not allowed: you are not one of this node's operators, and no rule lets you change `node`, so nothing of this change was made"],
   ]);
   // What the rule does let him: a change of shop's tools.
   assert.ok(chat(n, SAM, SAM, 'shop', { unplug: 'orders' }).ok);

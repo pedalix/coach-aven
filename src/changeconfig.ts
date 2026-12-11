@@ -66,6 +66,12 @@ export interface ChangeConfigDeps {
 }
 
 export type ChangeOutcome = { ok: true; lines: HistoryLine[]; text: string } | { ok: false; why: string };
+
+/**
+ * How a refusal by the rules starts, before the thing it names: both ways the kernel has (an operator needs no rule;
+ * anybody else needs one). Read by the person who asked on this node; another node's asker reads `not allowed` alone.
+ */
+export const NOT_YOURS = "not allowed: you are not one of this node's operators, and no rule lets you change";
 /**
  * What the asker agreed to, judged on the file in force at the write (D8: Apply of the session's own project, whose
  * card showed its tools): why this is no longer the change agreed to, or nothing. Read right after the store's `read`
@@ -227,7 +233,9 @@ export function createChangeConfig(deps: ChangeConfigDeps): ChangeConfig {
     };
     const refused = checked.find((c) => !c.v.ok);
     if (refused) {
-      return recorded({ ok: false, why: `not allowed: you may not change \`${formatThing(refused.a.on)}\`${asks.length > 1 ? ', so nothing of this change was made' : ''}` });
+      // The two ways the kernel has, said to whoever asked: a bare "you may not" left a person guessing whether the
+      // bot failed or refused, and who could make the change instead.
+      return recorded({ ok: false, why: `${NOT_YOURS} \`${formatThing(refused.a.on)}\`${asks.length > 1 ? ', so nothing of this change was made' : ''}` });
     }
     const at = new Date(clock()).toISOString();
     let { config, history } = now;

@@ -311,7 +311,7 @@ describe("6.1 a plug of `<node>/<tool>` asks its holder: `laptop/notes` into Blu
     // chat(server, sam, sam, AProject(shop), AddTool(notes)): Sam presses Apply on his own proposal
     const before = readFileSync(w.server.path);
     const r = await chat(w.server, SAM_CHAT, SAM_CHAT, 'shop', { plug: 'laptop/notes' });
-    assert.deepEqual(r, { ok: false, why: 'not allowed: you may not change `project:shop`' });
+    assert.deepEqual(r, { ok: false, why: "not allowed: you are not one of this node's operators, and no rule lets you change `project:shop`" });
     assert.deepEqual(readFileSync(w.server.path), before);
     assert.deepEqual(w.server.history(), []);
     assert.deepEqual(w.server.records().filter((l) => l.on === 'project:shop').map((l) => [l.person, l.answer, l.why]), [[SAM_CHAT, 'refused', undefined]]);

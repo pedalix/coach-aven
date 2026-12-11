@@ -292,7 +292,7 @@ test('addNeedsAnApplierTest (Scenario: Applying one\'s own proposal) — Sam pre
   const n = boot();
   await n.type('U0SAM', 'plug tool:tracker');
   const before = readFileSync(n.path);
-  assert.deepEqual(await n.press('proposal_apply', n.only().id, 'U0SAM'), ['not allowed: you may not change `project:shop`']);
+  assert.deepEqual(await n.press('proposal_apply', n.only().id, 'U0SAM'), ["not allowed: you are not one of this node's operators, and no rule lets you change `project:shop`. The card stays: one of them can press Apply."]);
   assert.deepEqual(n.calls.map((c) => c.op), ['reply'], 'told to the presser alone: nothing posted or updated in the conversation');
   assert.deepEqual(readFileSync(n.path), before);
   assert.deepEqual(n.history(), []);

@@ -26,7 +26,7 @@
 // marks the card. An applied, dismissed or expired proposal never applies.
 import { randomUUID } from 'node:crypto';
 import type { Authority } from '../../authority.js';
-import { asksFor, type Change, type ConfigAsk, type RemoteChanges } from '../../changeconfig.js';
+import { asksFor, NOT_YOURS, type Change, type ConfigAsk, type RemoteChanges } from '../../changeconfig.js';
 import { apply, fits, parseChange, sameTools, type ChangeText, type ConfigEdit, type ConfigJson, type Fit, type FitsContext, type ToolDefinition } from '../../changes.js';
 import type { ConfigStore } from '../../confighistory.js';
 import { NOT_REACHABLE, type HostCaller, type Propose, type ToolResult } from '../../hosttools.js';
@@ -47,8 +47,15 @@ export const isChangeVerb = (verb: string | undefined): boolean => verb !== unde
 
 /** What a press of Apply or Dismiss answers where the installation does not let the bot write its configuration. */
 export const CHANGES_OFF = 'Changes of the configuration are off on this installation: nothing was changed.';
-/** What the typist reads once the proposal's card is in the conversation. */
-export const PROPOSED = 'Proposed: the card waits in this conversation until somebody who may make this change presses Apply.';
+/**
+ * What the typist reads once the proposal's card is in the conversation. A typed change is a proposal only when the
+ * node's authority does not let the typist make it, so the sentence says that first: why a card came instead of the
+ * change, and who presses it.
+ */
+export const PROPOSED =
+  "Proposed, not made: you are not one of this node's operators, and no rule lets you make this change. The card waits in this conversation until one of them, or somebody a rule lets, presses Apply.";
+/** What a presser the rules refuse reads after the refusal: the proposal is not lost, and who can apply it. */
+export const CARD_STAYS = 'The card stays: one of them can press Apply.';
 /** What the agent reads once its proposal's card is in the conversation (D9). */
 export const AGENT_PROPOSED = 'proposed: it waits for a person';
 
@@ -326,7 +333,9 @@ export async function applyProposal(id: string, presser: Who, deps: ChangesChat)
   } finally {
     applying.delete(p.id);
   }
-  if (!out.ok) return { reply: out.why };
+  // A refusal by this node's rules (changeconfig.ts `NOT_YOURS`) also says what happens to the card; a change that
+  // did not fit, and another node's answer, are said as they came.
+  if (!out.ok) return { reply: far === undefined && out.why.startsWith(NOT_YOURS) ? `${out.why}. ${CARD_STAYS}` : out.why };
   deps.proposals.patchProposal(p.id, { state: 'applied' });
   return { card: cardView(p, deps, 'applied', presser.user, out.text), ...(p.card ? { at: p.card } : {}) };
 }
