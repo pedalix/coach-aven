@@ -53,6 +53,44 @@ Each project SHALL appear as a room to every allowed user. A top-level post in a
 - **WHEN** a post starts with `!`
 - **THEN** it is stored and shown, and no turn starts
 
+### Requirement: Organisations in the navigation
+On a node that holds an organisation, the navigation SHALL list each organisation with the rooms and private conversations of its projects under it, then the node's other projects under the node's name. A group SHALL collapse and stay collapsed in that browser, showing the count of its unread on its heading. On a node that holds none, the navigation SHALL list the rooms as before.
+
+#### Scenario: Two organisations and a project of the node's own
+- **WHEN** `server` holds `bluefin` and `harbor`, its project `shop` is of `bluefin`, `clientsite` is of `harbor`, and `ops` names no organisation
+- **THEN** the navigation shows `bluefin` with `shop`'s room and private conversation, `harbor` with `clientsite`'s, and `ops` under `server`
+
+#### Scenario: A collapsed group
+- **WHEN** Sam collapses `harbor`, an answer arrives in `clientsite`, and he reloads the page
+- **THEN** `harbor` is still collapsed, and its heading shows one unread
+
+#### Scenario: An organisation with no project yet
+- **WHEN** `server` has just joined `bluefin` and none of its projects names it
+- **THEN** `bluefin` is listed with one line that says so and names the project setting that puts a project there
+
+#### Scenario: A node that holds no organisation
+- **WHEN** `laptop` holds no organisation
+- **THEN** its navigation lists rooms and private conversations exactly as before
+
+### Requirement: The navigation's organisation buttons are the operators'
+The navigation SHALL offer "Add organisation" to the node's named operators on a node whose rules are on, and to nobody else. Beside an organisation in which no sign-in of the node is in force it SHALL show a mark to everybody, and "Sign in again" to the node's operators.
+
+#### Scenario: An operator
+- **WHEN** Owen, an operator of `server`, opens its web chat
+- **THEN** the navigation ends with "Add organisation"
+
+#### Scenario: Somebody else
+- **WHEN** Sam, who is not an operator of `server`, opens its web chat
+- **THEN** he sees the organisations and their rooms, and no "Add organisation"
+
+#### Scenario: The node's sign-in ended
+- **WHEN** no sign-in of `server` is in force in `bluefin`
+- **THEN** `bluefin`'s heading carries a mark that says so, and for Owen a "Sign in again" beside it
+
+#### Scenario: Rules are off
+- **WHEN** `RULES` is unset on `laptop`
+- **THEN** its navigation shows neither button, and its pages are byte for byte what they were
+
 ### Requirement: History
 Rooms, threads, private conversations and every bot message, including its final edited state, SHALL be stored by the installation and survive restarts. Opening a room SHALL show its threads newest first; opening a thread SHALL show its full history.
 

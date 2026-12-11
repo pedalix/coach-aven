@@ -143,5 +143,6 @@ through a hub, and each decides by its own rules what the others may ask of it (
 3. **Not yet in the quickstart.** The sign-in comes back to `http://localhost:8735/signin` on the machine where
    `aven login` runs, and the quickstart's container does not publish that port yet: a sign-in started there cannot
    finish. Join from a node that runs on its own machine, or in a container on the host's network, as
-   [`hub.md`](hub.md#joining-a-hub) shows. What this node holds meanwhile:
+   [`hub.md`](hub.md#joining-a-hub) shows. The plan is a button in this chat, "Add organisation", for its operator
+   (specified, not built yet). What this node holds meanwhile:
    `docker exec coach-aven-quickstart-bot-1 aven status`.

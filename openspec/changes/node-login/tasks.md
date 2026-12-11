@@ -124,23 +124,23 @@ tests, and group 6 plugs the real ones in.
   frame; verify in `src/aven.test.ts` with block 2's test provider, including that a login after a
   logout shows the entry afresh and that a join before the first start is listed at the first
   connection. [needs: who.entry (organisation-membership 1.2), who.directory (organisation-membership 4.2), who.context (organisation-membership 6.4), who.sign-in (organisation-membership 5.5)]
-- [ ] 6.5 Bring a sign-in's code back to the command: the loopback address; else the hub's page, on
-  the command's own connection when no bot took its request within 5 s, and through the bot
-  otherwise (a `signin` frame whose state the bot did not issue goes to the request that names that
-  state, and to nothing else); verify in `src/aven.test.ts` over a fake hub (no bot, a bot, a state
-  nobody waits for dropped).
+- 6.5 (a code brought back to the command through the hub's page) was dropped on 2026-12-11, before
+  any of it was built: the command's code comes back at the loopback address (6.4), and a node
+  without a browser joins in its web chat (`organisation-membership` section 9).
 - [x] 6.6 Document `aven login`, `start`, `status` and `logout` in `docs/hub.md` ("Joining a hub")
   and add "Going on: join an organisation" to `docs/quickstart.md`, with `RULES=1` as its first
   step for as long as that flag exists; verify with `src/doclinks.test.ts`.
 - [ ] 6.7 Give a compose installation, one that runs from the published image, its `aven` verbs:
   they run in the bot's container with the installation's files, `docker compose exec bot aven
-  <verb> …` (`login`, `logout`, `status`, and the other blocks' `inventory` and `secret set`);
-  `aven start` is the compose service itself. `quickstart/compose/compose.yaml` publishes the
-  sign-in's fixed port (`organisation-membership` D5) on `127.0.0.1` only, its listener bound in the
-  container as the web chat's is, so the host's browser reaches it; `quickstart/coach-aven aven
-  <verb> …` runs the verb that way; "Going on: join an organisation" (6.6) says so. Verify in
-  `src/quickstart.test.ts`: the port published on loopback alone, and `./coach-aven aven status`
-  running `docker compose exec bot aven status` against the stub `docker`.
+  <verb> …` (`logout`, `status`, and the other blocks' `inventory` and `secret set`); `aven start`
+  is the compose service itself. Such an installation joins an organisation in its web chat
+  (`organisation-membership` section 9), so no sign-in port is published; `aven login` prints,
+  beside the sign-in's address, that its code comes back on this machine only and that from
+  another machine the node is joined in its web chat. `quickstart/coach-aven aven <verb> …` runs
+  the verb that way; "Going on: join an organisation" (6.6) says so. Verify in `src/aven.test.ts`
+  (the printed sentence) and `src/quickstart.test.ts`: `./coach-aven aven status` running
+  `docker compose exec bot aven status` against the stub `docker`, and no port published but the
+  web chat's.
 
 ## 7. Asks from afar and the picture
 

@@ -88,13 +88,14 @@ carry the name. A hub with closed registration gets the `reserved` entry printed
 `orch hub keygen` does, and the key that entry names is kept; a name reserved for other keys is
 taken, like any taken name. Without `--hub` and hub settings, a node can still join from `--entry`;
 it is then listed nowhere, and still gets its key (`hub-key.json`, `HUB_KEY_PATH`) at its first
-login, because a sign-in commits to the node's signing key. The code of a sign-in comes back at the loopback address when the browser
-is on the node's machine. Otherwise it comes through the hub's page, to whoever holds the node's
-connection: the command itself when no bot runs (it connects for the wait), else the bot, which
-hands a code whose state it did not issue to the command that left a request for that state, and
-to nothing else. The verifier stays in the command. *Rejected:* a separate `aven init` (a verb
-before the first useful one); a separate leave verb (one pair is enough); joining through the
-running bot (the first draft: a fresh machine has no bot yet).
+login, because a sign-in commits to the node's signing key. The code of a sign-in started by the
+command comes back at the loopback address, so the browser is on the node's machine; the verifier
+stays in the command. A node whose machine has no browser (a server, a container) is joined, and
+signed in again, in its web chat (`organisation` D14), and the command says so beside the address
+it prints. The hub serves no sign-in page: the one of the first design was dropped on 2026-12-11,
+before it was built. *Rejected:* a separate `aven init` (a verb before the first useful one); a
+separate leave verb (one pair is enough); a join that needs the running bot (a fresh machine has
+no bot yet, so the command stays).
 
 **D5. Listings are filed under the organisation's id.** Block 2 defines it: a hash of the whole
 entry the node pinned. The envelope's `org` is the same id. Two organisations at one provider are

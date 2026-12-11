@@ -91,12 +91,12 @@ in the configuration that is not a valid entry SHALL make the whole configuratio
 - **WHEN** the configuration's `orgs.bluefin` has an `http` issuer
 - **THEN** the hub admits no connection, logs an error that names the entry, and its health check fails, as for any configuration that does not parse
 
-### Requirement: A node joins an organisation on its own machine
+### Requirement: A node joins an organisation by its own operator's act
 
-A node SHALL join an organisation only from its own command line, with or without a running bot. Before the
-sign-in it SHALL show every field of the entry, its id and where it came from. It SHALL pin the entry in
-`orgs.json`, with the time, only after the sign-in's proof verified against that entry; a sign-in that fails or is
-abandoned SHALL leave no pin. Joining SHALL write no rule.
+A node SHALL join an organisation only by an act of its own operator: at its command line, with or without a
+running bot, or in its web chat. Before the sign-in it SHALL show every field of the entry, its id and where it
+came from. It SHALL pin the entry in `orgs.json`, with the time, only after the sign-in's proof verified against
+that entry; a sign-in that fails or is abandoned SHALL leave no pin. Joining SHALL write no rule.
 
 #### Scenario: A new machine
 
@@ -108,15 +108,94 @@ abandoned SHALL leave no pin. Joining SHALL write no rule.
 - **WHEN** Owen joins `vm` to `bluefin` before its bot was started for the first time
 - **THEN** the sign-in and the pin are written, and the bot reads them at its first start; a bot that runs is told to read them again
 
-#### Scenario: Not from the chat
+#### Scenario: Not by anybody else
 
-- **WHEN** Sam asks the bot on `vm`, in its chat, to join `bluefin`
-- **THEN** nothing is joined, and the answer says that the node's operator joins on the machine
+- **WHEN** Sam, who is not an operator of `vm`, asks its bot in a chat to join `bluefin`
+- **THEN** nothing is joined, and the answer says that one of the node's operators joins, at its command line or in its web chat
+
+#### Scenario: Not from Slack or Teams
+
+- **WHEN** Owen, an operator of `server`, asks its bot in Slack to join `bluefin`
+- **THEN** nothing is joined, and the answer names the two places where he can: the node's command line and its web chat
 
 #### Scenario: A sign-in that does not verify
 
 - **WHEN** the token that comes back names another issuer than the entry shown, or nobody completes the sign-in within ten minutes
 - **THEN** `orgs.json` is unchanged and no sign-in is kept
+
+### Requirement: A node's operator joins an organisation in its web chat
+
+In the node's web chat, one of the node's named operators SHALL be able to join an organisation by its name in the
+directory of the node's hub. The chat SHALL show the entry's fields, its id, its source and the address the sign-in
+returns to, and SHALL open the provider only after the operator confirmed that entry. The sign-in kept SHALL be the
+node's own, as from the command line.
+
+#### Scenario: A server without a browser
+
+- **WHEN** Owen, an operator of `server`, presses "Add organisation" in its web chat on his phone, types `bluefin`, confirms the entry shown and signs in at Bluefin's provider
+- **THEN** `server` pins the entry once the proof of his sign-in verified, and its navigation lists `bluefin`
+
+#### Scenario: The entry confirmed is the entry pinned
+
+- **WHEN** the directory serves another entry for `bluefin` after Owen was shown one and before he confirmed it
+- **THEN** the sign-in is made against the entry he was shown, and no other entry is pinned
+
+#### Scenario: Nobody but an operator
+
+- **WHEN** Sam, who may use `server`'s web chat and is not one of its operators, opens it
+- **THEN** the chat offers him no way to join, and a request he sends by hand is refused in one sentence that says who can
+
+#### Scenario: Rules are off
+
+- **WHEN** `RULES` is unset on `server`
+- **THEN** its web chat offers no way to join, as its command line refuses to
+
+#### Scenario: A node on no hub
+
+- **WHEN** an operator presses "Add organisation" on a node that is connected to no hub
+- **THEN** the chat says that a name is read from a hub's directory, and that this node joins from the organisation's entry file at its command line
+
+#### Scenario: The operator's address in the organisation is another one
+
+- **WHEN** Owen is `owen@home.example` in `server`'s web chat and signs in at Bluefin's provider as `owen@bluefin.example`
+- **THEN** the join completes, and the pin names `owen@bluefin.example` as the person who joined
+
+### Requirement: A sign-in started in the web chat ends with the person who started it
+
+The node SHALL complete a sign-in started in its web chat only when the code comes back, within ten minutes and
+once, in a session of the chat person who started it. Otherwise it SHALL keep nothing and pin nothing, and SHALL
+say in one sentence that the sign-in was started by somebody else or has ended.
+
+#### Scenario: A forwarded address
+
+- **WHEN** Owen forwards the provider's address of his join to Mira, and Mira completes it in her browser
+- **THEN** `server` keeps nothing and pins nothing, whether or not Mira is signed in to its web chat
+
+#### Scenario: Too late
+
+- **WHEN** nobody completes the sign-in within ten minutes, or the bot restarted while it waited
+- **THEN** `orgs.json` is unchanged, and the page says that the sign-in has ended and where to start it again
+
+#### Scenario: The same answer twice
+
+- **WHEN** the provider's answer reaches the web chat a second time
+- **THEN** nothing changes, and the page says that this sign-in is done
+
+### Requirement: A node's operator signs the node in again in its web chat
+
+For an organisation the node holds, one of its named operators SHALL be able to sign the node in again in its web
+chat, against the entry the node pinned and never a directory. The web chat SHALL mark an organisation in which no
+sign-in of the node is in force.
+
+#### Scenario: A sign-in that could not be renewed
+
+- **WHEN** `server`'s sign-in in `bluefin` ended because the provider refused its renewal, and Owen presses "Sign in again" beside `bluefin`
+- **THEN** `server` signs in against the entry it pinned, keeps the sign-in as its own, and the mark is gone
+
+#### Scenario: Not a second join
+
+- **WHEN** Owen signs `server` in again in `bluefin`
+- **THEN** the pin and its time are unchanged, so the rules written during this stay still count
 
 ### Requirement: A pin is final
 
@@ -238,31 +317,31 @@ most five minutes before its `iat` and its newest token names the same `auth_tim
 
 ### Requirement: The authorization code comes back to the node
 
-The node SHALL receive the authorization code either at a fixed loopback address on its own machine or through the
-hub's sign-in page. The page SHALL hand the code and the state to the live connection of the node that the state
-names, SHALL store and log no code, and SHALL answer every request with the same page.
+The node SHALL receive the authorization code only at an address of its own: a fixed loopback address on its
+machine for a sign-in started at its command line, or the sign-in address of its web chat for one started there.
+The code SHALL be handed to no other party, and the hub SHALL serve no sign-in page.
+
+#### Scenario: At the command line
+
+- **WHEN** Owen runs `aven login bluefin` on his laptop
+- **THEN** the provider sends his browser to `http://localhost:8735/signin`, which listens only while that sign-in waits
 
 #### Scenario: A machine without a browser
 
-- **WHEN** Owen signs `vm` in from his phone's browser and the provider sends him to `https://hub.example/signin`
-- **THEN** the hub hands the code to `vm`'s connection, and `vm` completes the sign-in with its own PKCE verifier
+- **WHEN** Owen signs `vm` in from his phone, in `vm`'s web chat at `https://chat.vm.example`
+- **THEN** the provider sends him to `https://chat.vm.example/signin`, and `vm` completes the sign-in with its own PKCE verifier
 
 #### Scenario: A code for somebody else's sign-in
 
-- **WHEN** Eve sends her own authorization code to the page with a state that names `vm`
+- **WHEN** Eve sends her own authorization code to `vm`'s sign-in address with a state she made up
 - **THEN** `vm` drops it, because the state is not one it issued, and a matching state would still fail the PKCE check
-
-#### Scenario: The page tells nobody who is connected
-
-- **WHEN** the page is asked with a state that names a node which is not connected, or no node at all
-- **THEN** it answers the same page as when the code was handed over
 
 ### Requirement: A chat person signs in on the node from the chat
 
 `/aven login <org>` SHALL answer the person alone with a sign-in address that expires after ten minutes and works
 once. A proof the node keeps for that chat person SHALL make their membership count on that node. `/aven logout
-<org>` SHALL delete it. On a node that has not joined the organisation the verb SHALL say that the node's operator joins
-on the machine.
+<org>` SHALL delete it. On a node that has not joined the organisation the verb SHALL say that one of the node's
+operators joins it first; on a node without a web chat it SHALL say that a sign-in has no address to return to.
 
 #### Scenario: Sam's membership counts on the server
 
@@ -298,13 +377,18 @@ Where the chat reports no e-mail for the person, `/aven login` SHALL give no add
 ### Requirement: The machine's own chat is the machine's user
 
 Where the chat signs in one local person and tells nobody apart (the local sign-in link, the loopback harness),
-that person SHALL count in an organisation as the person who signed the node in at its command line, when exactly
-one did. With none or several, that person SHALL count as nobody of the organisation, and `/aven login` there SHALL
-say to sign in at the command line.
+that person SHALL count in an organisation as the person who signed the node in, at its command line or as its
+operator in its web chat, when exactly one did. With none or several, that person SHALL count as nobody of the
+organisation, and `/aven login` there SHALL say that the node's operator signs the node in.
 
 #### Scenario: A new machine's chat
 
 - **WHEN** Owen ran `aven login bluefin` on `vm`, and asks its agent in the web chat that `aven start` opened
+- **THEN** his session's asks to other nodes name him and carry the proof of that sign-in
+
+#### Scenario: Joined in the local chat itself
+
+- **WHEN** Owen joined `vm` to `bluefin` with "Add organisation" in the web chat that `aven start` opened, and then asks its agent there
 - **THEN** his session's asks to other nodes name him and carry the proof of that sign-in
 
 #### Scenario: Two people signed the node in
@@ -452,6 +536,11 @@ sends today. Joining SHALL be refused, with nothing written, while the rules are
 
 - **WHEN** `RULES` is unset and Owen runs `aven login bluefin` on `vm`
 - **THEN** it refuses before a browser opens, naming `RULES=1`, and `vm` holds no organisation
+
+#### Scenario: Rules on, no organisation yet
+
+- **WHEN** `vm` has `RULES=1`, holds no organisation, and Owen, one of its operators, opens its web chat
+- **THEN** the chat is as before but for "Add organisation" in its navigation, which only the node's operators see
 
 #### Scenario: Rules turned off later
 

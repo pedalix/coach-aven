@@ -27,7 +27,9 @@ sign-in. Consumers: blocks 3 to 7, and the vision's first story, "a new machine"
   from the context, and keeps a rule about an organisation to one stay in it.
 - **The sign-in**: authorization code with PKCE against the pinned issuer, with a `nonce` that commits to the
   organisation's id, the node's signing key and a random value, and always a fresh authentication. The code comes
-  back at a loopback address or through the hub's sign-in page. A refresh token renews it silently, for as long
+  back at an address of the node's own: a loopback address, or its web chat's sign-in address (2026-12-11: the
+  hub's sign-in page of the first design is dropped; a node's operator joins, and signs the node in again, in its
+  web chat too). A refresh token renews it silently, for as long
   as the provider lets it live. Sign-ins stay in owner-only files.
 - **A chat person signs in on the node**: `/aven login <org>` and `/aven logout <org>`, so that their membership
   counts on that node. The sign-in is kept only when the e-mail it proves is the one the chat reports for that
@@ -71,8 +73,9 @@ was made and by the bot when it renews it. They are not configuration, and the e
 - `src/chat/driver.ts` gains `emailOf(person)`: the web session's e-mail; Slack's `users.info`, a Web API method the
   driver does not call today (`users:read.email` is already in the default scopes); the `email` of the Teams
   roster member, a field the driver does not read today.
-- The hub: `hub/src/index.ts`, `hub/src/config.ts`, `hub/src/hub.ts`; one additive frame in
-  `src/messaging/protocol.ts` and `src/messaging/hubclient.ts`.
+- The hub: `hub/src/index.ts`, `hub/src/config.ts` (the directory; no page and no new frame).
+- The web chat: one page (`/signin`, `src/chat/web/server.ts`), two view models, and the sign-ins it waits for
+  in `src/org/webjoin.ts`.
 - Docs: `docs/hub.md`, `docs/runtime-config.md`, `docs/commands.md`, `docs/security.md`, `docs/rollout.md`.
 - No new dependency: `openid-client` and `node:crypto` are already there.
 - Rollout: bucket **2**, with no flag. As agent messaging is off unless configured, organisations are off unless

@@ -31,7 +31,7 @@ See `proposal.md` for why. Read in this worktree on 2026-12-10:
 **Goals**
 
 - One small proof format and one pure verifier, used for the proofs of a node's own sign-ins and of every other node's.
-- Nothing on the hub that decides: it stores entries its operator wrote and hands one code to one connection.
+- Nothing on the hub that decides: it stores entries its operator wrote, and sees no sign-in.
 - Today's behaviour, byte for byte, on an installation that holds no organisation.
 
 **Non-Goals**
@@ -99,16 +99,20 @@ organisation in which nobody ever signed in on its key); pins in `state.json` (t
 must work with the bot stopped); one secrets file (two writers); the key file (an hourly rewrite must never put the
 node's identity at risk).
 
-**D5. The code comes back at a loopback address or through the hub's sign-in page; no device grant.** Loopback is
-`http://localhost:<port>/signin`, listening only while a sign-in waits; the port is fixed and documented, because
-providers such as Cognito match a callback address exactly. The hub's page is `https://<hub>/signin`, with
-`state = <installation>.<random>`. The object sends `{"t": "signin", "state", "code" | "error"}` on the live
-connection of that installation, keeps nothing, and answers one page with `Referrer-Policy: no-referrer`, whatever
-happened. A code is worthless without the PKCE verifier, which never leaves the node; the client is public and has
-no secret. An older bot ignores the new frame. The organisation registers both addresses with its provider.
-*Rejected:* the device grant: RFC 8628 has no nonce, providers do not document carrying one, Cognito has none; a
-third path that works on some providers only. *Rejected:* a page that shows the code to paste: one more step for
-every person.
+**D5. The code comes back at an address of the node's own: loopback, or its web chat. No device grant, no page on
+the hub.** Loopback is `http://localhost:<port>/signin`, listening only while a sign-in waits; the port is fixed and
+documented, because providers such as Cognito match a callback address exactly. It serves a sign-in started at the
+command line, where the browser runs on the node's machine. A sign-in started in the node's web chat comes back at
+`<the chat's base address>/signin` (D14): a server or a container has no browser, and its web chat is the one
+address of the node that a person's browser already reaches. A code is worthless without the PKCE verifier, which
+never leaves the node; the client is public and has no secret. The organisation registers the loopback address
+once, and the sign-in address of each web chat that joins. *Rejected:* the device grant: RFC 8628 has no nonce,
+providers do not document carrying one, Cognito has none; a third path that works on some providers only.
+*Rejected:* a page that shows the code to paste: one more step for every person. *Rejected on 2026-12-11, before
+any of it was built:* a sign-in page on the hub that hands the code to the node's live connection (the first
+design). It was one address per organisation for every node, and a way in for a node with no web chat; but the hub
+would carry people's sign-ins, where it is a relay and a directory, and a sign-in belongs where the node's people
+already are: in its chat. What that costs is under *Risks*.
 
 **D6. A person is the verified e-mail; groups come from the entry's claim.** The web chat's rule
 (`identityOf`): an absent `email_verified` counts (Entra sends none), `false` does not. Lower-cased; the same name as
@@ -138,12 +142,13 @@ redirect and scopes given by the caller, and returns the ID token and the refres
 web chat calls it as before. *Rejected:* a second module that imports `openid-client`.
 
 **D9. A chat person signs in with the verb of the command line, and only as themselves.** `/aven login <org>`
-answers privately with the hub page's sign-in address; the state is tied to the chat identity, lives ten minutes and
-works once. The node keeps the proof under that identity only when the proof's e-mail equals, lower-cased, the
-e-mail the chat reports for it; otherwise it keeps nothing, and the page and the chat say so without naming either
-address. Without that match, a forwarded address hands the forwarder another person's proof, in one click where the
-provider has single sign-on. Where the chat reports no e-mail, the verb gives no address. Block 3's check asks for
-that identity's facts. What each surface reports today (read 2026-12-10):
+answers privately with a sign-in address of the node's web chat (D5; a node without a web chat gives none and says
+so); the state is tied to the chat identity, lives ten minutes and works once. The node keeps the proof under that
+identity only when the proof's e-mail equals, lower-cased, the e-mail the chat reports for it; otherwise it keeps
+nothing, and the page and the chat say so without naming either address. Without that match, a forwarded address
+hands the forwarder another person's proof, in one click where the provider has single sign-on. Where the chat
+reports no e-mail, the verb gives no address. Block 3's check asks for that identity's facts. What each surface
+reports today (read 2026-12-10):
 
 - **Web**: under `WEB_AUTH=oidc`, the session's e-mail from the chat's own provider, an unverified one already
   dropped (`identityOf`, `src/chat/web/oidc.ts`; `Session.email`, `src/chat/web/auth.ts`). Under `link` and `none`
@@ -159,32 +164,32 @@ that identity's facts. What each surface reports today (read 2026-12-10):
 One driver method, `emailOf(person)`, answers for all three. *Rejected:* the word "link", which is block 4's name for
 the channel between nodes; an e-mail the person types, which anyone can type.
 
-**D10. Join, leave, and a project's organisation.** Both are the command line's, on the node's machine, and need
-no running bot. Join: show the entry, verify the sign-in's proof, write its file, and write the pin last, with the
-time. The pin is the commit point: a stop before it leaves no context. Leave, which only the node's own operator
-starts, with block 4's `aven logout <organisation>`: delete the sign-ins, then the pin; a stop between the two
-leaves a context nobody is signed in to, and leaving again completes. Neither writes a rule. What the organisation's
-operators may see is a rule block 3 derives from the context, and a written rule that names the organisation counts
-only while the node holds it and was written during the present stay (the pin's `at`), so the table takes the
-others back, on the journal, when it next reads the contexts. Invariant 10 (`rulesKeepToTheirPin`) holds over the
-rules that count at every moment, and a later join of the same name starts clean, whether or not the bot ran in
-between. In the chat, `/aven logout <org>` is the chat person's own sign-in only. A project that names an
-organisation the node has not joined loads: without a pin nothing of that organisation is believed, so refusing
-would only force an order on joining and editing. The surface block 4 calls: `join(source, redirect)`,
-`signIn(org, redirect)`, `signOut(org, for)`, `leave(org)`, `proofFor(org, person?)`, `signInsOf(org)`,
-`orgId(entry)`, and `readContexts()` on the bot's side. *Rejected:* joining and leaving through the running bot,
-writing and taking back rules as they go (the first draft: a fresh machine has no bot yet, and block 2 would need
-block 3's journal).
+**D10. Join, leave, and a project's organisation.** Both are acts of the node's own operator. The command line does
+both, on the node's machine, and needs no running bot; the node's web chat joins too (D14). Join: show the entry,
+verify the sign-in's proof, write its file, and write the pin last, with the time. The pin is the commit point: a
+stop before it leaves no context. Leave, which only the node's own operator starts, with block 4's `aven logout
+<organisation>`: delete the sign-ins, then the pin; a stop between the two leaves a context nobody is signed in to,
+and leaving again completes. Neither writes a rule. What the organisation's operators may see is a rule block 3
+derives from the context, and a written rule that names the organisation counts only while the node holds it and was
+written during the present stay (the pin's `at`), so the table takes the others back, on the journal, when it next
+reads the contexts. Invariant 10 (`rulesKeepToTheirPin`) holds over the rules that count at every moment, and a
+later join of the same name starts clean, whether or not the bot ran in between. In the chat, `/aven logout <org>`
+is the chat person's own sign-in only. A project that names an organisation the node has not joined loads: without a
+pin nothing of that organisation is believed, so refusing would only force an order on joining and editing. The
+surface block 4 calls: `join(source, redirect)`, `signIn(org, redirect)`, `signOut(org, for)`, `leave(org)`,
+`proofFor(org, person?)`, `signInsOf(org)`, `orgId(entry)`, and `readContexts()` on the bot's side. *Rejected:* a
+join that needs the running bot (a fresh machine has no bot yet, so the command line stays), and a join or a leave
+that writes or takes back rules as it goes (block 2 would need block 3's journal).
 
-**D11. No flag: off unless the node holds an organisation.** Agent messaging is off unless configured, and this
-is the same: without `orgs.json` the bot reads no sign-in, offers no verb, draws no Home line and writes no fact.
-What turns it on is the operator's act of joining, which needs `RULES=1`: an organisation's people reach a node
-only through its rules, and rules need the node's operators named. `join` refuses without it, before a browser
-opens, and a node whose rules are turned off later counts no organisation until they are on again, deleting
-nothing: that is the way to switch everything off for a while. Moving `orgs.json` aside is leaving.
-The hub's part needs no flag either: `orgs` is optional, `/orgs/<name>` answers 404 without it, and the page hands
-frames that an older bot ignores. *Rejected:* a flag `ORGANISATIONS`: a second switch beside the act of joining,
-and a ledger row to retire for something no installation gets unasked.
+**D11. No flag: off unless the node holds an organisation.** Agent messaging is off unless configured, and this is
+the same: without `orgs.json` the bot reads no sign-in, offers no verb, draws no Home line and writes no fact; the
+one thing a node with `RULES=1` shows before its first join is "Add organisation", to its operators (D14). What
+turns it on is the operator's act of joining, which needs `RULES=1`: an organisation's people reach a node only
+through its rules, and rules need the node's operators named. `join` refuses without it, before a browser opens, and
+a node whose rules are turned off later counts no organisation until they are on again, deleting nothing: that is
+the way to switch everything off for a while. Moving `orgs.json` aside is leaving. The hub's part needs no flag
+either: `orgs` is optional, and `/orgs/<name>` answers 404 without it. *Rejected:* a flag `ORGANISATIONS`: a second
+switch beside the act of joining, and a ledger row to retire for something no installation gets unasked.
 
 **D12. An organisation's name and id.** A name is `[a-z0-9-]{1,32}` and none of the first words of block 3's rule
 text (`slack`, `teams`, `web`, `mcp`, `nodes`, `tool`, `session`, `project`, `context`, `node`), so `<org>:<e-mail>`
@@ -198,12 +203,52 @@ joining. *Rejected:* a hash of name, issuer and client id (the first draft: it l
 who operates and for how long to whoever served the entry); the name alone.
 
 **D13. The machine's own chat is the machine's user.** Under `WEB_AUTH=link`, and `none` on its loopback listener,
-the chat signs in one local person and tells nobody apart. That person counts, toward other nodes, as the person
-who signed the node in at its command line when exactly one did, the same answer the command line gives without
-`--as`; with none or several the chat's sessions act for nobody of the organisation, and `/aven login` says to sign
-in at the command line. This is what makes the vision's first story work in the chat `aven start` opens. It is the
-node's own word about its own chat, the same trust as `Local`. *Rejected:* a browser sign-in from the local chat
-too (a second sign-in of the same person on the same machine, to prove what the machine's operator already said).
+the chat signs in one local person and tells nobody apart. That person counts, toward other nodes, as the person who
+signed the node in at its command line when exactly one did, the same answer the command line gives without `--as`;
+with none or several the chat's sessions act for nobody of the organisation, and `/aven login` says that the node's
+operator signs the node in. A join or a sign-in that this chat's operator makes in it is such a sign-in of the node
+(D14), so the rule needs no second case. This is what makes the vision's first story work in the chat `aven start`
+opens. It is the node's own word about its own chat, the same trust as `Local`. *Rejected:* a sign-in of the local
+chat's person as a chat identity too (a second sign-in of the same person on the same machine, to prove what the
+machine's operator already said).
+
+**D14. The node's web chat joins and signs the node in.** For one of the web chat's named operators
+(`WEB_OPERATORS`; under `link` also the one local person), on a node with `RULES=1` (D11) that has a hub
+(`HUB_URL`). The navigation's "Add organisation" asks for the name. The bot reads the entry once from its hub's
+directory and holds it, for that person and ten minutes; the chat shows what the command line shows (the six
+fields, the id, the source) and the address the code returns to, which is the address the organisation's provider
+must list. On confirmation the bot begins the sign-in against the entry it holds, and the browser goes to the
+provider. The provider's answer arrives at `GET <base>/signin`, a page of the chat behind its session (the session
+cookie is `SameSite=Lax`, so the redirect carries it). The bot takes the answer only in a session of the person who
+started that sign-in, once, within its ten minutes. From there it is `join` as at the command line: the proof
+verified, the sign-in kept, the pin written last, the contexts read again as after the command line's notice, and
+the chat's Home with one sentence. Waiting sign-ins live in memory: a restart ends them, and the page says to start
+again.
+
+- **The sign-in is the node's own**, kept in the same file as the command line's (`for: 'cli'`); `aven status`
+  words both "by the node's operator". So D13 covers a local chat without a second case, and the pin's `by` is the
+  proven e-mail. It need not be the operator's address in the chat: the right to join is the node's, given to its
+  named operators, and the organisation's part is the proof. D9's match is about a chat person's own sign-in.
+- **The binding is the person, not the cookie.** Owen may start on his laptop and finish on his phone, signed in
+  to the chat on both. Mira's session, or no session, completes nothing: without that person's session the answer
+  is not read.
+- **Signing in again** is the same trip with `signIn`, against the pin. It is in the chat because a node in a
+  container has no other way to replace a sign-in its provider stopped renewing, short of leaving, which would
+  end the stay and the rules written in it.
+- **In code:** a third `Redirect` beside `loopback()` (its `receive` resolves when the chat's server hands it the
+  answer for its state) and a `Source` form for an entry already shown, so `join` and `signIn` in
+  `src/org/node.ts` run as they are; the waiting sign-ins and their sentences in one module with no HTTP in it
+  (`src/org/webjoin.ts`); one route and two view models in `src/chat/web/`.
+- **Not in the chat:** leaving (`aven logout <organisation>` needs no browser, in a container either); the
+  entry-file form (`--entry`); a node's first contact with a hub, which is its configuration (`docs/hub.md`).
+  **Not in Slack or Teams:** there is no session of the node to bind the answer to, and the address the code needs
+  is the web chat's anyway. Their answer names the command line and the web chat.
+
+*Rejected:* the hub's page (D5). *Rejected:* publishing a container's loopback port and forwarding it over SSH: it
+serves one operator at a terminal, not a phone, and every installation would publish a second port. *Rejected:* an
+entry pasted into the dialog: the file form stays the command line's until somebody needs it. *Rejected:* the join
+kept under the operator's chat identity: the node's own sign-in would then depend on who clicked, and a local
+chat's person would need D13 said twice.
 
 ## New words
 
@@ -223,7 +268,7 @@ tests of tasks 2, 5, 6 and 7 carry the stories' names.
 
 | Model (guard, invariant, story) | Requirement(s) |
 |---|---|
-| `join`: the node's own operator (`joinNeedsTheOperatorTest`) | A node joins an organisation on its own machine |
+| `join`: the node's own operator (`joinNeedsTheOperatorTest`) | A node joins an organisation by its own operator's act; A node's operator joins an organisation in its web chat; A node's operator signs the node in again in its web chat |
 | `join`: `not(hasCtx)` (`rejoinTest`); `signIn` reads `pinOf` (`pinnedOnceTest`) | A pin is final |
 | `join` with `direct` (`directLoginTest`) | An organisation can be connected directly |
 | `join` writes the see rule | block 3: Holding an organisation lets its operators see its context |
@@ -234,7 +279,7 @@ tests of tasks 2, 5, 6 and 7 carry the stories' names.
 | `provenGroups`: `person == p` (one person with another's sign-in) | A proof names one person and their groups; Member nodes and proven groups |
 | `proves`: a sign-in in force, whatever its groups (`shareNeedsHerSignInTest`) | Member nodes and proven groups |
 | `accepts`, `hasCtx`, `pinOf`; `newMachineTest`, first two steps | Member nodes and proven groups; A project names at most one organisation |
-| `signIn` by anybody (`chatSignInTest`; `phishedSignInTest`, R2) | A chat person signs in on the node from the chat; A chat sign-in proves the chat person's own e-mail; The machine's own chat is the machine's user; A node renews ... (a rogue node renews too); Member nodes and proven groups |
+| `signIn` by anybody (`chatSignInTest`; `phishedSignInTest`, R2) | A chat person signs in on the node from the chat; A chat sign-in proves the chat person's own e-mail; A sign-in started in the web chat ends with the person who started it; The machine's own chat is the machine's user; A node renews ... (a rogue node renews too); Member nodes and proven groups |
 | `leave`: the node's own operator (`leaveNeedsTheOperatorTest`) | Leaving ends the context |
 | The model's `leave` drops every rule naming the organisation, as who or as the context it is about, then the pin (`leaveTakesItsRulesTest`, `leaveTakesTheContextsRulesTest`) | Leaving ends the context (the pin, and no rule written); block 3: A rule about an organisation lasts one stay in it (its table takes such rules back when it reads the contexts) |
 | Invariant 10 `rulesKeepToTheirPin` | block 3: A rule about an organisation lasts one stay in it; its `allow` refuses an organisation the node does not hold (`ruleNeedsItsOrganisationTest`) |
@@ -244,6 +289,9 @@ tests of tasks 2, 5, 6 and 7 carry the stories' names.
 | Invariant 3 `hubAdmitsNobody` | A proof is believed only when ...; The provider's keys ...; A pin is final |
 | Invariant 5 `removalIsBounded` | A proof is believed only when ... (counted from the newest token); A node renews ... |
 | Invariant 6 `organisationsDoNotMix`, the facts' part | Contexts on one node stay apart |
+
+The web chat's join and sign-in are the model's `join` and `signIn` by the node's own operator: D14 adds no guard,
+only a second place where that operator acts.
 
 Coarser in the model: a person is one name everywhere, where D9 and D13 tie a chat's person to a proven one; a
 sign-in is one value, where D2a tells a first token from a renewed one; an organisation is one value, where D12
@@ -256,10 +304,11 @@ makes it the whole entry.
   its issuer's host are shown before the browser opens; the direct form avoids the directory.
 - **R2, as wide as the provider lets it be.** A rogue node holding a person's sign-in renews it for as long as the
   provider lets the refresh token live (days or months, per provider), not only for the sign-in's hours. → The
-  organisation bounds it at its provider: refresh-token lifetime, sign-in frequency, revoking the person's
-  sessions. CoachAven adds no second clock; the docs say so. A forwarded chat sign-in address does not feed R2: the
-  e-mail must match (D9). Nor does a token taken from another node's proof: its `auth_time` differs (D2a), unless
-  the provider ignored `prompt=login` and both sign-ins fell within the same five minutes.
+  organisation bounds it at its provider: refresh-token lifetime, sign-in frequency, revoking the person's sessions.
+  CoachAven adds no second clock; the docs say so. A forwarded chat sign-in address does not feed R2: the e-mail
+  must match (D9). Nor does a forwarded join: it ends only with the person who started it (D14). Nor does a token
+  taken from another node's proof: its `auth_time` differs (D2a), unless the provider ignored `prompt=login` and
+  both sign-ins fell within the same five minutes.
 - **A provider without `auth_time`, or whose refreshed tokens lack it,** gives no sign-in, or one that ends after
   the sign-in's hours without renewing. → The docs' provider table says what each needs; the canary proves one.
 - **R4 rests on the provider.** Removal is bounded only if the provider refuses a refresh for a disabled account.
@@ -274,13 +323,20 @@ makes it the whole entry.
   the runbook for moving an installation says so.
 - **No deny.** A node is out of the organisation only when nobody of it is signed in there. → To take a node out,
   revoke the sessions of whoever signed in on it, at the provider.
-- **The sign-in page can be flooded**, and each request wakes the object. → Nodes drop states they did not issue;
-  rate limits in front of the route are the hub operator's.
+- **A node that joins needs a web chat its operator's browser reaches, or a browser on its own machine.** The
+  hub's page would have served a node with neither, and would have been one address per organisation; now the
+  organisation's provider lists the sign-in address of every web chat that joins. → A node with only Slack or
+  Teams turns its web chat on for its operators (`WEB_ALLOW`); the confirmation shows the exact address to list.
+- **`/signin` is one more page of a public chat.** → It reads an answer only in a session of the person who started
+  a waiting sign-in; every other request gets one page and changes nothing, and a state the node did not issue is
+  dropped before anything is exchanged.
 - **Clocks now matter to the minute.** → The bot's existing warning (`hub.clock.skew`, 30 s) names the problem.
 - **`HUB_CONFIG` grows with entries**, and Cloudflare limits a secret's size (not measured here).
 - **Provider set-ups are read, not tried.** Which redirect addresses a public client may register differs per
   provider (Entra's rules for an `https` address on a public client were not checked). → The canary proves one
-  provider; the docs name only what was tried.
+  provider; the docs name only what was tried. Nor was it tried whether a provider takes an `http` loopback address
+  under another host name than `localhost`: a local chat that joins sets its base address to
+  `http://localhost:<port>`.
 - **A chat sign-in trusts the chat's e-mail.** The match is only as good as the e-mail the chat reports: Slack's
   profile, the Teams roster, the web chat's provider. → It is the node's own chat, the same trust as `Local`; a
   surface that reports none refuses the verb.
@@ -291,9 +347,10 @@ makes it the whole entry.
 
 1. Merge: nothing changes. The hub parses every existing configuration as before; `/orgs/<name>` answers 404.
 2. Deploy the hub with an entry for a test organisation on a test provider (a Cognito pool), fictional names only.
-3. Canary, on a node with `RULES=1`: join through block 4's `aven login`; a chat person signs in; a second node
-   verifies both; a renewal past half the lifetime; the test account disabled, then its sign-in lapsing within
-   `signInHours`; a leave. Each step's log line read by hand.
+3. Canary, on a node with `RULES=1`: join through block 4's `aven login`; a second node, in a container, joins from
+   its web chat, and its address forwarded to another person completes nothing; a chat person signs in; each node
+   verifies the other's proofs; a renewal past half the lifetime; the test account disabled, then its sign-in
+   lapsing within `signInHours`; a leave. Each step's log line read by hand.
 4. Rollback: unset `RULES` and restart: the node counts no organisation, nothing is deleted, and setting it again
    restores every context with its rules. Leaving for good is `aven logout <organisation>`. The hub's `orgs` key
    can stay.
@@ -305,3 +362,7 @@ Ledger row: bot bucket 2, off unless the node holds an organisation, joining nee
 1. Is the verified e-mail the right name for a person in an organisation whose provider sends no `email` (some
    Entra tenants), or should those entries name `preferred_username`? The chat match (D9) would then compare
    against a Teams roster's `userPrincipalName`.
+2. D9's e-mail match for a person of the web chat. Once a sign-in ends only in a session of the person who
+   started it (D14), the match adds nothing there, and it refuses a person whose address in the chat is another
+   one than in the organisation: an operator's own case on a personal node behind another provider. To settle when
+   the chat sign-in is built (5.5, 7.2): keep the match for Slack and Teams, bind by the session in the web chat.

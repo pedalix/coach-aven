@@ -127,8 +127,9 @@ things without saying who may use them.
   part of the identity system at all.
 - A **person leaves** when their account is disabled at the provider. Nobody is told; the sign-ins
   made before run out.
-- A **node joins** an organisation with the first sign-in made at its command line, by one of its
-  own operators, and **leaves** by `aven logout`, whether or not its bot runs. Neither writes a
+- A **node joins** an organisation with the first sign-in made by one of its own operators: at
+  its command line, whether or not its bot runs, or in its web chat (specified, not built yet),
+  which is the way for a server or a container. It **leaves** by `aven logout`. Neither writes a
   rule. While a node holds an organisation, that organisation's operators may see its context
   there, and no more. A rule about an organisation lasts one stay in it, so whoever stands behind
   that name the next time starts from nothing.
@@ -215,14 +216,14 @@ that the tasks can be put in an order.
 | # | Change | Tasks | Need no other block | Waits for |
 |---|---|---|---|---|
 | 1 | `agent-inventory` | 25 | 25 | nothing |
-| 2 | `organisation-membership` | 35 | 34 | block 4 |
+| 2 | `organisation-membership` | 41 | 40 | block 4 |
 | 3 | `session-authority` | 30 | 27 | block 1, block 2 |
-| 4 | `node-login` | 34 | 25 | block 1, block 2, block 3 |
+| 4 | `node-login` | 33 | 24 | block 1, block 2, block 3 |
 | 5 | `shared-tools` | 30 | 16 | block 1, block 2, block 3, block 4 |
-| 6 | `chat-write-path` | 41 | 20 | block 1, block 2, block 3, block 4, block 5 |
+| 6 | `chat-write-path` | 44 | 23 | block 1, block 2, block 3, block 4, block 5 |
 | 7 | `shared-sessions` | 28 | 19 | block 2, block 3, block 4 |
 
-On 2026-12-10: 223 tasks, 166 of which need no other block. Which task completes which
+On 2026-12-11: 231 tasks, 174 of which need no other block. Which task completes which
 interface, and which of the other 57 wait for it, is in
 [`openspec/model/README.md`](../openspec/model/README.md#the-tasks-across-the-blocks).
 
@@ -252,14 +253,14 @@ interface, and which of the other 57 wait for it, is in
 | A node's operators write the rules of everything on their node, a session included. To enter somebody's session they first write a rule that its owner can read: `rules` lists every rule that reaches a thing, and a session's owner always reads those that reach the session. | Proposed. |
 | Rules are turned on only where the node's operators are named. | Proposed. |
 | A session no person opened (a routine's, a poller's, another agent's task) acts for nobody. Its node's operators may give it a rule without an end; every other rule for one session ends within four hours. | Proposed. |
-| A node joins and leaves on its own machine, with or without a running bot, and neither writes a rule. A rule names only an organisation the node holds, and lasts one stay in it. No rule falls with the right of whoever wrote it. | Proposed. |
+| A node joins and leaves by an act of its own operator: at its command line, with or without a running bot, and joining also in its web chat, where the code of the sign-in comes back. *Rejected:* a sign-in page on the hub: the hub stays a relay and a directory. Neither writes a rule. A rule names only an organisation the node holds, and lasts one stay in it. No rule falls with the right of whoever wrote it. | Proposed. |
 | Nodes verify a sign-in themselves, against the provider each pinned. *Rejected:* an organisation key held by one "home" node: it rebuilds what the provider already does and needs that node to be up. | Proposed. |
 | An organisation's operators are a group at its provider, checked by each node. The hub keeps no list of rights. | Proposed. |
 | The sign-in is the provider's ordinary browser sign-in, bound to the node's key, and always a fresh authentication. It is good for twelve hours and renews silently; a renewal counts only with the first token's time of authentication. That lifetime is the only removal clock. | Proposed. |
 | The organisation's entry is shown at the first sign-in and pinned. An organisation is its whole entry: its id is a hash of every field, so a changed entry is another organisation. Only the node's own operator signs a node in. | Proposed. |
 | The organisations a node pinned and its sign-ins are the node's state: not configuration, not exported. | Proposed. |
 | The hub's directory is written by the hub's operator. Nobody registers an organisation over the network. | Proposed. |
-| A chat person's sign-in counts only when the provider proved the e-mail the chat knows them by. The one local person of a machine's own chat is whoever signed the node in at its command line. | Proposed. |
+| A chat person's sign-in counts only when the provider proved the e-mail the chat knows them by. The one local person of a machine's own chat is whoever signed the node in, when exactly one person did. | Proposed. |
 | The nodes of one organisation find each other in a list at the hub, and being listed proves nothing: every ask carries the proof of a sign-in on the sending node, and the receiver keeps nothing about people. A name keeps the key it was first proved with, and a rule names another node only after that. A newcomer introduces itself once; after that the proofs travel with the asks. | Proposed. |
 | A member node may put one question before it asks: what do you open to my node. It is answered from the rules and needs none. | Proposed. |
 | While a node holds an organisation, its operators may see its context there: a rule read from the context, like those read from the configuration. Letting them change it is a rule the node's owner writes. | Proposed. |

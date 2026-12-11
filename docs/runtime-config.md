@@ -998,14 +998,15 @@ file per sign-in (directory 0700, file 0600). Neither is in the ops repository, 
 carry neither: they are true of this machine and its key only, so a rebuilt box joins again with `aven login`.
 
 **Signing in.** The sign-in is the authorization code with PKCE against the entry's issuer, a fresh login each time,
-asking for `openid email`, and `offline_access` where the provider's discovery document lists it. The code comes back
-to `http://localhost:8735/signin` (the port is fixed: `SIGNIN_PORT` in `src/org/node.ts`), which listens on loopback
-only while a sign-in waits, ten minutes at most. So the browser runs on the node's machine: the hub's sign-in page,
-for a browser elsewhere, is not built yet. On a server, forward the port from the machine your browser runs on before
-you open the address: `ssh -L 8735:localhost:8735 server.example`. Inside the quickstart's container the port cannot
-be reached from outside, so a sign-in cannot finish there yet. The node renews a sign-in at half its lifetime for as
-long as the provider renews it, and tells the operators when one made at the command line has an hour left without a
-renewal, and when it lapsed.
+asking for `openid email`, and `offline_access` where the provider's discovery document lists it. The code comes
+back to `http://localhost:8735/signin` (the port is fixed: `SIGNIN_PORT` in `src/org/node.ts`), which listens on
+loopback only while a sign-in waits, ten minutes at most. So the browser runs on the node's machine. For a browser
+elsewhere the plan is to join in the node's own web chat, the code coming back at the chat's address (OpenSpec
+`organisation-membership`, D14: specified, not built yet). On a server, forward the port from the machine your
+browser runs on before you open the address: `ssh -L 8735:localhost:8735 server.example`. Inside the quickstart's
+container the port cannot be reached from outside, so a sign-in cannot finish there yet. The node renews a sign-in
+at half its lifetime for as long as the provider renews it, and tells the operators when one made at the command
+line has an hour left without a renewal, and when it lapsed.
 
 **A project's `organisation` field** names the one organisation whose context holds the project, by the name the node
 joined it under: `"organisation": "bluefin"`. It gives nobody anything by itself. Only such a project may plug in

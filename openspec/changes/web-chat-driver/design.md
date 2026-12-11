@@ -156,6 +156,31 @@ it: a reader could not tell which thread the answer landed in (feedback from the
   is never unread, so a new browser, or the first load after this shipped, shows no backlog. The seen map keeps its
   newest 1000 entries.
 
+## Organisations in the navigation (2026-12-11)
+
+Asked for when the first nodes were about to join organisations: where an organisation shows in the chat, and where
+its operator adds one. The join itself is `organisation-membership` D14; this is the chat's side of it.
+
+- **Groups, not a switcher.** The sidebar lists one group per organisation the node holds, by name, then the node's
+  own projects under the node's name. A group is the organisation's name and, under it, the room and the private
+  conversation of each of its projects (a project names at most one organisation). *Rejected:* one button per
+  organisation, as chat clients switch workspaces: a switcher hides the other organisations' unread and adds a
+  state to every page; with a handful of organisations a list shows all of it at once. *Rejected:* a page per
+  organisation: nothing to put on it yet (other nodes' listings and shared sessions are other changes).
+- **Server-rendered `<details>`, state in the browser.** `layout` (`pages.ts`) renders the groups; which ones are
+  collapsed is kept in `localStorage` beside `aven.since` and applied by `app.js` before the first paint. No
+  route, and no preference stored on the node. A collapsed group's heading carries the sum of its links' unread,
+  from the numbers those links carry (`unread.ts`), kept live by the stream's `side` events.
+- **No organisation, no change.** A node that holds none renders today's two lists byte for byte, and so does
+  every node with `RULES` unset; the recorded pages pin it.
+- **The two buttons** open `organisation-membership`'s dialogs: "Add organisation" under the last group, for the
+  node's operators where rules are on; "Sign in again" beside an organisation in which no sign-in of the node is
+  in force. The mark on that heading is for everybody: it says why asks to that organisation's nodes carry no
+  proof.
+- **An organisation with no project** shows one line that names the registry field which puts a project there.
+- **Nothing crosses.** The groups are a way to find a room. What a session of one organisation may reach in
+  another is the rules' answer (`session-authority`), and a project stays in one organisation.
+
 ## Risks / Trade-offs
 
 - [XSS through agent output] → D4: no raw HTML, link allow-list, CSP, escaping templates, hostile-input tests; a security review (`/security-review`) before the first shared deployment.
