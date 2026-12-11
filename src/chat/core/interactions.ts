@@ -15,6 +15,7 @@ import type { Config } from '../../config.js';
 import type { Store } from '../../state.js';
 import { resolveBySlug, teamProjects, type ProjectConfig, type RegistryRef } from '../../projects.js';
 import { normalizeTenant } from '../../teamkeys.js';
+import { personOf } from '../../ruletable.js';
 import { keyFor } from '../surfaces.js';
 import type { ChatDriverName } from '../drivers.js';
 import type { TurnEngine } from '../../turn.js';
@@ -52,6 +53,9 @@ export interface InteractionDeps {
   operate?: Operate;
   // Where a project's own conversation is, for a grant pressed on the Home (operator-controls D7).
   projectConv?: (d: ChatDriver, project: ProjectConfig, tenant: string | undefined) => Promise<string | undefined>;
+  // With RULES=1 only: this surface's own name, as the rules name its people (`slack:U0MIRA`) — who pressed a risky
+  // call's Approve or Refuse (session-authority D7). Absent: no call ever waits for an approval.
+  rules?: { surface: ChatDriverName };
 }
 
 export type ActionHandler = (a: ChatAction, d: ChatDriver) => Promise<void>;
@@ -396,8 +400,18 @@ export function createInteractions(deps: InteractionDeps): Interactions {
 
     // Option control → toggle/select; single-select resolves on click, multi on Submit.
     answer_q: async (a, d) => {
-      if (!(await cleared(a, d))) return; // answering steers the running turn
       const v = parse<{ qid: string; qi: number; oi: number }>(a.value);
+      // A risky call's approval (session-authority D7) is no agent's question: pressing either button is an `approve`
+      // ask on the session, which the node's authority decides — the drive gate neither lets it through nor stops it —
+      // and a person who may not is told so, alone. The engine answers undefined for any other question.
+      const approval = v && deps.rules && a.actor.user
+        ? engine.questions.answerApproval?.(v.qid, personOf(deps.rules.surface, a.actor.tenant, a.actor.user, homeTeamId), v.oi)
+        : undefined;
+      if (approval) {
+        if (!approval.ok) await d.reply(a, { kind: 'text', text: approval.why }, { replace: false }).catch(() => {});
+        return;
+      }
+      if (!(await cleared(a, d))) return; // answering steers the running turn
       if (!v) return;
       const entry = engine.questions.get(v.qid);
       if (!entry || entry.done) {

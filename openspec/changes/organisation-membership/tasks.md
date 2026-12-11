@@ -132,7 +132,7 @@
       person's own sign-in → `src/org/chat.test.ts`, story tests `joinNeedsTheOperatorTest` (the chat joins
       nothing) and `leaveNeedsTheOperatorTest` (nor leaves); on a node that holds none both verbs are unknown, as
       today
-- [ ] 7.3 The machine's own chat: where the driver says its chat has one local person, that person's asks carry the
+- [x] 7.3 The machine's own chat: where the driver says its chat has one local person, that person's asks carry the
       proof of the one command-line sign-in, and of none when nobody or several signed in there → tests in
       `src/org/node.test.ts`: one, none, two
 - [ ] 7.4 The Home tab (`homeBlocks`, `src/chat/slack/blocks.ts`): the two verbs and the node's organisations, only

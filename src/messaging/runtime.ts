@@ -8,6 +8,13 @@
 //      messaging only) — the service, the recovery of deliveries, the minute tick.
 // An installation without any `messaging` configuration and without HUB_URL registers no tool, opens
 // no connection and has nothing to recover: the service exists but nothing reaches it.
+//
+// The link between nodes (OpenSpec `node-login`, task 5.3), when the plane built one (`RULES=1`): attached
+// here to the node's key file, its pins and the transport of its envelopes — the hub client, or, between
+// nodes of one process, the local transport. On the hub, while the node holds an organisation, every
+// delivered envelope goes through the link's receiver order before the service: a `do` or a `done` is the
+// link's and never reaches it; an agent message does, after steps 4 and 5. Without the link, or in no
+// organisation, `do` and `done` reach the service's fallback (a warning and an ack), as today.
 import type { ChatDriverName } from '../chat/drivers.js';
 import type { Server } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -20,7 +27,8 @@ import type { RegistryRef } from '../projects.js';
 import type { Store } from '../state.js';
 import type { TurnDeps, TurnEngine } from '../turn.js';
 import { applyHubReports, HubClient, type SocketFactory } from './hubclient.js';
-import { LocalTransport } from './local.js';
+import { LocalTransport, type LocalNodes } from './local.js';
+import type { NodeLink } from './nodelink.js';
 import { droppedPeers, endTasksWithPeer, loadPeers, peersPath, type Peers } from './peers.js';
 import type { KeyFile } from './seal.js';
 import { createMessaging, type Messaging } from './service.js';
@@ -45,6 +53,8 @@ export interface MessagingRuntime {
   recover(recovering: Map<string, Promise<void>>): void;
   /** `/aven reload`: re-read hub.peers.json and the acceptance of open tasks; what changed, in words. */
   reload(): string[];
+  /** The node's organisations changed (the plane read them again): list it again, or withdraw its listing, at the hub. */
+  orgsChanged(): void;
   /** `/aven asks` (D17), for the commands. */
   asks: { enabled(): boolean; list(): string; transcript(taskId: string): string; cancel(taskId: string, by: string): string };
   /** Whether any project has a `messaging` block (the Home tab's messaging lines, the verb). */
@@ -54,7 +64,21 @@ export interface MessagingRuntime {
   stop(): void;
 }
 
-export function messagingRuntime(o: { cfg: Config; store: Store; reg: RegistryRef; home: () => string | undefined; platform: ChatDriverName; shadowDir?: string; /** Tests: the hub client's socket. */ socket?: SocketFactory }): MessagingRuntime {
+export function messagingRuntime(o: {
+  cfg: Config;
+  store: Store;
+  reg: RegistryRef;
+  home: () => string | undefined;
+  platform: ChatDriverName;
+  shadowDir?: string;
+  /** The link between nodes (`createNodeLink`), with `RULES=1`. */
+  link?: NodeLink;
+  /** Tests: the hub client's socket. */
+  socket?: SocketFactory;
+  /** Tests: nodes in one process, without a hub: their local transports by name, and this node's key file. */
+  localNodes?: LocalNodes;
+  keys?: KeyFile;
+}): MessagingRuntime {
   const ref: { current?: Messaging } = {};
   const shadow = shadowDriver({ dir: o.shadowDir ?? shadowDirDefault() });
   const env = o.cfg.messaging;
@@ -84,18 +108,22 @@ export function messagingRuntime(o: { cfg: Config; store: Store; reg: RegistryRe
     start({ engine, driverFor, usageLog, tz }) {
       // The skills a project's card offers come from the skills scanner's fact (src/skills.ts, agent-skills).
       const facts = new FactStore();
-      const local = new LocalTransport(o.store.messagingRecords('local'), { installation: env.installation, onHandlerError: (seq, e) => log.error(`agent messaging: local delivery ${seq}: ${e instanceof Error ? e.message : String(e)}`) });
+      const local = new LocalTransport(o.store.messagingRecords('local'), { installation: env.installation, onHandlerError: (seq, e) => log.error(`agent messaging: local delivery ${seq}: ${e instanceof Error ? e.message : String(e)}`), ...(o.localNodes ? { nodes: o.localNodes } : {}) });
       localRef.current = local;
       if (env.hubProblem) log.error(`agent messaging: ${env.hubProblem} — the hub client does not start; messaging inside this installation keeps working`);
+      let keys: KeyFile | undefined = o.keys;
       if (env.hub) {
-        let keys: KeyFile | undefined;
+        keys = undefined;
         try {
           keys = JSON.parse(readFileSync(env.hub.keyPath, 'utf8')) as KeyFile;
         } catch (e) {
           log.error(`agent messaging: HUB_KEY_PATH ${env.hub.keyPath} unreadable (${e instanceof Error ? e.message : String(e)}) — run \`orch hub keygen\`; the hub client does not start`);
         }
-        if (keys) hub = new HubClient({ url: env.hub.url, installation: env.installation, keys, peers: () => peers.current, store: o.store.messagingRecords('hub'), ...(o.socket ? { socket: o.socket } : {}) });
+        if (keys) hub = new HubClient({ url: env.hub.url, installation: env.installation, keys, peers: () => peers.current, store: o.store.messagingRecords('hub'), ...(o.socket ? { socket: o.socket } : {}), ...(o.link ? { link: o.link } : {}) });
       }
+      // The link's envelopes travel on the hub; between nodes of one process (tests), on the local transport.
+      const wires = hub ?? (o.localNodes ? local : undefined);
+      if (o.link && wires && keys) o.link.attach({ keys, peers: () => peers.current, transport: wires });
       const driverOrNone = (ref: DriverRef): ChatDriver | undefined => {
         try {
           return driverFor(ref);
@@ -106,6 +134,13 @@ export function messagingRuntime(o: { cfg: Config; store: Store; reg: RegistryRe
       const svc = createMessaging({ installation: env.installation, store: o.store, reg: o.reg, home: o.home, peers: () => peers.current, engine, local, ...(hub ? { hub } : {}), shadow, platform: o.platform, driverFor: driverOrNone, ...(usageLog ? { usageLog } : {}), ...(tz ? { tz } : {}), skillsOf: (slug) => facts.projectSkills(slug), commandsOf: (slug) => facts.sessionCommands(slug), cliNamesOf: (slug) => cliOwnNames(o.reg.current.projects.find((p) => p.slug === slug)?.cliVersion ?? o.cfg.claudeCliVersion) });
       ref.current = svc;
       local.onDeliver((x) => svc.onDelivery(local, x));
+      if (o.link && !hub && o.localNodes) {
+        const link = o.link;
+        local.onWire(async (wire) => {
+          const r = await link.inbound(wire);
+          if ('delivery' in r) await svc.onDelivery(local, { seq: 0, ...r.delivery }); // nothing durable to ack on a wire
+        });
+      }
       if (hub) {
         const h = hub;
         h.onDeliver((x) => svc.onDelivery(h, x));
@@ -150,10 +185,14 @@ export function messagingRuntime(o: { cfg: Config; store: Store; reg: RegistryRe
       }
       return [...notes, ...(ref.current?.reload() ?? [])];
     },
+    orgsChanged() {
+      hub?.refreshListing();
+    },
     endpoint: () => endpoint,
     stop() {
       stopped = true;
       hub?.stop();
+      if (o.localNodes?.get(env.installation) === localRef.current) o.localNodes?.delete(env.installation);
       if (timer) clearInterval(timer);
       endpoint?.close();
       endpoint?.closeAllConnections();

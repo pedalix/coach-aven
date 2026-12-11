@@ -28,14 +28,14 @@
       Done when `src/nodetools.test.ts` has *A server that echoes its credential*, a tool marked as written by an
       ask whose host name resolves to 127.0.0.1 is refused at its call with nothing sent while a hand-written one
       at the same address is called, and a test asserts no file is written under the sandbox for an `oauth` tool
-- [ ] 2.3 `src/hostrouter.ts`: one route per plugged tool after `host` and `sources`, named after the tool; the
+- [x] 2.3 `src/hostrouter.ts`: one route per plugged tool after `host` and `sources`, named after the tool; the
       handshake and `tools/list` answered from the functions its server last listed (asked at start, at reload,
       and while there are none); `timeoutMs` per D8. Done when `src/hostrouter.test.ts` proves a registry
       without `tools` gives every session today's routes (`host` with `brain_history` included), and has *Its own
       node's tool and another's* (the sandbox's `/root/.mcp-config.json` byte-identical; the project built in the
       test, since another node's tool loads nowhere before 3.3) and the host-tools
       scenarios *Nothing is registered without the gate* (restated: a session's routes are today's) and *A plugged tool*
-- [ ] 2.4 The call of the node's own tool: `tools/call` on that route through `session-authority`'s seam, then
+- [x] 2.4 The call of the node's own tool: `tools/call` on that route through `session-authority`'s seam, then
       2.1 with the tool's credential. Done when `src/hostrouter.test.ts` has *Plugged is not allowed* and *A rule
       for the other nodes* [needs: rules.calls (session-authority 5.3)]
 - [ ] 2.5 `docs/runtime-config.md`: a section *Node tools* (the `tools` list, a project's `tools` field, where

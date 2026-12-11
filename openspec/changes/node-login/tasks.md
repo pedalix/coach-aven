@@ -7,22 +7,22 @@ tests, and group 6 plugs the real ones in.
 
 ## 1. The `aven` name and a fresh machine
 
-- [ ] 1.1 Add `"aven": "./src/cli.ts"` beside `orch` in `package.json`, put `aven` on the image's
+- [x] 1.1 Add `"aven": "./src/cli.ts"` beside `orch` in `package.json`, put `aven` on the image's
   `PATH` in `Dockerfile`, and name the program after the name it was run by; verify with a new
   `src/aven.test.ts` that `aven routines list` and `orch routines list` print the same.
-- [ ] 1.2 Add `aven start [slack|teams|web]` to `src/cli.ts`, running what `orch <driver>` runs and
+- [x] 1.2 Add `aven start [slack|teams|web]` to `src/cli.ts`, running what `orch <driver>` runs and
   the web chat without a driver; verify in `src/aven.test.ts` that the bare form picks `web`.
-- [ ] 1.3 Use `rules`' request with an answer (`src/control.ts`) for every command that needs the
+- [x] 1.3 Use `rules`' request with an answer (`src/control.ts`) for every command that needs the
   running bot: a request not taken after 5 s is withdrawn and the command exits 2 with `the bot is
   not running`; a taken one is answered by the ask's deadline; verify in `src/aven.test.ts`
   (answered, not taken, a request past its deadline removed at start). [needs: rules.commands (session-authority 4.6)]
-- [ ] 1.4 Add the fresh-machine step of `aven login` in a new `src/messaging/join.ts`: with `--hub`
+- [x] 1.4 Add the fresh-machine step of `aven login` in a new `src/messaging/join.ts`: with `--hub`
   and no hub settings, a key made in memory with `keygen.ts`, one connection that claims the name
   (`--name`, the host name by default), then the key file (0600) and `INSTALLATION_ID`, `HUB_URL`,
   `HUB_KEY_PATH` in `.env`; a taken name writes nothing, a closed hub prints the `reserved` entry,
   no `--hub` skips the step, and with `RULES` unset the command refuses before the step, claiming
   no name; verify in `src/messaging/join.test.ts` over a fake hub.
-- [ ] 1.5 Add `aven login <organisation> [--entry <file>] [--hub] [--name]`, `aven logout
+- [x] 1.5 Add `aven login <organisation> [--entry <file>] [--hub] [--name]`, `aven logout
   <organisation>` and `aven status` to `src/cli.ts`, with block 2's joining, sign-in and leaving
   behind one function each that, until group 6, answers `not available`; `aven status` reads only
   the installation's files; verify in `src/aven.test.ts` (no organisation: status 0; login stops
@@ -58,7 +58,7 @@ tests, and group 6 plugs the real ones in.
 
 ## 4. Listed nodes, member nodes and introductions
 
-- [ ] 4.1 Keep listed nodes beside the pins in `src/messaging/peers.ts`: their listing's keys open
+- [x] 4.1 Keep listed nodes beside the pins in `src/messaging/peers.ts`: their listing's keys open
   envelopes, and a listed node's envelope is heard only for an ask made in one of its organisations,
   so its agent message made in no organisation is dropped and starts no turn; the allow list orders
   pins, member nodes, then listed nodes in the order they were listed. It is sent at once after
@@ -76,11 +76,11 @@ tests, and group 6 plugs the real ones in.
   `src/messaging/nodes.test.ts` with every scenario of *A newcomer introduces itself to the nodes
   listed before it*, *A node is a member node while its proof verifies* and *A name keeps the key
   it was first proved with*.
-- [ ] 4.3 List the node after authentication, on change, and when told that its organisations
+- [x] 4.3 List the node after authentication, on change, and when told that its organisations
   changed, and read `listed`, in `src/messaging/hubclient.ts`; verify in
   `src/messaging/hubclient.test.ts` that an installation without an organisation sends today's
   frames byte for byte, and sends a reload's allow list at once, as today.
-- [ ] 4.4 Introduce the node on presence, and keep the table of nodes in `state.json`
+- [x] 4.4 Introduce the node on presence, and keep the table of nodes in `state.json`
   (`src/state.ts`); verify in `src/messaging/hubclient.test.ts` that two nodes become member nodes
   to each other, that a restart keeps the table, and that a renewed sign-in sends nothing.
   [provides: ask.peers]
@@ -100,7 +100,7 @@ tests, and group 6 plugs the real ones in.
   nodes, one proof; `shared-tools` sends its question through it. Verify in
   `src/messaging/link.test.ts`, with *A pair that fell silent*, *The other node is offline*, and a
   question to a member node that carries `org`, `box` and one proof.
-- [ ] 5.3 Carry `do` and `done` through `src/messaging/runtime.ts` and `hubclient.ts`, with seen ids
+- [x] 5.3 Carry `do` and `done` through `src/messaging/runtime.ts` and `hubclient.ts`, with seen ids
   in `state.json` across a restart; verify in `src/messaging/runtime.test.ts` (delivered twice
   around a restart, acted on once). [provides: ask.link]
 - [ ] 5.4 Describe the envelope, the order of checks, deadlines and answers in a new section of
@@ -108,13 +108,13 @@ tests, and group 6 plugs the real ones in.
 
 ## 6. The organisation plugged in
 
-- [ ] 6.1 Feed the node's organisations and their ids into the listing of 4.3; verify in
+- [x] 6.1 Feed the node's organisations and their ids into the listing of 4.3; verify in
   `src/messaging/hubclient.test.ts` that a node is listed once per organisation it holds.
   [needs: who.context (organisation-membership 6.4)]
-- [ ] 6.2 Plug block 2's verification into `nodes.ts` and `link.ts` (steps 4 and 5); verify in
+- [x] 6.2 Plug block 2's verification into `nodes.ts` and `link.ts` (steps 4 and 5); verify in
   `src/messaging/link.test.ts` with real proofs from block 2's test provider: another entry, a
   proof bound to another key, an ended one. [needs: who.verify (organisation-membership 2.5)]
-- [ ] 6.3 Plug block 3's check and record into `link.ts` (step 7); verify in
+- [x] 6.3 Plug block 3's check and record into `link.ts` (step 7); verify in
   `src/messaging/link.test.ts` that an ask covered by a rule is acted on and recorded, and the same
   ask without the rule is `refused: not allowed`. [needs: rules.check (session-authority 1.2), rules.record (session-authority 6.1)]
 - [ ] 6.4 Plug block 2's joining, sign-in and leaving into `aven login` and `aven logout`, with

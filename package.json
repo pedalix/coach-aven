@@ -14,7 +14,8 @@
   "description": "CoachAven — open-source agent infrastructure for operators who run many client systems: per-project Claude Code sandboxes, driven from Slack, Teams or the web.",
   "homepage": "https://coachaven.com",
   "bin": {
-    "orch": "./src/cli.ts"
+    "orch": "./src/cli.ts",
+    "aven": "./src/cli.ts"
   },
   "scripts": {
     "orch": "tsx src/cli.ts",

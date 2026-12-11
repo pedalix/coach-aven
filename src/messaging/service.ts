@@ -220,7 +220,10 @@ export function createMessaging(d: MessagingDeps) {
   }
 
   function queueTurn(rec: DeliveryRecord, p: ProjectConfig, driver: ChatDriver): void {
-    const opts: TurnOpts = { ...(isShadow(rec.key) ? shadowOpts(rec.key) : {}), onAccepted: () => d.store.deleteDelivery(rec.uuid) };
+    // The asking turn's speaker, for an answer delivered into a person's conversation (D5); a shadow conversation's
+    // turn answers another agent and has none.
+    const asker = !isShadow(rec.key) && rec.task.dir === 'out' ? d.store.getOutTask(rec.task.id)?.speaker : undefined;
+    const opts: TurnOpts = { ...(isShadow(rec.key) ? shadowOpts(rec.key) : {}), ...(asker ? { asker } : {}), onAccepted: () => d.store.deleteDelivery(rec.uuid) };
     const channel = rec.reply.driver === 'shadow' ? rec.key : rec.reply.channel!;
     void d.engine.liveTurn(driver, channel, undefined, rec.reply.thread, rec.key, p, rec.text, undefined, opts).catch((e) =>
       ev('ask.deliver.no_conversation', { task: rec.task.id, key: rec.key, slug: rec.slug, driver: e instanceof Error ? e.message : String(e) }),
@@ -404,10 +407,13 @@ export function createMessaging(d: MessagingDeps) {
     } else {
       toDomain = d.store.peerDomain(`${target.installation}/${target.agent}`);
     }
+    // Who spoke the asking turn (a one-off `/aven <question>` asks nobody: replyTargetOf refused it above).
+    const speaker = d.engine.turnOn(c.conversationKey)?.speaker;
     const task: OutTask = {
       id,
       slug: c.slug,
       key: c.conversationKey,
+      ...(speaker ? { speaker } : {}),
       reply: replyTo,
       target: `${target.installation}/${target.agent}`,
       ...(toDomain ? { targetDomain: toDomain } : {}),
@@ -1132,14 +1138,15 @@ export function createMessaging(d: MessagingDeps) {
 
   /**
    * After `/aven reload` (D2 "Withdrawal"): an open incoming task whose sender its agent no longer
-   * accepts ends `canceled: not accepted`, its shadow turn is canceled and the sender is told.
+   * accepts ends `canceled: not accepted`, its shadow turn is canceled and the sender is told. `refused` is the rules'
+   * word on a task (session-authority 4.5, src/chat/core/rulescommands.ts): a revoke that took its sender's `open`.
    */
-  function reload(): string[] {
+  function reload(refused?: (t: InTask) => boolean): string[] {
     const notes: string[] = [];
     for (const t of d.store.messagingTasks().in) {
       if (!isOpen(t)) continue;
       const email = senderPerson(t.from);
-      if (email ? acceptsPerson(messaging(project(t.slug))?.accept, { email, groups: t.groups ?? [] }) : accepted(t.slug, parseAddress(t.from)!, t.fromDomain)) continue;
+      if (!refused?.(t) && (email ? acceptsPerson(messaging(project(t.slug))?.accept, { email, groups: t.groups ?? [] }) : accepted(t.slug, parseAddress(t.from)!, t.fromDomain))) continue;
       d.engine.cancelKey(t.key);
       endIn(t.origin, t.id, 'canceled', 'not accepted');
       sendStatus(t, 'canceled', { reason: 'not accepted' });

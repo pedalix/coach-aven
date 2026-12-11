@@ -48,7 +48,7 @@
       `server` in the fixture: plugging it into `shop` gives one line, the file and the registry; a torn last line
       is dropped. *One change, two lines* with `laptop/notes` is 6.1's
       [needs: inventory.loaded-config (agent-inventory 3.3)]
-- [ ] 2.4 At start, complete a last line whose `after` is missing from the file, before turns and pollers start.
+- [x] 2.4 At start, complete a last line whose `after` is missing from the file, before turns and pollers start.
       Test: a line without its file write is in force after a restart; a hand edit since is left alone
       [provides: change.store]
 - [x] 2.5 The history of an add and its undo (design D6): a line on `node` that names the project, with
@@ -58,7 +58,7 @@
 
 ## 3. One function for every way in
 
-- [ ] 3.1 `src/config.ts`: `CONFIG_WRITES`, effective only with `RULES=1` and the configuration inside the
+- [x] 3.1 `src/config.ts`: `CONFIG_WRITES`, effective only with `RULES=1` and the configuration inside the
       installation directory; one boot warning otherwise. `src/config.test.ts`: unset is off; set without `RULES`
       or with an outside path warns once and stays off
 - [x] 3.2 `changeConfig(asks, via)` in `src/changeconfig.ts` (`src/changes.ts` stays pure): `allowed` on each ask, `fits` on each against the state the
@@ -69,7 +69,7 @@
       `writeAndUndoTest` and `addNeedsAnApplierTest` with `server`'s own new tool `tracker` (*A new tool*) in place
       of `laptop/notes`, and *Undone* likewise. The stories as written, and `addNeedsAnOpenToolTest`, which needs
       another node's tool, are 6.1's [needs: rules.check (session-authority 1.2)]
-- [ ] 3.4 The command line: `aven plug|unplug|undo` and `--define <file.json>` in `src/cli.ts` (the program
+- [x] 3.4 The command line: `aven plug|unplug|undo` and `--define <file.json>` in `src/cli.ts` (the program
       answers to `orch` until `node-login` adds the name `aven`), as a `control/` request with an answer, handled
       by `changeConfig` with `via: cli`. Tests: the answer comes back; with the bot stopped the command exits 2
       [needs: rules.commands (session-authority 4.6)]
@@ -139,7 +139,7 @@
       `setSecret` and `unsetSecret` with 0700 directories, 0600 files and names `[A-Z0-9_]+`.
       `src/secrets.test.ts`: modes, a rejected name, two tools with one name keeping two values, an unset taking
       effect at once [provides: change.secrets]
-- [ ] 5.2 `aven secret set <tool> <NAME>` (no echo on a terminal, standard input when piped) and `aven secret
+- [x] 5.2 `aven secret set <tool> <NAME>` (no echo on a terminal, standard input when piped) and `aven secret
       unset <tool> <NAME>` in `src/cli.ts` (under `orch` until `node-login` adds the name `aven`), with or without
       a running bot. Test: a piped value lands in the file and is printed nowhere
 - [ ] 5.3 The bot's call of a node's tool resolves `${secret:NAME}` through `secretValue` for that tool, and

@@ -22,17 +22,25 @@
 // - **Allow list.** After every `hello`, and when a reload changes the pinned peers, the client sends
 //   them as its allow list (N3): pins decide whose envelopes this installation can verify at all, so
 //   the hub drops the rest before they take a place in its outbox.
+// - **Organisations** (OpenSpec `node-login`, D5, D6, D9). With the link between nodes (`nodelink.ts`) and
+//   while the node holds an organisation, the client also lists the node under the id of each one it holds
+//   (`listing`, after authentication and whenever they change), reads the hub's `listed` frames, puts member
+//   and listed nodes on the allow list after the pins (`allowList`; a change of those alone at most once a
+//   minute, `allowAt`), hands every delivered envelope to the link's receiver order, tells it who is online
+//   (introductions), and carries its sealed `do` and `done` (`sendWire`: no outbox, no retry). A node that
+//   holds no organisation, or runs without the link, sends exactly the frames it sent before.
 // - **Reports.** `expired`, removals (in `hello` and `presence`) and outcomes go to the hooks; `replaced`
 //   (two bots with one key) and refusals (the hub's reason: `name taken`, `reserved`, `unsupported
 //   version`…) are logged loudly.
 // - **Connection.** Exponential backoff with jitter (1 s → 60 s), a `ping` every 30 s (the hub's runtime
 //   answers `pong` without waking the hub), and a connection silent for 90 s is dropped and redialled.
 import { emit, type EventSink } from './events.js';
-import { domainClaimOk, joinEnvelope, parseAddress, parseHubFrame, parseSealed, parseWireEnvelope, PROTOCOL_VERSION, sealedOf, wireHeaderOf, type Envelope, type HubFrame, type Payload, type Removed } from './protocol.js';
+import { domainClaimOk, joinEnvelope, parseAddress, parseHubFrame, parseSealed, parseWireEnvelope, PROTOCOL_VERSION, sealedOf, wireHeaderOf, type Envelope, type HubFrame, type Payload, type Removed, type WireEnvelope } from './protocol.js';
 import { fingerprint, open, seal, signChallenge, type KeyFile } from './seal.js';
 import { TASK_EXPIRY_MS } from './expiry.js';
 import type { Delivery, OutboxRecord, PeerTransport, RecordStore, SendOutcome } from './transport.js';
-import { endTasksWithPeer, pinnedKeys, validKeys, type Peers } from './peers.js';
+import { allowAt, allowList, endTasksWithPeer, pinnedKeys, validKeys, type AllowSent, type AllowWhy, type Known, type Peers } from './peers.js';
+import type { LinkPort } from './nodelink.js';
 import { isOpen, type InTask, type OutTask } from './records.js';
 import type { Store } from '../state.js';
 
@@ -57,6 +65,8 @@ export interface HubClientOptions {
   socket?: SocketFactory;
   sink?: EventSink;
   random?: () => number;
+  /** The link between nodes (`nodelink.ts`), with `RULES=1`: absent, or while the node holds no organisation, the client is exactly today's. */
+  link?: LinkPort;
 }
 
 export const SKEW_WARN_MS = 30_000;
@@ -106,8 +116,14 @@ export class HubClient implements PeerTransport {
   private seq: number;
   private online: string[] = [];
   private removed: Removed[] = [];
-  /** The allow list as last sent on this connection (JSON), so a reload sends it only when it changed. */
-  private sentAllow?: string;
+  /** The allow list as last sent on this connection, and when, so a reload sends it only when it changed and a change of listed nodes at most once a minute. */
+  private sentAllow?: AllowSent;
+  /** The one timer of a paced allow list. */
+  private allowTimer?: ReturnType<typeof setTimeout>;
+  /** The organisation ids as last listed on this connection (JSON). */
+  private sentListing?: string;
+  /** The link's own envelopes on their way (`sendWire`): their `routed` or `rejected`, by envelope id. */
+  private readonly direct = new Map<string, (o: SendOutcome) => void>();
   private handler?: (d: Delivery) => Promise<void>;
   private readonly waiting = new Map<string, (o: SendOutcome) => void>();
   private readonly inFlight = new Set<number>();
@@ -130,9 +146,16 @@ export class HubClient implements PeerTransport {
   async send(env: Envelope, payload?: Payload): Promise<SendOutcome> {
     const peer = parseAddress(env.to)?.installation;
     const keys = peer ? validKeys(pinnedKeys(this.o.peers(), peer), new Date()) : [];
-    if (!peer || !keys.length) return { rejected: 'unknown installation' };
+    let box = keys[0]?.box;
+    // A member node that is no pinned peer: sealed to the box it proved, with what every envelope to it carries.
+    if (peer && !box && this.inOrg() && payload && parseAddress(env.from)) {
+      const out = this.o.link!.outbound(env, payload);
+      if ('rejected' in out) return out;
+      ({ box, payload } = out);
+    }
+    if (!peer || !box) return { rejected: 'unknown installation' };
     if (!payload || !parseAddress(env.from)) return { rejected: 'malformed' };
-    const wire = seal(wireHeaderOf(env), sealedOf(env, payload), { signing: this.o.keys.signing, recipientBox: keys[0]!.box });
+    const wire = seal(wireHeaderOf(env), sealedOf(env, payload), { signing: this.o.keys.signing, recipientBox: box });
     const rec: OutboxRecord = { seq: ++this.seq, env, wire, at: new Date().toISOString() };
     const records = [...this.o.store.load(), rec];
     this.o.store.save(records); // durable before it can leave
@@ -173,7 +196,28 @@ export class HubClient implements PeerTransport {
    * `hello` sends it anyway.
    */
   refreshAllow(): void {
-    if (this.authed) this.sendAllow();
+    if (this.authed) this.sendAllow('reload');
+  }
+  /**
+   * The node's organisations changed (`aven login`/`logout` told the bot, or a reload read them): list it
+   * again, or withdraw its listing, and let the allow list follow. Not connected: the next `hello` does.
+   */
+  refreshListing(): void {
+    if (!this.authed) return;
+    this.sendListing();
+    this.sendAllow('listed');
+  }
+  /**
+   * One sealed envelope of the link between nodes, now, on this connection: no outbox and no retry (D10:
+   * an ask is acted on at most once, by its deadline). The hub's `routed` or `rejected`; `not connected`
+   * at once (nothing left), and `connection lost` when the connection drops before the hub answered — the
+   * hub may have routed it, so the link takes that for no outcome and waits for its answer or its deadline.
+   */
+  sendWire(wire: WireEnvelope): Promise<SendOutcome> {
+    if (!this.authed) return Promise.resolve({ rejected: 'not connected' });
+    const outcome = new Promise<SendOutcome>((resolve) => this.direct.set(wire.id, resolve));
+    this.frame({ t: 'send', env: wire });
+    return outcome;
   }
   get connected(): boolean {
     return this.authed;
@@ -192,7 +236,9 @@ export class HubClient implements PeerTransport {
     this.stopped = true;
     if (this.pingTimer) clearInterval(this.pingTimer);
     if (this.retryTimer) clearTimeout(this.retryTimer);
-    this.pingTimer = this.retryTimer = undefined;
+    if (this.allowTimer) clearTimeout(this.allowTimer);
+    this.pingTimer = this.retryTimer = this.allowTimer = undefined;
+    this.lost();
     const ws = this.ws;
     this.ws = undefined;
     this.authed = false;
@@ -243,6 +289,7 @@ export class HubClient implements PeerTransport {
     const wasAuthed = this.authed;
     this.ws = undefined;
     this.authed = false;
+    this.lost();
     this.downSince ??= Date.now();
     if (code === 4000) {
       emit('hub.replaced', { installation: this.o.installation }, { onceEvery: { key: 'replaced', ms: HOUR }, sink: this.o.sink });
@@ -322,9 +369,12 @@ export class HubClient implements PeerTransport {
         this.attempt = 0;
         this.downSince = undefined;
         this.outageReported = false;
-        this.sentAllow = undefined;
+        this.sentAllow = this.sentListing = undefined;
+        if (this.allowTimer) clearTimeout(this.allowTimer);
+        this.allowTimer = undefined;
         this.setPresence(f.online, f.removed);
-        this.sendAllow();
+        this.sendAllow('hello');
+        this.sendListing();
         const records = unrouted(this.o.store.load()).sort((a, b) => a.seq - b.seq);
         for (const r of records) {
           if (r.wire) this.frame({ t: 'send', env: r.wire });
@@ -338,9 +388,15 @@ export class HubClient implements PeerTransport {
         this.setPresence(f.online, f.removed ?? this.removed);
         return;
       case 'routed':
-        return this.settle(f.id, { routed: true });
+        return this.direct.has(f.id) ? this.settleDirect(f.id, { routed: true }) : this.settle(f.id, { routed: true });
       case 'rejected':
-        return this.settle(f.id, { rejected: f.reason });
+        return this.direct.has(f.id) ? this.settleDirect(f.id, { rejected: f.reason }) : this.settle(f.id, { rejected: f.reason });
+      case 'listed':
+        // The hub sends a list only to a node listed under its id; one in no organisation hears nothing of it.
+        if (!this.inOrg()) return;
+        this.o.link!.listed(f);
+        this.sendAllow('listed');
+        return;
       case 'expired': {
         // By envelope id only (N5): the record kept since `routed` names the task. None: the bot's own
         // task expiry (expiry.ts) ends it anyway.
@@ -357,19 +413,70 @@ export class HubClient implements PeerTransport {
     }
   }
 
-  /** The pinned peers, as the hub's allow list for this installation; sent when it differs from the last one. */
-  private sendAllow(): void {
-    const installations = Object.keys(this.o.peers()).sort();
-    const json = JSON.stringify(installations);
-    if (json === this.sentAllow) return;
-    this.sentAllow = json;
+  /** Whether the node holds an organisation now: only then does the link take part (and only with the link). */
+  private inOrg(): boolean {
+    return !!this.o.link && this.o.link.known().held.length > 0;
+  }
+  private known(): Known {
+    // The pins are always the client's own (`peers`), as today; the link adds only the organisations' nodes.
+    const k = this.o.link?.known();
+    return { listings: {}, nodes: {}, held: [], ...k, peers: this.o.peers() };
+  }
+
+  /**
+   * The allow list (`allowList`: the pinned peers, as today; then member and listed nodes), when `allowAt`
+   * says: after `hello` at once; a reload's at once in no organisation, as today; any other change at most
+   * once a minute, on ONE timer that asks again when it fires; nothing when nothing changed.
+   */
+  private sendAllow(why: AllowWhy): void {
+    const k = this.known();
+    const installations = allowList(this.o.installation, k);
+    const now = Date.now();
+    const at = allowAt(installations, why, this.sentAllow, now, k.held.length > 0);
+    if (at === undefined) return;
+    if (at > now) {
+      this.allowTimer ??= setTimeout(() => {
+        this.allowTimer = undefined;
+        if (this.authed) this.sendAllow('listed');
+      }, at - now);
+      this.allowTimer.unref?.();
+      return;
+    }
+    this.sentAllow = { json: JSON.stringify(installations), at: now };
     this.frame({ t: 'allow', installations });
+  }
+
+  /**
+   * The ids of the organisations the node holds, with its box key (D5): the whole set, sent when it differs
+   * from the last on this connection. A node that never listed itself and holds none sends nothing (today's
+   * frames); one that left its last organisation withdraws its listing, also after a restart.
+   */
+  private sendListing(): void {
+    const link = this.o.link;
+    if (!link) return;
+    const orgs = [...link.known().held].sort();
+    const json = JSON.stringify(orgs);
+    if (json === this.sentListing || (this.sentListing === undefined && !orgs.length && !link.lastListing().length)) return;
+    this.sentListing = json;
+    this.frame({ t: 'listing', orgs, box: this.o.keys.encryption.public });
+    link.listedAs(orgs);
   }
 
   private setPresence(online: string[], removed: Removed[]): void {
     this.online = [...online];
     this.removed = [...removed];
     for (const h of this.presenceHooks) h({ online: [...online], removed: [...removed] });
+    if (this.inOrg()) this.o.link!.presence(online);
+  }
+
+  private settleDirect(id: string, outcome: SendOutcome): void {
+    const resolve = this.direct.get(id);
+    this.direct.delete(id);
+    resolve?.(outcome);
+  }
+  /** The connection is gone: what the link sent on it and the hub has not answered will not be answered on it. */
+  private lost(): void {
+    for (const id of [...this.direct.keys()]) this.settleDirect(id, { rejected: 'connection lost' });
   }
 
   private settle(id: string, outcome: SendOutcome): void {
@@ -413,6 +520,7 @@ export class HubClient implements PeerTransport {
       emit('hub.envelope.duplicate', { from: wire.from, env_id: wire.id }, { sink: this.o.sink });
       return drop();
     }
+    if (this.inOrg()) return this.deliverInOrg(seq, wire);
     const sender = wire.from;
     const pinned = pinnedKeys(this.o.peers(), sender);
     const bad = (name: 'hub.envelope.bad_signature' | 'hub.envelope.decrypt_failed', key: string): void => emit(name, { from: sender, env_id: wire.id, key }, { sink: this.o.sink });
@@ -449,6 +557,28 @@ export class HubClient implements PeerTransport {
     } finally {
       this.inFlight.delete(seq);
     }
+  }
+
+  /**
+   * In an organisation, the link's receiver order opens every envelope (D9): it acts on a `do` and answers
+   * it, takes a `done`, drops what it does not hear, and hands an agent message on to the handler. Acked
+   * as today: a drop at once, a message after its handler; the table of nodes may have changed the allow list.
+   */
+  private async deliverInOrg(seq: number, wire: WireEnvelope): Promise<void> {
+    if (!this.handler) return; // nobody to take it yet: the hub keeps it until we ack
+    this.inFlight.add(seq);
+    try {
+      const r = await this.o.link!.inbound(wire);
+      if ('delivery' in r) await this.handler({ seq, ...r.delivery });
+      this.handled.add(wire.id);
+      if (this.handled.size > SEEN_MAX) this.handled.delete(this.handled.values().next().value!);
+      await this.ack(seq);
+    } catch {
+      // Not acked: the hub delivers it again on the next connection; the link's seen ids drop a `do` acted on.
+    } finally {
+      this.inFlight.delete(seq);
+    }
+    if (this.authed) this.sendAllow('listed');
   }
 }
 

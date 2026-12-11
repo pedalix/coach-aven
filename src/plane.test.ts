@@ -6,7 +6,9 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from './control.js';
-import { UNKNOWN_REQUEST, createPlane, organisationsOf, type PlaneSurface } from './plane.js';
+import type { ProofOf } from './messaging/nodelink.js';
+import type { Context } from './org/node.js';
+import { UNKNOWN_REQUEST, asTheMachinesUser, createPlane, organisationsOf, type PlaneSurface } from './plane.js';
 import { parseRegistry, type RegistryRef } from './projects.js';
 import { formatRule, parseRule } from './rules.js';
 import { Store } from './state.js';
@@ -183,4 +185,19 @@ test('organisationsOf: another node\'s project is not this node\'s to place, and
   assert.deepEqual(orgs.validSignIns('server', 'harbor', 'laptop'), []); // not held
   assert.deepEqual(orgs.validSignIns('laptop', 'bluefin', 'laptop'), []); // what another node counts is not this node's to say
   assert.deepEqual(organisationsOf(reg, 'server', () => held).validSignIns('server', 'bluefin', 'laptop'), []); // no link yet: none
+});
+
+test('the machine\'s own chat is the machine\'s user (organisation-membership D13): its one local person is proved as the one command-line signer, and as nobody when there is none or several', () => {
+  const asked: (string | undefined)[] = [];
+  const onFiles: ProofOf = (_ctx, who) => (asked.push(who), undefined);
+  const ctx = { name: 'bluefin' } as Context;
+  let signer: string | undefined = 'owen@bluefin.example';
+  const proofOf = asTheMachinesUser(onFiles, (who) => who === 'web:local', () => signer);
+  proofOf(ctx, 'web:local', 0); // the local chat's person: looked up as the person who signed the node in
+  proofOf(ctx, 'slack:U0SAM', 0); // a chat that knows who is who: as named
+  proofOf(ctx, 'mira@bluefin.example', 0); // the command line's own asker: as named
+  proofOf(ctx, undefined, 0); // a routine: nobody
+  signer = undefined; // nobody, or several, signed in at the command line
+  proofOf(ctx, 'web:local', 0);
+  assert.deepEqual(asked, ['owen@bluefin.example', 'slack:U0SAM', 'mira@bluefin.example', undefined, 'web:local']);
 });

@@ -45,7 +45,7 @@ import { keyFor } from './chat/surfaces.js';
 import { log } from './log.js';
 import type { Proven } from './org/proof.js';
 import type { ProjectsRegistry } from './projects.js';
-import { recordLine, type RecordLog, type Via } from './record.js';
+import { recordLine, type Outcome, type RecordLog, type Via } from './record.js';
 import {
   allowed, beforeAsking, fits, formatRule, formatThing, maySession, orgsNamed, projectOf, sameThing, stamp, thingOrg, withDefaultEnd,
   LONGEST_GRANT_MS, type Ask, type Facts, type Rule, type RuleText, type SignIn, type Thing, type Verdict,
@@ -144,8 +144,11 @@ export interface Authority {
    * (`shared-tools` D11).
    */
   check(ask: Ask, via: Via): Verdict;
-  /** The one record line of an ask its caller checked with `check` or prepared with `sessionAsk`, once it is acted on, refused or unanswered. */
-  record(ask: Ask, v: Verdict, via: Via, why?: string): void;
+  /**
+   * The one record line of an ask its caller checked with `check` or prepared with `sessionAsk`, once it is acted on,
+   * refused or unanswered. An ask another node decided and did is `{ ok: true, by: 'node:<name>' }` (record.ts' `Outcome`).
+   */
+  record(ask: Ask, v: Outcome, via: Via, why?: string): void;
   /**
    * The authority as ONE ask from node `from` sees it: what that ask's proof proved (`p`) is the only word about the
    * asking node's sign-ins, in the organisation the ask was made in, and a project of the asking node is of that
@@ -246,7 +249,7 @@ export function createAuthority(deps: AuthorityDeps): Authority {
     return { reg, f, derived, rules: journal.table(derived, f, staysOf(settings)) };
   }
 
-  const write = (a: Ask, v: Verdict, via: Via, at: number, why?: string): void =>
+  const write = (a: Ask, v: Outcome, via: Via, at: number, why?: string): void =>
     record.write(recordLine(a, v, { via, at, ...(why ? { why } : {}) }));
 
   /**

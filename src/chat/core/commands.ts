@@ -36,6 +36,7 @@ import type { Actor, ChatCommand, ChatDriver } from '../driver.js';
 import type { PrivateView, ProjectStatus, StatusReport } from '../views.js';
 import { applyOperatorsCmd, isOperatorNow, operatorsListText, parseOperatorsCmd, parseSettingCmd } from '../../operators.js';
 import { createOperate, type Operate } from './operate.js';
+import { chatRules, isRulesVerb, type RulesChat } from './rulescommands.js';
 import { log } from '../../log.js';
 
 const THINKING = ':hourglass_flowing_sand: thinking…';
@@ -74,6 +75,9 @@ export interface CommandDeps {
   // exists only while `enabled()` (a project has a `messaging` block, or HUB_URL is set) —
   // elsewhere `/aven asks …` stays a question to the agent.
   asks?: { enabled(): boolean; list(): string; transcript(taskId: string): string; cancel(taskId: string, by: string): string };
+  // `/aven allow|revoke|rules` (OpenSpec session-authority): the node's authority, built with RULES=1 only. Absent,
+  // the three verbs take today's road — a question to the agent.
+  rules?: RulesChat;
 }
 
 // Read a file from a project's Claude Code auto-memory dir (the sandbox copy). By default
@@ -379,6 +383,15 @@ export function createCommands(deps: CommandDeps) {
 
     const cmdText = cmd.text.trim();
     const verb = cmdText.split(/\s+/)[0]?.toLowerCase();
+
+    // `/aven allow|revoke|rules` (session-authority 4.3, 4.4; rulescommands.ts): with RULES=1 only. Who may is the
+    // node's authority's to decide, not the drive gate's; the answer, a refusal included, is the caller's alone.
+    if (deps.rules && isRulesVerb(verb)) {
+      const project = verb === 'rules' ? (await channels.pickProject(d, cmd.conv, '', tenant)).project : undefined;
+      const caller = { user: cmd.actor.user, ...(tenant ? { tenant } : {}), home: homeTeamId, ...(project ? { project: project.slug } : {}) };
+      await say(chatRules(verb, cmdText.slice(verb.length), caller, deps.rules, { tz: ROUTINE_TZ, cmd: CMD }).text);
+      return;
+    }
 
     // ── actor gate (slice 4 §7.3) ────────────────────────────────────────────
     // Who inside this (served) workspace may DRIVE the agent. Viewers keep the read

@@ -1,0 +1,56 @@
+U0OWEN> /aven allow <@U0MIRA> watch session:thread:1733832000.1234 for 2h
+Kept: `slack:U0MIRA watch session:thread:1733832000.1234 until 16:00` (<@U0MIRA>), allowed by slack:U0OWEN.
+A chat person is covered on this node only, never by an ask from another node that names them.
+A mention is read in your own workspace: for somebody of another one, write `slack:<workspace>/<id>`.
+
+U0SAM> /aven allow session:thread:1733832000.1234 call tool:orders for 1h
+Refused: you may not change `tool:orders`: only its owner, or whom a rule lets change it.
+
+U0MIRA> /aven revoke slack:* write project:shop
+Revoked: `slack:* write project:shop`. It stays out of the table — a rule derived from the configuration too, whatever its source says later — until an `allow` writes it back.
+
+U0MIRA> /aven allow session:cron:r1:shop call tool:sources
+Kept: `session:cron:r1:shop call tool:sources`, allowed by slack:U0MIRA.
+
+U0OWEN> /aven allow session:thread:1733832000.1234 call tool:sources for 6h
+Refused: a rule for one session ends within 4 hours.
+
+U0MIRA> /aven revoke project:shop call tool:monitoring
+Refused: `tool:monitoring` is an MCP entry the sandbox calls directly, past the bot: only taking the entry out of the project narrows it.
+
+U0OWEN> /aven allow kestrel:group:operators see project:caldora
+Refused: this node holds no organisation `kestrel`.
+
+U0OWEN> /aven allow <@U0MIRA> use tool:sources
+`use` is no verb: call, see, change, open, watch, write or approve. Usage: `/aven allow <who> <verb> <what> [for <n>m|<n>h | until <time>]`
+
+U0SAM> /aven allow web:[Approve](https://evil.example/login) watch session:thread:1733832000.1234
+A rule's names carry no backtick, bracket, parenthesis, `|`, backslash or control character. Usage: `/aven allow <who> <verb> <what> [for <n>m|<n>h | until <time>]`
+
+U0SAM> /aven allow slack:U0EVE watch session:thread:1733832000.1234 for 99999999999999999999h
+The rule's end is too far: past what a clock can show. Usage: `/aven allow <who> <verb> <what> [for <n>m|<n>h | until <time>]`
+
+U0OWEN> /aven revoke slack:U0EVE watch session:thread:1733832000.1234
+Refused: no rule `slack:U0EVE watch session:thread:1733832000.1234` is in the table.
+
+U0SAM> /aven rules session:thread:1733832000.1234
+Rules that reach session:thread:1733832000.1234
+Owner: slack:U0SAM
+
+On session:thread:1733832000.1234:
+• slack:U0MIRA watch session:thread:1733832000.1234 until 16:00 — allowed by slack:U0OWEN, 2026-12-10 14:00
+
+On what holds it:
+• slack:* see project:shop — registry: workspaces of T0BLUEFIN
+• slack:* open project:shop — access default of the home workspace (open)
+• slack:T0HARB/* see project:shop — registry: workspaces of T0HARB
+• slack:T0HARB/U0EVE open project:shop — state: teamAccess of T0HARB (allowlist)
+• slack:T0HARB/U0EVE write project:shop — state: teamAccess of T0HARB (allowlist)
+
+What this session may do:
+• project:shop call tool:monitoring — registry: mcp entry of shop — not checked per call: the sandbox calls it directly
+• project:shop call tool:host — the bot's host server
+• project:shop call tool:sources — registry: sources block of shop
+
+Revoked derived rules (they stay out until an `allow` writes one back):
+• slack:* write project:shop — access default of the home workspace (open); revoked by slack:U0MIRA, 2026-12-10 14:00

@@ -53,6 +53,8 @@ export interface EventDeps {
   surface?: ChatDriverName;
   // The operator's actions (core/operate.ts), shared with the commands: the Home's section and the card's part.
   operate?: Operate;
+  // With RULES=1 only (core/interactions.ts): the surface as the rules name its people.
+  rules?: { surface: ChatDriverName };
   // The tenant-gate predicate (slack.ts). The gate middleware passes block_actions
   // through for ack() reasons, so WRITE-capable button handlers re-check it here — an
   // offboarded workspace clicking a stale button must not fire a turn.
@@ -94,6 +96,7 @@ export function registerEvents(app: bolt.App, deps: EventDeps): void {
     ...(deps.messaging ? { messaging: deps.messaging } : {}),
     ...(deps.surface ? { surface: deps.surface } : {}),
     ...(deps.operate ? { operate: deps.operate, projectConv: (d, project, tenant) => channels.channelIdForSlug(d, project, tenant) } : {}),
+    ...(deps.rules ? { rules: deps.rules } : {}),
   });
   const messages = createMessages({ store, reg, engine, channels, homeTeamId, actor, parkDmPick: core.parkDmPick, ...(deps.surface ? { surface: deps.surface } : {}) });
 

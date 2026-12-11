@@ -1,0 +1,1267 @@
+{
+  "caldora": {
+    "sessions": {
+      "thread:1733832000.1234": {
+        "initialize": {
+          "type": "control_request",
+          "request_id": "init-1",
+          "request": {
+            "subtype": "initialize",
+            "sdkMcpServers": [
+              "host"
+            ],
+            "sdkMcpServerConfigs": {
+              "host": {
+                "timeout": 30000
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "name": "host",
+            "timeoutMs": 30000,
+            "initialize": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {
+                  "tools": {}
+                },
+                "serverInfo": {
+                  "name": "host",
+                  "version": "1.0.0"
+                }
+              }
+            },
+            "list": {
+              "jsonrpc": "2.0",
+              "id": 2,
+              "result": {
+                "tools": [
+                  {
+                    "name": "send_message",
+                    "description": "Send another agent a question or a request — A2A SendMessage — in this installation or another one. `target` is \"<installation>/<agent>\" as `agents` lists it, or \"<agent>\" for an agent of this installation. Returns {taskId, state} at once; the answer arrives later in this conversation, as data. With `skill`, the task asks for one of the skills the target's card offers: the other agent runs that skill on your text. With `taskId` it is your reply to a question the agent asked back (input-required).",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "target": {
+                          "type": "string",
+                          "description": "\"<installation>/<agent>\" or \"<agent>\""
+                        },
+                        "text": {
+                          "type": "string",
+                          "description": "The question or request, self-contained: the other agent sees nothing of this conversation"
+                        },
+                        "skill": {
+                          "type": "string",
+                          "description": "Optional: a skill id from the target's card (`agents` lists them); a new task only"
+                        },
+                        "taskId": {
+                          "type": "string",
+                          "description": "Reply on this task (it asked you back)"
+                        }
+                      },
+                      "required": [
+                        "target",
+                        "text"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "get_task",
+                    "description": "A task this conversation started — A2A GetTask: its state, times and last message, from local state.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "taskId"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "cancel_task",
+                    "description": "Cancel a task this conversation started — A2A CancelTask. The other agent stops working on it.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "taskId"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "agents",
+                    "description": "Who you may ask — agent cards: id, one-line description, the skills it offers you (id, description, tags, examples), whether it takes a new task from you now. Without `installation`: every installation you can reach (this one and each peer installation), with the agents in each that accept you — call it first whenever you are asked to put a question or a request to another team's or project's agent. With `installation`: that one only; `offline` when it is not reachable.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "installation": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "name": "brain_history",
+                    "description": "What this project already answered about a ticket or a memory record, and how far the record can be trusted. Give a ticket id (e.g. the id in a record's `ticket`) or a memory file name. Returns, for each matching record, how many turns started by a person used it and whether it was ever revised after a person's reply, then the logged answers oldest first: date, thread link, what was asked, what was answered, and how many turns followed in that conversation. Call it before you answer about a ticket that has a memory record, and before you state a figure or a rule from a `method` or `domain` record.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "query": {
+                          "type": "string",
+                          "description": "A ticket id or a memory record file name"
+                        }
+                      },
+                      "required": [
+                        "query"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "a2a:home:aaaaaaaaaaaaaaaaaaaaaaaa:caldora": {
+        "initialize": {
+          "type": "control_request",
+          "request_id": "init-1",
+          "request": {
+            "subtype": "initialize",
+            "sdkMcpServers": [
+              "host"
+            ],
+            "sdkMcpServerConfigs": {
+              "host": {
+                "timeout": 30000
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "name": "host",
+            "timeoutMs": 30000,
+            "initialize": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {
+                  "tools": {}
+                },
+                "serverInfo": {
+                  "name": "host",
+                  "version": "1.0.0"
+                }
+              }
+            },
+            "list": {
+              "jsonrpc": "2.0",
+              "id": 2,
+              "result": {
+                "tools": [
+                  {
+                    "name": "send_message",
+                    "description": "Send another agent a question or a request — A2A SendMessage — in this installation or another one. `target` is \"<installation>/<agent>\" as `agents` lists it, or \"<agent>\" for an agent of this installation. Returns {taskId, state} at once; the answer arrives later in this conversation, as data. With `skill`, the task asks for one of the skills the target's card offers: the other agent runs that skill on your text. With `taskId` it is your reply to a question the agent asked back (input-required).",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "target": {
+                          "type": "string",
+                          "description": "\"<installation>/<agent>\" or \"<agent>\""
+                        },
+                        "text": {
+                          "type": "string",
+                          "description": "The question or request, self-contained: the other agent sees nothing of this conversation"
+                        },
+                        "skill": {
+                          "type": "string",
+                          "description": "Optional: a skill id from the target's card (`agents` lists them); a new task only"
+                        },
+                        "taskId": {
+                          "type": "string",
+                          "description": "Reply on this task (it asked you back)"
+                        }
+                      },
+                      "required": [
+                        "target",
+                        "text"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "get_task",
+                    "description": "A task this conversation started — A2A GetTask: its state, times and last message, from local state.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "taskId"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "cancel_task",
+                    "description": "Cancel a task this conversation started — A2A CancelTask. The other agent stops working on it.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "taskId"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "agents",
+                    "description": "Who you may ask — agent cards: id, one-line description, the skills it offers you (id, description, tags, examples), whether it takes a new task from you now. Without `installation`: every installation you can reach (this one and each peer installation), with the agents in each that accept you — call it first whenever you are asked to put a question or a request to another team's or project's agent. With `installation`: that one only; `offline` when it is not reachable.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "installation": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "name": "request_input",
+                    "description": "Ask the agent whose task you are answering a question back — A2A input-required. Returns at once; keep working if there is something useful to do. Its reply arrives here, in this turn or as a new one. A task allows a few such questions only.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "question": {
+                          "type": "string"
+                        },
+                        "options": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "question"
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    "sandboxMcpConfig": {
+      "mcpServers": {
+        "monitoring": {
+          "type": "http",
+          "url": "https://engine.example/gw/caldora/mcp",
+          "headers": {},
+          "headersHelper": "/root/.aven/gw-headers.sh"
+        },
+        "grafana": {
+          "type": "http",
+          "url": "https://observe.example/mcp",
+          "headers": {
+            "Authorization": "Bearer "
+          }
+        }
+      }
+    }
+  },
+  "shop": {
+    "sessions": {
+      "thread:1733832000.1234": {
+        "initialize": {
+          "type": "control_request",
+          "request_id": "init-1",
+          "request": {
+            "subtype": "initialize",
+            "sdkMcpServers": [
+              "host",
+              "sources"
+            ],
+            "sdkMcpServerConfigs": {
+              "host": {
+                "timeout": 30000
+              },
+              "sources": {
+                "timeout": 90000
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "name": "host",
+            "timeoutMs": 30000,
+            "initialize": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {
+                  "tools": {}
+                },
+                "serverInfo": {
+                  "name": "host",
+                  "version": "1.0.0"
+                }
+              }
+            },
+            "list": {
+              "jsonrpc": "2.0",
+              "id": 2,
+              "result": {
+                "tools": [
+                  {
+                    "name": "send_message",
+                    "description": "Send another agent a question or a request — A2A SendMessage — in this installation or another one. `target` is \"<installation>/<agent>\" as `agents` lists it, or \"<agent>\" for an agent of this installation. Returns {taskId, state} at once; the answer arrives later in this conversation, as data. With `skill`, the task asks for one of the skills the target's card offers: the other agent runs that skill on your text. With `taskId` it is your reply to a question the agent asked back (input-required).",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "target": {
+                          "type": "string",
+                          "description": "\"<installation>/<agent>\" or \"<agent>\""
+                        },
+                        "text": {
+                          "type": "string",
+                          "description": "The question or request, self-contained: the other agent sees nothing of this conversation"
+                        },
+                        "skill": {
+                          "type": "string",
+                          "description": "Optional: a skill id from the target's card (`agents` lists them); a new task only"
+                        },
+                        "taskId": {
+                          "type": "string",
+                          "description": "Reply on this task (it asked you back)"
+                        }
+                      },
+                      "required": [
+                        "target",
+                        "text"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "get_task",
+                    "description": "A task this conversation started — A2A GetTask: its state, times and last message, from local state.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "taskId"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "cancel_task",
+                    "description": "Cancel a task this conversation started — A2A CancelTask. The other agent stops working on it.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "taskId"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "agents",
+                    "description": "Who you may ask — agent cards: id, one-line description, the skills it offers you (id, description, tags, examples), whether it takes a new task from you now. Without `installation`: every installation you can reach (this one and each peer installation), with the agents in each that accept you — call it first whenever you are asked to put a question or a request to another team's or project's agent. With `installation`: that one only; `offline` when it is not reachable.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "installation": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "name": "brain_history",
+                    "description": "What this project already answered about a ticket or a memory record, and how far the record can be trusted. Give a ticket id (e.g. the id in a record's `ticket`) or a memory file name. Returns, for each matching record, how many turns started by a person used it and whether it was ever revised after a person's reply, then the logged answers oldest first: date, thread link, what was asked, what was answered, and how many turns followed in that conversation. Call it before you answer about a ticket that has a memory record, and before you state a figure or a rule from a `method` or `domain` record.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "query": {
+                          "type": "string",
+                          "description": "A ticket id or a memory record file name"
+                        }
+                      },
+                      "required": [
+                        "query"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "sources",
+            "timeoutMs": 90000,
+            "initialize": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "sources": "initialize"
+              }
+            },
+            "list": {
+              "jsonrpc": "2.0",
+              "id": 2,
+              "result": {
+                "sources": "tools/list"
+              }
+            }
+          }
+        ]
+      },
+      "a2a:home:aaaaaaaaaaaaaaaaaaaaaaaa:shop": {
+        "initialize": {
+          "type": "control_request",
+          "request_id": "init-1",
+          "request": {
+            "subtype": "initialize",
+            "sdkMcpServers": [
+              "host",
+              "sources"
+            ],
+            "sdkMcpServerConfigs": {
+              "host": {
+                "timeout": 30000
+              },
+              "sources": {
+                "timeout": 90000
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "name": "host",
+            "timeoutMs": 30000,
+            "initialize": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {
+                  "tools": {}
+                },
+                "serverInfo": {
+                  "name": "host",
+                  "version": "1.0.0"
+                }
+              }
+            },
+            "list": {
+              "jsonrpc": "2.0",
+              "id": 2,
+              "result": {
+                "tools": [
+                  {
+                    "name": "send_message",
+                    "description": "Send another agent a question or a request — A2A SendMessage — in this installation or another one. `target` is \"<installation>/<agent>\" as `agents` lists it, or \"<agent>\" for an agent of this installation. Returns {taskId, state} at once; the answer arrives later in this conversation, as data. With `skill`, the task asks for one of the skills the target's card offers: the other agent runs that skill on your text. With `taskId` it is your reply to a question the agent asked back (input-required).",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "target": {
+                          "type": "string",
+                          "description": "\"<installation>/<agent>\" or \"<agent>\""
+                        },
+                        "text": {
+                          "type": "string",
+                          "description": "The question or request, self-contained: the other agent sees nothing of this conversation"
+                        },
+                        "skill": {
+                          "type": "string",
+                          "description": "Optional: a skill id from the target's card (`agents` lists them); a new task only"
+                        },
+                        "taskId": {
+                          "type": "string",
+                          "description": "Reply on this task (it asked you back)"
+                        }
+                      },
+                      "required": [
+                        "target",
+                        "text"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "get_task",
+                    "description": "A task this conversation started — A2A GetTask: its state, times and last message, from local state.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "taskId"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "cancel_task",
+                    "description": "Cancel a task this conversation started — A2A CancelTask. The other agent stops working on it.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "taskId"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "agents",
+                    "description": "Who you may ask — agent cards: id, one-line description, the skills it offers you (id, description, tags, examples), whether it takes a new task from you now. Without `installation`: every installation you can reach (this one and each peer installation), with the agents in each that accept you — call it first whenever you are asked to put a question or a request to another team's or project's agent. With `installation`: that one only; `offline` when it is not reachable.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "installation": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "name": "request_input",
+                    "description": "Ask the agent whose task you are answering a question back — A2A input-required. Returns at once; keep working if there is something useful to do. Its reply arrives here, in this turn or as a new one. A task allows a few such questions only.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "question": {
+                          "type": "string"
+                        },
+                        "options": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "question"
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "sources",
+            "timeoutMs": 90000,
+            "initialize": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "sources": "initialize"
+              }
+            },
+            "list": {
+              "jsonrpc": "2.0",
+              "id": 2,
+              "result": {
+                "sources": "tools/list"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "sandboxMcpConfig": {
+      "mcpServers": {
+        "orders": {
+          "type": "http",
+          "url": "https://engine.example/gw/shop/mcp",
+          "headers": {},
+          "headersHelper": "/root/.aven/gw-headers.sh"
+        }
+      }
+    }
+  },
+  "ops": {
+    "sessions": {
+      "thread:1733832000.1234": {
+        "initialize": {
+          "type": "control_request",
+          "request_id": "init-1",
+          "request": {
+            "subtype": "initialize",
+            "sdkMcpServers": [
+              "host"
+            ],
+            "sdkMcpServerConfigs": {
+              "host": {
+                "timeout": 30000
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "name": "host",
+            "timeoutMs": 30000,
+            "initialize": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {
+                  "tools": {}
+                },
+                "serverInfo": {
+                  "name": "host",
+                  "version": "1.0.0"
+                }
+              }
+            },
+            "list": {
+              "jsonrpc": "2.0",
+              "id": 2,
+              "result": {
+                "tools": [
+                  {
+                    "name": "send_message",
+                    "description": "Send another agent a question or a request — A2A SendMessage — in this installation or another one. `target` is \"<installation>/<agent>\" as `agents` lists it, or \"<agent>\" for an agent of this installation. Returns {taskId, state} at once; the answer arrives later in this conversation, as data. With `skill`, the task asks for one of the skills the target's card offers: the other agent runs that skill on your text. With `taskId` it is your reply to a question the agent asked back (input-required).",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "target": {
+                          "type": "string",
+                          "description": "\"<installation>/<agent>\" or \"<agent>\""
+                        },
+                        "text": {
+                          "type": "string",
+                          "description": "The question or request, self-contained: the other agent sees nothing of this conversation"
+                        },
+                        "skill": {
+                          "type": "string",
+                          "description": "Optional: a skill id from the target's card (`agents` lists them); a new task only"
+                        },
+                        "taskId": {
+                          "type": "string",
+                          "description": "Reply on this task (it asked you back)"
+                        }
+                      },
+                      "required": [
+                        "target",
+                        "text"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "get_task",
+                    "description": "A task this conversation started — A2A GetTask: its state, times and last message, from local state.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "taskId"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "cancel_task",
+                    "description": "Cancel a task this conversation started — A2A CancelTask. The other agent stops working on it.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "taskId"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "agents",
+                    "description": "Who you may ask — agent cards: id, one-line description, the skills it offers you (id, description, tags, examples), whether it takes a new task from you now. Without `installation`: every installation you can reach (this one and each peer installation), with the agents in each that accept you — call it first whenever you are asked to put a question or a request to another team's or project's agent. With `installation`: that one only; `offline` when it is not reachable.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "installation": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "name": "brain_history",
+                    "description": "What this project already answered about a ticket or a memory record, and how far the record can be trusted. Give a ticket id (e.g. the id in a record's `ticket`) or a memory file name. Returns, for each matching record, how many turns started by a person used it and whether it was ever revised after a person's reply, then the logged answers oldest first: date, thread link, what was asked, what was answered, and how many turns followed in that conversation. Call it before you answer about a ticket that has a memory record, and before you state a figure or a rule from a `method` or `domain` record.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "query": {
+                          "type": "string",
+                          "description": "A ticket id or a memory record file name"
+                        }
+                      },
+                      "required": [
+                        "query"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "a2a:home:aaaaaaaaaaaaaaaaaaaaaaaa:ops": {
+        "initialize": {
+          "type": "control_request",
+          "request_id": "init-1",
+          "request": {
+            "subtype": "initialize",
+            "sdkMcpServers": [
+              "host"
+            ],
+            "sdkMcpServerConfigs": {
+              "host": {
+                "timeout": 30000
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "name": "host",
+            "timeoutMs": 30000,
+            "initialize": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {
+                  "tools": {}
+                },
+                "serverInfo": {
+                  "name": "host",
+                  "version": "1.0.0"
+                }
+              }
+            },
+            "list": {
+              "jsonrpc": "2.0",
+              "id": 2,
+              "result": {
+                "tools": [
+                  {
+                    "name": "send_message",
+                    "description": "Send another agent a question or a request — A2A SendMessage — in this installation or another one. `target` is \"<installation>/<agent>\" as `agents` lists it, or \"<agent>\" for an agent of this installation. Returns {taskId, state} at once; the answer arrives later in this conversation, as data. With `skill`, the task asks for one of the skills the target's card offers: the other agent runs that skill on your text. With `taskId` it is your reply to a question the agent asked back (input-required).",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "target": {
+                          "type": "string",
+                          "description": "\"<installation>/<agent>\" or \"<agent>\""
+                        },
+                        "text": {
+                          "type": "string",
+                          "description": "The question or request, self-contained: the other agent sees nothing of this conversation"
+                        },
+                        "skill": {
+                          "type": "string",
+                          "description": "Optional: a skill id from the target's card (`agents` lists them); a new task only"
+                        },
+                        "taskId": {
+                          "type": "string",
+                          "description": "Reply on this task (it asked you back)"
+                        }
+                      },
+                      "required": [
+                        "target",
+                        "text"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "get_task",
+                    "description": "A task this conversation started — A2A GetTask: its state, times and last message, from local state.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "taskId"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "cancel_task",
+                    "description": "Cancel a task this conversation started — A2A CancelTask. The other agent stops working on it.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "taskId"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "agents",
+                    "description": "Who you may ask — agent cards: id, one-line description, the skills it offers you (id, description, tags, examples), whether it takes a new task from you now. Without `installation`: every installation you can reach (this one and each peer installation), with the agents in each that accept you — call it first whenever you are asked to put a question or a request to another team's or project's agent. With `installation`: that one only; `offline` when it is not reachable.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "installation": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "name": "request_input",
+                    "description": "Ask the agent whose task you are answering a question back — A2A input-required. Returns at once; keep working if there is something useful to do. Its reply arrives here, in this turn or as a new one. A task allows a few such questions only.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "question": {
+                          "type": "string"
+                        },
+                        "options": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "question"
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    "sandboxMcpConfig": null
+  },
+  "harborsite": {
+    "sessions": {
+      "thread:1733832000.1234": {
+        "initialize": {
+          "type": "control_request",
+          "request_id": "init-1",
+          "request": {
+            "subtype": "initialize",
+            "sdkMcpServers": [
+              "host"
+            ],
+            "sdkMcpServerConfigs": {
+              "host": {
+                "timeout": 30000
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "name": "host",
+            "timeoutMs": 30000,
+            "initialize": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {
+                  "tools": {}
+                },
+                "serverInfo": {
+                  "name": "host",
+                  "version": "1.0.0"
+                }
+              }
+            },
+            "list": {
+              "jsonrpc": "2.0",
+              "id": 2,
+              "result": {
+                "tools": [
+                  {
+                    "name": "send_message",
+                    "description": "Send another agent a question or a request — A2A SendMessage — in this installation or another one. `target` is \"<installation>/<agent>\" as `agents` lists it, or \"<agent>\" for an agent of this installation. Returns {taskId, state} at once; the answer arrives later in this conversation, as data. With `skill`, the task asks for one of the skills the target's card offers: the other agent runs that skill on your text. With `taskId` it is your reply to a question the agent asked back (input-required).",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "target": {
+                          "type": "string",
+                          "description": "\"<installation>/<agent>\" or \"<agent>\""
+                        },
+                        "text": {
+                          "type": "string",
+                          "description": "The question or request, self-contained: the other agent sees nothing of this conversation"
+                        },
+                        "skill": {
+                          "type": "string",
+                          "description": "Optional: a skill id from the target's card (`agents` lists them); a new task only"
+                        },
+                        "taskId": {
+                          "type": "string",
+                          "description": "Reply on this task (it asked you back)"
+                        }
+                      },
+                      "required": [
+                        "target",
+                        "text"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "get_task",
+                    "description": "A task this conversation started — A2A GetTask: its state, times and last message, from local state.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "taskId"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "cancel_task",
+                    "description": "Cancel a task this conversation started — A2A CancelTask. The other agent stops working on it.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "taskId"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "agents",
+                    "description": "Who you may ask — agent cards: id, one-line description, the skills it offers you (id, description, tags, examples), whether it takes a new task from you now. Without `installation`: every installation you can reach (this one and each peer installation), with the agents in each that accept you — call it first whenever you are asked to put a question or a request to another team's or project's agent. With `installation`: that one only; `offline` when it is not reachable.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "installation": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "name": "brain_history",
+                    "description": "What this project already answered about a ticket or a memory record, and how far the record can be trusted. Give a ticket id (e.g. the id in a record's `ticket`) or a memory file name. Returns, for each matching record, how many turns started by a person used it and whether it was ever revised after a person's reply, then the logged answers oldest first: date, thread link, what was asked, what was answered, and how many turns followed in that conversation. Call it before you answer about a ticket that has a memory record, and before you state a figure or a rule from a `method` or `domain` record.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "query": {
+                          "type": "string",
+                          "description": "A ticket id or a memory record file name"
+                        }
+                      },
+                      "required": [
+                        "query"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "a2a:home:aaaaaaaaaaaaaaaaaaaaaaaa:harborsite": {
+        "initialize": {
+          "type": "control_request",
+          "request_id": "init-1",
+          "request": {
+            "subtype": "initialize",
+            "sdkMcpServers": [
+              "host"
+            ],
+            "sdkMcpServerConfigs": {
+              "host": {
+                "timeout": 30000
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "name": "host",
+            "timeoutMs": 30000,
+            "initialize": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {
+                  "tools": {}
+                },
+                "serverInfo": {
+                  "name": "host",
+                  "version": "1.0.0"
+                }
+              }
+            },
+            "list": {
+              "jsonrpc": "2.0",
+              "id": 2,
+              "result": {
+                "tools": [
+                  {
+                    "name": "send_message",
+                    "description": "Send another agent a question or a request — A2A SendMessage — in this installation or another one. `target` is \"<installation>/<agent>\" as `agents` lists it, or \"<agent>\" for an agent of this installation. Returns {taskId, state} at once; the answer arrives later in this conversation, as data. With `skill`, the task asks for one of the skills the target's card offers: the other agent runs that skill on your text. With `taskId` it is your reply to a question the agent asked back (input-required).",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "target": {
+                          "type": "string",
+                          "description": "\"<installation>/<agent>\" or \"<agent>\""
+                        },
+                        "text": {
+                          "type": "string",
+                          "description": "The question or request, self-contained: the other agent sees nothing of this conversation"
+                        },
+                        "skill": {
+                          "type": "string",
+                          "description": "Optional: a skill id from the target's card (`agents` lists them); a new task only"
+                        },
+                        "taskId": {
+                          "type": "string",
+                          "description": "Reply on this task (it asked you back)"
+                        }
+                      },
+                      "required": [
+                        "target",
+                        "text"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "get_task",
+                    "description": "A task this conversation started — A2A GetTask: its state, times and last message, from local state.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "taskId"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "cancel_task",
+                    "description": "Cancel a task this conversation started — A2A CancelTask. The other agent stops working on it.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "taskId"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "agents",
+                    "description": "Who you may ask — agent cards: id, one-line description, the skills it offers you (id, description, tags, examples), whether it takes a new task from you now. Without `installation`: every installation you can reach (this one and each peer installation), with the agents in each that accept you — call it first whenever you are asked to put a question or a request to another team's or project's agent. With `installation`: that one only; `offline` when it is not reachable.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "installation": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "name": "request_input",
+                    "description": "Ask the agent whose task you are answering a question back — A2A input-required. Returns at once; keep working if there is something useful to do. Its reply arrives here, in this turn or as a new one. A task allows a few such questions only.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "question": {
+                          "type": "string"
+                        },
+                        "options": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "question"
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    "sandboxMcpConfig": {
+      "mcpServers": {
+        "monitoring": {
+          "type": "http",
+          "url": "https://engine.example/gw/harborsite/mcp",
+          "headers": {},
+          "headersHelper": "/root/.aven/gw-headers.sh"
+        }
+      }
+    }
+  },
+  "clientsite": {
+    "sessions": {
+      "thread:1733832000.1234": {
+        "initialize": {
+          "type": "control_request",
+          "request_id": "init-1",
+          "request": {
+            "subtype": "initialize",
+            "sdkMcpServers": [
+              "host"
+            ],
+            "sdkMcpServerConfigs": {
+              "host": {
+                "timeout": 30000
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "name": "host",
+            "timeoutMs": 30000,
+            "initialize": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {
+                  "tools": {}
+                },
+                "serverInfo": {
+                  "name": "host",
+                  "version": "1.0.0"
+                }
+              }
+            },
+            "list": {
+              "jsonrpc": "2.0",
+              "id": 2,
+              "result": {
+                "tools": [
+                  {
+                    "name": "brain_history",
+                    "description": "What this project already answered about a ticket or a memory record, and how far the record can be trusted. Give a ticket id (e.g. the id in a record's `ticket`) or a memory file name. Returns, for each matching record, how many turns started by a person used it and whether it was ever revised after a person's reply, then the logged answers oldest first: date, thread link, what was asked, what was answered, and how many turns followed in that conversation. Call it before you answer about a ticket that has a memory record, and before you state a figure or a rule from a `method` or `domain` record.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "query": {
+                          "type": "string",
+                          "description": "A ticket id or a memory record file name"
+                        }
+                      },
+                      "required": [
+                        "query"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "a2a:home:aaaaaaaaaaaaaaaaaaaaaaaa:clientsite": {
+        "initialize": {
+          "type": "control_request",
+          "request_id": "init-1",
+          "request": {
+            "subtype": "initialize",
+            "sdkMcpServers": [],
+            "sdkMcpServerConfigs": {}
+          }
+        },
+        "servers": []
+      }
+    },
+    "sandboxMcpConfig": {
+      "mcpServers": {
+        "sources": {
+          "type": "http",
+          "url": "https://sources.example/mcp",
+          "headers": {}
+        }
+      }
+    }
+  }
+}

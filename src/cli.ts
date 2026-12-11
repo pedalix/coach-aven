@@ -9,51 +9,47 @@ import { registerSourcesCommands } from './sources/cli.js';
 import { registerRoutinesCommands } from './routinescli.js';
 import { registerHubCommands } from './messaging/cli.js';
 import { registerInventoryCommand } from './inventorycli.js';
+import { programName, registerAvenCommands } from './avencli.js';
+import { registerRulesCommands } from './rulescli.js';
+import { registerChangeCommands } from './changescli.js';
+import { registerSecretCommands } from './secretscli.js';
+import type { ChatDriverName } from './chat/drivers.js';
 import { UsageError } from './sources/errors.js';
 import { unknownCommandText } from './chat/drivers.js';
 import { runMirror } from './mirrorjob.js';
 
 const program = new Command();
-program.name('orch').description('CoachAven — per-project coding-agent sandboxes driven from Slack');
+// One program under two names (OpenSpec node-login D1): `aven` is the name a person types on a machine, `orch` the
+// one every existing script and unit keeps. The same commands answer to both.
+program.name(programName(process.argv)).description('CoachAven — per-project coding-agent sandboxes driven from Slack');
 // Positional option parsing lets `orch sources auth <slug> <kind> login --client x` hand the
 // trailing flags to the connector untouched instead of commander rejecting them.
 program.enablePositionalOptions();
 
+// What `orch <driver>` and `aven start [<driver>]` both run.
+const runDriver = async (driver: ChatDriverName): Promise<void> => {
+  log.info(installDirLine()); // once, before the chat driver starts (installation-directory)
+  const cfg = loadConfig();
+  initSentry(cfg); // no-op unless SENTRY_DSN is set
+  for (const w of retiredEnvWarnings(process.env)) log.warn(w);
+  log.info(creditBootLine(cfg.credit));
+  await runChat(cfg, driver);
+};
+
 program
   .command('slack')
   .description('Run the Slack bot (Socket Mode): channel→project, thread→Claude session')
-  .action(async () => {
-    log.info(installDirLine()); // once, before the chat driver starts (installation-directory)
-    const cfg = loadConfig();
-    initSentry(cfg); // no-op unless SENTRY_DSN is set
-    for (const w of retiredEnvWarnings(process.env)) log.warn(w);
-    log.info(creditBootLine(cfg.credit));
-    await runChat(cfg, 'slack');
-  });
+  .action(() => runDriver('slack'));
 
 program
   .command('teams')
   .description('Run the Microsoft Teams bot (HTTPS endpoint behind your reverse proxy): channel→project, reply chain→Claude session')
-  .action(async () => {
-    log.info(installDirLine());
-    const cfg = loadConfig();
-    initSentry(cfg);
-    for (const w of retiredEnvWarnings(process.env)) log.warn(w);
-    log.info(creditBootLine(cfg.credit));
-    await runChat(cfg, 'teams');
-  });
+  .action(() => runDriver('teams'));
 
 program
   .command('web')
   .description('Run the web chat (an HTTP listener behind your reverse proxy, OIDC login): room→project, thread→Claude session')
-  .action(async () => {
-    log.info(installDirLine());
-    const cfg = loadConfig();
-    initSentry(cfg);
-    for (const w of retiredEnvWarnings(process.env)) log.warn(w);
-    log.info(creditBootLine(cfg.credit));
-    await runChat(cfg, 'web');
-  });
+  .action(() => runDriver('web'));
 
 program
   .command('mirror')
@@ -66,6 +62,13 @@ registerSourcesCommands(program);
 registerRoutinesCommands(program);
 registerHubCommands(program);
 registerInventoryCommand(program);
+// The control plane's commands (docs/architecture.md). Each asks the running bot through `control/` and says so when
+// what it needs is switched off: `start`, `login`, `logout`, `status` (a machine and its organisations), `allow`,
+// `revoke`, `rules` (RULES=1), `plug`, `unplug`, `undo`, `add` and `secret` (CONFIG_WRITES=1 with RULES=1).
+registerAvenCommands(program, { start: runDriver });
+registerRulesCommands(program);
+registerChangeCommands(program);
+registerSecretCommands(program);
 
 // An unknown command (e.g. a chat driver this build doesn't have) lists the run modes.
 program.on('command:*', (operands: string[]) => {

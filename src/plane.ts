@@ -11,20 +11,38 @@
 //          command line through the bot, a session's tool call, another node.
 //   door   the command line's requests to the running bot (`control/`, `src/control.ts`): ONE loop, and each part
 //          answers the requests it owns (`onRequest`), so no second listener and no request two parts both take.
+//   link   the node's asks to and from the organisations' other nodes (`src/messaging/nodelink.ts`): built here,
+//          carried by the messaging runtime's transport; it asks this node's authority, and the authority reads
+//          from it which nodes there are.
+//   tools  the tools plugged into projects (`src/toolserve.ts`), served to their sessions and to a person's own
+//          client from the one object.
+//   change the changes of the configuration (`src/changeconfig.ts`), only where the installation lets the bot write
+//          it (CONFIG_WRITES in force): the store over the file and its history, and the ONE way in every asker
+//          uses — the chat, the command line through the door, another node through the link.
 //
 // Facts come from the node, never from the ask: this module is where each provider the authority reads is plugged
 // in. A provider that a later part owns answers "none" until that part is built into the plane.
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { Config } from './config.js';
 import { serve } from './control.js';
 import { createAuthority, type Authority, type Link, type Organisations, type ToolEdits } from './authority.js';
+import { createChange, createChangeConfig, type Change, type ChangeConfig, type FitsFacts, type Opens } from './changeconfig.js';
+import { createConfigStore, type ConfigStore } from './confighistory.js';
 import { log } from './log.js';
-import { readContexts, type Context } from './org/node.js';
-import { installDir } from './paths.js';
+import { KEY_FILE } from './messaging/join.js';
+import { createNodeLink, proofOnFiles, type NodeLink, type ProofOf } from './messaging/nodelink.js';
+import type { KeyFile } from './messaging/seal.js';
+import { createNodeToolTokens } from './nodetools.js';
+import { keysOf } from './org/keys.js';
+import { commandLineSigner, readContexts, renewSignIns, type Context } from './org/node.js';
+import { installDir, settingPath } from './paths.js';
 import { unjoined, type RegistryRef } from './projects.js';
 import type { RecordLog } from './record.js';
-import { rulesAtBoot, staysOf, type NodeSettings, type RuleJournal, type Surface } from './ruletable.js';
+import { personOf, rulesAtBoot, staysOf, type NodeSettings, type RuleJournal, type Surface } from './ruletable.js';
+import { secretValue } from './secrets.js';
 import type { Store } from './state.js';
+import { createToolServer, notReachable, type RemoteTools, type ToolServer } from './toolserve.js';
 import type { ChatDriverName } from './chat/drivers.js';
 
 /** A chat surface as the plane reads it: late-bound, because a surface resolves its home after it is prepared. */
@@ -33,10 +51,12 @@ export interface PlaneSurface {
   home(): string | undefined;
   /** The surface's own named operators (Teams, the web); absent where the driver names nobody (Slack). */
   isOperator?: (user: string | undefined) => boolean;
+  /** The id of the chat's one local person, where it tells nobody apart (the web chat without an identity provider). */
+  onePerson?: string;
 }
 
 export interface PlaneDeps {
-  cfg: Pick<Config, 'rules' | 'operatorControls' | 'messaging'>;
+  cfg: Pick<Config, 'rules' | 'operatorControls' | 'messaging'> & Partial<Pick<Config, 'configWrites' | 'projectsConfigPath'>>;
   store: Store;
   reg: RegistryRef;
   /** The surfaces the installation runs, its default one first. */
@@ -45,9 +65,13 @@ export interface PlaneDeps {
   tz: string;
   env?: Record<string, string | undefined>;
   clock?: () => number;
-  /** What the parts built after the authority plug in (the link between nodes, the changes of the configuration). */
+  /** A notice to the node's operators (`alertOps`); a warning in the log without it. */
+  alert?: (text: string) => void;
+  /** Tests: the authority's word about other nodes instead of the link's, and about the last change of a project's tools. */
   link?: Link;
   toolEdits?: ToolEdits;
+  /** Tests: the network a provider's keys and a sign-in's renewal are read over. */
+  fetch?: typeof fetch;
 }
 
 export interface Plane {
@@ -56,15 +80,43 @@ export interface Plane {
   authority: Authority;
   journal: RuleJournal;
   record: RecordLog;
+  /** The link to the organisations' other nodes: what acts on an accepted ask registers on it (`onAsk`), and an ask of another node's thing is sent through it. */
+  link: NodeLink;
+  /** The tools plugged into projects, for their sessions and for a person's own client. */
+  tools: ToolServer;
+  /** Another node's tools, once the part that calls them is built in: until then such a tool lists nothing and answers that it is not reachable yet. */
+  remote(tools: RemoteTools): void;
+  /**
+   * The changes of the configuration, where the installation lets the bot write it (CONFIG_WRITES in force); absent
+   * otherwise, and then nothing of them exists. `change` is the way in (it asks a holder what it opens before a plug
+   * of its tool is decided); `changeConfig` the same decision with no question to another node, for a caller that
+   * cannot wait; `store` the file and its history.
+   */
+  changes?: { store: ConfigStore; change: Change; changeConfig: ChangeConfig };
+  /** What another node opens, asked afresh for a change, once the part that asks is built in: until then a plug of another node's tool reads as not answered. */
+  opens(ask: Opens): void;
   /** The organisations the node holds, as last read. */
   contexts(): readonly Context[];
   /** Read `orgs.json` again: at `/aven reload`, and when the command line says it changed. */
   reload(): Promise<void>;
   /** The command line asks the running bot (`control/`): the part that owns the request's `op` answers it. Naming an `op` twice is a mistake of the composition. */
   onRequest(op: string, answer: (body: unknown) => unknown): void;
-  /** Stop what the plane runs (the requests' loop): at shutdown, and in tests. */
+  /** Stop what the plane runs (the requests' loop, the renewal of sign-ins): at shutdown, and in tests. */
   stop(): void;
 }
+
+/**
+ * The machine's own chat is the machine's user (organisation-membership D13): a chat with one local person tells
+ * nobody apart, so toward other nodes that person is whoever signed the node in at its command line, when exactly
+ * one did (`signer`). With nobody or several signed in there the chat's person stays who the chat says, somebody no
+ * organisation knows: the asks then carry a proof that names nobody. Everybody else is looked up as named.
+ */
+export function asTheMachinesUser(proofOf: ProofOf, ownChat: (who: string) => boolean, signer: (ctx: Context, at: number) => string | undefined): ProofOf {
+  return (ctx, who, at) => proofOf(ctx, who !== undefined && ownChat(who) ? (signer(ctx, at) ?? who) : who, at);
+}
+
+/** How often the node's sign-ins are looked at for renewal (`renewSignIns`: one past half its lifetime is renewed). */
+export const RENEW_EVERY_MS = 60_000;
 
 /** What a command reads when the running bot has no part for its request: an older bot, or a part that is switched off. */
 export const UNKNOWN_REQUEST = 'the running bot does not answer this request: it is older than the command, or the part that answers it is switched off';
@@ -103,7 +155,29 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
   for (const line of unjoined(reg.current, contexts.map((c) => c.name))) log.warn(line);
   /** The organisations held, as the table reads them: each with its operators group and when the present stay began (the pin's `at`). */
   const held = (): NonNullable<NodeSettings['contexts']> => contexts.map((c) => ({ org: c.name, operators: c.entry.operators, since: Date.parse(c.at) || 0 }));
-  const authority = createAuthority({
+  // ONE cache of the providers' keys for the process: the limits on reading them count per cache (src/org/keys.ts).
+  const keys = keysOf(deps.fetch ?? fetch, clock);
+  // The link is built first and asks the authority late: each is the other's provider.
+  let authority: Authority | undefined;
+  const ownChat = (who: string): boolean => deps.surfaces.some((s) => s.onePerson !== undefined && who === personOf(s.name, undefined, s.onePerson, s.home()));
+  const proofOf = asTheMachinesUser(proofOnFiles(dir), ownChat, (ctx, at) => commandLineSigner(ctx, { dir, now: () => at }));
+  const alert = deps.alert ?? ((text: string): void => log.warn(text));
+  const link = createNodeLink({ node, state: store, contexts: () => contexts, authority: () => authority, dir, keysOf: keys, clock, proofOf, alert });
+  // Another node's tools: nothing until the part that calls them plugs itself in.
+  let remote: RemoteTools | undefined;
+  const tools = createToolServer({
+    registry: () => reg.current,
+    credentials: { env, secretValue: (tool, name) => secretValue(tool, name, env), tokens: createNodeToolTokens(env) },
+    remote: {
+      functions: (n, name, project) => remote?.functions(n, name, project) ?? Promise.resolve([]),
+      risky: (n, name, project) => remote?.risky(n, name, project) ?? false,
+      // With nothing to carry the call the answer starts `not reachable yet:`, on which the seam writes this node's refused line.
+      call: async (n, name, fn, args, limit, project, sent) => (remote ? remote.call(n, name, fn, args, limit, project, sent) : notReachable(`${n}/${name}`)),
+    },
+  });
+  // Changes of the configuration: nothing unless the installation lets the bot write its file (CONFIG_WRITES).
+  const configStore = cfg.configWrites && cfg.projectsConfigPath ? createConfigStore({ path: cfg.projectsConfigPath, env, registry: reg, state: store }) : undefined;
+  authority = createAuthority({
     settings: {
       installation: node,
       get surfaces() {
@@ -121,9 +195,30 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
     clock,
     tz: deps.tz,
     organisations: organisationsOf(reg, node, () => contexts),
-    ...(deps.link ? { link: deps.link } : {}),
-    ...(deps.toolEdits ? { toolEdits: deps.toolEdits } : {}),
+    link: deps.link ?? link,
+    // Whether the bot itself changed a project's tools: what `undo` may take back.
+    ...(deps.toolEdits
+      ? { toolEdits: deps.toolEdits }
+      : configStore
+        ? { toolEdits: { lastToolEdit: (p) => configStore.history().some((l) => l.on === `project:${p.name}`) } }
+        : {}),
   });
+  const decided = authority;
+  let opens: Opens | undefined;
+  const changes = ((): Plane['changes'] => {
+    if (!configStore) return undefined;
+    const facts = (): FitsFacts => ({ node, held: contexts.map((c) => c.name), sandboxes: store.projectSlugs() });
+    const base = { authority: decided, store: configStore, facts, env, clock };
+    const changeConfig = createChangeConfig(base);
+    const change = createChange({ ...base, opens: async (holder, org) => opens?.(holder, org) });
+    // A change may plug a tool in: its functions are listed again, as at a reload, before a session wants them.
+    const listed = <O>(outcome: O): O => (void tools.refresh(), outcome);
+    return {
+      store: configStore,
+      changeConfig: (asks, via) => listed(changeConfig(asks, via)),
+      change: async (asks, via, by) => listed(await change(asks, via, by)),
+    };
+  })();
   /**
    * A rule about an organisation lasts one stay in it (session-authority D3): at each read of the contexts, the
    * written rules that name an organisation the node left, or that are older than its present stay there, are taken
@@ -133,7 +228,7 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
   const takeBack = (): void => {
     try {
       const now = clock();
-      const fell = rules.journal.takeBack(staysOf({ contexts: held() }), authority.facts(now), now, randomUUID);
+      const fell = rules.journal.takeBack(staysOf({ contexts: held() }), decided.facts(now), now, randomUUID);
       if (fell) log.info(`rules: ${fell} written rule(s) taken back: they name an organisation ${node} left, or are older than its present stay there`);
     } catch (e) {
       log.error(`rules: could not write the take-back of rules that outlived an organisation: ${e instanceof Error ? e.message : String(e)}`);
@@ -147,12 +242,47 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
     const answer = typeof op === 'string' ? requests.get(op) : undefined;
     return answer ? answer(body) : { ok: false, text: UNKNOWN_REQUEST };
   }, env);
+  /**
+   * The node's key file, as `aven login` and `orch hub keygen` leave it (HUB_KEY_PATH, else `hub-key.json` in the
+   * installation directory), whether or not the node is on a hub: a sign-in commits to its signing key.
+   */
+  const signingKey = (): string | undefined => {
+    try {
+      return (JSON.parse(readFileSync(settingPath(env.HUB_KEY_PATH?.trim() || KEY_FILE, env)!, 'utf8')) as KeyFile).signing.public;
+    } catch {
+      return undefined;
+    }
+  };
+  // Renewal (organisation-membership D4): a look a minute; nothing is read while the node holds no organisation.
+  let renewing = false;
+  const renew = (): void => {
+    if (renewing || contexts.length === 0) return;
+    const key = signingKey();
+    if (!key) return;
+    renewing = true;
+    void renewSignIns(contexts, { dir, signingKey: key, keys, now: clock, ...(deps.fetch ? { fetch: deps.fetch } : {}), alert })
+      .catch((e) => log.warn(`organisations: the renewal of sign-ins failed: ${e instanceof Error ? e.message : String(e)}`))
+      .finally(() => {
+        renewing = false;
+      });
+  };
+  const renewal = setInterval(renew, RENEW_EVERY_MS);
+  renewal.unref();
   log.info(`rules: on for ${node}: ${rules.journal.read().length} journal line(s), ${contexts.length} organisation(s)`);
   return {
     node,
-    authority,
+    authority: decided,
     journal: rules.journal,
     record: rules.record,
+    link,
+    tools,
+    remote(r) {
+      remote = r;
+    },
+    ...(changes ? { changes } : {}),
+    opens(ask) {
+      opens = ask;
+    },
     contexts: () => contexts,
     async reload() {
       contexts = await readContexts({ dir, rules: true });
@@ -163,6 +293,9 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
       if (requests.has(op)) throw new Error(`plane: two parts answer the request \`${op}\``);
       requests.set(op, answer);
     },
-    stop: () => control.stop(),
+    stop() {
+      control.stop();
+      clearInterval(renewal);
+    },
   };
 }

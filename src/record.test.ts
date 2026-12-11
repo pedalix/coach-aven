@@ -66,6 +66,10 @@ test('a done line names the rule that allowed it, as `<who> <verb> <what>`, and 
   const routine: Ask = { id: 'ask-2', from: 'server', session: { id: 'cron:r1:shop', project: 'shop' }, act: 'call', on: { kind: 'tool', name: 'sources' }, approver: 'slack:U0MIRA' };
   const line = recordLine(routine, { ok: true, by: derived('session:cron:r1:shop call tool:sources', 'test') }, { via: 'session', at: T0 });
   assert.deepEqual([line.person, line.speaker, line.approver], [undefined, undefined, 'slack:U0MIRA'], 'a routine: no person, no speaker');
+  // an ask another node decided and did: this node's line names that node, whose record names the rule
+  const afar: Ask = { ...samsCall, on: { kind: 'tool', name: 'monitoring', node: 'server' } };
+  const done = recordLine(afar, { ok: true, by: 'node:server' }, { via: 'session', at: T0 });
+  assert.deepEqual([done.answer, done.by, done.on], ['done', 'node:server', 'tool:server/monitoring']);
 });
 
 test('Scenario: A message is an ask — Sam replies in his own thread: one line, `write`, the session, Sam, `done`, by the owner', () => {

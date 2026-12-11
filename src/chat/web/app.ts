@@ -30,6 +30,7 @@ import { isOperatorOf, type Oidc } from './auth.js';
 import { projectOfConv, roomConv } from './keys.js';
 import { createWebServer, LOCAL_USER, webNameOf } from './server.js';
 import { randomBytes } from 'node:crypto';
+import { openTasksOf } from '../core/rulescommands.js';
 
 /** The boot line that carries the `link` key — the one place it appears. */
 export const signInLine = (baseUrl: string, key: string): string => `Web chat sign-in: ${baseUrl}/login?key=${key}`;
@@ -60,6 +61,8 @@ export const webSurface: SurfacePlugin = {
       name: 'web',
       homeTenantId: () => org,
       isOperator,
+      // No identity provider: the chat has one local person (organisation-membership D13).
+      ...(web.auth === 'oidc' ? {} : { onePerson: LOCAL_USER.user }),
       driverFor: () => driver, // one organization: every record resolves to the same driver
       // Rooms and private conversations name their project; nothing else is a web conversation.
       channelsOptions: {
@@ -72,14 +75,16 @@ export const webSurface: SurfacePlugin = {
         boundOnly: () => true,
       },
       hasHome: true,
-      async wire({ cfg, store, reg, engine, channels, pollers, messaging, surface }: SharedDeps): Promise<WiredSurface> {
+      async wire({ cfg, store, reg, engine, channels, pollers, messaging, surface, plane }: SharedDeps): Promise<WiredSurface> {
+        // The control plane (RULES=1): the node's authority answers `/allow|revoke|rules` and a risky call's approval.
+        const rules = plane ? { authority: plane.authority, surface: 'web' as const, tasks: openTasksOf(messaging.messaging, store) } : undefined;
         const actor = createActorGate(store, org);
         const servedTenant = (t: string | undefined) => t === org;
         const configuredOperators = [...web.operators, ...(web.auth === 'link' ? [LOCAL_USER.user] : [])];
         const operate = createOperate({ cfg, store, reg, pollers, homeTeamId: org, isOperator, configuredOperators, onReload: () => messaging.reload(), ...(surface ? { surface } : {}) });
-        const core = createInteractions({ cfg, store, reg, engine, homeTeamId: org, servedTenant, actor, prefixFor: () => '', messaging: messaging.messaging, operate, projectConv: (d, project, tenant) => channels.channelIdForSlug(d, project, tenant), ...(surface ? { surface } : {}) });
+        const core = createInteractions({ cfg, store, reg, engine, homeTeamId: org, servedTenant, actor, prefixFor: () => '', messaging: messaging.messaging, operate, projectConv: (d, project, tenant) => channels.channelIdForSlug(d, project, tenant), ...(surface ? { surface } : {}), ...(rules ? { rules } : {}) });
         const messages = createMessages({ store, reg, engine, channels, homeTeamId: org, actor, parkDmPick: core.parkDmPick, ...(surface ? { surface } : {}) });
-        const commands = createCommands({ cfg, store, reg, engine, channels, pollers, homeTeamId: org, isOperator, configuredOperators, operate, home: core.home, onReload: () => messaging.reload(), asks: messaging.asks, ...(surface ? { surface } : {}) });
+        const commands = createCommands({ cfg, store, reg, engine, channels, pollers, homeTeamId: org, isOperator, configuredOperators, operate, home: core.home, onReload: () => messaging.reload(), asks: messaging.asks, ...(surface ? { surface } : {}), ...(rules ? { rules } : {}) });
         // `link`: a fresh key per boot, so a link in an old log line is dead (sessions survive: the cookie's secret persists).
         const loginKey = web.auth === 'link' ? randomBytes(32).toString('base64url') : undefined;
         const server = createWebServer({ cfg: web, store, reg, history, driver, core, messages, commands, filesRoot, ...(oidc ? { oidc } : {}), ...(loginKey ? { loginKey } : {}) });

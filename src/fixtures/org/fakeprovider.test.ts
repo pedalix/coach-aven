@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -52,4 +53,25 @@ test('by hand: a host that is not loopback is refused, with exit 1', async () =>
   const code = await new Promise<number | null>((resolve) => child.once('exit', resolve));
   assert.equal(code, 1);
   assert.match(err, /listens on a loopback address only, not 0\.0\.0\.0/);
+});
+
+test('the browser may say who signs in: `login_hint` names a person the provider knows, anything else signs in the first', async () => {
+  const idp = await startFakeProvider({ people: [{ email: 'owen@bluefin.example', groups: ['staff', 'operators'] }, { email: 'mira@bluefin.example', groups: ['staff'] }] });
+  try {
+    const verifier = 'v'.repeat(48);
+    const redirect = 'http://127.0.0.1:1/cb';
+    const signedIn = async (hint?: string): Promise<unknown> => {
+      const at = new URL(`${idp.issuer}/authorize`);
+      for (const [k, v] of Object.entries({ client_id: idp.entry.clientId, response_type: 'code', code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url'), redirect_uri: redirect, ...(hint ? { login_hint: hint } : {}) })) at.searchParams.set(k, v);
+      const back = new URL((await idp.fetch(at)).headers.get('location')!);
+      const res = await idp.fetch(`${idp.issuer}/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code: back.searchParams.get('code')!, code_verifier: verifier, client_id: idp.entry.clientId, redirect_uri: redirect }) });
+      const { id_token } = (await res.json()) as { id_token: string };
+      return (JSON.parse(Buffer.from(id_token.split('.')[1]!, 'base64url').toString('utf8')) as { email?: unknown }).email;
+    };
+    assert.equal(await signedIn(), 'owen@bluefin.example');
+    assert.equal(await signedIn('Mira@Bluefin.example'), 'mira@bluefin.example');
+    assert.equal(await signedIn('eve@stray.example'), 'owen@bluefin.example', 'somebody it does not know is nobody: the first person, as without a hint');
+  } finally {
+    await idp.close();
+  }
 });

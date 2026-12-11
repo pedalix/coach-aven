@@ -42,7 +42,8 @@ function fakeDriver() {
   return { d, calls };
 }
 
-function setup() {
+type ApprovalAnswer = { ok: true } | { ok: false; why: string } | undefined;
+function setup(o: { rules?: true; approval?: (qid: string, person: string, pick: number) => ApprovalAnswer } = {}) {
   const store = new Store(join(mkdtempSync(join(tmpdir(), 'aven-core-')), 'state.json'));
   const canceled: string[] = [];
   const questions = new Map<string, PendingQuestion>();
@@ -58,6 +59,7 @@ function setup() {
         e.done = true;
         finalized.push(q);
       },
+      ...(o.approval ? { answerApproval: o.approval } : {}),
     },
   } as unknown as TurnEngine;
   const reg = { current: { projects: [{ slug: 'alpha', repos: ['Org/alpha'] }], workspaces: { H: ['alpha'], C: ['alpha'] } } };
@@ -70,6 +72,7 @@ function setup() {
     servedTenant: (t) => t === 'H' || t === 'C',
     actor: createActorGate(store, 'H'),
     prefixFor: () => 'aven-',
+    ...(o.rules ? { rules: { surface: 'slack' as const } } : {}),
   });
   return { store, core, canceled, questions, finalized };
 }
@@ -111,6 +114,44 @@ test('core: a rating records and refreshes the count; 👎 also opens the reason
     calls.map((c) => c.op),
     ['openDialog', 'refreshRating'],
   );
+});
+
+test('core: a risky call\'s approval is the authority\'s to decide, not the drive gate\'s — the presser is named as the rules name people, and a refusal is theirs alone', async () => {
+  const asked: [string, string, number][] = [];
+  const answers: ApprovalAnswer[] = [{ ok: true }, { ok: false, why: 'not allowed: you may not approve calls of this session' }];
+  const { core, store, finalized } = setup({ rules: true, approval: (qid, person, pick) => (asked.push([qid, person, pick]), qid === 'q7' ? answers.shift() : undefined) });
+  // a client workspace on an allow-list that names nobody: the drive gate would stop every click from it
+  store.setTeamAccess('C', { mode: 'allowlist', users: [], admins: ['admin'] });
+  const { d, calls } = fakeDriver();
+  await core.actions.answer_q(click('answer_q', JSON.stringify({ qid: 'q7', qi: 0, oi: 0 }), 'H', 'U0MIRA'), d);
+  await core.actions.answer_q(click('answer_q', JSON.stringify({ qid: 'q7', qi: 0, oi: 0 }), 'C', 'U0SAM'), d);
+  assert.deepEqual(asked, [['q7', 'slack:U0MIRA', 0], ['q7', 'slack:C/U0SAM', 0]]);
+  assert.deepEqual(calls.map((c) => c.op), ['reply'], 'the approval answers its own card; only the refusal is said, to its presser');
+  assert.match(JSON.stringify(calls[0]!.args), /you may not approve calls of this session/);
+  assert.deepEqual(finalized, [], 'never finalized as an agent\'s question');
+});
+
+test('core: without the rules no approval is ever asked — an agent\'s question goes the old road even when the engine could answer one', async () => {
+  const asked: string[] = [];
+  const { core, questions, finalized } = setup({ approval: (qid) => (asked.push(qid), { ok: true }) });
+  questions.set('q1', { questions: [{ question: 'DB?', options: [{ label: 'A' }, { label: 'B' }] }], picks: new Map(), multi: false, resolve: () => {}, channel: 'c', ts: 'm9', done: false });
+  const { d } = fakeDriver();
+  await core.actions.answer_q(click('answer_q', JSON.stringify({ qid: 'q1', qi: 0, oi: 1 })), d);
+  assert.deepEqual(asked, []);
+  assert.deepEqual(finalized, ['q1']);
+});
+
+test('core: with the rules, a question that is no approval still passes the drive gate and resolves as before', async () => {
+  const { core, store, questions, finalized } = setup({ rules: true, approval: () => undefined });
+  store.setTeamAccess('C', { mode: 'allowlist', users: [], admins: ['admin'] });
+  const q = (): PendingQuestion => ({ questions: [{ question: 'DB?', options: [{ label: 'A' }, { label: 'B' }] }], picks: new Map(), multi: false, resolve: () => {}, channel: 'c', ts: 'm9', done: false });
+  questions.set('q1', q());
+  const { d, calls } = fakeDriver();
+  await core.actions.answer_q(click('answer_q', JSON.stringify({ qid: 'q1', qi: 0, oi: 1 }), 'C', 'U0SAM'), d);
+  assert.deepEqual(finalized, [], 'a non-cleared presser is stopped by the gate');
+  assert.equal(calls[0]!.op, 'reply');
+  await core.actions.answer_q(click('answer_q', JSON.stringify({ qid: 'q1', qi: 0, oi: 1 })), d);
+  assert.deepEqual(finalized, ['q1']);
 });
 
 test('core: a single-select answer resolves the question and shows the summary', async () => {

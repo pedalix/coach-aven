@@ -53,7 +53,9 @@ const CLAUSES = [
   ['a node holds nothing', "if (y.kind === 'node') return nodeOf(x, f) === nodeOf(y, f);", "if (y.kind === 'node') return false;"],
   ['a rule names an organisation the node does not hold', '      orgsNamed(r).every((o) => f.holds(o)) &&\n', ''],
   ['a rule for one session need not end', '(!timeBoxed(r.who, f) || (r.until !== undefined && r.until - f.now <= f.maxGrant))', 'true'],
-  ['a rule is written with an end that is now', '(r.until === undefined || r.until > f.now)', '(r.until === undefined || r.until >= f.now)'],
+  ['a rule is written with an end that is now', '(r.until === undefined || (Number.isFinite(r.until) && r.until > f.now))', '(r.until === undefined || (Number.isFinite(r.until) && r.until >= f.now))'],
+  // not in the model (its time is whole numbers): an end that is no finite number; a story of src/rules.test.ts holds it
+  ['a rule is written with an end that is no moment', '(Number.isFinite(r.until) && r.until > f.now)', '(r.until > f.now)'],
   ['a rule is written through another thing than its own', 'return change && sameThing(r.on, a.on, f) && (r.until', 'return change && (r.until'],
   ['a tool is plugged in twice', ' && !plugged(a.on, f).has(e.addTool.name)', ''],
   ['a tool nothing opens is plugged in', 'change && available(a.on, e.addTool, rules, f) && ', 'change && '],

@@ -467,6 +467,32 @@ const heldAlready = (name: string, pin: Pin): string =>
  * controls the hub's configuration is the one who can mislead a newcomer. A hub without TLS joins nothing; its
  * organisation's own entry file still does.
  */
+/** The most a directory's answer may be: an entry is a few hundred bytes. */
+const ENTRY_MAX_BYTES = 16 * 1024;
+
+/**
+ * A response's body, read no further than `max` bytes: what answers for a hub's name must not be able to fill a
+ * fresh machine's memory with its first answer. Undefined past the limit, by its declared length or as it is read.
+ */
+async function bodyWithin(res: Response, max: number): Promise<string | undefined> {
+  if (Number(res.headers.get('content-length') ?? 0) > max) return undefined;
+  const reader = res.body?.getReader();
+  if (!reader) return '';
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 async function fromDirectory(hub: string, name: string, fetchFn: typeof fetch): Promise<{ entry: OrgEntry; from: string } | { why: string }> {
   let origin: URL;
   try {
@@ -486,7 +512,9 @@ async function fromDirectory(hub: string, name: string, fetchFn: typeof fetch): 
   if (res.status === 404) return { why: `The directory of ${origin.host} holds no organisation ${name}.` };
   if (!res.ok) return { why: `The directory of ${origin.host} answered HTTP ${res.status}.` };
   try {
-    const entry = parseOrgEntry(await res.json());
+    const body = await bodyWithin(res, ENTRY_MAX_BYTES);
+    if (body === undefined) return { why: `The directory of ${origin.host} answered for ${name} with more than ${ENTRY_MAX_BYTES / 1024} KiB: an entry is far smaller, so nothing of it was read.` };
+    const entry = parseOrgEntry(JSON.parse(body));
     if (entry.name !== name) return { why: `The directory of ${origin.host} answered for ${name} with the entry of ${entry.name}.` };
     return { entry, from: base };
   } catch (e) {
@@ -636,6 +664,19 @@ export function proofFor(ctx: Context, person: string | undefined, deps: Deps = 
   if (own) return { proof: own.proof, person: own.person };
   const any = live.sort((a, b) => b.until - a.until)[0];
   return any && { proof: any.proof };
+}
+
+/**
+ * The machine's own chat (D13): the person who signed the node in at its command line in `ctx`, when exactly one
+ * did and that sign-in is in force. The chat of a machine with one local person tells nobody apart, so toward other
+ * nodes that person counts as this one: the same answer the command line gives without `--as`. With nobody or
+ * several signed in there, undefined: the chat's asks then carry a proof that names nobody (`proofFor`'s fallback).
+ */
+export function commandLineSigner(ctx: Context, deps: Deps = {}): string | undefined {
+  const c = resolved(deps);
+  const now = c.now();
+  const people = new Set(readSignIns(c.dir, ctx.name).map((x) => x.s).filter((s) => s.for === 'cli' && s.until > now && s.proof.org === ctx.id).map((s) => s.person));
+  return people.size === 1 ? [...people][0] : undefined;
 }
 
 /** A sign-in as `aven status` shows it: whom it proves, where it was made, when it ends, and whether it renews. */

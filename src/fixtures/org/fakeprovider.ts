@@ -18,7 +18,8 @@
 //
 // prints the organisation's entry (the six fields of `src/org/entry.ts`) as one JSON line on start; a node that
 // signs in against it needs `NODE_EXTRA_CA_CERTS` set to the certificate file, and a browser has to accept the
-// certificate once. The first `--person` is the one the authorization endpoint signs in.
+// certificate once. The first `--person` is the one the authorization endpoint signs in, unless the browser's
+// address names another with `&login_hint=<e-mail>`.
 import { createHash, randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:https';
@@ -214,11 +215,15 @@ export async function startFakeProvider(opts: FakeProviderOptions): Promise<Fake
     const back = new URL(redirectUri);
     const state = q.get('state');
     if (state !== null) back.searchParams.set('state', state);
-    const p = people.get(current)!;
+    // A browser may say who signs in (`login_hint`, a person it knows), as a provider's page lets a person choose:
+    // run by hand there is no `signInAs`, and a smoke run with two people needs both.
+    const hint = q.get('login_hint')?.toLowerCase();
+    const who = hint !== undefined && people.has(hint) ? hint : current;
+    const p = people.get(who)!;
     if (p.disabled) back.searchParams.set('error', 'access_denied');
     else {
       const code = issue(draw('code'));
-      codes.set(code, { email: current, redirectUri, challenge: q.get('code_challenge')!, nonce: q.get('nonce') ?? undefined, scope: q.get('scope') ?? '', authTime: Math.floor(now() / 1000) });
+      codes.set(code, { email: who, redirectUri, challenge: q.get('code_challenge')!, nonce: q.get('nonce') ?? undefined, scope: q.get('scope') ?? '', authTime: Math.floor(now() / 1000) });
       back.searchParams.set('code', code);
     }
     res.writeHead(302, { location: back.href }).end();

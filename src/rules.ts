@@ -309,7 +309,8 @@ export function fits(a: Ask, rules: readonly Rule[], f: Facts): boolean {
   if ('undoLast' in e) return change && f.lastToolEdit(a.on);
   if ('allow' in e) {
     const r = e.allow;
-    return change && sameThing(r.on, a.on, f) && (r.until === undefined || r.until > f.now) &&
+    // An end is a moment: one that is no finite number (a duration past what a number holds) is kept by nobody.
+    return change && sameThing(r.on, a.on, f) && (r.until === undefined || (Number.isFinite(r.until) && r.until > f.now)) &&
       orgsNamed(r).every((o) => f.holds(o)) &&
       (!timeBoxed(r.who, f) || (r.until !== undefined && r.until - f.now <= f.maxGrant));
   }

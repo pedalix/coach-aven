@@ -27,6 +27,14 @@ RUN apt-get update \
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=gitleaks /usr/bin/gitleaks /usr/local/bin/gitleaks
 
+# `aven` on the PATH (OpenSpec node-login, D1): the CLI under its second name, for `docker compose exec bot aven <verb>`.
+# The program is named after the file it runs as (src/avencli.ts `programName`), so node runs a link named `aven` to
+# src/cli.ts; node resolves the link for its imports and keeps the name. tsx by absolute path, as in the entrypoint.
+RUN mkdir -p /usr/local/lib/coach-aven \
+ && ln -s /app/src/cli.ts /usr/local/lib/coach-aven/aven \
+ && printf '#!/bin/sh\nexec node --import /app/node_modules/tsx/dist/loader.mjs /usr/local/lib/coach-aven/aven "$@"\n' > /usr/local/bin/aven \
+ && chmod 755 /usr/local/bin/aven
+
 WORKDIR /app
 
 # The dependency layer depends on the base image and these two files only: when the lockfile has not

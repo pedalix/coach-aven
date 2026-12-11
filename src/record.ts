@@ -32,12 +32,19 @@ export interface RecordLine {
   act: Verb;
   on: string; // the thing, in the text form (`tool:sources`, `session:thread:…`)
   answer: 'done' | 'refused';
-  by?: string; // done: `owner`, `operator`, or the rule that allowed it as `<who> <verb> <what>`
+  by?: string; // done: `owner`, `operator`, the rule that allowed it as `<who> <verb> <what>`, or `node:<name>` when another node decided
   why?: string; // the reason the caller gives, as a sentence of its own (never a message's text)
 }
 
+/**
+ * How an ask ended, as the record keeps it: the kernel's verdict; or, for an ask ANOTHER node decided (a call of its
+ * tool, a change of its configuration), done on that node's word. This node checked only its own half, so its line
+ * names no rule of its own: `node:<name>` says whose answer it was, and that node's record names the rule.
+ */
+export type Outcome = Verdict | { ok: true; by: `node:${string}` };
+
 /** Pure: the line for an ask and its outcome. `why` is the caller's sentence (`does not fit`, `no answer`). */
-export function recordLine(a: Ask, v: Verdict, o: { via: Via; at: number; why?: string }): RecordLine {
+export function recordLine(a: Ask, v: Outcome, o: { via: Via; at: number; why?: string }): RecordLine {
   const by = !v.ok ? undefined : typeof v.by === 'string' ? v.by : formatRule({ who: v.by.who, may: v.by.may, on: v.by.on }, o.at, 'UTC');
   return {
     at: new Date(o.at).toISOString(),

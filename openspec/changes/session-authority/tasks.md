@@ -65,21 +65,21 @@
       rules minus the revoked ones plus the written ones in force. Tests: a restart, a torn line, an unknown
       operation, an end while the bot is down, a revoked derived rule that survives a reload
       [provides: rules.table]
-- [ ] 4.3 `/aven allow` and `/aven revoke` in `src/chat/core/commands.ts` (`/allow`, `/revoke` on Teams and the web
+- [x] 4.3 `/aven allow` and `/aven revoke` in `src/chat/core/commands.ts` (`/allow`, `/revoke` on Teams and the web
       through the same router): a mention becomes `<surface>:<id>`; the `change` ask goes through `allowed` and
       `fits`, the node stamps it; a node's operator may write the rules of anybody's session there; a rule about a
       tool the bot does not see is refused naming where it changes (`/aven grant` for `tool:github.*`); `for
       <n>m|<n>h` kept as its end; the answer is the rule as kept, and says that a chat person is covered on this
       node only. Tests for each scenario of "Writing a rule", "A rule for one session" and "Only the calls the bot
       sees"
-- [ ] 4.4 `/aven rules [<what>]`, a `see` ask: a pure formatter in `src/ruletable.ts`, owners first, every rule in
+- [x] 4.4 `/aven rules [<what>]`, a `see` ask: a pure formatter in `src/ruletable.ts`, owners first, every rule in
       force on the thing, on what holds it and on what it holds that the asker may see, each with its source,
       revoked derived rules, "not checked per call". Done when: a golden text test; a container lists only what
       the asker may see; a session's owner is shown a rule on its context that he may not see otherwise
-- [ ] 4.5 A revoke that takes away an `open` ends the sender's open tasks `canceled: not accepted` through the
+- [x] 4.5 A revoke that takes away an `open` ends the sender's open tasks `canceled: not accepted` through the
       re-evaluation `/aven reload` already runs in `src/messaging/service.ts`. Tests for an agent and for an
       endpoint person
-- [ ] 4.6 `aven allow|revoke|rules` (`src/rulescli.ts`, `src/cli.ts`; the program answers to `orch` until
+- [x] 4.6 `aven allow|revoke|rules` (`src/rulescli.ts`, `src/cli.ts`; the program answers to `orch` until
       `node-login` adds the name `aven`); `src/control.ts`: a request with an answer in `control/` in the
       installation directory (0700), `ask-<id>.json` and `ask-<id>.answer.json`, with a deadline (two minutes
       here, never more than ten); the bot takes a request by renaming it, and removes one it finds past its
@@ -97,16 +97,16 @@
 
 ## 5. The calls the bot sees (`RULES=1`)
 
-- [ ] 5.1 Wrap each host route at `sessionFor` (`src/turn.ts`): a `tools/call` passes `beforeAsking` and `allowed`
+- [x] 5.1 Wrap each host route at `sessionFor` (`src/turn.ts`): a `tools/call` passes `beforeAsking` and `allowed`
       in the owner's name; a refusal is a tool error naming the reason; handshake and the tool list pass untouched.
       Tests with a fake route: allowed, refused, a speaker who may no longer write, a routine's turn with no speaker
       passing on the routine's own rules, a turn with no speaker in an owned session refused
-- [ ] 5.2 Risky calls, for block 5 as their first consumer: a `risky` mark on a route the bot serves
+- [x] 5.2 Risky calls, for block 5 as their first consumer: a `risky` mark on a route the bot serves
       (`src/hostrouter.ts`), set by none of today's routes; a risky call holds its MCP answer and registers a
       `PendingQuestion` whose `question` view shows the tool, the function and the arguments as they will be sent;
       arguments past the view's limit refuse the call. Tests with a test tool marked risky: shown as sent; too
       long, refused and nobody asked
-- [ ] 5.3 The approval: `answer_q` asks `approve` on the session; 10 minutes; a restart answers "not approved"; a
+- [x] 5.3 The approval: `answer_q` asks `approve` on the session; 10 minutes; a restart answers "not approved"; a
       session with no conversation refuses at once; a routine's risky call waits for a person a rule lets approve
       for its session; the route's timeout raised only for a server with a risky tool. Tests: each scenario of "A
       risky call waits for an approval" [provides: rules.calls]

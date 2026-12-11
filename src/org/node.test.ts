@@ -23,7 +23,7 @@ import { orgId, type OrgEntry } from './entry.js';
 import { keysOf } from './keys.js';
 import { commitment, proven, type KeysOf } from './proof.js';
 import {
-  RETRY_MAX_MS, SIGNIN_PORT, SIGNIN_WAIT_MS, begin, complete, join, leave, loopback, orgsPath, proofFor, readContexts, renewSignIns,
+  RETRY_MAX_MS, SIGNIN_PORT, SIGNIN_WAIT_MS, begin, commandLineSigner, complete, join, leave, loopback, orgsPath, proofFor, readContexts, renewSignIns,
   retryDelay, signIn, signInsOf, signinsDir, type Context, type Outcome, type Redirect, type SignInDeps, type Source,
 } from './node.js';
 
@@ -955,6 +955,49 @@ describe('proofFor (task 5.6)', () => {
   });
 });
 
+// ── 7.3 the machine's own chat ───────────────────────────────────────────────────────────────
+
+describe('The machine\'s own chat is the machine\'s user (task 7.3, D13)', () => {
+  // The chat of a machine with one local person names nobody an organisation knows: its asks carry the proof of
+  // the person `commandLineSigner` answers, as theirs, and of nobody when it answers none.
+  const localAsk = (ctx: Awaited<ReturnType<typeof ctxOf>>, dir: string) => proofFor(ctx, commandLineSigner(ctx, { dir, now }), { dir, now });
+
+  test('one: the local person\'s asks carry the proof of the one command-line sign-in, as that person\'s', async () => {
+    const [laptop, server] = [node('laptop'), node('server')];
+    await joined(laptop, fromHub('bluefin'), idpBluefin, OWEN);
+    await joined(server, fromHub('bluefin'), idpBluefin, MIRA);
+    const ctx = await ctxOf(laptop, 'bluefin');
+    assert.equal(commandLineSigner(ctx, { dir: laptop.dir, now }), OWEN);
+    assert.equal(localAsk(ctx, laptop.dir)!.person, OWEN);
+    // and the server proves Owen from it: the same answer the command line gives without `--as`
+    const asked = await asks(server, 'bluefin', laptop, commandLineSigner(ctx, { dir: laptop.dir, now }));
+    assert.deepEqual(asked.ok && asked.signIn?.person, OWEN);
+  });
+
+  test('none: nobody signed in at the command line, or the one sign-in has ended: the asks name nobody', async () => {
+    const laptop = node('laptop');
+    await joined(laptop, fromHub('bluefin'), idpBluefin, OWEN);
+    const ctx = await ctxOf(laptop, 'bluefin');
+    t = T0 + 12 * H; // past the sign-in's hours
+    assert.equal(commandLineSigner(ctx, { dir: laptop.dir, now }), undefined);
+    assert.equal(localAsk(ctx, laptop.dir), undefined, 'no sign-in in force: no proof at all');
+    // an organisation the node holds no sign-in in
+    const other = { ...ctx, name: 'harbor' };
+    assert.equal(commandLineSigner(other, { dir: laptop.dir, now }), undefined);
+  });
+
+  test('two: several people signed in at the command line: the chat acts for nobody of the organisation', async () => {
+    const laptop = node('laptop');
+    await joined(laptop, fromHub('bluefin'), idpBluefin, OWEN);
+    t = T0 + MIN;
+    await signedIn(laptop, 'bluefin', idpBluefin, SAM);
+    const ctx = await ctxOf(laptop, 'bluefin');
+    assert.equal(commandLineSigner(ctx, { dir: laptop.dir, now }), undefined);
+    const carried = localAsk(ctx, laptop.dir)!;
+    assert.deepEqual([!!carried.proof, carried.person], [true, undefined], 'some proof, so the node is a member node, and it names nobody');
+  });
+});
+
 // ── 6.1 contexts ────────────────────────────────────────────────────────────────────────────────
 
 describe('contexts (task 6.1)', () => {
@@ -1064,6 +1107,26 @@ describe('join (task 6.2)', () => {
     }
     const bad = await join(fromHub('session'), viaLoopback(), deps(vm));
     assert.match(!bad.ok ? bad.why : '', /begins a rule's text form/);
+    assert.deepEqual(readdirSync(vm.dir), []);
+    assert.ok(!events.includes('open'));
+  });
+
+  test('a directory\'s answer over 16 KiB is not read: by its declared length, or cut off as it streams with none declared', async () => {
+    const vm = node('vm');
+    const huge = JSON.stringify({ ...idpBluefin.entry, pad: 'x'.repeat(64 * 1024) });
+    let pulled = 0;
+    const streamed = (): Response =>
+      new Response(new ReadableStream<Uint8Array>({
+        pull(c) {
+          pulled += 1;
+          c.enqueue(new TextEncoder().encode('x'.repeat(4096)));
+        },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    for (const answer of [() => new Response(huge, { status: 200, headers: { 'content-type': 'application/json', 'content-length': String(huge.length) } }), streamed]) {
+      const r = await join(fromHub('bluefin'), viaLoopback(), deps(vm, { fetch: async () => answer() }));
+      assert.match(!r.ok ? r.why : '', /answered for bluefin with more than 16 KiB/);
+    }
+    assert.ok(pulled > 0 && pulled < 16, `the endless body was dropped after ${pulled} chunks`);
     assert.deepEqual(readdirSync(vm.dir), []);
     assert.ok(!events.includes('open'));
   });
@@ -1317,7 +1380,7 @@ describe('leave (task 6.3)', () => {
     // leave("server", "sam", "bluefin").fail(): Sam is no operator of server. Leaving is the command line's on the
     // node's machine, and nothing else may reach it: no chat verb, no ask from another node. An allow-list of the
     // modules that can reach `leave` or `join` (a named import of either, a namespace import, a re-export, or a
-    // dynamic import of this module): none today; the command line's module joins it when block 4 adds it.
+    // dynamic import of this module): the command line's module only (src/avencli.ts: `aven login`, `aven logout`).
     const src = new URL('../', import.meta.url).pathname;
     const reference = /(?:import|export)\s+(?!type\s)([^'";]*?)\s*from\s*['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/g;
     const reaching = readdirSync(src, { recursive: true, encoding: 'utf8' })
@@ -1329,7 +1392,7 @@ describe('leave (task 6.3)', () => {
           return m[3] !== undefined || /\*|\b(leave|join)\b/.test(m[1]!);
         }),
       );
-    assert.deepEqual(reaching, []);
+    assert.deepEqual(reaching, ['avencli.ts']);
     assert.deepEqual(Object.keys(pinned(server)), ['bluefin']);
     assert.deepEqual(signInsOf('bluefin', { dir: server.dir }).map((s) => s.person), [MIRA]);
   });

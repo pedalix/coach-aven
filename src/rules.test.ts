@@ -688,6 +688,14 @@ describe('writing a rule (task 1.3): tool edits, as the model\'s stories have th
 describe('writing a rule (task 1.3): what the spec adds', () => {
   const allowAsk = (r: RuleText, person = 'slack:U0MIRA'): Ask =>
     ({ id: 'a1', from: 'server', person, act: 'change', on: r.on, speaker: person, edit: { allow: r } });
+  test('an end is a moment: a rule whose end is no finite number fits nowhere, whatever path the ask came by', () => {
+    const f = home();
+    const r = text('slack:U0MIRA watch project:shop for 2h');
+    assert.ok(fits(allowAsk(r), [], f));
+    for (const until of [Number.POSITIVE_INFINITY, Number.NaN]) assert.equal(fits(allowAsk({ ...r, until }), [], f), false, String(until));
+    // the text form reads any count of digits: four hundred of them are no finite number of hours, and fit nowhere
+    assert.equal(fits(allowAsk(text(`slack:U0MIRA watch project:shop for ${'9'.repeat(400)}h`)), [], f), false);
+  });
   test('thirty minutes: a rule for one session without an end lasts 30 minutes, and only that session gets it', () => {
     const f = home();
     const r = withDefaultEnd(text(`session:${SAM_THREAD} call tool:sources`), f);
