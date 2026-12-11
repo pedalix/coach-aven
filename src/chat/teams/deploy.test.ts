@@ -208,6 +208,24 @@ test('DEPLOY_HOST=localhost: deploy pulls, pins and starts on this machine with 
   } finally { dropOverlay(slug); }
 });
 
+test('a box that answers before its script was written out whole is still a deploy that went through', () => {
+  // The script is written by several `cat`s. A slow one here stands for a loaded machine: the box's shell reaches
+  // `exit 0` while the last lines are still to come. Piped straight in, the writer then died of SIGPIPE and the
+  // deploy read as failed (141) though the box had started the version and written its `ok` line.
+  const box = fakeBox(), slug = `zz-slow-${process.pid}`;
+  const cat = execFileSync('sh', ['-c', 'command -v cat'], { encoding: 'utf8' }).trim();
+  writeFileSync(`${box.bin}/cat`, `#!/bin/sh\nsleep 0.2\nexec ${cat} "$@"\n`, { mode: 0o755 });
+  overlay(slug, `DEPLOY_HOST=localhost\nDEPLOY_USER=me\nROOT_USER=root\nREMOTE_DIR=${box.dir}\nSERVICE_NAME=svc-test\nCANARY=1\n`);
+  try {
+    for (const args of [['deploy', `sha-${SHA}`], ['restart'], ['start']]) {
+      const r = deploySh(slug, args, box.env);
+      assert.equal(r.status, 0, `${args[0]}: ${r.stderr}`);
+      assert.match(r.stdout, /is live \(slack\)/, args[0]);
+    }
+    assert.match(readFileSync(`${box.dir}/deploys.log`, 'utf8'), new RegExp(`^\\S+Z sha-${SHA} ok$`, 'm'));
+  } finally { dropOverlay(slug); }
+});
+
 test('a remote host still deploys over ssh with the same argv and script (ship-dispatcher, default-preserving)', () => {
   const box = fakeBox(), slug = `zz-remote-${process.pid}`;
   overlay(slug, `DEPLOY_HOST=h\nDEPLOY_USER=deployer\nROOT_USER=root\nREMOTE_DIR=${box.dir}\nSERVICE_NAME=svc-test\n`);
