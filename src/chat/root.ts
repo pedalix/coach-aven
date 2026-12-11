@@ -170,7 +170,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
   // reload, and afresh for a change that plugs another node's tool in; another node's plugged tool lists what the
   // kept answer says. Nothing is asked, and no file written, while no project plugs another node's tool.
   const catalogue = plane
-    ? createCatalogue({ path: cataloguePath(), node: plane.node, projects: () => reg.current.projects, orgs: () => plane.contexts(), ask: async (holder, org) => (await runtime.messaging()?.question(holder, org))?.tools })
+    ? createCatalogue({ path: cataloguePath(options.env), node: plane.node, projects: () => reg.current.projects, orgs: () => plane.contexts(), ask: async (holder, org) => (await runtime.messaging()?.question(holder, org))?.tools })
     : undefined;
   if (plane && catalogue) {
     plane.opens(catalogue.askCatalogue);

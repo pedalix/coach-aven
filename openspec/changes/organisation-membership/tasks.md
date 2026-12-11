@@ -94,7 +94,7 @@
 
 ## 6. Contexts
 
-- [ ] 6.1 `orgs.json` in the installation directory: written only by the command line, at join and at leave; read
+- [x] 6.1 `orgs.json` in the installation directory: written only by the command line, at join and at leave; read
       by the bot at start, at `/aven reload` and through `readContexts()`, which block 4's command line asks for
       after either; with `RULES` off the bot counts none and says so once → tests in `src/org/node.test.ts`: no
       file means no context, and then nothing new is read, offered or drawn; a bad file fails the load and names
@@ -146,7 +146,7 @@
 
 ## 8. Rollout
 
-- [ ] 8.1 `docs/rollout.md`: the ledger row (bot bucket 2, off unless the node holds an organisation, joining
+- [x] 8.1 `docs/rollout.md`: the ledger row (bot bucket 2, off unless the node holds an organisation, joining
       needs `RULES=1`; hub bucket 2; to watch: renewals, lapses, refused proofs by reason)
 - [ ] 8.2 A test that a start and a reload without `orgs.json` read no new file and leave every recorded snapshot as
       it was; `npm run typecheck`, `npm test`, `cd hub && npm test` and `openspec validate organisation-membership

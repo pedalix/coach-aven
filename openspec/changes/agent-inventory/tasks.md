@@ -80,7 +80,7 @@
 
 ## 6. Rollout
 
-- [ ] 6.1 `docs/rollout.md`: the ledger row — bucket 2, no flag, the tests that prove a start and a reload are
+- [x] 6.1 `docs/rollout.md`: the ledger row — bucket 2, no flag, the tests that prove a start and a reload are
       otherwise unchanged
 - [ ] 6.2 `npm run typecheck` and `npm test` pass; `openspec validate agent-inventory --strict` passes
 - [ ] 6.3 Canary installation: `orch inventory` there compared by hand with its registry and `.env` names;

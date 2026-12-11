@@ -443,6 +443,12 @@ test('a tool\'s definition typed as a command is not kept: the router reads it a
   const add = await post('/post', { conv: 'room:alpha', text: `/add project:beta repo:corp/beta plug {"name":"x","headers":{"A":"Bearer ${MARK}"}}` }, { cookie, 'x-csrf': token });
   const addId = ((await add.json()) as { id: string }).id;
   assert.equal(h.history.conversation('room:alpha').message(addId)!.text, '/add project:beta repo:corp/beta plug {definition not kept}');
+  // The verb is read as the router reads it: a space after the slash, or capitals, change nothing.
+  for (const spaced of [`/ plug {"name":"y","headers":{"A":"Bearer ${MARK}"}}`, `/  PLUG {"name":"y","headers":{"A":"Bearer ${MARK}"}}`, `/aven   add project:beta repo:corp/beta plug {"name":"y","headers":{"A":"Bearer ${MARK}"}}`]) {
+    const r2 = await post('/post', { conv: 'room:alpha', text: spaced }, { cookie, 'x-csrf': token });
+    const kept = h.history.conversation('room:alpha').message(((await r2.json()) as { id: string }).id)!.text;
+    assert.equal(kept, `${spaced.slice(0, spaced.indexOf('{'))}{definition not kept}`);
+  }
   // Any other command, and a plug of a named tool, are kept as typed.
   const plain = await post('/post', { conv: 'room:alpha', text: '/aven plug tool:tracker into project:alpha' }, { cookie, 'x-csrf': token });
   assert.equal(h.history.conversation('room:alpha').message(((await plain.json()) as { id: string }).id)!.text, '/aven plug tool:tracker into project:alpha');

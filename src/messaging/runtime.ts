@@ -28,6 +28,7 @@ import type { Store } from '../state.js';
 import type { TurnDeps, TurnEngine } from '../turn.js';
 import { applyHubReports, HubClient, type SocketFactory } from './hubclient.js';
 import { LocalTransport, type LocalNodes } from './local.js';
+import { memoryStore, type PeerTransport } from './transport.js';
 import type { NodeLink } from './nodelink.js';
 import { droppedPeers, endTasksWithPeer, loadPeers, peersPath, type Peers } from './peers.js';
 import type { KeyFile } from './seal.js';
@@ -63,6 +64,22 @@ export interface MessagingRuntime {
   /** The agents' MCP endpoint once it listens (agent-mcp-endpoint); undefined without its two settings. Tests read its port. */
   endpoint(): Server | undefined;
   stop(): void;
+}
+
+/** A hub client that never connects, as a transport: each envelope it seals is taken from its outbox and sent on the local transport. */
+function sealedOverLocal(client: HubClient, outbox: ReturnType<typeof memoryStore>, local: LocalTransport): PeerTransport {
+  return {
+    kind: 'hub',
+    async send(env, payload) {
+      const n = outbox.records.length;
+      const outcome = client.send(env, payload); // sealed and kept in the outbox before it returns, or rejected
+      const wire = outbox.records[n]?.wire;
+      return wire ? local.sendWire(wire) : outcome;
+    },
+    onDeliver: () => {},
+    ack: async () => {},
+    presence: () => ({ online: [], removed: [] }),
+  };
 }
 
 export function messagingRuntime(o: {
@@ -129,6 +146,14 @@ export function messagingRuntime(o: {
       // The link's envelopes travel on the hub; between nodes of one process (tests), on the local transport.
       const wires = hub ?? (o.localNodes ? local : undefined);
       if (o.link && wires && keys) o.link.attach({ keys, peers: () => peers.current, transport: wires });
+      // Tests (nodes in one process, no hub): the service's sending side to a member node is this node's own hub
+      // client, never connected: what it seals through the link waits in its outbox and is carried onto the local
+      // transport from there, as the hub would route it. So a question about what a node opens travels in a test too.
+      const outbox = memoryStore();
+      const sealed =
+        !hub && o.link && o.localNodes && keys
+          ? sealedOverLocal(new HubClient({ url: 'wss://local.invalid', installation: env.installation, keys, peers: () => peers.current, store: outbox, link: o.link }), outbox, local)
+          : undefined;
       const driverOrNone = (ref: DriverRef): ChatDriver | undefined => {
         try {
           return driverFor(ref);
@@ -136,7 +161,7 @@ export function messagingRuntime(o: {
           return undefined;
         }
       };
-      const svc = createMessaging({ installation: env.installation, store: o.store, reg: o.reg, home: o.home, peers: () => peers.current, engine, local, ...(hub ? { hub } : {}), shadow, platform: o.platform, driverFor: driverOrNone, ...(usageLog ? { usageLog } : {}), ...(tz ? { tz } : {}), skillsOf: (slug) => facts.projectSkills(slug), commandsOf: (slug) => facts.sessionCommands(slug), cliNamesOf: (slug) => cliOwnNames(o.reg.current.projects.find((p) => p.slug === slug)?.cliVersion ?? o.cfg.claudeCliVersion), ...(o.nodes ? { nodes: o.nodes } : {}) });
+      const svc = createMessaging({ installation: env.installation, store: o.store, reg: o.reg, home: o.home, peers: () => peers.current, engine, local, ...(hub ? { hub } : sealed ? { hub: sealed } : {}), shadow, platform: o.platform, driverFor: driverOrNone, ...(usageLog ? { usageLog } : {}), ...(tz ? { tz } : {}), skillsOf: (slug) => facts.projectSkills(slug), commandsOf: (slug) => facts.sessionCommands(slug), cliNamesOf: (slug) => cliOwnNames(o.reg.current.projects.find((p) => p.slug === slug)?.cliVersion ?? o.cfg.claudeCliVersion), ...(o.nodes ? { nodes: o.nodes } : {}) });
       ref.current = svc;
       local.onDeliver((x) => svc.onDelivery(local, x));
       if (o.link && !hub && o.localNodes) {

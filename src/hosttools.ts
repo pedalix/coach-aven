@@ -95,6 +95,12 @@ export interface HostToolDef {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  /**
+   * What the server tells the agent about this tool when the session opens (MCP's `instructions`, which the CLI
+   * puts into the system prompt). For a tool the agent would not look for by its name: the CLI lists a server's
+   * tools by name alone and loads a description only when the agent asks for that tool.
+   */
+  instructions?: string;
   call: (args: Record<string, unknown>, ctx?: CallContext) => Promise<ToolResult> | ToolResult;
 }
 
@@ -107,6 +113,7 @@ export const MCP_PROTOCOL_VERSION = '2025-06-18';
  * throws answers as a tool error (the agent must read it), never as a JSON-RPC error.
  */
 export function mcpServer(name: string, tools: readonly HostToolDef[], version = '1.0.0'): (message: JsonRpc, ctx?: CallContext) => Promise<JsonRpc | undefined> {
+  const instructions = tools.flatMap((t) => (t.instructions ? [t.instructions] : [])).join('\n\n');
   return async (m, ctx) => {
     if (!m || typeof m !== 'object' || typeof m.method !== 'string') return undefined; // a response or junk: nothing to answer
     const id = m.id;
@@ -115,7 +122,7 @@ export function mcpServer(name: string, tools: readonly HostToolDef[], version =
     const err = (code: number, message: string): JsonRpc => ({ jsonrpc: '2.0', id, error: { code, message } });
     switch (m.method) {
       case 'initialize':
-        return ok(handshake(m, name, version));
+        return ok(handshake(m, name, version, instructions));
       case 'ping':
         return ok({});
       case 'tools/list':
@@ -139,10 +146,13 @@ export function mcpServer(name: string, tools: readonly HostToolDef[], version =
   };
 }
 
-/** The answer to `initialize`: the client's MCP revision echoed (the CLI's client picks), tools only. */
-function handshake(m: JsonRpc, name: string, version: string): unknown {
+/**
+ * The answer to `initialize`: the client's MCP revision echoed (the CLI's client picks), tools only; `instructions`
+ * only where one of the server's tools has some, so a server without such a tool answers as it always did.
+ */
+function handshake(m: JsonRpc, name: string, version: string, instructions = ''): unknown {
   const pv = m.params?.protocolVersion;
-  return { protocolVersion: typeof pv === 'string' && pv ? pv : MCP_PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: { name, version } };
+  return { protocolVersion: typeof pv === 'string' && pv ? pv : MCP_PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: { name, version }, ...(instructions ? { instructions } : {}) };
 }
 
 /**
@@ -235,6 +245,15 @@ export type Propose = (caller: HostCaller, args: Record<string, unknown>) => Pro
 const TOOL_ENTRY = { type: 'string', description: "A tool as a project's `tools` write it: `<name>`, this node's own, or `<node>/<name>`, one that node opens to the project's organisation." };
 
 /**
+ * What the agent is told when its session opens, where it has the tool: a person asks for a project or a tool in
+ * their own words, and neither is a file of the repository the agent works in, so without this it looks there.
+ */
+export const PROPOSE_INSTRUCTIONS =
+  'Projects, the tools plugged into them and the nodes that hold them are the configuration of the bot this session runs in (a node), not files of a repository. ' +
+  'When a person asks to add a project, or to plug a tool into a project or take one out, on this node or on another node they name, call this server\'s `propose_change`: ' +
+  'nothing in the sandbox can make such a change, and the call only puts a card before a person who may apply it.';
+
+/**
  * `propose_change` on `host` (D9): always a proposal, which waits in this conversation for a person who may make the
  * change to press Apply, even when the person who spoke could make it. The router gives it to a session only where
  * the installation lets the bot write its configuration, and never in a shadow conversation.
@@ -247,6 +266,7 @@ export function proposeChangeTool(caller: HostCaller, propose: Propose): HostToo
       'It changes nothing: a card waits in this conversation until somebody who may make the change presses Apply. ' +
       'Give exactly one of `plug`, `unplug`, `undo`, `define` and `add`. The project is this session\'s own unless `project` names another of this node (`<slug>`) or a member node\'s (`<node>/<slug>`). ' +
       'An add names its own project in `add`: for a project on ANOTHER node give `add.node`, or it is added to this node.',
+    instructions: PROPOSE_INSTRUCTIONS,
     inputSchema: {
       type: 'object',
       properties: {

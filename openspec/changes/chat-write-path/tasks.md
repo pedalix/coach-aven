@@ -191,7 +191,7 @@
 
 - [ ] 8.1 Default-shape tests with `CONFIG_WRITES` unset: no new command, no new tool in a session's list, the file and
       the history never written, the base prompt fixtures and every recorded call unchanged (`npm test`)
-- [ ] 8.2 `docs/rollout.md`: the ledger row "Changes from the chat": bucket 2, `CONFIG_WRITES=1` with `RULES=1`,
+- [x] 8.2 `docs/rollout.md`: the ledger row "Changes from the chat": bucket 2, `CONFIG_WRITES=1` with `RULES=1`,
       default n/a (it stays an installation's own setting), and what to watch. Checked by reading the row against design D14
 - [ ] 8.3 The canary per the design's migration plan, step 2, with its findings in the ledger row's notes
 

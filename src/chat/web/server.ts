@@ -473,8 +473,10 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     const line = isCmd ? text.slice(1).replace(CMD_WORD, '') : '';
     // A tool's definition typed in the chat (`/aven plug {…}`) may hold a literal credential: the router refuses it and
     // no file the bot writes may keep it (config-writes, *A token in the chat*), so the history keeps the line without
-    // its JSON. The router still reads the line as typed.
-    const kept = isCmd && /^(?:plug|add)\b[^{]*\{/i.test(line) ? `${text.slice(0, text.indexOf('{'))}{definition not kept}` : text;
+    // its JSON. The router still reads the line as typed. The verb is taken as the router takes it: the line trimmed,
+    // its first word (so `/ plug {…}`, a space after the slash, is cut too).
+    const verb = line.trim().split(/\s+/, 1)[0]!.toLowerCase();
+    const kept = isCmd && (verb === 'plug' || verb === 'add') && text.includes('{') ? `${text.slice(0, text.indexOf('{'))}{definition not kept}` : text;
     const meta: FileMeta[] = files.map((f) => ({ id: f.id, name: f.name, size: f.size }));
     c.append({ t: 'post', id, ...(thread ? { thread } : {}), by: { id: s.user, ...(s.name ? { name: s.name } : {}) }, text: kept, ...(isCmd ? { cmd: true as const, visibleTo: s.user } : {}), ...(meta.length ? { files: meta } : {}) });
     const actor = { tenant: cfg.org, user: s.user };

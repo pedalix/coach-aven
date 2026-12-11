@@ -22,7 +22,7 @@ import { loadProjects, type ProjectConfig, type ProjectsRegistry } from './proje
 import { rulesAtBoot, type NodeSettings } from './ruletable.js';
 import { Store, type ChangeProposal } from './state.js';
 import { createToolServer, type RemoteTools } from './toolserve.js';
-import { APPROVAL_MS, type HostCaller, type HostServerRoute, type JsonRpc } from './hosttools.js';
+import { APPROVAL_MS, PROPOSE_INSTRUCTIONS, type HostCaller, type HostServerRoute, type JsonRpc } from './hosttools.js';
 import { asRecorded, recordedPath, sessionsOf, SHAPES } from './fixtures/hostroutes/today.js';
 import { resultOf, testNode, type TestNode } from './fixtures/turn/authority.js';
 
@@ -616,10 +616,30 @@ test('Scenario: The proposal tool beside the brain\'s (host-tools) — writes le
   assert.deepEqual(await toolNames(withMessaging, { slug: 'owen-ops', conversationKey: OWEN_THREAD }, sender), ['send_message', 'get_task', 'cancel_task', 'agents', 'brain_history', 'propose_change']);
 });
 
+/** What `host` answers a session that opens: the handshake's result. */
+const opened = async (r: ReturnType<typeof createHostRouter>, c: HostCaller, p: ProjectConfig): Promise<Record<string, unknown>> => {
+  const host = r.routesFor(c, p).find((x) => x.name === 'host')!;
+  return ((await host.handle({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18' } })) as { result: Record<string, unknown> }).result;
+};
+
 test('Scenario: Nothing is registered without the gate (host-tools) — without the proposals, writes not let, `host` lists what it lists today and `propose_change` is nowhere', async () => {
   const off = createHostRouter({ replicaPath: () => missing, sources: noSources, laterTurns: () => ({ count: 0 }) });
   assert.deepEqual(await toolNames(off, caller('plain'), plain), ['brain_history']);
   assert.deepEqual(off.routesFor(caller('bluefin-ops'), bluefin).map((r) => r.name), ['host', 'sources']);
+  assert.deepEqual(await opened(off, caller('plain'), plain), { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'host', version: '1.0.0' } }, 'and a session that opens is told what it is told today: no instructions');
+});
+
+test('Scenario: Asked in a person\'s own words (host-tools) — where a session has `propose_change`, `host` tells it at the opening that a project or a project\'s tool is asked for with that tool, here or on another node; a shadow conversation, which has no such tool, is told nothing', async () => {
+  const w = writesOn();
+  const told = (await opened(w.router, { slug: 'caldora', conversationKey: OWEN_THREAD }, w.caldora)).instructions;
+  assert.equal(told, PROPOSE_INSTRUCTIONS);
+  assert.match(String(told), /add a project/);
+  assert.match(String(told), /plug a tool into a project or take one out/);
+  assert.match(String(told), /on another node they name/);
+  assert.match(String(told), /`propose_change`/);
+  const withMessaging = createHostRouter({ replicaPath: () => missing, sources: noSources, messaging: () => fakeMessaging, proposals: async () => PROPOSED_ANSWER });
+  const shadow: HostCaller = { slug: 'caldora', conversationKey: `a2a:home:${'a'.repeat(24)}:caldora` };
+  assert.equal((await opened(withMessaging, shadow, answerOnly)).instructions, undefined);
 });
 
 test('Scenario: A proposal changes nothing (host-tools) — the call puts a card in the session\'s conversation and the proposal waits in state.json; no file of the configuration, history or record is written', async () => {
