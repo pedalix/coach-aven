@@ -3,8 +3,9 @@
 // the engine exists. Without the flag it returns undefined, and nothing of the plane is read, written or started:
 // the bot is today's.
 //
-//   who    the organisations the node holds (`src/org/node.ts`): `orgs.json`, read at start, at `/aven reload` and
-//          when the command line says it changed; their sign-ins, renewed on the minute sweep.
+//   who    the organisations the node holds (`src/org/orgs.ts`): `orgs.json`, read at start, at `/aven reload` and
+//          when the command line or the web chat says it changed, and written where another node hands over a newer
+//          entry; their people's sign-ins (`src/org/node.ts`), renewed on the minute sweep.
 //   rule   the journal of written rules and the record of decided asks (`rulesAtBoot`, `src/ruletable.ts`), with the
 //          boot stop where everyone would be the node's operator.
 //   ask    the node's authority (`src/authority.ts`): the one object every way in asks — the chat's commands, the
@@ -39,10 +40,15 @@ import { createConfigStore, readHistory, type ConfigStore } from './confighistor
 import { log } from './log.js';
 import { KEY_FILE } from './messaging/join.js';
 import { createNodeLink, proofOnFiles, type NodeLink, type ProofOf } from './messaging/nodelink.js';
+import type { SignInAnswer } from './messaging/protocol.js';
 import type { KeyFile } from './messaging/seal.js';
 import { createNodeToolTokens, type NodeToolDeps } from './nodetools.js';
 import { keysOf } from './org/keys.js';
-import { commandLineSigner, readContexts, renewSignIns, signInsOf, type Context } from './org/node.js';
+import { hasProvider, type OrgEntry } from './org/entry.js';
+import type { NodeCode } from './org/admission.js';
+import type { OrgChat } from './org/chat.js';
+import { accountsOf, commandLineSigner, hubPage, MACHINE, machineUsers, renewSignIns, signIn, signInsOf, signOut, type HubPage } from './org/node.js';
+import { admittedAsAnother, readContexts, takeEntry, type Context } from './org/orgs.js';
 import { historyPath, installDir, installPath, settingPath } from './paths.js';
 import { unjoined, type RegistryRef } from './projects.js';
 import type { RecordLog } from './record.js';
@@ -108,7 +114,15 @@ export interface Plane {
   opens(ask: Opens): void;
   /** The organisations the node holds, as last read. */
   contexts(): readonly Context[];
-  /** Read `orgs.json` again: at `/aven reload`, and when the command line says it changed. */
+  /** The installation directory, where the organisations' files are. */
+  dir: string;
+  /** This node as an admission names it: its name and signing key; none before it has both (`aven org join` makes them). */
+  me(): NodeCode | undefined;
+  /** Signing in and out of them from a chat (src/org/chat.ts). */
+  people: OrgChat;
+  /** A sign-in's answer the hub handed over (`signin` frame): to the one that waits for its state, if any does. */
+  signInAnswer(answer: SignInAnswer): void;
+  /** Read `orgs.json` again: at `/aven reload`, and when the command line or the web chat says it changed. */
   reload(): Promise<void>;
   /** The command line asks the running bot (`control/`): the part that owns the request's `op` answers it. Naming an `op` twice is a mistake of the composition. */
   onRequest(op: string, answer: (body: unknown) => unknown): void;
@@ -120,7 +134,7 @@ export interface Plane {
  * The machine's own chat is the machine's user (organisation-membership D13): a chat with one local person tells
  * nobody apart, so toward other nodes that person is whoever signed the node in at its command line, when exactly
  * one did (`signer`). With nobody or several signed in there the chat's person stays who the chat says, somebody no
- * organisation knows: the asks then carry a proof that names nobody. Everybody else is looked up as named.
+ * organisation knows: the asks then carry no proof. Everybody else is looked up as named.
  */
 /** What a node keeps of other nodes' tools: the listing half of `RemoteTools`, and the holder's risky mark by tool. */
 export type RemoteListing = Omit<RemoteTools, 'call'> & { riskyTool?(tool: { name: string; node?: string }): boolean };
@@ -129,7 +143,7 @@ export function asTheMachinesUser(proofOf: ProofOf, ownChat: (who: string) => bo
   return (ctx, who, at) => proofOf(ctx, who !== undefined && ownChat(who) ? (signer(ctx, at) ?? who) : who, at);
 }
 
-/** How often the node's sign-ins are looked at for renewal (`renewSignIns`: one past half its lifetime is renewed). */
+/** How often the node looks at its sign-ins for renewal (`renewSignIns`: one past half its lifetime is renewed), and at `orgs.json` for a change it was not told of. */
 export const RENEW_EVERY_MS = 60_000;
 
 /** What a command reads when the running bot has no part for its request: an older bot, or a part that is switched off. */
@@ -138,12 +152,14 @@ export const UNKNOWN_REQUEST = 'the running bot does not answer this request: it
 /**
  * The organisations as the authority reads them. A project's organisation is its `organisation` field whether or not
  * the node has joined it: a thing of an organisation nobody here can speak for is closed to every organisation's word,
- * never open to all of them. The sign-ins another node proved are the link's to say; none until it is plugged in.
+ * never open to all of them. That another node is a member node, and who is signed in there, is what one ask shows
+ * (`Authority.proving`), and between asks nobody's word: no rule opens anything to a node that asks nothing.
  */
-export function organisationsOf(reg: RegistryRef, node: string, contexts: () => readonly Context[], proven?: Organisations['validSignIns']): Organisations {
+export function organisationsOf(reg: RegistryRef, node: string, contexts: () => readonly Context[]): Organisations {
   return {
     holds: (org) => contexts().some((c) => c.name === org),
-    validSignIns: (by, org, from) => (proven && by === node && contexts().some((c) => c.name === org) ? proven(by, org, from) : []),
+    member: () => false,
+    validSignIns: () => [],
     projectOrg: (p) => (p.node === undefined || p.node === node ? (reg.current.projects.find((x) => x.slug === p.name)?.organisation ?? '') : ''),
   };
 }
@@ -157,7 +173,7 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
   const env = deps.env ?? process.env;
   const dir = installDir(env);
   // With the rules off the node counts none of its organisations, and says so once if it holds any (D12).
-  let contexts: readonly Context[] = await readContexts({ dir, rules: cfg.rules });
+  let contexts: readonly Context[] = readContexts({ dir, rules: cfg.rules });
   // The surfaces, read at each ask: a home resolved late, an operator named since.
   const surfaces = (): Surface[] =>
     deps.surfaces.map((s) => ({ name: s.name, ...(s.home() ? { home: s.home()! } : {}), ...(s.isOperator ? { operators: s.isOperator } : {}) }));
@@ -166,9 +182,8 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
 
   const node = cfg.messaging.installation;
   const clock = deps.clock ?? Date.now;
-  for (const line of unjoined(reg.current, contexts.map((c) => c.name))) log.warn(line);
-  /** The organisations held, as the table reads them: each with its operators group and when the present stay began (the pin's `at`). */
-  const held = (): NonNullable<NodeSettings['contexts']> => contexts.map((c) => ({ org: c.name, operators: c.entry.operators, since: Date.parse(c.at) || 0 }));
+  /** The organisations held, as the table reads them: each with its operators group, where its entry names a provider, and when the present stay began (the pin's `at`). */
+  const held = (): NonNullable<NodeSettings['contexts']> => contexts.map((c) => ({ org: c.name, ...(hasProvider(c.entry) ? { operators: c.entry.operators } : {}), since: Date.parse(c.at) || 0 }));
   // ONE cache of the providers' keys for the process: the limits on reading them count per cache (src/org/keys.ts).
   const keys = keysOf(deps.fetch ?? fetch, clock);
   // The link is built first and asks the authority late: each is the other's provider.
@@ -176,7 +191,18 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
   const ownChat = (who: string): boolean => deps.surfaces.some((s) => s.onePerson !== undefined && who === personOf(s.name, undefined, s.onePerson, s.home()));
   const proofOf = asTheMachinesUser(proofOnFiles(dir), ownChat, (ctx, at) => commandLineSigner(ctx, { dir, now: () => at }));
   const alert = deps.alert ?? ((text: string): void => log.warn(text));
-  const link = createNodeLink({ node, state: store, contexts: () => contexts, authority: () => authority, dir, keysOf: keys, clock, proofOf, alert });
+  /** An entry another node handed over: kept in `orgs.json` where it is newer, and in force at once. */
+  const take = (entry: OrgEntry): Context | undefined => {
+    try {
+      const ctx = takeEntry(entry, { dir, now: clock });
+      if (ctx) contexts = contexts.map((c) => (c.id === ctx.id ? ctx : c));
+      return ctx;
+    } catch (e) {
+      log.error(`organisations: a newer entry of ${entry.name} could not be kept: ${e instanceof Error ? e.message : String(e)}`);
+      return undefined;
+    }
+  };
+  const link = createNodeLink({ node, state: store, contexts: () => contexts, takeEntry: take, authority: () => authority, dir, keysOf: keys, clock, proofOf, alert });
   // Another node's tools: nothing until the part that calls them plugs itself in.
   let remote: RemoteListing | undefined;
   // One token cache for the node's own tools, whoever calls them: a session here (the tool server) or a member node (the link).
@@ -257,6 +283,10 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
       const c = contexts.find((x) => x.name === org);
       return !!c && proofOf(c, person, clock())?.person !== undefined;
     },
+    several: (person, org) => {
+      const c = contexts.find((x) => x.name === org);
+      return c && ownChat(person) ? machineUsers(c, { dir, now: clock }) : [];
+    },
     // Whether `aven login <org>` at this machine's command line could help the endpoint's person a holder refused (D10, D18).
     commandLine: (org) => commandLineHelps(endpointOnLoopback, signInsOf(org, { dir }), clock()),
     // A holder that refused for want of an approval is asked again what it opens: the next call waits at the seam.
@@ -311,7 +341,7 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
     return answer ? answer(body) : { ok: false, text: UNKNOWN_REQUEST };
   }, env);
   /**
-   * The node's key file, as `aven login` and `orch hub keygen` leave it (HUB_KEY_PATH, else `hub-key.json` in the
+   * The node's key file, as `aven org` and `orch hub keygen` leave it (HUB_KEY_PATH, else `hub-key.json` in the
    * installation directory), whether or not the node is on a hub: a sign-in commits to its signing key.
    */
   const signingKey = (): string | undefined => {
@@ -321,7 +351,47 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
       return undefined;
     }
   };
-  // Renewal (organisation-membership D4): a look a minute; nothing is read while the node holds no organisation.
+  const me = (): NodeCode | undefined => {
+    const key = signingKey();
+    return key && node !== 'local' ? { name: node, key } : undefined;
+  };
+  /** What a read of the organisations leaves to say to whoever runs the node. */
+  const tell = (): void => {
+    for (const line of unjoined(reg.current, contexts.map((c) => c.name))) log.warn(line);
+    const self = me();
+    for (const c of contexts) {
+      const why = self && admittedAsAnother(c, self);
+      if (why) log.warn(`organisations: ${why}`);
+    }
+  };
+  tell();
+  const reload = (): void => {
+    contexts = readContexts({ dir, rules: true });
+    tell();
+    takeBack();
+  };
+  /**
+   * Once a minute: `orgs.json` as the command line left it, where its word did not reach this bot (it was busy with a
+   * longer request). A removal nobody told the bot of must not wait for its next start. A file that does not read is
+   * one line, until it changes; the organisations read last stay in force.
+   */
+  const mark = (cs: readonly Context[]): string => cs.map((c) => [c.name, c.id, c.entry.number, c.entry.sig, c.at, c.admission.sig, !!c.keeps].join(' ')).sort().join('\n');
+  let unread = '';
+  const look = (): void => {
+    try {
+      if (mark(readContexts({ dir, rules: true })) !== mark(contexts)) {
+        log.info('organisations: orgs.json changed: read again');
+        reload();
+        link.orgsChanged();
+      }
+      unread = '';
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      if (why !== unread) log.error(`organisations: ${why}`);
+      unread = why;
+    }
+  };
+  // Renewal (organisation-membership D4): a look a minute; nothing is renewed while the node holds no organisation.
   let renewing = false;
   const renew = (): void => {
     if (renewing || contexts.length === 0) return;
@@ -334,7 +404,37 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
         renewing = false;
       });
   };
-  const renewal = setInterval(renew, RENEW_EVERY_MS);
+  /**
+   * Signing in from a chat (D9, D13): its code comes back through the page of the node's own hub (D5). Where the node
+   * is on no hub, or on one not reached over TLS (a hub of a test), a chat has no way back, and says so.
+   */
+  const page = ((): HubPage | undefined => {
+    const hub = cfg.messaging.hub?.url;
+    if (!hub) return undefined;
+    try {
+      return hubPage(hub, node, { now: clock });
+    } catch (e) {
+      log.warn(`organisations: nobody signs in from a chat here: ${e instanceof Error ? e.message : String(e)}`);
+      return undefined;
+    }
+  })();
+  const people: OrgChat = {
+    node,
+    contexts: () => contexts,
+    ...(page ? { hub: new URL(page.uri).host } : {}),
+    keptFor: (person) => (ownChat(person) ? MACHINE : person),
+    async signIn(org, forWho, open) {
+      const key = signingKey();
+      if (!page || !key) return { ok: false, why: `Nobody signs in from a chat here: ${page ? "the node's key file cannot be read" : 'the node is on no hub'}.` };
+      return signIn(org, page.redirect, { dir, rules: true, signingKey: key, keys, now: clock, alert, for: forWho, open, ...(deps.fetch ? { fetch: deps.fetch } : {}) });
+    },
+    signOut: (org, forWho) => signOut(org, forWho, { dir, now: clock }),
+    signedIn: (ctx, forWho) => accountsOf(ctx, forWho, { dir, now: clock }),
+  };
+  const renewal = setInterval(() => {
+    look();
+    renew();
+  }, RENEW_EVERY_MS);
   renewal.unref();
   log.info(`rules: on for ${node}: ${rules.journal.read().length} journal line(s), ${contexts.length} organisation(s)`);
   return {
@@ -352,10 +452,15 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
       opens = ask;
     },
     contexts: () => contexts,
+    dir,
+    me,
+    people,
+    signInAnswer(answer) {
+      // One that nothing waits for is dropped: answered already, ten minutes old, or not this node's at all.
+      if (!page?.deliver(answer)) log.info('organisations: an answer of the hub\'s sign-in page waited for no sign-in here: dropped');
+    },
     async reload() {
-      contexts = await readContexts({ dir, rules: true });
-      for (const line of unjoined(reg.current, contexts.map((c) => c.name))) log.warn(line);
-      takeBack();
+      reload();
     },
     onRequest(op, answer) {
       if (requests.has(op)) throw new Error(`plane: two parts answer the request \`${op}\``);

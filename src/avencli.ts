@@ -1,25 +1,23 @@
-// `aven` (OpenSpec `node-login`, tasks 1.1 to 1.5 and 6.4; design D1 to D4): the command line under a second name,
-// and the verbs a fresh machine needs — `start`, `login`, `logout`, `status`. `aven` and `orch` are ONE program
-// (`src/cli.ts`, both `bin` names in package.json, `aven` on the image's PATH): every command works under either
-// name, and the program is named after the name it was run by (`programName`), which only its help shows.
+// `aven` (OpenSpec `node-login`, design D1 to D4, D15): the command line under a second name, and the verbs of a node —
+// `start`, `org …`, `login`, `logout`, `status`. `aven` and `orch` are ONE program (`src/cli.ts`, both `bin` names in
+// package.json, `aven` on the image's PATH): every command works under either name, and the program is named after the
+// name it was run by (`programName`), which only its help shows.
 //
 // - `aven start [slack|teams|web]` runs what `orch <driver>` runs, and the web chat when no driver is named (D2): a
 //   new machine has no Slack or Teams app. The start itself is cli.ts's own function, handed in.
-// - `aven login <organisation>` drives block 2 (`src/org/node.ts`) and needs no running bot (D4): with `RULES` unset it
-//   refuses first, claiming no name and writing nothing; an entry file that names another organisation is refused;
-//   on an organisation the node does not hold, the entry is shown (from the hub's directory, or the file) and the
-//   node's operator confirms it; then, on a machine with no hub settings given `--hub`, the name is claimed and the
-//   key and settings written (`src/messaging/join.ts`); then the sign-in, whose code comes back to the loopback
-//   listener; then the pin. On an organisation the node holds, no entry is shown: the person's sign-in is added. The
-//   result line names the organisation, the person and the end of the sign-in; the exit status is 0 only when
-//   something was joined or added.
-// - `aven logout <organisation>` leaves it: the sign-ins, then the pin (block 2's `leave`).
-// - After either, a running bot is told through `control/` to read the organisations again (`handleContextsRequest`
+// - `aven org create|join|admit|remove|provider|leave`: the node's operator's acts on an organisation and its nodes
+//   (`src/org/orgs.ts`). Three steps join a node, and none needs a network: the new node prints its code (`join` alone),
+//   the node that keeps the organisation's key turns it into an admission (`admit`), the new node takes that (`join`
+//   with it), once its operator confirmed what it says. `create` and `join` first put a fresh machine on a hub, where
+//   `--hub` is given (`src/messaging/join.ts`), and never before the verb is known to go through.
+// - `aven login <organisation>` adds a person's sign-in (`src/org/node.ts`), where the entry names a provider; the code
+//   comes back to the loopback listener. `aven logout` deletes the sign-ins made on this machine. Neither moves the node.
+// - After any of them a running bot is told through `control/` to read the organisations again (`handleContextsRequest`
 //   is its side); a bot that does not take the request within five seconds is not running, which is fine: it reads
 //   them when it starts.
-// - `aven status` reads the installation's files only (`orgs.json`, `signins/`, the hub settings of `.env`, the table of
-//   nodes in `state.json`) and exits 0, with or without an organisation, with or without a bot. The nodes it shows are
-//   those the bot counted once (the table): the hub's list of an organisation is the bot's, in memory, and not on disk.
+// - `aven status` reads the installation's files only (`orgs.json`, `org-keys/`, `signins/`, the key file and the hub
+//   settings of `.env`, the table of nodes in `state.json`) and exits 0, with or without an organisation, with or
+//   without a bot. The nodes it shows are those the bot counted: the hub's list is the bot's, in memory.
 //
 // None of these needs the running bot. The commands that do (`allow`, `revoke`, `rules`: rulescli.ts; `plug`, `unplug`,
 // `undo`: changescli.ts) each send a request with an answer in `control/` (control.ts): not taken within five seconds,
@@ -37,10 +35,12 @@ import { NOT_RUNNING, request, type Answered } from './control.js';
 import { log as defaultLog } from './log.js';
 import { messagingEnv } from './messaging/config.js';
 import type { SocketFactory } from './messaging/hubclient.js';
-import { prepareNode } from './messaging/join.js';
-import type { NodeTable } from './messaging/nodes.js';
-import { orgNameError, parseOrgEntry } from './org/entry.js';
-import { join, leave, loopback, NOTICE_BEFORE_MS, readContexts, signIn, signInsOf, SIGNIN_PORT, type Outcome, type Redirect } from './org/node.js';
+import { prepareNode, type Prepared } from './messaging/join.js';
+import { isMember, letGo, type NodeTable } from './messaging/nodes.js';
+import { codeOf } from './org/admission.js';
+import { hasProvider, providerFields, providerProblems, type OrgProvider } from './org/entry.js';
+import { loopback, MACHINE, NOTICE_BEFORE_MS, signIn, signInsOf, signOut, SIGNIN_PORT, type Redirect } from './org/node.js';
+import { admit, admittedAsAnother, create, entryRows, join, leave, offered, orgKeyPath, orgsPath, orgStatus, remove, RULES_OFF, setProvider, uncreatable, type NodeDeps, type OrgDeps } from './org/orgs.js';
 import { installDir, statePath } from './paths.js';
 import type { Plane } from './plane.js';
 
@@ -59,13 +59,13 @@ export interface AvenDeps {
   exit: (status: number) => void;
   /** Run the bot with a chat driver: what `orch <driver>` runs (cli.ts's own function). */
   start: (driver: ChatDriverName) => Promise<void>;
-  /** Ask the node's operator to confirm the entry shown: yes or no. */
+  /** Ask the node's operator: yes or no. */
   confirm: (question: string) => Promise<boolean>;
   /** Hand the sign-in's address to the person. */
   open: (url: URL) => void;
   /** How the sign-in's code comes back: the loopback listener of node.ts on its fixed port. */
   redirect: Redirect;
-  /** The hub's directory and the provider. */
+  /** The provider. */
   fetch: typeof fetch;
   /** The one connection that claims a fresh machine's name; a WebSocket when absent. */
   socket?: SocketFactory;
@@ -128,7 +128,7 @@ export async function handleContextsRequest(body: unknown, plane: Pick<Plane, 'r
   return { ok: true, text: names.length ? `it holds ${names.join(', ')}` : 'it holds no organisation' };
 }
 
-/** After a join, a sign-in or a leave: a running bot reads the organisations again; none running is fine. */
+/** After anything that changed the organisations or the sign-ins: a running bot reads the organisations again; none running is fine. */
 async function tellBot(d: AvenDeps): Promise<void> {
   let r: Answered;
   try {
@@ -140,83 +140,166 @@ async function tellBot(d: AvenDeps): Promise<void> {
     const a = r.answer as ContextsAnswer | undefined;
     if (a?.ok) d.out(`The running bot read the organisations again: ${a.text}.\n`);
     else d.err(`The running bot did not read the organisations again: ${a?.text ?? 'it gave no answer'}.\n`);
-  } else if (r.why === NOT_RUNNING) d.out('No bot runs here: it reads the organisations when it starts.\n');
+  } else if (r.why === NOT_RUNNING) d.out('No running bot answered: one that runs reads the organisations within a minute, one that does not when it starts.\n');
   else d.err(`The running bot could not be told (${r.why}): it reads the organisations at its next start or /aven reload.\n`);
 }
 
-// ── login, logout, status (tasks 1.5, 6.4) ──────────────────────────────────────────────────────
+// ── the organisations (D15) ─────────────────────────────────────────────────────────────────────
 
-const RULES_OFF = "Joining an organisation needs the node's rules: set RULES=1 in the installation's .env first. Nothing was claimed or written.";
+type HubFlags = { hub?: string; name?: string };
+const fail = (d: AvenDeps, why: string): number => (d.err(`${why}\n`), 1);
+const orgDeps = (d: AvenDeps): OrgDeps => ({ dir: installDir(d.env), log: d.log });
+const rows = (r: readonly [string, string][]): string => r.map(([k, v]) => `  ${k.padEnd(18)} ${v}\n`).join('');
 
-async function held(dir: string, d: AvenDeps): Promise<string[]> {
-  return (await readContexts({ dir, rules: true, log: d.log })).map((c) => c.name);
+/** This machine as a node, and what `create` and `join` are given: nothing claimed or written yet. */
+function asNode(o: HubFlags, d: AvenDeps): { ok: true; node: Prepared; deps: NodeDeps } | { ok: false; why: string } {
+  const rules = rulesEnv(d.env.RULES);
+  if (!rules) return { ok: false, why: `${RULES_OFF} Nothing was claimed or written.` };
+  const p = prepareNode({ env: d.env, ...o, ...(d.hostname ? { hostname: d.hostname } : {}), ...(d.socket ? { socket: d.socket } : {}), say: (t) => d.err(`${t}\n`) });
+  return p.ok ? { ok: true, node: p.node, deps: { ...orgDeps(d), me: { name: p.node.name, key: p.node.keys.signing.public }, rules } } : p;
+}
+/** Who this node is now: what `remove`, `leave` and `status` ask, with RULES on or off. Nothing is claimed or written. */
+function itself(d: AvenDeps): { ok: true; deps: OrgDeps & { me: NodeDeps['me'] }; fresh: boolean } | { ok: false; why: string } {
+  const p = prepareNode({ env: d.env, ...(d.hostname ? { hostname: d.hostname } : {}) });
+  return p.ok ? { ok: true, deps: { ...orgDeps(d), me: { name: p.node.name, key: p.node.keys.signing.public } }, fresh: p.node.fresh } : p;
+}
+/** Where nodes find each other: said where this one cannot. */
+const unlisted = (d: AvenDeps, node: Prepared): string =>
+  d.env.HUB_URL?.trim() || node.claim ? '' : 'This node is on no hub, so the other nodes do not find it: `aven org join --hub <url>` puts it on one.\n';
+
+async function orgCreate(org: string, o: HubFlags, d: AvenDeps): Promise<number> {
+  const n = asNode(o, d);
+  if (!n.ok) return fail(d, n.why);
+  const no = uncreatable(org, n.deps);
+  if (no) return fail(d, no.why);
+  const put = await n.node.put();
+  if (!put.ok) return fail(d, put.why);
+  const r = create(org, n.deps);
+  if (!r.ok) return fail(d, r.why);
+  d.out(`The organisation ${org} exists. This node, ${n.node.name}, is its first node and keeps its key.\n${rows(entryRows(r.context.entry))}`);
+  d.out(`Its key is in ${orgKeyPath(installDir(d.env), org)}, and nowhere else: back that file up, with ${orgsPath(installDir(d.env))}. Without it nobody can admit or remove a node of ${org}.\n`);
+  d.out(`To add a node: \`aven org join\` there prints its code, and \`aven org admit ${org} <code>\` here its admission.\nTo let people sign in: \`aven org provider ${org}\` names the identity provider they sign in at.\n${unlisted(d, n.node)}`);
+  await tellBot(d);
+  return 0;
 }
 
-/** `aven login`: the exit status. */
-async function login(org: string, o: { entry?: string; hub?: string; name?: string }, d: AvenDeps): Promise<number> {
-  const fail = (why: string): number => (d.err(`${why}\n`), 1);
-  const env = d.env;
-  if (!rulesEnv(env.RULES)) return fail(RULES_OFF);
-  const bad = orgNameError(org);
-  if (bad) return fail(`Nothing joined: ${bad}.`);
-  if (o.entry !== undefined) {
-    let name: string;
-    try {
-      name = parseOrgEntry(JSON.parse(readFileSync(o.entry, 'utf8'))).name;
-    } catch (e) {
-      return fail(`The entry in ${o.entry} is refused: ${message(e)}`);
-    }
-    if (name !== org) return fail(`${o.entry} is the entry of ${name}, not of ${org}: nothing joined.`);
+/** Without an admission: this node's code. With one: what it says, and the join once it is confirmed. */
+async function orgJoin(token: string | undefined, o: HubFlags, d: AvenDeps): Promise<number> {
+  const n = asNode(o, d);
+  if (!n.ok) return fail(d, n.why);
+  if (token === undefined) {
+    const put = await n.node.put();
+    if (!put.ok) return fail(d, put.why);
+    d.err("This node's code. Give it to the operator of the node that keeps the organisation's key: `aven org admit <organisation> <code>` there answers with this node's admission, and `aven org join <admission>` here joins.\n");
+    d.out(`${codeOf(n.deps.me)}\n`);
+    return 0;
   }
-  const dir = installDir(env);
-  let joining: boolean;
-  try {
-    joining = o.entry !== undefined || !(await held(dir, d)).includes(org);
-  } catch (e) {
-    return fail(message(e));
+  const offer = offered(token, n.deps);
+  if (!offer.ok) return fail(d, offer.why);
+  const { name } = offer.entry;
+  if (offer.does === 'nothing') {
+    d.out(`This node holds ${name} already, with this admission and an entry as new as this one: nothing to do.\n`);
+    return 0;
   }
-  const directory = o.hub ?? env.HUB_URL?.trim();
-  if (joining && o.entry === undefined && !directory) return fail(`No hub to ask for the entry of ${org}: give --hub <url>, or the entry itself with --entry <file>. Nothing joined.`);
-  const p = prepareNode({ env, ...(o.hub !== undefined ? { hub: o.hub } : {}), ...(o.name !== undefined ? { name: o.name } : {}), ...(d.hostname ? { hostname: d.hostname } : {}), ...(d.socket ? { socket: d.socket } : {}), say: (t) => d.out(`${t}\n`) });
-  if (!p.ok) return fail(p.why);
-  // node.ts shows the entry and makes the code's way back ready before the browser opens: the way back is where the
-  // operator confirms the entry, and where a fresh machine claims its name and writes its key and settings. Refused
-  // there, nothing of the sign-in has begun and nothing is pinned.
-  const redirect: Redirect = async () => {
-    if (joining && !(await d.confirm(`Join ${org} with this entry?`))) throw new Error(`The entry of ${org} was not confirmed: nothing joined.`);
-    const put = await p.node.put();
-    if (!put.ok) throw new Error(put.why);
-    return d.redirect();
+  if (offer.does === 'join') {
+    d.out(`The admission of ${n.node.name} to an organisation:\n${rows(entryRows(offer.entry))}`);
+    if (!(await d.confirm(`Is that the id the other node shows for ${name}, and shall this node join?`))) return fail(d, `Not confirmed: this node did not join ${name}.`);
+  }
+  const put = await n.node.put();
+  if (!put.ok) return fail(d, put.why);
+  const r = join(token, n.deps);
+  if (!r.ok) return fail(d, r.why);
+  d.out(r.did === 'join' ? `This node is in ${name} now.${hasProvider(r.context.entry) ? ` A person signs in with \`aven login ${name}\`.` : ''}\n${unlisted(d, n.node)}` : `This node holds ${name} already: it took this admission (entry ${r.context.entry.number}) and kept its rules there.\n`);
+  await tellBot(d);
+  return 0;
+}
+
+async function orgAdmit(org: string, code: string, d: AvenDeps): Promise<number> {
+  const r = admit(org, code, orgDeps(d));
+  if (!r.ok) return fail(d, r.why);
+  const id = orgStatus(orgDeps(d)).find((x) => x.name === org)!.id;
+  d.err(`${r.again ? 'Admitted before' : r.changed ? 'Admitted again, after its removal' : 'Admitted'}: the node ${r.node.name} with the key ${r.node.key}. Compare that key with the code the node itself prints (\`aven org join\` there).\nThe id of ${org}, to compare on that node: ${id}\nIts admission, for \`aven org join <admission>\` there. It is good for that node alone:\n`);
+  d.out(`${r.token}\n`);
+  // Only a removed key admitted again changes the entry: otherwise the running bot has nothing new to read.
+  if (r.changed) await tellBot({ ...d, out: d.err });
+  return 0;
+}
+
+async function orgRemove(org: string, node: string, d: AvenDeps): Promise<number> {
+  const n = itself(d);
+  if (!n.ok) return fail(d, n.why);
+  const r = remove(org, node, n.deps);
+  if (!r.ok) return fail(d, r.why);
+  d.out(`${node} is removed from ${org} (its key ${r.key}): the nodes of ${org} that are online refuse it from now on, the others from when they next meet this node.\n`);
+  await tellBot(d);
+  return 0;
+}
+
+type ProviderFlags = { issuer?: string; client?: string; operators?: string; groupsClaim?: string; signInHours?: string; none?: boolean };
+async function orgProvider(org: string, o: ProviderFlags, d: AvenDeps): Promise<number> {
+  const given: Record<string, unknown> = {
+    ...(o.issuer !== undefined ? { issuer: o.issuer } : {}), ...(o.client !== undefined ? { clientId: o.client } : {}), ...(o.operators !== undefined ? { operators: o.operators } : {}),
+    ...(o.groupsClaim !== undefined ? { groupsClaim: o.groupsClaim } : {}), ...(o.signInHours !== undefined ? { signInHours: /^\d+$/.test(o.signInHours) ? Number(o.signInHours) : o.signInHours } : {}),
   };
-  const deps = { dir, signingKey: p.node.keys.signing.public, rules: true, fetch: d.fetch, log: d.log, open: d.open, say: (l: string) => d.out(`${l}\n`) };
-  let r: Outcome;
-  try {
-    r = joining ? await join(o.entry !== undefined ? { file: o.entry } : { hub: directory!, name: org }, redirect, deps) : await signIn(org, redirect, deps);
-  } catch (e) {
-    r = { ok: false, why: message(e) };
+  let provider: OrgProvider | undefined;
+  if (o.none) {
+    if (Object.keys(given).length) return fail(d, 'Nothing written: `--none` takes the provider away, so it goes with no other flag.');
+  } else {
+    if (!Object.keys(given).length) return fail(d, 'Nothing written: name the provider with --issuer, --client and --operators, or take it away with --none.');
+    const bad = providerProblems(given);
+    if (bad.length) return fail(d, `Nothing written: ${bad.join('; ')}.`);
+    provider = providerFields(given);
   }
-  if (!r.ok) return fail(r.why);
+  const r = setProvider(org, provider, orgDeps(d));
+  if (!r.ok) return fail(d, r.why);
+  if (!r.changed) {
+    d.out(`${org} names that already: nothing to do.\n`);
+    return 0;
+  }
+  d.out(`${org} says now (entry ${r.entry.number}):\n${rows(entryRows(r.entry))}`);
+  d.out(provider ? `A person signs in with \`aven login ${org}\`, on each node once it holds this entry: the running bot hands it to the nodes that are online, and to the others when they are. Nodes, admissions and rules stay as they are.\n` : `Nobody signs in to ${org} any more: each node that takes this entry deletes its sign-ins there. Nodes, admissions and rules stay as they are.\n`);
+  await tellBot(d);
+  return 0;
+}
+
+async function orgLeave(org: string, d: AvenDeps): Promise<number> {
+  // A node leaves whatever state its own key and name are in.
+  const n = itself(d);
+  const deps = n.ok ? n.deps : orgDeps(d);
+  let r = leave(org, deps);
+  if (!r.ok && r.asks === 'ends') {
+    d.out(`${r.why}\n`);
+    if (!(await d.confirm(`End the organisation ${org} for good?`))) return fail(d, `Not confirmed: nothing changed.`);
+    r = leave(org, { ...deps, ends: true });
+  }
+  if (!r.ok) return fail(d, r.why);
+  d.out(r.ended ? `${org} ended: this node left it, and its key is deleted.\n` : `This node left ${org}: its sign-ins there are deleted, and its rules that name ${org} count no more. The other nodes still count it until it is removed there.\n`);
+  await tellBot(d);
+  return 0;
+}
+
+// ── a person's sign-in (D4, D15) ────────────────────────────────────────────────────────────────
+
+async function login(org: string, d: AvenDeps): Promise<number> {
+  const n = asNode({}, d);
+  if (!n.ok) return fail(d, n.why);
+  const r = await signIn(org, d.redirect, { ...orgDeps(d), signingKey: n.deps.me.key, rules: true, fetch: d.fetch, open: d.open, say: (l) => d.out(`${l}\n`) });
+  if (!r.ok) return fail(d, r.why);
   d.out(`${r.org}: ${r.person} is signed in on this node until ${iso(r.until)}.\n`);
   await tellBot(d);
   return 0;
 }
 
-/** `aven logout`: the exit status. */
 async function logout(org: string, d: AvenDeps): Promise<number> {
-  let r: ReturnType<typeof leave>;
-  try {
-    r = leave(org, { dir: installDir(d.env), log: d.log });
-  } catch (e) {
-    r = { ok: false, why: message(e) };
-  }
-  if (!r.ok) {
-    d.err(`${r.why}\n`);
-    return 1;
-  }
-  d.out(`${org}: this node left it; its sign-ins and its pin are deleted.\n`);
+  const r = signOut(org, MACHINE, orgDeps(d));
+  if (!r.ok) return fail(d, r.why);
+  if (!orgStatus(orgDeps(d)).some((x) => x.name === org)) return fail(d, `This node holds no organisation ${org}.`);
+  d.out(r.people.length ? `${org}: ${r.people.join(' and ')} signed out on this machine. The node stays in ${org}; \`aven org leave ${org}\` takes it out.\n` : `${org}: nobody was signed in on this machine. The node stays in ${org}; \`aven org leave ${org}\` takes it out.\n`);
   await tellBot(d);
   return 0;
 }
+
+// ── status ──────────────────────────────────────────────────────────────────────────────────────
 
 /**
  * The table of nodes the bot keeps in `state.json` (`link.nodes`; src/messaging/nodes.ts), read from the file and
@@ -231,7 +314,7 @@ function nodesOf(env: Env): NodeTable {
   }
 }
 
-/** `aven status`: the exit status — 0 unless the installation's files cannot be read. */
+/** `aven status`: 0 unless the installation's files cannot be read. */
 async function status(d: AvenDeps): Promise<number> {
   const env = d.env;
   const dir = installDir(env);
@@ -243,47 +326,49 @@ async function status(d: AvenDeps): Promise<number> {
     hub = `hub: none in use (${message(e)})`;
   }
   d.out(`${hub}\n`);
-  let contexts;
-  try {
-    contexts = await readContexts({ dir, rules: true, log: d.log });
-  } catch (e) {
-    d.err(`${message(e)}\n`);
-    return 1;
-  }
-  if (!contexts.length) {
+  const me = itself(d);
+  // Only a key that is written down: a machine without one draws a new key each time, whose code would name nobody.
+  if (me.ok && !me.fresh) d.out(`code: ${codeOf(me.deps.me)}\n`);
+  const orgs = orgStatus({ dir, log: d.log });
+  if (!orgs.length) {
     d.out('This node holds no organisation.\n');
     return 0;
   }
   const now = Date.now();
-  const nodes = nodesOf(env);
-  for (const c of contexts) {
-    d.out(`${c.name}  ${c.id}\n  joined ${c.at} by ${c.by}, entry from ${c.from}, provider ${c.entry.issuer}\n`);
-    const signIns = signInsOf(c.name, { dir });
-    if (!signIns.length) d.out('  nobody is signed in\n');
-    for (const s of signIns) {
-      const where = s.for === 'cli' ? 'at the command line' : `for ${s.for}`;
-      // An hour left means no renewal came (it is due at half the lifetime): ending, whether or not tries go on —
-      // what the operators are told then (organisation-membership: A node with no alert channel).
-      const state = s.until - now <= NOTICE_BEFORE_MS ? ', ending' : s.renewing ? ', renewing' : '';
-      const end = s.until <= now ? `ended ${iso(s.until)}` : `until ${iso(s.until)}${state}`;
-      d.out(`  ${s.person}  ${where}  ${end}${s.ended ? ` (renewing ended: ${s.ended})` : ''}\n`);
-    }
-    for (const [name, row] of Object.entries(nodes).sort(([a], [b]) => a.localeCompare(b))) {
-      if (!Object.hasOwn(row.orgs, c.id)) continue;
-      const until = row.orgs[c.id]!;
-      d.out(`  node ${name}: ${until > now ? `a member node until ${iso(until)}` : `no member node since ${iso(until)}`}\n`);
-    }
+  const nodes = letGo(nodesOf(env), orgs);
+  for (const c of orgs) {
+    const is = c.nodes ? 'this node keeps its key' : c.removed ? 'this node was removed' : 'another node keeps its key';
+    d.out(`${c.name}  ${c.id}\n  ${is}; admitted ${c.admission.at}; entry ${c.entry.number}\n`);
+    const another = me.ok && !me.fresh ? admittedAsAnother(c, me.deps.me) : undefined;
+    if (another) d.out(`  ${another}\n`);
+    if (hasProvider(c.entry)) {
+      const signIns = signInsOf(c.name, { dir });
+      d.out(`  people sign in at ${c.entry.issuer}${signIns.length ? '' : '; nobody is signed in here'}\n`);
+      for (const s of signIns) {
+        const where = s.for === MACHINE ? 'on this machine' : `for ${s.for}`;
+        // An hour left means no renewal came (it is due at half the lifetime): ending, whether or not tries go on —
+        // what the operators are told then (organisation-membership: A node with no alert channel).
+        const state = s.once ? ', not renewed' : s.until - now <= NOTICE_BEFORE_MS ? ', ending' : s.renewing ? ', renewing' : '';
+        const end = s.until <= now ? `ended ${iso(s.until)}` : `until ${iso(s.until)}${state}`;
+        d.out(`  ${s.person}  ${where}  ${end}${s.ended ? ` (renewing ended: ${s.ended})` : ''}\n`);
+      }
+    } else d.out('  names no identity provider: it has nodes and no people\n');
+    for (const n of c.nodes ?? []) d.out(`  ${n.removed ? 'removed ' : 'admitted'}  ${n.name}  ${n.key}  ${n.at}\n`);
+    const met = Object.keys(nodes).filter((name) => isMember(nodes, name, c)).sort();
+    d.out(`  member nodes met: ${met.length ? met.join(', ') : 'none yet'}\n`);
   }
-  if (!rulesEnv(env.RULES)) d.out("RULES is off: the node counts none of these organisations until RULES=1; nothing is deleted.\n");
+  if (!rulesEnv(env.RULES)) d.out('RULES is off: the node counts none of these organisations until RULES=1; nothing is deleted.\n');
   return 0;
 }
 
 // ── the commands ────────────────────────────────────────────────────────────────────────────────
 
-/** Registers `start`, `login`, `logout` and `status`; every effect is `deps`', defaulting to the process's own. */
+/** Registers `start`, `org`, `login`, `logout` and `status`; every effect is `deps`', defaulting to the process's own. */
 export function registerAvenCommands(program: Command, given: Pick<AvenDeps, 'start'> & Partial<AvenDeps>): void {
   const d = avenDeps(given.start, given);
-  const done = (s: number): void => {
+  /** A verb's exit status; what it throws (a file that does not read) is one sentence, and 1. */
+  const run = async (verb: Promise<number>): Promise<void> => {
+    const s = await verb.catch((e: unknown) => fail(d, message(e)));
     if (s !== 0) d.exit(s);
   };
   program
@@ -297,22 +382,50 @@ export function registerAvenCommands(program: Command, given: Pick<AvenDeps, 'st
       }
       await d.start(name as ChatDriverName);
     });
+  const org = program.command('org').description("This node's organisations (RULES=1 first): create one, join one, admit and remove nodes; no running bot needed");
+  const hub = (c: Command): Command =>
+    c
+      .option('--hub <url>', "the hub's wss:// address, on a machine with no hub settings: this node claims its name there first")
+      .option('--name <name>', 'the name this node claims at the --hub (default: its INSTALLATION_ID, else the host name)');
+  hub(org.command('create <name>'))
+    .description('Make an organisation: this node keeps its key and is its first node')
+    .action((name: string, o: HubFlags) => run(orgCreate(name, o, d)));
+  hub(org.command('join [admission]'))
+    .description("Join with the admission another node's operator made for this node; without one, print this node's code, which they make it from")
+    .action((admission: string | undefined, o: HubFlags) => run(orgJoin(admission, o, d)));
+  org
+    .command('admit <organisation> <code>')
+    .description("On the node that keeps the organisation's key: admit the node of that code, and print its admission")
+    .action((name: string, code: string) => run(orgAdmit(name, code, d)));
+  org
+    .command('remove <organisation> <node>')
+    .description("On the node that keeps the organisation's key: remove a node, so that the others refuse it")
+    .action((name: string, node: string) => run(orgRemove(name, node, d)));
+  org
+    .command('provider <organisation>')
+    .description("On the node that keeps the organisation's key: name the identity provider its people sign in at, or none")
+    .option('--issuer <url>', "the provider's https issuer")
+    .option('--client <id>', "the organisation's public client for nodes")
+    .option('--operators <group>', "the group whose members are the organisation's operators")
+    .option('--groups-claim <claim>', "the token's claim with a person's groups (default: groups)")
+    .option('--sign-in-hours <hours>', 'how long a sign-in counts after its last token, 1 to 24 (default: 12)')
+    .option('--none', 'take the provider away')
+    .action((name: string, o: ProviderFlags) => run(orgProvider(name, o, d)));
+  org
+    .command('leave <organisation>')
+    .description('Take this node out of an organisation: its sign-ins there and its pin are deleted')
+    .action((name: string) => run(orgLeave(name, d)));
   program
     .command('login <organisation>')
-    .description(
-      "Join an organisation, or add your sign-in to one this node holds (RULES=1 first): the entry is shown, from the hub's directory or --entry, and confirmed; then you sign in at its provider; no running bot needed",
-    )
-    .option('--entry <file>', "the organisation's entry from its own file; the hub's directory is not asked")
-    .option('--hub <url>', "the hub's wss:// address: its directory, and on a machine with no hub settings the hub this node claims its name at first")
-    .option('--name <name>', 'the name this node claims at the --hub (default: the host name); never another than its INSTALLATION_ID when one is set')
-    .addHelpText('after', `\nThe sign-in comes back to http://localhost:${SIGNIN_PORT}/signin only, so the browser runs on this machine: the hub's sign-in page, for a browser elsewhere, is not built yet.`)
-    .action(async (org: string, o: { entry?: string; hub?: string; name?: string }) => done(await login(org, o, d)));
+    .description('Sign in as a person of an organisation this node holds, at the identity provider its entry names; no running bot needed')
+    .addHelpText('after', `\nThe sign-in comes back to http://localhost:${SIGNIN_PORT}/signin only, so the browser runs on this machine.`)
+    .action((name: string) => run(login(name, d)));
   program
     .command('logout <organisation>')
-    .description("Take this node out of an organisation: its sign-ins there, then its pin, are deleted; no running bot needed")
-    .action(async (org: string) => done(await logout(org, d)));
+    .description('Delete the sign-ins made on this machine in an organisation; the node stays in it')
+    .action((name: string) => run(logout(name, d)));
   program
     .command('status')
-    .description("This node's hub name and organisations, with who is signed in and until when: read from the installation's files")
-    .action(async () => done(await status(d)));
+    .description("This node's hub name, its code and its organisations, with their nodes and who is signed in: read from the installation's files")
+    .action(() => run(status(d)));
 }

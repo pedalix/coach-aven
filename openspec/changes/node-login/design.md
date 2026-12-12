@@ -158,9 +158,10 @@ way).
 after it wrote a new entry.** An introduction is a `do` without an ask; it carries the sender's
 admission and the newest entry it holds (D16). A member node is answered with the answerer's own; any
 other node gets `refused: not a member` and the entry, no admission. A node introduces itself to a node listed
-before it, each time the hub shows that node online until it has answered. Two new nodes still meet,
+before it, each time the hub shows that node online until it has answered, but not to one that its entry names as
+removed. It introduces itself again to a member node that answers an ask with `not a member`: that node lost its table. Two new nodes still meet,
 since one was listed first (ties by name). Membership has no end by time, so a pair that met never
-needs to meet again, and nothing is sent when a person's sign-in is renewed. The node that keeps the
+needs to meet again unless one of them lost its table, and nothing is sent when a person's sign-in is renewed. The node that keeps the
 key, once it wrote a new entry (a removal, a removed node admitted again, a provider), introduces
 itself again to every node listed with it, each time the hub shows that node online until it has
 answered: the nodes online get the entry at once, one that was offline when it comes back. *Rejected:*
@@ -301,16 +302,11 @@ organisation); admissions that end and are renewed (the renewal machinery this c
 | invariant `onceAndReallySent` | One envelope for every ask; The receiver acts once | all of the above |
 | invariant `organisationsDoNotMix` | A listed node is heard only in its organisation; An ask names an organisation only when it crosses nodes; The picture | `otherOrganisationTest`, `wholeNodeRuleTest` |
 
-What the model must change (a task of `organisation-membership`, not done here): a pin is the
-organisation's key, and the provider and the removed keys are read from the newest entry a node holds,
-so `pinOf` splits in two; `accepts(b, o, n)` reads an admission of `n`'s name and key signed with the
-key `b` pinned, and the removed keys `b` knows of, in place of `validSignIns`; `join` takes an
-admission, not a sign-in or the directory (`hub.directory` and `direct` go); new actions `admit`,
-`remove` and `provider` write the next entry on the node that keeps the key, and one hands an entry to
-a node, so that a member that has not got it still accepts the removed node; `signIn` and `proves`
-stay, for persons only; invariant 3 (`hubAdmitsNobody`) speaks of the nodes the organisation's key
-admitted, and invariant 5 (`removalIsBounded`) of a person's sign-ins, not of a node's membership.
-`notAMemberTest`, `leaveTakesItsRulesTest` and `phishedSignInTest` follow.
+The organisation's key is in the model since 2026-12-12 (`organisation-membership` 10.1, whose design has the table of
+its acts): `accepts(b, o, n)` reads an admission of `n` signed with the key `b` pinned, and the removed keys of the
+entry `b` holds; `hear` hands a node an entry, so a member that has not got the newest still accepts the removed node
+(`removedNodeTest`); a node that heard of its own removal asks no more, for its sessions or its people
+(`removedAndToldTest`, `removedAndToldPersonTest`); `signIn` and `proves` are about persons only.
 
 Outside the model, and why that is safe: listings, introductions and who speaks first (the model
 gives every node every admission at once; the order protects claims, not authority);

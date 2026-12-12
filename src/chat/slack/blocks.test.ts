@@ -616,6 +616,7 @@ import { isRulesVerb, ruleOf, rulesThing, withPeople } from '../core/rulescomman
 import { isChangeVerb } from '../core/changecommands.js';
 import { parseChange } from '../../changes.js';
 import { parseThing } from '../../rules.js';
+import { orgVerb } from '../../org/chat.js';
 import type { ChatDriverName } from '../drivers.js';
 
 /** What a list adds with `opts`, over the list with none: the new lines, in order. */
@@ -648,6 +649,18 @@ test('homeBlocks: off is today\'s Home block for block; on, the two lines are pa
   for (const b of on) if (b.text?.text) assert.ok(b.text.text.length <= 3000);
   const text = on.map((b: { text?: { text?: string } }) => b.text?.text ?? '').join('\n');
   for (const b of [...added(homeBullets, { rules: true }), ...added(homeBullets, { writes: true })]) assert.ok(text.includes(b), 'every new line, whole');
+});
+
+test('homeBullets and homeBlocks: the organisations line only on a node that holds one, with its names and the two verbs; off, today\'s Home block for block', () => {
+  const projects = [{ slug: 'shop', repos: ['bluefin/shop'] }] as never;
+  assert.deepEqual(homeBlocks(projects, 'aven-', { organisations: [] }), homeBlocks(projects, 'aven-'));
+  const line = homeBullets({ organisations: ['bluefin', 'harbor'] }).filter((b) => !homeBullets().includes(b));
+  assert.equal(line.length, 1);
+  assert.match(line[0]!, /this node is in `bluefin`, `harbor`/);
+  for (const v of [...line[0]!.matchAll(new RegExp(`\`${CMD} ((?:login|logout)[^\`]*)\``, 'g'))].map((m) => m[1]!)) assert.ok(orgVerb(v.replace('<organisation>', 'bluefin'), true), v);
+  assert.match(line[0]!, /`aven org join`.*“Add organisation”/);
+  const text = homeBlocks(projects, 'aven-', { organisations: ['bluefin', 'harbor'] }).map((b: { text?: { text?: string } }) => b.text?.text ?? '').join('\n');
+  assert.ok(text.includes(line[0]!));
 });
 
 // The platform's side of an example: a mention arrives as the core's `<@id>`, a placeholder is filled with a fictional

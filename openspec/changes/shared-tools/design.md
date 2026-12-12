@@ -163,7 +163,6 @@ limit ending five seconds before the deadline. A server's error, an HTTP failure
 | the holder's check, or a tool the holder no longer has | not allowed |
 | the same, and the session's owner has no sign-in in the organisation on this node | not allowed; `<owner>` is not signed in to `<org>` on this node: `/aven login <org>` (for a session at a project's path, `aven login <org>` at the node's command line, D18) |
 | the holder is no member node, or does not count the sender as one | not a member |
-| every sign-in of this node in the organisation ended | this node's sign-in in `<org>` has ended |
 | no `done` by the deadline | no answer |
 | input or result over 256 KiB | too large |
 | the bot restarted after the call was sent | outcome unknown; not sent again |

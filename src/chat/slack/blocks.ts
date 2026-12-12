@@ -928,7 +928,7 @@ export function packSections(bullets: string[], max = 2900): string[] {
 
 // The "How to use me" cheat-sheet, one bullet per entry (CLAUDE.md: every user-facing change
 // lands here). Exported so the Home-tab packing test can assert nothing is dropped or split.
-export function homeBullets(opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean } = {}): string[] {
+export function homeBullets(opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean; organisations?: readonly string[] } = {}): string[] {
   return [
     ...(opts.messaging
       ? [
@@ -981,6 +981,13 @@ export function homeBullets(opts: { messaging?: boolean; outboundFiles?: boolean
           `• *Change a project's tools* — \`${CMD} plug tool:tracker\` plugs one of this node's tools into this channel's project, \`${CMD} unplug tool:tracker\` takes it out and \`${CMD} undo\` takes back the project's last change; another project is named at the end (\`${CMD} unplug tool:tracker from project:shop\`, \`${CMD} undo project:shop\`), another node's tool as \`tool:<node>/<name>\` (\`${CMD} plug tool:server/monitoring\`). \`${CMD} add project:<slug> [in context:<org>] repo:<repo> [repo:<repo> …] [plug tool:<name> …]\` adds a project. A change the rules let you make is made at once; any other waits as a *🛠 Proposed change* card in the conversation until somebody who may make it presses *Apply* (or *Dismiss*; it expires after seven days) — except on another node's project (\`project:<node>/<slug>\`), where that node decides at once. Either way the answer is yours alone.`,
         ]
       : []),
+    // A node that holds an organisation (OpenSpec organisation-membership): the two verbs of src/org/chat.ts, and where
+    // the node's operators do the rest. On any other node both words are a question to the agent.
+    ...(opts.organisations?.length
+      ? [
+          `• *Organisations* — this node is in ${opts.organisations.map((o) => `\`${o}\``).join(', ')}. \`${CMD} login <organisation>\` signs you in there, so that other nodes know it is you who asks; \`${CMD} logout <organisation>\` signs you out, and \`${CMD} login\` alone says who you are in each. Only you see the answers. Joining another one is an operator's, at the node's command line (\`aven org join\`) or in its web chat (“Add organisation”).`,
+        ]
+      : []),
     '• *Connected sources* — projects with linked mail, chat or calendar archives are pulled every 15 minutes on the bot host and scrubbed before anything reaches me; ask me about a thread or a meeting and I cite the original.',
     '• *Pasted secrets stay here* — passwords, tokens, API keys and connection strings in what you type are redacted to `[REDACTED:…]` before the model sees them (same secret → same tag, so I can still tell them apart). Prefer linking to a vault entry over pasting a credential; if I ask for one, give me a *reference*, not the value.',
   ];
@@ -991,7 +998,7 @@ export function homeBullets(opts: { messaging?: boolean; outboundFiles?: boolean
 // registry — a client workspace must not see the fleet. The empty subset renders
 // onboardingHomeBlocks instead (see events.ts).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack block union
-export function homeBlocks(projects: ProjectConfig[], prefix: string, opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean; operator?: OperatorPart; notice?: string } = {}): any[] {
+export function homeBlocks(projects: ProjectConfig[], prefix: string, opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean; organisations?: readonly string[]; operator?: OperatorPart; notice?: string } = {}): any[] {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const blocks: any[] = [
     { type: 'header', text: { type: 'plain_text', text: '🧭 CoachAven' } },
@@ -1025,6 +1032,7 @@ export function homeBlocks(projects: ProjectConfig[], prefix: string, opts: { me
     ...(opts.operatorControls ? { operatorControls: true } : {}),
     ...(opts.rules ? { rules: true } : {}),
     ...(opts.writes ? { writes: true } : {}),
+    ...(opts.organisations?.length ? { organisations: opts.organisations } : {}),
   });
   blocks.push(
     { type: 'divider' },

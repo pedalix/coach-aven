@@ -36,8 +36,8 @@ import type { Peers } from './peers.js';
 import { LIST_MS } from '../toolserve.js';
 import { organisationsOf } from '../plane.js';
 import { open, seal } from './seal.js';
-import { MIN, T0, entryFor, join as joinOrg, listing, machine, newId, sealAs, signIn, type Machine } from '../fixtures/messaging/nodes.js';
-import { contextsOf, machineKeys, proofOfMachine } from '../fixtures/messaging/nodelinks.js';
+import { MIN, T0, orgFor, join as joinOrg, listing, machine, newId, sealAs, signIn, type Machine } from '../fixtures/messaging/nodes.js';
+import { contextsOf, machineKeys, proofOfMachine, takeEntryOf } from '../fixtures/messaging/nodelinks.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -1213,7 +1213,7 @@ function member(m: Machine, mesh: LocalNodes, projects: ProjectConfig[], o: { to
     registry: () => reg.current, state: store, journal, record: new RecordLog(join(dir, 'record')), clock: () => Q_NOW, tz: 'UTC',
     organisations: organisationsOf(reg, m.name, () => contextsOf(m)), // as the plane builds it: what holds a project
   });
-  const link = createNodeLink({ node: m.name, state: store, contexts: () => contextsOf(m), authority: () => authority, keysOf: machineKeys, proofOf: proofOfMachine(m), clock: () => Q_NOW, alert: () => {} });
+  const link = createNodeLink({ node: m.name, state: store, contexts: () => contextsOf(m), authority: () => authority, takeEntry: takeEntryOf(m), keysOf: machineKeys, proofOf: proofOfMachine(m), clock: () => Q_NOW, alert: () => {} });
   const local = new LocalTransport(memoryStore(), { installation: m.name, nodes: mesh });
   const peers = (): Peers => o.peers ?? {};
   link.attach({ keys: m.keys, peers, transport: local });
@@ -1222,7 +1222,7 @@ function member(m: Machine, mesh: LocalNodes, projects: ProjectConfig[], o: { to
   const svc = createMessaging({
     installation: m.name, store, reg, home: () => undefined, peers, engine: {} as MessagingEngine, local, hub: toMembers(m, link, local),
     shadow: shadowDriver({ dir: join(dir, 'shadow') }), platform: 'slack', driverFor: () => undefined, now: () => new Date(Q_NOW),
-    nodes: memberNodes({ link, state: store, contexts: () => contextsOf(m), node: m.name, clock: () => Q_NOW, functions: async (t) => (listed.push(t.name), fns(t.name)) }),
+    nodes: memberNodes({ link, state: store, contexts: () => contextsOf(m), node: m.name, functions: async (t) => (listed.push(t.name), fns(t.name)) }),
   });
   local.onDeliver((x) => svc.onDelivery(local, x));
   local.onWire(async (wire) => {
@@ -1242,9 +1242,10 @@ const revokeOn = (n: Member, text: string): void => {
 /** Bluefin's server and laptop (and, where asked, the stray listed among them), each a member node of the other. */
 async function bluefinMesh(o: { server?: Parameters<typeof member>[3]; laptop?: Parameters<typeof member>[3]; serverProjects?: ProjectConfig[]; laptopProjects?: ProjectConfig[]; stray?: Machine } = {}) {
   const [server, laptop] = [machine('server'), machine('laptop')];
-  const bluefin = await joinOrg(server, entryFor('bluefin', 'idpBluefin'));
-  await joinOrg(laptop, entryFor('bluefin', 'idpBluefin'));
-  await joinOrg(laptop, entryFor('harbor', 'idpHarbor'));
+  const bluefin = orgFor('bluefin', 'idpBluefin');
+  joinOrg(server, bluefin);
+  joinOrg(laptop, bluefin);
+  joinOrg(laptop, orgFor('harbor', 'idpHarbor'));
   await signIn(server, 'bluefin', 'mira', T0);
   await signIn(laptop, 'bluefin', 'owen', T0);
   await signIn(laptop, 'harbor', 'owen', T0);
@@ -1252,9 +1253,9 @@ async function bluefinMesh(o: { server?: Parameters<typeof member>[3]; laptop?: 
   const s = member(server, mesh, o.serverProjects ?? [], o.server);
   const l = member(laptop, mesh, o.laptopProjects ?? [], o.laptop);
   const both = [listing(server, T0), listing(laptop, T0 + MIN)];
-  s.link.listed({ org: bluefin, nodes: [...both, ...(o.stray ? [listing(o.stray, T0 + 2 * MIN)] : [])] });
-  l.link.listed({ org: bluefin, nodes: both }); // laptop, listed after server, introduces itself
-  await until(() => isMember(l.store.linkNodes(), 'server', bluefin, Q_NOW) && isMember(s.store.linkNodes(), 'laptop', bluefin, Q_NOW));
+  s.link.listed({ org: bluefin.id, nodes: [...both, ...(o.stray ? [listing(o.stray, T0 + 2 * MIN)] : [])] });
+  l.link.listed({ org: bluefin.id, nodes: both }); // laptop, listed after server, introduces itself
+  await until(() => isMember(l.store.linkNodes(), 'server', bluefin) && isMember(s.store.linkNodes(), 'laptop', bluefin));
   return { server: s, laptop: l, bluefin, mesh, machines: { server, laptop } };
 }
 async function until(cond: () => boolean): Promise<void> {
@@ -1327,15 +1328,14 @@ test('Scenario: Another organisation\'s rule — laptop holds `nodes:harbor open
   assert.deepEqual(a?.tools, [], 'nor `notes`, which a Harbor rule opens');
 });
 
-test('Scenario: Listed but no member node — `stray`, listed under Bluefin\'s id with no proof that verifies, is answered `refused: not a member`; nothing is listed or recorded', async () => {
+test('Scenario: Listed but no member node — `stray`, listed under Bluefin\'s id with no admission by Bluefin\'s key, is answered `refused: not a member`; nothing is listed or recorded', async () => {
   const stray = machine('stray');
-  await joinOrg(stray, entryFor('bluefin', 'idpEve')); // the entry a lying directory gave it
-  await signIn(stray, 'bluefin', 'eve', T0);
+  joinOrg(stray, orgFor('bluefin', 'idpEve')); // Eve's own organisation, which calls itself bluefin: another key
   const w = await bluefinMesh({ serverProjects: SERVER_PROJECTS, server: { tools: SERVER_TOOLS, rules: ['nodes:bluefin open project:shop', 'nodes:bluefin call tool:orders'] }, stray });
   const got: WireEnvelope[] = [];
   const st = new LocalTransport(memoryStore(), { installation: 'stray', nodes: w.mesh });
   st.onWire(async (x) => void got.push(x));
-  const payload = { domain: 'stray', marks: {}, depth: 0, org: w.bluefin, box: stray.keys.encryption.public, proof: stray.signIns[0]!.proof, message: { deadline: Q_NOW + DO_MS } };
+  const payload = { domain: 'stray', marks: {}, depth: 0, org: w.bluefin.id, box: stray.keys.encryption.public, admission: { ...stray.orgs.bluefin!.admission }, message: { deadline: Q_NOW + DO_MS } };
   const id = newId();
   await st.sendWire(sealAs({ id, from: 'stray', to: 'server', box: w.machines.server.keys.encryption.public, signing: stray.keys.signing, sealed: { from: 'agents', to: 'agents', method: 'agents', task: id, payload } }));
   await until(() => got.length === 1);

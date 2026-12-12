@@ -342,7 +342,7 @@ export interface FitsContext {
   catalogues?: Readonly<Record<string, readonly { name: string }[]>>;
   /** The organisation an ask from another node is made in (rules' `Ask.org`); absent: none. Read only when `from` is another node. */
   org?: string;
-  /** The organisations this node holds (`aven login <org>`, organisation-membership): an add names one of them, or none. Absent: none. */
+  /** The organisations this node holds (`aven org join`, organisation-membership): an add names one of them, or none. Absent: none. */
   held?: readonly string[];
   /**
    * The slugs `state.json` has a sandbox for (`projects.<slug>`). An add and the undo of one are decided only

@@ -9,15 +9,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from './control.js';
 import { configFingerprint } from './inventory.js';
+import { log } from './log.js';
 import { historyPath } from './paths.js';
+import { linkSealed } from './messaging/link.js';
 import type { ProofOf } from './messaging/nodelink.js';
-import type { Context } from './org/node.js';
-import { UNKNOWN_REQUEST, asTheMachinesUser, createPlane, organisationsOf, type PlaneSurface } from './plane.js';
+import { generateKeyFile, type KeyFile } from './messaging/seal.js';
+import { codeOf, tokenOf } from './org/admission.js';
+import { admit, create as createOrg, remove, type Context } from './org/orgs.js';
+import { createOrgWeb } from './org/webjoin.js';
+import { RENEW_EVERY_MS, UNKNOWN_REQUEST, asTheMachinesUser, createPlane, organisationsOf, type PlaneSurface } from './plane.js';
 import { parseRegistry, type RegistryRef } from './projects.js';
 import { formatRule, parseRule } from './rules.js';
 import { Store } from './state.js';
-
-const ENTRY = { name: 'bluefin', issuer: 'https://id.bluefin.example', clientId: 'aven', operators: 'operators', groupsClaim: 'groups', signInHours: 8 };
+import { listing, machine, sealAs, T0 } from './fixtures/messaging/nodes.js';
+import { providerAt, testOrg, type TestOrg } from './fixtures/org/orgs.js';
 const REGISTRY = {
   projects: [
     { slug: 'caldora', repos: ['bluefin/caldora'], organisation: 'bluefin' },
@@ -26,9 +31,19 @@ const REGISTRY = {
   ],
 };
 
-function node(o: { rules: boolean; orgs?: boolean; surfaces?: PlaneSurface[] }) {
+/** The node's `orgs.json` as `aven org join` leaves it: the organisation's entry, and its admission of this node. */
+function hold(dir: string, org: TestOrg, keys: KeyFile, at = '2031-03-01T09:00:00.000Z'): void {
+  const admission = org.admit({ name: 'server', key: keys.signing.public });
+  writeFileSync(join(dir, 'orgs.json'), JSON.stringify({ [org.name]: { key: org.id, entry: org.entry, at, admission } }));
+}
+
+const flushed = (): Promise<void> => new Promise((r) => setTimeout(r, 20));
+/** `orgs`: the node holds Bluefin, whose entry names a provider, or (`'bare'`) names none. */
+function node(o: { rules: boolean; orgs?: boolean | 'bare'; surfaces?: PlaneSurface[] }) {
   const dir = mkdtempSync(join(tmpdir(), 'aven-plane-'));
-  if (o.orgs) writeFileSync(join(dir, 'orgs.json'), JSON.stringify({ bluefin: { entry: ENTRY, from: 'file', at: '2031-03-01T09:00:00.000Z', by: 'mira@bluefin.example' } }));
+  const keys = generateKeyFile();
+  const org = testOrg('bluefin', o.orgs === 'bare' ? undefined : providerAt('https://id.bluefin.example'));
+  if (o.orgs) hold(dir, org, keys);
   const reg: RegistryRef = { current: parseRegistry(JSON.stringify(REGISTRY), join(dir, 'registry.json'), {}) };
   const store = new Store(join(dir, 'state.json'));
   const web: PlaneSurface = { name: 'web', home: () => 'local', isOperator: (u) => u === 'mira' };
@@ -38,7 +53,7 @@ function node(o: { rules: boolean; orgs?: boolean; surfaces?: PlaneSurface[] }) 
       store, reg, tz: 'UTC', env: { AVEN_DIR: dir }, clock: () => Date.parse('2031-03-02T10:00:00Z'),
       surfaces: o.surfaces ?? [web],
     });
-  return { dir, reg, store, make, done: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, reg, store, make, org, keys, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 test('without RULES there is no plane, and the installation directory gets no file of it', async () => {
@@ -125,6 +140,142 @@ test('the organisations the node holds: read at start, again at a reload, and na
   }
 });
 
+test('an organisation whose entry names no provider has no operators group: no rule is derived for it, and the node holds it all the same', async () => {
+  const n = node({ rules: true, orgs: 'bare' });
+  try {
+    const plane = (await n.make())!;
+    try {
+      assert.deepEqual(plane.contexts().map((c) => c.name), ['bluefin']);
+      assert.equal(plane.authority.facts(0).holds('bluefin'), true);
+      assert.equal(plane.authority.table(0).some((r) => r.on.kind === 'context'), false, 'nobody is the operators of an organisation that names no provider');
+    } finally {
+      plane.stop();
+    }
+  } finally {
+    n.done();
+  }
+});
+
+test('an entry another node hands over is kept in `orgs.json` where it is newer, and the contexts and the rules answer it at once: the entry that names a provider brings its operators\' rule', async () => {
+  const n = node({ rules: true, orgs: 'bare' });
+  try {
+    const plane = (await n.make())!;
+    try {
+      const laptop = machine('laptop');
+      const peers = { server: n.keys, laptop: laptop.keys };
+      plane.link.attach({ keys: n.keys, peers: () => ({}), transport: { sendWire: async () => ({ routed: true }) as never, presence: () => ({ online: [] }) } });
+      plane.link.listed({ org: n.org.id, nodes: [listing(laptop, T0)] });
+      const entry = n.org.provider(providerAt('https://id.bluefin.example'));
+      const id = 'a1b2c3d4e5f60718293a4b5c';
+      const payload = { domain: 'laptop', marks: {}, depth: 0, org: n.org.id, box: laptop.keys.encryption.public, admission: { ...n.org.admit({ name: 'laptop', key: laptop.keys.signing.public }) }, entry: { ...entry }, message: { deadline: Date.parse('2031-03-02T10:00:00Z') + 60_000 } };
+      assert.equal(plane.contexts()[0]!.entry.number, 1);
+      assert.equal(plane.authority.table(0).some((r) => r.on.kind === 'context'), false);
+      await plane.link.inbound(sealAs({ id, from: 'laptop', to: 'server', box: peers.server.encryption.public, signing: peers.laptop.signing, sealed: linkSealed('do', id, payload as never) }));
+      assert.equal(plane.contexts()[0]!.entry.number, 2, 'in force at once');
+      assert.equal(JSON.parse(readFileSync(join(n.dir, 'orgs.json'), 'utf8')).bluefin.entry.number, 2, 'and kept');
+      assert.ok(plane.authority.table(0).some((r) => 'group' in r.who && r.who.group[0] === 'bluefin' && r.who.group[1] === 'operators' && r.on.kind === 'context'));
+    } finally {
+      plane.stop();
+    }
+  } finally {
+    n.done();
+  }
+});
+
+// organisation-membership 10.11: what `orgsRead` of src/chat/root.ts does after a step of the web chat that changed them.
+test('the listing follows a join from the chat, without a restart; a removal in the chat makes the node introduce itself with the new entry, to the node removed too', async () => {
+  const n = node({ rules: true });
+  try {
+    const plane = (await n.make())!;
+    try {
+      let listed = 0;
+      const sent: string[] = [];
+      plane.link.attach({ keys: n.keys, peers: () => ({}), transport: { sendWire: async (w: { to: string }) => (sent.push(w.to), { routed: true }) as never, presence: () => ({ online: ['laptop', 'vm'] }) as never, refreshListing: () => void listed++ } });
+      const web = createOrgWeb({
+        chat: plane.people, dir: plane.dir, me: () => ({ name: 'server', key: n.keys.signing.public }), isOperator: (u) => u === 'mira', person: (u) => `web:${u}`,
+        changed: async () => {
+          await plane.reload();
+          plane.link.orgsChanged();
+        },
+        tz: 'UTC', cmd: '/aven', now: () => Date.parse('2031-03-02T10:00:00Z'),
+      });
+      const step = async (s: string, v: Record<string, string>) => {
+        const r = await web.step(s, v, 'mira');
+        assert.ok('kind' in r && !('why' in r && s !== 'remove'), JSON.stringify(r));
+        return r;
+      };
+      assert.deepEqual(plane.link.listing(), []);
+      await step('confirm', { admission: tokenOf(n.org.entry, n.org.admit({ name: 'server', key: n.keys.signing.public })) });
+      assert.deepEqual([plane.link.listing(), listed], [[n.org.id], 1]);
+
+      await step('create', { org: 'harbor' });
+      const harbor = plane.contexts().find((c) => c.name === 'harbor')!;
+      assert.deepEqual([[...plane.link.listing()].sort(), listed], [[n.org.id, harbor.id].sort(), 2]);
+      const [laptop, vm] = [machine('laptop'), machine('vm')];
+      for (const m of [laptop, vm]) await step('admit', { org: 'harbor', code: codeOf({ name: m.name, key: m.keys.signing.public }) });
+      plane.link.listed({ org: harbor.id, nodes: [listing({ ...laptop, name: 'server', keys: n.keys }, T0), listing(laptop, T0 + 1), listing(vm, T0 + 2)] });
+      await flushed();
+      assert.deepEqual(sent, [], 'listed first, it waits for the newcomers');
+      await step('remove', { org: 'harbor', node: 'vm' });
+      await flushed();
+      assert.deepEqual(plane.contexts().find((c) => c.name === 'harbor')!.entry.removed, [vm.keys.signing.public], 'in force at once');
+      assert.deepEqual(sent, ['laptop', 'vm']);
+    } finally {
+      plane.stop();
+    }
+  } finally {
+    n.done();
+  }
+});
+
+test('Scenario: A bot that missed the word — the command line changed orgs.json and nobody told the running bot: within a minute it holds what the file says and tells the hub; a file that does not read is said once and changes nothing', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const n = node({ rules: true, orgs: true });
+  try {
+    const plane = (await n.make())!;
+    try {
+      let listed = 0;
+      plane.link.attach({ keys: n.keys, peers: () => ({}), transport: { sendWire: async () => ({ routed: true }) as never, presence: () => ({ online: [] }) as never, refreshListing: () => void listed++ } });
+      t.mock.timers.tick(RENEW_EVERY_MS);
+      assert.deepEqual([plane.contexts().map((c) => c.name), listed], [['bluefin'], 0], 'nothing changed, nothing read into force');
+      const me = { name: 'server', key: n.keys.signing.public };
+      const there = { dir: n.dir, me, rules: true, log: { info: () => {}, warn: () => {} } };
+      assert.ok(createOrg('harbor', there).ok);
+      const vm = { name: 'vm', key: generateKeyFile().signing.public };
+      assert.ok(admit('harbor', codeOf(vm), there).ok);
+      assert.deepEqual(plane.contexts().map((c) => c.name), ['bluefin']);
+      t.mock.timers.tick(RENEW_EVERY_MS);
+      assert.deepEqual([plane.contexts().map((c) => c.name), listed], [['bluefin', 'harbor'], 1]);
+      assert.ok(remove('harbor', 'vm', there).ok);
+      t.mock.timers.tick(RENEW_EVERY_MS);
+      assert.deepEqual(plane.contexts().find((c) => c.name === 'harbor')!.entry.removed, [vm.key]);
+
+      writeFileSync(join(n.dir, 'orgs.json'), '{');
+      const errors = t.mock.method(log, 'error', () => {});
+      t.mock.timers.tick(RENEW_EVERY_MS);
+      t.mock.timers.tick(RENEW_EVERY_MS);
+      assert.deepEqual(errors.mock.calls.map((c) => /not a valid orgs\.json/.test(String(c.arguments[0]))), [true]);
+      assert.deepEqual(plane.contexts().map((c) => c.name), ['bluefin', 'harbor']);
+    } finally {
+      plane.stop();
+    }
+  } finally {
+    n.done();
+  }
+});
+
+test('Scenario: A node that does not know yet — its key changed since it was admitted: the log says at start that no other node counts it, and the way back', async (t) => {
+  const n = node({ rules: true, orgs: true });
+  try {
+    writeFileSync(join(n.dir, 'hub-key.json'), JSON.stringify(generateKeyFile()), { mode: 0o600 });
+    const warnings = t.mock.method(log, 'warn', () => {});
+    (await n.make())!.stop();
+    assert.match(warnings.mock.calls.map((c) => c.arguments[0]).join('\n'), /bluefin admitted this node as server with the key \S+, and it is server with the key \S+ now: no other node of bluefin counts it\. On the node that keeps the key of bluefin, `aven org remove bluefin server`/);
+  } finally {
+    n.done();
+  }
+});
+
 test('a rule about an organisation lasts one stay in it: a leave read at reload takes its rules back with a line each, and a later stay starts with the one rule of holding it', async () => {
   const n = node({ rules: true, orgs: true });
   try {
@@ -150,7 +301,7 @@ test('a rule about an organisation lasts one stay in it: a leave read at reload 
       assert.deepEqual(plane.journal.read().flatMap((l) => (l.op === 'revoke' ? [[formatRule(l.rule, now, 'UTC'), l.by]] : [])), [['bluefin:group:staff see project:caldora', 'leave']]);
 
       // joined again an hour later: what was written in the first stay does not come back
-      writeFileSync(join(n.dir, 'orgs.json'), JSON.stringify({ bluefin: { entry: ENTRY, from: 'file', at: '2031-03-02T11:00:00.000Z', by: 'mira@bluefin.example' } }));
+      hold(n.dir, n.org, n.keys, '2031-03-02T11:00:00.000Z');
       await plane.reload();
       assert.deepEqual(texts().filter((r) => /bluefin/.test(r)), ['bluefin:group:operators see context:bluefin']);
       assert.equal(plane.journal.read().filter((l) => l.op === 'revoke').length, 1, 'taken back once');
@@ -183,16 +334,16 @@ test('the command line\'s requests: the part that owns an `op` answers it, an un
   }
 });
 
-test('organisationsOf: another node\'s project is not this node\'s to place, and proven sign-ins count only in an organisation the node holds', () => {
+test('organisationsOf: another node\'s project is not this node\'s to place, and between asks no other node is a member node or signed in anywhere', () => {
   const reg: RegistryRef = { current: parseRegistry(JSON.stringify(REGISTRY), 'registry.json', {}) };
-  const held = [{ name: 'bluefin' }] as never;
-  const orgs = organisationsOf(reg, 'server', () => held, (_by, org, from) => (from === 'laptop' ? [{ person: `owen@${org}.example`, groups: ['staff'] }] : []));
+  const orgs = organisationsOf(reg, 'server', () => [{ name: 'bluefin' }] as never);
   assert.equal(orgs.projectOrg({ kind: 'project', name: 'caldora', node: 'laptop' }), '');
   assert.equal(orgs.projectOrg({ kind: 'project', name: 'caldora', node: 'server' }), 'bluefin');
-  assert.deepEqual(orgs.validSignIns('server', 'bluefin', 'laptop'), [{ person: 'owen@bluefin.example', groups: ['staff'] }]);
-  assert.deepEqual(orgs.validSignIns('server', 'harbor', 'laptop'), []); // not held
-  assert.deepEqual(orgs.validSignIns('laptop', 'bluefin', 'laptop'), []); // what another node counts is not this node's to say
-  assert.deepEqual(organisationsOf(reg, 'server', () => held).validSignIns('server', 'bluefin', 'laptop'), []); // no link yet: none
+  assert.equal(orgs.holds('bluefin'), true);
+  assert.equal(orgs.holds('harbor'), false);
+  // what makes laptop a member node, and who is signed in there, is what one ask shows (`Authority.proving`)
+  assert.equal(orgs.member('server', 'bluefin', 'laptop'), false);
+  assert.deepEqual(orgs.validSignIns('server', 'bluefin', 'laptop'), []);
 });
 
 test('the machine\'s own chat is the machine\'s user (organisation-membership D13): its one local person is proved as the one command-line signer, and as nobody when there is none or several', () => {

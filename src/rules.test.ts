@@ -4,7 +4,7 @@
 // the model's cast (src/fixtures/model/cast.ts): an ask is built in the model's shape and converted, the
 // node that has the thing decides it with `allowed` and `fits`, and a session's node checks first with
 // `beforeAsking` (the model's `hostAllows`). The steps the kernel does not own are done here directly,
-// each where it happens: a join and a sign-in (block 2) set the pins and the sign-ins; a delivery over
+// each where it happens: a join and a sign-in (block 2) set the pins, the admissions and the sign-ins; a delivery over
 // the hub (block 4) is the receiving node deciding the ask as sent; performing a change (the journal,
 // task 4.2; plugging, block 6) stamps or drops a rule or sets what is plugged. Each story that ends in the
 // model's `expect(safe)` ends here in `safe`: the invariants of aven.qnt that a test world can state.
@@ -20,7 +20,7 @@ import {
 } from './rules.js';
 import {
   AContext, ANode, AProject, ASession, ATool, AddTool, Allow, Forever, From, InGroup, L, Local, MaxGrant, Member, NodesOf,
-  Projects, RemoveTool, Revoke, Risky, Rogue, accounts0, askOf, factsOf, groupsAt, hostOf, mkAsk, orgOf, ownerOf,
+  Projects, RemoveTool, Revoke, Risky, Rogue, accounts0, askOf, factsOf, groupsAt, hostOf, mkAsk, orgOf, ownerOf, pin,
   plugged0, projectOf, rule, ruleOf, state0, thingOf,
   type ModelAction, type ModelAsk, type ModelEdit, type ModelState, type ModelThing,
 } from './fixtures/model/cast.js';
@@ -98,15 +98,15 @@ function borrow(w: World, thief: string, victim: string, t: string, approver: st
   return beforeAsking(seen, w.rules, factsIn(w, hostOf(victim))) && deliver(w, j);
 }
 
-/** The model's `join` (block 2): pins the provider, writes the see rule, and the operator's sign-in if the provider has the account. */
-function join(w: World, n: string, p: string, o: string, pr: string): void {
-  w.pins[n] = { ...w.pins[n], [o]: pr };
+/** The model's `admit` and `join` (block 2): the organisation's key signs for the node, which pins that key and gets the see rule. `admitted: false`: a rogue node that nobody admitted. */
+function join(w: World, n: string, p: string, o: string, admitted = true): void {
+  w.pins[n] = { ...w.pins[n], [o]: pin(o) };
+  if (admitted) w.admissions.push({ key: pin(o).key, node: n });
   w.rules.push(ruleOf({ who: InGroup(o, 'operators'), may: 'See', on: AContext(n, o), since: w.now, until: Forever, by: p }));
-  if (accounts0[pr].includes(p)) w.signIns.push({ provider: pr, person: p, groups: groupsAt(pr, p), node: n, until: w.now + L });
 }
 /** The model's `signIn` (block 2). */
 function signIn(w: World, n: string, p: string, o: string): void {
-  const pr = w.pins[n][o];
+  const pr = w.pins[n][o].provider;
   assert.ok(accounts0[pr].includes(p), `${p} has no account at ${pr}`);
   w.signIns.push({ provider: pr, person: p, groups: groupsAt(pr, p), node: n, until: w.now + L });
 }
@@ -177,6 +177,7 @@ function home(over: Partial<Facts> = {}): Facts {
     owner: (s) => SESSIONS[s.name]?.owner ?? 'slack:U0SOMEBODY',
     projectOrg: () => '',
     holds: () => false,
+    member: () => false,
     validSignIns: () => [],
     plugged: (p) => new Set(p.name === 'shop' ? ['sources', 'host'] : []),
     risky: () => false,
@@ -332,7 +333,7 @@ describe('the check (task 1.2): the model\'s stories', () => {
 
   test('localIsLocalTest', () => {
     const w = operatorJoined();
-    join(w, 'stray', 'eve', 'bluefin', 'idpBluefin');
+    join(w, 'stray', 'eve', 'bluefin');
     signIn(w, 'stray', 'sam', 'bluefin');
     assert.equal(deliver(w, mkAsk(2, 'stray', 'bluefin', 'mira', '', 'Write', ASession('s2'), 'NoEdit', 'mira', '')), false);
     assert.ok(w.done.every((d) => d.act !== 'Write'));
@@ -355,7 +356,7 @@ describe('the check (task 1.2): the model\'s stories', () => {
   test('shareNeedsHerSignInTest', () => {
     const w = init();
     assert.ok(askAs(w, 'laptop', 'owen', '', 'Change', ASession('s1'), shareS1('Write')));
-    join(w, 'stray', 'eve', 'bluefin', 'idpBluefin');
+    join(w, 'stray', 'eve', 'bluefin');
     signIn(w, 'stray', 'sam', 'bluefin');
     assert.equal(deliver(w, mkAsk(1, 'stray', 'bluefin', 'mira', '', 'Write', ASession('s1'), 'NoEdit', 'mira', '')), false);
     assert.ok(w.done.every((d) => d.act !== 'Write'));
@@ -371,8 +372,11 @@ describe('the check (task 1.2): the model\'s stories', () => {
   test('notAMemberTest', () => {
     const w = init();
     assert.ok(askAs(w, 'laptop', 'owen', '', 'Change', ATool('notes'), Allow(rule(NodesOf('bluefin'), 'Call', ATool('notes'), Forever))));
-    join(w, 'stray', 'eve', 'bluefin', 'idpBluefin');
+    join(w, 'stray', 'eve', 'bluefin', false);
     assert.equal(deliver(w, fakeCall(1, 'stray', 'bluefin', 's1', 'owen', 'notes')), false);
+    // a person signed in on it does not make it a member
+    signIn(w, 'stray', 'sam', 'bluefin');
+    assert.equal(deliver(w, fakeCall(2, 'stray', 'bluefin', 's2', 'sam', 'monitoring')), false);
     assert.ok(w.done.every((d) => d.act !== 'Call'));
     safe(w);
   });
@@ -401,7 +405,7 @@ describe('the check (task 1.2): the model\'s stories', () => {
 
   test('otherOrganisationTest', () => {
     const w = init();
-    join(w, 'stray', 'eve', 'harbor', 'idpHarbor');
+    join(w, 'stray', 'eve', 'harbor');
     assert.ok(accepts('laptop', 'harbor', 'stray', factsIn(w, 'laptop')) && !accepts('laptop', 'bluefin', 'stray', factsIn(w, 'laptop')));
     assert.ok(askAs(w, 'laptop', 'owen', '', 'Change', ATool('notes'), Allow(rule(NodesOf('bluefin'), 'Call', ATool('notes'), Forever))));
     // in Harbor's name: the rule is for Bluefin's nodes
@@ -654,9 +658,14 @@ describe('writing a rule (task 1.3): tool edits, as the model\'s stories have th
   });
   test('newMachineTest', () => {
     const w = init();
-    join(w, 'vm', 'owen', 'bluefin', 'idpBluefin');
+    join(w, 'vm', 'owen', 'bluefin');
     assert.ok(accepts('server', 'bluefin', 'vm', factsIn(w, 'server')) && accepts('laptop', 'bluefin', 'vm', factsIn(w, 'laptop')));
+    assert.ok(asksAgent(w, 's4', 'shop', 'owen'));
+    assert.ok(w.done.some((d) => d.session === 's4' && d.act === 'Open' && d.from !== d.to));
     assert.ok(askAs(w, 'vm', 'owen', '', 'Change', AProject('clientsite'), AddTool('monitoring')));
+    // the node is in; the tool is open to Bluefin's staff, so its person signs in too
+    assert.equal(call(w, 's4', 'monitoring', 'owen', 'owen'), false);
+    signIn(w, 'vm', 'owen', 'bluefin');
     assert.ok(call(w, 's4', 'monitoring', 'owen', 'owen'));
     assert.ok(w.done.some((d) => d.session === 's4' && d.on.tag === 'ATool' && d.on.value === 'monitoring' && d.person === 'owen' && d.from !== d.to));
     safe(w);
@@ -764,6 +773,7 @@ describe("a project's memory stays in its organisation (shared-tools D19): what 
     owner: () => 'slack:U0SAM',
     projectOrg: (p) => ORG[p.name] ?? '',
     holds: (o) => o === 'bluefin' || o === 'harbor',
+    member: (b, o, n) => b === 'laptop' && o === 'bluefin' && n === 'server',
     validSignIns: (b, o, n) => (b === 'laptop' && o === 'bluefin' && n === 'server' ? [{ person: 'owen@bluefin.example', groups: ['staff'] }] : []),
     plugged: () => new Set(),
     peer: () => false,

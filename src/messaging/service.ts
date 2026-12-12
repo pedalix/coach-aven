@@ -43,7 +43,7 @@ import { isPinned } from './peers.js';
 import type { McpTool } from '../mcpprobe.js';
 import { nodeToolsOf, opens, openTo, parseOpenedTool, type OpenedTool, type OwnTool } from '../nodetools.js';
 import type { AskHandler, LinkStore, NodeLink } from './nodelink.js';
-import { isMember } from './nodes.js';
+import { isMember, letGo, type HeldOrg } from './nodes.js';
 import { MAX_CONTENT } from './link.js';
 import { log } from '../log.js';
 
@@ -108,16 +108,15 @@ export interface NodeAnswer {
 export function memberNodes(o: {
   link: Pick<NodeLink, 'onAsk'>;
   state: Pick<LinkStore, 'linkNodes'>;
-  contexts: () => readonly { name: string; id: string }[];
+  contexts: () => readonly (HeldOrg & { name: string })[];
   node: string;
   functions: (t: OwnTool) => Promise<readonly McpTool[]>;
-  clock?: () => number;
 }): MemberNodes {
   return {
     orgs() {
-      const table = o.state.linkNodes();
-      const now = o.clock?.() ?? Date.now();
-      return o.contexts().map((c) => ({ name: c.name, id: c.id, nodes: Object.keys(table).filter((n) => n !== o.node && isMember(table, n, c.id, now)).sort() }));
+      const held = o.contexts();
+      const table = letGo(o.state.linkNodes(), held);
+      return held.map((c) => ({ name: c.name, id: c.id, nodes: Object.keys(table).filter((n) => n !== o.node && isMember(table, n, c)).sort() }));
     },
     onAsk: (kind, h) => o.link.onAsk(kind, h),
     functions: o.functions,

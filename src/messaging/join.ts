@@ -1,5 +1,6 @@
-// The fresh-machine step of `aven login` (OpenSpec `node-login`, task 1.4; design D4): a machine that holds no hub
-// name, given `--hub`, claims its name there before anything else of the join is written. The order is the point:
+// The fresh-machine step of `aven org create` and `aven org join` (OpenSpec `node-login`, tasks 1.4 and 10.1; design
+// D4): a machine that holds no hub name, given `--hub`, claims its name there before anything else is written. The
+// order is the point:
 //
 //   a key made in memory (keygen.ts) → ONE connection that claims the name (`--name`, the host name by default) →
 //   only then the key file (0600) and `INSTALLATION_ID`, `HUB_URL`, `HUB_KEY_PATH` in the installation's `.env`
@@ -12,17 +13,18 @@
 //
 // A claim never renames an installation: an explicit `INSTALLATION_ID` (not the placeholder `local`) is the node's
 // name in every address and in its rules, so a claim of any other name, given or the host name, is refused. Run
-// again after its claim (a sign-in abandoned, say), the same command claims nothing and passes: its `--name` is the
+// again after its claim (an entry not confirmed, say), the same command claims nothing and passes: its `--name` is the
 // node's name on that hub now.
 //
 // Only where no bot holds the node's connection: the step runs only while `HUB_URL` is unset, and the bot opens no hub
 // connection without it (messaging/config.ts), so the claim never replaces a running bot's connection. A machine with
 // hub settings takes its key from them and claims nothing; one without hub settings and without `--hub` is listed on
-// no hub, yet still needs a key, since a sign-in commits to the node's signing key (organisation-membership D1): the
-// key file is written for it, with `HUB_KEY_PATH`, and a later `--hub` claims a name with that same key.
+// no hub, yet needs a key and a name all the same, since an admission names both: the key file is written for it, with
+// `HUB_KEY_PATH`, and the host name as `INSTALLATION_ID` where the installation had no name of its own; a later `--hub`
+// claims that name with that same key.
 //
-// The caller (`aven login`, src/avencli.ts) checks `RULES` before calling `prepareNode`, shows and confirms the entry,
-// and only then calls `put()`: nothing here is claimed or written before that.
+// The caller (src/avencli.ts) makes sure that the verb would not be refused, and only then calls `put()`: nothing here
+// is claimed or written before that.
 import { chmodSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { hostname as osHostname } from 'node:os';
 import { dotenvPath, settingPath } from '../paths.js';
@@ -160,10 +162,14 @@ export interface JoinOptions {
   timeoutMs?: number;
 }
 
-/** A machine made ready for a sign-in: the node's keys now, and the step that claims and writes, for after the entry was confirmed. */
+/** A machine made ready to be a node: its name and keys now, and the step that claims and writes, for once the verb is known to go through. */
 export interface Prepared {
   /** The node's keys: its key file's, or new ones held in memory until `put()` writes them. */
   keys: KeyFile;
+  /** The node's name: what an admission names beside its signing key. */
+  name: string;
+  /** The keys were made by this run and are written nowhere yet. */
+  fresh: boolean;
   /** The name this run claims, and where: only with `--hub` on a machine without hub settings. */
   claim?: { hub: string; name: string };
   /** Claim the name (when `claim` is set), then write what the machine lacks: its key file, its settings. Nothing written on a refusal but a closed hub's key. */
@@ -195,6 +201,9 @@ export function prepareNode(o: JoinOptions): { ok: true; node: Prepared } | { ok
   if (o.name !== undefined && !claims && !(onHub && o.name === named)) {
     return no(`--name is the name this node claims at the hub --hub names, and ${onHub ? `this node is on ${onHub} already` : 'no --hub is given'}: nothing was claimed or written.`);
   }
+  // The name: `--name`, else the installation's own (a claim never renames an installation), else the host's.
+  const name = o.name ?? named ?? (o.hostname ?? osHostname)().toLowerCase().split('.')[0]!;
+  if (onHub && !named) return no('HUB_URL is set, but INSTALLATION_ID does not say which name this node has there: nothing was claimed or written.');
   let claim: Prepared['claim'];
   if (claims) {
     const hub = o.hub!;
@@ -205,13 +214,11 @@ export function prepareNode(o: JoinOptions): { ok: true; node: Prepared } | { ok
       /* below */
     }
     if (proto !== 'wss:' && proto !== 'ws:') return no(`--hub must be the hub's wss:// address, not ${JSON.stringify(hub)}.`);
-    // The name: `--name`, else the installation's own (a claim never renames an installation), else the host's.
-    const name = o.name ?? named ?? (o.hostname ?? osHostname)().toLowerCase().split('.')[0]!;
     if (named && name !== named) return no(`This node is named ${named} (INSTALLATION_ID), not ${name}: claim that name with --name ${named}, or change INSTALLATION_ID first. Nothing was claimed or written.`);
-    const bad = nameError(name);
-    if (bad) return no(`${bad}: give this node's name with --name. Nothing was claimed or written.`);
     claim = { hub, name };
   }
+  const bad = nameError(name);
+  if (bad) return no(`${bad}: give this node's name with ${claims ? '--name' : 'INSTALLATION_ID'}. Nothing was claimed or written.`);
   const fresh = !read.keys;
   const keys = read.keys ?? nextKeyFile(undefined, { rotate: false, now: new Date() });
   const say = o.say ?? (() => {});
@@ -222,22 +229,25 @@ export function prepareNode(o: JoinOptions): { ok: true; node: Prepared } | { ok
     writeFileSync(keyPath, `${JSON.stringify(keys, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
     chmodSync(keyPath, 0o600);
   };
-  /** The key file and `HUB_KEY_PATH`: what a node needs for its sign-ins, on a hub or not. */
-  const keepKey = (): void => {
+  /** The key file and `HUB_KEY_PATH`: what a node needs to be admitted, on a hub or not. */
+  const keepKey = (more: Record<string, string> = {}): void => {
     writeKey();
-    if (!env.HUB_KEY_PATH?.trim()) setEnvLines(dotenv, { HUB_KEY_PATH: raw });
+    const lines = { ...more, ...(env.HUB_KEY_PATH?.trim() ? {} : { HUB_KEY_PATH: raw }) };
+    if (Object.keys(lines).length) setEnvLines(dotenv, lines);
   };
   return {
     ok: true,
     node: {
       keys,
+      name,
+      fresh,
       ...(claim ? { claim } : {}),
       async put() {
         if (!claim) {
-          keepKey();
+          keepKey(named ? {} : { INSTALLATION_ID: name });
           return { ok: true };
         }
-        const { hub, name } = claim;
+        const { hub } = claim;
         const host = new URL(hub).host;
         const c = await claimName({ hub, name, keys, ...(o.socket ? { socket: o.socket } : {}), ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}) });
         if (c.ok) {

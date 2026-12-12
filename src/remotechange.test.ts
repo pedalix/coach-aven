@@ -2,13 +2,13 @@
 // of 6.3 and 6.5): src/remotechange.ts over real nodes in one process. Each node is a scratch installation directory
 // with its own `projects.config.json`, state.json, journal of rules and record; its authority (RULES=1), its store
 // and its one way in (`createChange`); its running link (`createNodeLink`) on the local transport, with real key
-// files and real proofs from the in-memory providers of src/fixtures/messaging/nodes.ts, verified by `proven`. What a
+// files and real proofs from the in-memory providers of src/fixtures/messaging/nodes.ts, verified by `personBy`. What a
 // holder opens is the one stub (`opens`): it answers as `shared-tools`' catalogue would, the tools a `call` rule in
 // force on the holder opens to the organisation, or does not answer.
 //
 // The cast is the model's (openspec/model/aven.qnt): `server` (Mira its operator, Sam one of its people; Bluefin's
 // `shop`, its own `monitoring` and `orders`), `laptop` (Owen's; Bluefin's `caldora`, Harbor's `harborsite`, its own
-// `notes`), `vm` (Owen's; its own `tracker`) and, for the lying directory, `stray` (Eve's). Persons over the link are
+// `notes`), `vm` (Owen's; its own `tracker`) and, for the stranger, `stray` (Eve's). Persons over the link are
 // the e-mails their sign-ins prove; in server's own chat, Mira and Sam are chat people. Stories of
 // openspec/model/stories.qnt are tests of the same name; scenarios in quotes are `config-writes`' own.
 import { after, describe, mock, test } from 'node:test';
@@ -29,7 +29,8 @@ import { Refused, createNodeLink, type AskHandler, type NodeLink } from './messa
 import { isMember } from './messaging/nodes.js';
 import type { WireEnvelope } from './messaging/protocol.js';
 import { memoryStore } from './messaging/transport.js';
-import type { Context } from './org/node.js';
+import type { Context } from './org/orgs.js';
+import type { Held } from './messaging/link.js';
 import type { Proven } from './org/proof.js';
 import { historyPath } from './paths.js';
 import { organisationsOf } from './plane.js';
@@ -40,15 +41,15 @@ import { CLI_PERSON, rulesAtBoot, staysOf, type NodeSettings } from './ruletable
 import { orgsNamed, parseRule, type Ask, type Thing, type Who } from './rules.js';
 import { runSecretSet } from './secretscli.js';
 import { Store } from './state.js';
-import { MIN, T0, entryFor, join as joinOrg, leave as leaveOrg, listing, machine, providers, signIn, type Machine } from './fixtures/messaging/nodes.js';
-import { contextsOf, machineKeys, proofOfMachine } from './fixtures/messaging/nodelinks.js';
+import { MIN, T0, orgFor, join as joinOrg, leave as leaveOrg, listing, machine, providers, signIn, take, type Machine } from './fixtures/messaging/nodes.js';
+import { contextsOf, machineKeys, proofOfMachine, takeEntryOf } from './fixtures/messaging/nodelinks.js';
 
 let t = T0 + 5 * MIN;
 const OWEN = 'owen@bluefin.example';
 const MIRA = 'mira@bluefin.example';
 const SAM = 'sam@bluefin.example';
 const OWEN_HARBOR = 'owen@harbor.example';
-const EVE = 'eve@harbor.example'; // under the lying directory's entry named `harbor`
+const EVE = 'eve@harbor.example'; // in the `harbor` Eve made, not Harbor's
 /** Mira and Sam in server's own chat (Mira is its operator, by state.json). */
 const MIRA_CHAT = 'slack:U0MIRA';
 const SAM_CHAT = 'slack:U0SAM';
@@ -145,7 +146,7 @@ function node(name: string, config: ConfigJson, nodes: LocalNodes, operator: str
   const rules = rulesAtBoot(true, state, settings, env)!;
   let authority: Authority | undefined;
   const alerts: string[] = [];
-  const link = createNodeLink({ node: name, state, contexts, authority: () => authority, keysOf: machineKeys, proofOf: proofOfMachine(m), clock: () => t, alert: (x) => void alerts.push(x) });
+  const link = createNodeLink({ node: name, state, contexts, takeEntry: takeEntryOf(m), authority: () => authority, keysOf: machineKeys, proofOf: proofOfMachine(m), clock: () => t, alert: (x) => void alerts.push(x) });
   authority = createAuthority({ settings, registry: () => reg.current, state, journal: rules.journal, record: rules.record, clock: () => t, tz: 'UTC', organisations: organisationsOf(reg, name, contexts), link });
   const store = createConfigStore({ path, env, registry: reg, state });
   const lines = (p: string): string[] => (existsSync(p) ? readFileSync(p, 'utf8').split('\n').filter(Boolean) : []);
@@ -180,9 +181,9 @@ function node(name: string, config: ConfigJson, nodes: LocalNodes, operator: str
   return n;
 }
 
-/** The node pins `org`'s entry at `provider` (joins it, or is told to by a lying directory), and these people sign in there. */
+/** The node pins `org`'s entry at `provider` (joins it), and these people sign in there. */
 async function joined(n: Node, org: string, provider: keyof typeof providers, people: [string, string[]][], at: number): Promise<void> {
-  await joinOrg(n.m, entryFor(org, provider));
+  joinOrg(n.m, orgFor(org, provider));
   n.since.set(org, at);
   for (const [person, groups] of people) await signIn(n.m, org, person, at, groups);
 }
@@ -202,10 +203,10 @@ async function until(cond: () => boolean, what: string): Promise<void> {
 const flush = (): Promise<void> => new Promise((r) => setImmediate(r));
 
 /** The hub lists `ns` under the organisation with id `org`, in this order: each introduces itself to those before it, until all count each other. */
-async function listed(org: string, ns: Node[]): Promise<void> {
+async function listed(org: Held, ns: Node[]): Promise<void> {
   const list = ns.map((n, i) => listing(n.m, T0 + i * MIN));
-  for (const n of ns) n.link.listed({ org, nodes: list });
-  await until(() => ns.every((a) => ns.every((b) => a === b || isMember(a.state.linkNodes(), b.name, org, t))), 'every listed node counts the others');
+  for (const n of ns) n.link.listed({ org: org.id, nodes: list });
+  await until(() => ns.every((a) => ns.every((b) => a === b || isMember(a.state.linkNodes(), b.name, org))), 'every listed node counts the others');
 }
 
 interface World {
@@ -214,8 +215,7 @@ interface World {
   server: Node;
   laptop: Node;
   vm: Node;
-  /** Bluefin's id. */
-  bluefin: string;
+  bluefin: Held;
 }
 
 /** The model's beginning: server and laptop in Bluefin, laptop in Harbor too, vm in Bluefin; the rules server's owner wrote before the story (rules0). */
@@ -358,7 +358,7 @@ describe("6.1 a plug of `<node>/<tool>` asks its holder: `laptop/notes` into Blu
   test('newMachineTest — the plug: vm, a member node of Bluefin, plugs server\'s monitoring into clientsite once server answers that it opens it to Bluefin', async () => {
     const w = await world({ ...VM, projects: [...VM.projects, { slug: 'clientsite', organisation: 'bluefin', repos: ['Bluefin/clientsite'] }] });
     // join(vm, owen, bluefin): server and laptop count vm as a member node of Bluefin
-    assert.ok(isMember(w.server.state.linkNodes(), 'vm', w.bluefin, t) && isMember(w.laptop.state.linkNodes(), 'vm', w.bluefin, t));
+    assert.ok(isMember(w.server.state.linkNodes(), 'vm', w.bluefin) && isMember(w.laptop.state.linkNodes(), 'vm', w.bluefin));
     // askAs(vm, owen, "", Change, AProject(clientsite), AddTool(monitoring)), on vm's command line
     const r = await cli(w.vm, 'clientsite', { plug: 'server/monitoring' });
     assert.ok(r.ok, r.ok ? '' : r.why);
@@ -421,24 +421,27 @@ describe('6.2 the receiving side: a plug, an unplug or an undo from another node
     assert.equal(w.laptop.history().length, 1);
   });
 
-  test('leaveTakesItsRulesTest — the refused plug: after a leave and a join under a lying directory, Eve\'s ask under Harbor\'s name plugs nothing into harborsite', async () => {
+  test('leaveTakesItsRulesTest — the refused plug: after a leave and a join of another organisation named harbor, Eve\'s ask under that name plugs nothing into harborsite', async () => {
     const w = await world();
     // askAs(laptop, owen, "", Change, AContext((laptop, harbor)), Allow(harborOpsChange))
     allow(w.laptop, 'harbor:group:operators change context:harbor');
+    const harborId = w.laptop.m.orgs.harbor!.id;
     // leave(laptop, owen, harbor)
     t += MIN;
     leave(w.laptop, 'harbor');
     assert.equal(w.laptop.m.orgs.harbor, undefined);
     assert.ok(!w.laptop.authority.table(t).some((r) => orgsNamed(r).includes('harbor')), 'no rule names harbor');
-    assert.ok(w.laptop.m.signIns.every((s) => s.org === w.bluefin), 'its sign-ins at Harbor are gone');
-    // hubRedirect(harbor, idpEve); join(laptop, owen, harbor, false, idpHarbor): the directory names Eve's provider
+    assert.ok(w.laptop.m.signIns.every((s) => s.org === w.bluefin.id), 'its sign-ins at Harbor are gone');
+    // laptop joins the `harbor` that Eve made, with her provider: not the Harbor of the rule it held
     t += MIN;
     await joined(w.laptop, 'harbor', 'idpEve', [['owen', OPERATORS]], t);
-    assert.equal(w.laptop.m.pins.find((e) => e.name === 'harbor')?.issuer, providers.idpEve.issuer);
+    const now = (): Held => w.laptop.m.orgs.harbor!;
+    assert.equal(now().entry.issuer, providers.idpEve.issuer);
+    assert.notEqual(now().id, harborId, 'another organisation of the same name: another key');
     // join(stray, eve, harbor, true, idpEve)
     const stray = node('stray', STRAY, w.nodes, 'U0EVE', w.holders);
     await joined(stray, 'harbor', 'idpEve', [['eve', ['staff', 'support', 'operators']]], t);
-    await listed(w.laptop.m.orgs.harbor!, [w.laptop, stray]);
+    await listed(now(), [w.laptop, stray]);
     // rogueSend(change project:harborsite AddTool(notes)) in Harbor's name, delivered
     const r = await remote(stray, EVE, 'laptop', 'harborsite', { plug: 'notes' });
     assert.deepEqual(r, { ok: false, why: 'not allowed on `laptop`' });
@@ -509,7 +512,7 @@ describe('6.2 the receiving side: a plug, an unplug or an undo from another node
     // a person's ask whose person is not the one its proof proves (the handler as the link calls it, after its check)
     const handlers = new Map<string, AskHandler>();
     receiveChanges({ onAsk: (k, h) => void handlers.set(k, h as AskHandler) }, { change: w.laptop.change, registry: () => w.laptop.reg.current, env: w.laptop.env });
-    const proven: Proven = { org: 'bluefin', memberUntil: t + 60 * MIN, signIn: { person: MIRA, groups: OPERATORS } };
+    const proven: Proven = { org: 'bluefin', signIn: { person: MIRA, groups: OPERATORS } };
     const unplug: Ask = { id: 'x-1', from: 'server', org: 'bluefin', person: 'ceo@bluefin.example', act: 'change', on: { kind: 'project', name: 'caldora', node: 'laptop' }, edit: { removeTool: { kind: 'tool', name: 'notes' } } };
     assert.ok(w.laptop.authority.proving(proven, 'server').check(unplug, 'link').ok, 'the rule lets it through: the person is the handler\'s to refuse');
     await assert.rejects(
@@ -523,6 +526,24 @@ describe('6.2 the receiving side: a plug, an unplug or an undo from another node
     assert.ok(own.ok, own.ok ? '' : own.why);
     assert.deepEqual(w.laptop.tools('caldora'), ['server/monitoring']);
     assert.deepEqual(linkLines(w.laptop).map((l) => [l.person, l.answer, l.by]), [['ceo@bluefin.example', 'refused', undefined], [MIRA, 'refused', undefined], [MIRA, 'done', 'nodes:bluefin change context:bluefin']]);
+  });
+
+  test('a member node\'s change that names nobody and carries no proof is refused `not allowed`, under a rule for its nodes too: an ask for a person always needs that person\'s proof', async () => {
+    const w = await world();
+    allow(w.laptop, 'nodes:bluefin change context:bluefin');
+    const file = readFileSync(w.laptop.path);
+    const handlers = new Map<string, AskHandler>();
+    receiveChanges({ onAsk: (k, h) => void handlers.set(k, h as AskHandler) }, { change: w.laptop.change, registry: () => w.laptop.reg.current, env: w.laptop.env });
+    const proven: Proven = { org: 'bluefin' }; // server is a member node, and the ask shows no sign-in
+    const unplug: Ask = { id: 'x-2', from: 'server', org: 'bluefin', act: 'change', on: { kind: 'project', name: 'caldora', node: 'laptop' }, edit: { removeTool: { kind: 'tool', name: 'notes' } } };
+    const view = w.laptop.authority.proving(proven, 'server');
+    assert.ok(view.check(unplug, 'link').ok, 'the rule for the organisation\'s nodes lets it through: the person is the handler\'s to refuse');
+    await assert.rejects(
+      (async () => handlers.get('change project')!(unplug, view, proven))(),
+      (e) => e instanceof Refused && e.refused === 'not allowed' && e.why === undefined,
+    );
+    assert.deepEqual(readFileSync(w.laptop.path), file, 'nothing written');
+    assert.deepEqual(w.laptop.history(), []);
   });
 
   test('Apply from afar, the link\'s half — "the record SHALL name the presser and the asker": Mira presses Apply on Sam\'s request to take notes out of laptop\'s caldora; laptop\'s line and server\'s line name Mira as the person and Sam as the speaker', async () => {
@@ -736,15 +757,24 @@ describe('the sending side: one `change` ask over the link, the asker\'s own', (
     assert.equal(linkLines(w.laptop).length, 1);
   });
 
-  test('an answer from a node that is no member node is not used: vm answers with a proof that is not its own', async () => {
+  test('Scenario: An answer from a node that is no member node — server asked vm, and before vm\'s answer arrives it takes an entry that names vm\'s key as removed: the answer is not used', async () => {
     const w = await world();
     allow(w.vm, 'bluefin:group:operators change node');
-    const laptops = w.laptop.m.signIns.find((s) => s.org === w.bluefin)!.proof;
-    w.vm.m.signIns = w.vm.m.signIns.map((s) => (s.org === w.bluefin ? { ...s, proof: laptops } : s));
-    const r = await add(w.server, MIRA, 'vm', CLIENTSITE);
-    assert.deepEqual(r, { ok: false, why: '`vm` is no member node of the organisation the change was asked in, so its answer is not used' });
-    assert.equal(w.vm.history().length, 1, 'vm did answer, with the change made: that answer is what server does not use');
-    assert.deepEqual(sentLines(w.server, 'vm').map((l) => l.answer), ['refused']);
+    const bluefin = orgFor('bluefin', 'idpBluefin');
+    const before = bluefin.entry; // the organisation is shared by the tests of this file: put it back
+    try {
+      const removed = bluefin.remove({ key: w.vm.m.keys.signing.public });
+      w.server.lt.onWire(async (wire) => {
+        if (wire.from === 'vm') assert.ok(take(w.server.m, removed), 'the entry that removes vm is newer');
+        await w.server.link.inbound(wire);
+      });
+      const r = await add(w.server, MIRA, 'vm', CLIENTSITE);
+      assert.deepEqual(r, { ok: false, why: '`vm` is no member node of the organisation the change was asked in, so its answer is not used' });
+      assert.equal(w.vm.history().length, 1, 'vm did answer, with the change made: that answer is what server does not use');
+      assert.deepEqual(sentLines(w.server, 'vm').map((l) => l.answer), ['refused']);
+    } finally {
+      bluefin.entry = before;
+    }
   });
 
   test('"Typed for another node", the link\'s half — Sam\'s own ask to vm, whose rules do not let him: `not allowed` reaches him, and each node keeps its line', async () => {

@@ -6,7 +6,7 @@
 // (cards.ts renders it with mrkdwnToTeams). teamshome.test.ts keeps it in step with the Slack list.
 import { CLI_EFFORT_LEVELS, CLI_MODEL_NAMES } from '../../cliversion.js';
 
-export function teamsHomeBullets(opts: { messaging?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean } = {}): string[] {
+export function teamsHomeBullets(opts: { messaging?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean; organisations?: readonly string[] } = {}): string[] {
   return [
     ...(opts.messaging
       ? [
@@ -53,6 +53,11 @@ export function teamsHomeBullets(opts: { messaging?: boolean; operatorControls?:
     ...(opts.writes
       ? [
           '• *Change a project\'s tools* — `/plug tool:tracker` plugs one of this node\'s tools into this channel\'s project, `/unplug tool:tracker` takes it out and `/undo` takes back the project\'s last change; another project is named at the end (`/unplug tool:tracker from project:shop`, `/undo project:shop`), another node\'s tool as `tool:<node>/<name>` (`/plug tool:server/monitoring`). `/add project:<slug> [in context:<org>] repo:<repo> [repo:<repo> …] [plug tool:<name> …]` adds a project. A change the rules let you make is made at once; any other waits as a *🛠 Proposed change* card in the conversation until somebody who may make it presses *Apply* (or *Dismiss*; it expires after seven days) — except on another node\'s project (`project:<node>/<slug>`), where that node decides at once. Either way the answer is yours alone.',
+        ]
+      : []),
+    ...(opts.organisations?.length
+      ? [
+          `• *Organisations* — this node is in ${opts.organisations.map((o) => `\`${o}\``).join(', ')}. \`/login <organisation>\` signs you in there, so that other nodes know it is you who asks; \`/logout <organisation>\` signs you out, and \`/login\` alone says who you are in each. Only you see the answers. Joining another one is an operator's, at the node's command line (\`aven org join\`) or in its web chat (“Add organisation”).`,
         ]
       : []),
     '• *Connected sources* — projects with linked mail, chat or calendar archives are pulled regularly and scrubbed before anything reaches me; ask me about a conversation or a meeting and I cite the original.',

@@ -55,6 +55,8 @@ export interface SharedDeps {
   plane?: Plane;
   /** The chat's changes of the configuration on this surface (core/changecommands.ts): present only where the bot may write its file (`CONFIG_WRITES`). */
   changes?: ChangesChat;
+  /** Read the node's organisations again, after the chat changed them: the hub's listing and the other nodes follow. With `RULES=1` only. */
+  orgsRead?: () => Promise<void>;
 }
 
 /** A surface after its handlers are wired: how to open and close it. */
@@ -162,7 +164,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
   const runtime = messagingRuntime({
     cfg, store, reg, home: () => def.homeTenantId(), platform: defaultName,
     // With the plane: the link, and the member nodes whose question the service answers (what this node opens) and asks.
-    ...(plane ? { link: plane.link, nodes: memberNodes({ link: plane.link, state: store, contexts: () => plane.contexts(), node: plane.node, functions: (t) => plane.tools.ownFunctions(t.name) }) } : {}),
+    ...(plane ? { link: plane.link, signin: (answer) => plane.signInAnswer(answer), nodes: memberNodes({ link: plane.link, state: store, contexts: () => plane.contexts(), node: plane.node, functions: (t) => plane.tools.ownFunctions(t.name) }) } : {}),
     // A person's own client at a project's path of the people's endpoint (shared-tools D14): the project's plugged tools,
     // each call decided by the node's authority as that person's session of the project.
     ...(plane ? { projects: { registry: () => reg.current, authority: plane.authority, tools: plane.tools, signIns: (org: string) => signInsOf(org, { dir: installDir(options.env ?? process.env) }) } } : {}),
@@ -179,7 +181,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
     plane.remote({ functions: catalogue.functions, risky: catalogue.risky, riskyTool: catalogue.riskyTool });
   }
   // The node's organisations are read at start, at `/aven reload` and when the command line says they changed
-  // (`aven login`, `aven logout`): after each read the node lists itself at the hub again, or withdraws.
+  // (`aven org …`, `aven login`, `aven logout`) or the web chat changed them: after each read the node lists itself at the hub again, or withdraws.
   const orgsRead = async (): Promise<void> => {
     await plane?.reload();
     runtime.orgsChanged();
@@ -252,7 +254,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
 
   const wired = new Map<ChatDriverName, WiredSurface>();
   for (const [name, s] of surfaces) {
-    wired.set(name, await s.wire({ cfg, store, reg, engine, channels: channelsOf.get(name)!, pollers, messaging, driverFor, ...(name === defaultName ? {} : { surface: name }), ...(plane ? { plane } : {}), ...(changesFor(name) ? { changes: changesFor(name)! } : {}) }));
+    wired.set(name, await s.wire({ cfg, store, reg, engine, channels: channelsOf.get(name)!, pollers, messaging, driverFor, ...(name === defaultName ? {} : { surface: name }), ...(plane ? { plane, orgsRead } : {}), ...(changesFor(name) ? { changes: changesFor(name)! } : {}) }));
   }
 
   // Recovery order matters: reattach the turns that were RUNNING first, then replay the journaled

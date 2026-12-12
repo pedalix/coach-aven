@@ -58,7 +58,7 @@ node `vm`; `tool:<name>` parses as a who but covers nobody.
 A thing of another node is written `<kind>:<node>/<name>`: `project:vm/clientsite` is the sessions of `clientsite` on
 `vm`. A rule names another node only once that node has proved itself here (a member node this one counts, or a
 pinned peer; `aven status` lists them): before that it is refused, "`vm` has not proved itself here", because a rule
-written for a name nobody proved would wait for whoever takes the name first. The organisation forms need the node to hold the organisation (`aven login`,
+written for a name nobody proved would wait for whoever takes the name first. The organisation forms need the node to hold the organisation (`aven org join`,
 [`runtime-config.md`](runtime-config.md#organisations-orgsjson-signins)); a rule that names one the node does not hold is
 refused, and a rule that names an organisation lasts as long as the node's stay in it.
 

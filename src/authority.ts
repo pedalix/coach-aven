@@ -57,9 +57,10 @@ import {
 import type { ChatRecord, RoutineRecord, Store } from './state.js';
 import { splitTeam } from './teamkeys.js';
 
-/** Block 2 (organisation-membership): the organisations the node holds, the sign-ins it verified, a project's organisation. */
+/** Block 2 (organisation-membership): the organisations the node holds, their member nodes, the sign-ins it verified, a project's organisation. */
 export interface Organisations {
   holds(org: string): boolean;
+  member(by: string, org: string, node: string): boolean;
   validSignIns(by: string, org: string, node: string): readonly SignIn[];
   projectOrg(project: Thing): string;
 }
@@ -167,9 +168,9 @@ export interface Authority {
    */
   record(ask: Ask, v: Outcome, via: Via, why?: string): void;
   /**
-   * The authority as ONE ask from node `from` sees it: what that ask's proof proved (`p`) is the only word about the
-   * asking node's sign-ins, in the organisation the ask was made in, and a project of the asking node is of that
-   * organisation. Over the same journal, record and state; for that ask, and no longer.
+   * The authority as ONE ask from node `from` sees it: `from` is a member node of the organisation the ask was made in
+   * (the link checked its admission), the person the ask's proof names (`p`) is signed in there, or nobody is, and a
+   * project of the asking node is of that organisation. Over the same journal, record and state; for that ask, and no longer.
    */
   proving(p: Proven, from: string): Authority;
   /**
@@ -242,6 +243,7 @@ export function createAuthority(deps: AuthorityDeps): Authority {
       owner: (s) => session(s, reg).owner,
       projectOrg: (p) => orgs?.projectOrg(p) ?? '',
       holds: (o) => orgs?.holds(o) ?? false,
+      member: (b, o, n) => orgs?.member(b, o, n) ?? false,
       validSignIns: (b, o, n) => orgs?.validSignIns(b, o, n) ?? [],
       // What `pluggedInto` gives (its MCP entries, the bot's own servers), and its `tools` field as written: `notes`
       // or `server/monitoring`, served under the tool's own name (shared-tools D3).
@@ -439,11 +441,13 @@ export function createAuthority(deps: AuthorityDeps): Authority {
     proving(p, from) {
       const base = deps.organisations;
       const holds = (o: string): boolean => base?.holds(o) ?? false;
+      const asked = (b: string, o: string, n: string): boolean => b === node && n === from && o === p.org && holds(o);
       return createAuthority({
         ...deps,
         organisations: {
           holds,
-          validSignIns: (b, o, n) => (b === node && n === from && o === p.org && holds(o) ? [p.signIn] : (base?.validSignIns(b, o, n) ?? [])),
+          member: (b, o, n) => asked(b, o, n) || (base?.member(b, o, n) ?? false),
+          validSignIns: (b, o, n) => (asked(b, o, n) ? (p.signIn ? [p.signIn] : []) : (base?.validSignIns(b, o, n) ?? [])),
           projectOrg: (x) => (from !== node && x.node === from ? p.org : (base?.projectOrg(x) ?? '')),
         },
       });

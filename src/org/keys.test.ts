@@ -3,23 +3,31 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeProvider, jws, newKey, nodeKey, signInProof, claimsOf, type FakeProvider } from '../fixtures/org/provider.js';
-import { orgId, parseOrgEntry, type OrgEntry } from './entry.js';
-import { keyIds, proven, verifyProof, type Proof } from './proof.js';
+import { providerAt, testOrg } from '../fixtures/org/orgs.js';
+import { hasProvider, type ProvidedEntry } from './entry.js';
+import { keyIds, personBy, verifyProof, type Proof } from './proof.js';
 import { MIN_READ_GAP_MS, REFRESH_MS, STALE_LIMIT_MS, keysOf, providerKeys } from './keys.js';
 
 const T0 = Date.UTC(2026, 11, 10, 9, 0, 0);
 const MIN = 60_000;
 const server = nodeKey();
 
-function setup(issuer = 'https://id.bluefin.example'): { p: FakeProvider; entry: OrgEntry; clock: { t: number }; pk: ReturnType<typeof providerKeys> } {
+/** An organisation's newest entry, naming the provider at `issuer`. */
+function entryAt(name: string, issuer: string): ProvidedEntry {
+  const { entry } = testOrg(name, providerAt(issuer, { operators: 'aven-operators' }));
+  if (!hasProvider(entry)) throw new Error('the test entry names a provider');
+  return entry;
+}
+
+function setup(issuer = 'https://id.bluefin.example'): { p: FakeProvider; entry: ProvidedEntry; clock: { t: number }; pk: ReturnType<typeof providerKeys> } {
   const p = fakeProvider(issuer);
-  const entry = parseOrgEntry({ name: 'bluefin', issuer, clientId: 'aven-nodes', operators: 'aven-operators' });
+  const entry = entryAt('bluefin', issuer);
   const clock = { t: T0 };
   return { p, entry, clock, pk: providerKeys(entry, p.fetch, () => clock.t) };
 }
-const proofOf = (p: FakeProvider, entry: OrgEntry, at: number): Promise<Proof> =>
+const proofOf = (p: FakeProvider, entry: ProvidedEntry, at: number): Promise<Proof> =>
   signInProof({ provider: p, entry, nodeKey: server, email: 'mira@bluefin.example', at, groups: ['staff'] });
-/** Verify as `proven` does: the keys the proof names, then the pure verifier. */
+/** Verify as `personBy` does: the keys the proof names, then the pure verifier. */
 async function check(s: ReturnType<typeof setup>, proof: Proof): Promise<{ ok: boolean; why?: string }> {
   const keys = await s.pk.keys(keyIds(proof));
   return verifyProof(proof, { entry: s.entry, keys, presenterKey: server, now: s.clock.t });
@@ -77,23 +85,48 @@ test('Scenario: Made-up key ids — twenty proofs with key ids the provider neve
   assert.deepEqual(t.p.reads, { discovery: 1, keys: 1 });
 });
 
-test('Scenario: Made-up key ids, through the verifier as a node composes it — keysOf holds one providerKeys per pinned entry across asks: twenty asks to proven, one read', async () => {
+test('Scenario: Made-up key ids, through the verifier as a node composes it — keysOf holds one providerKeys per organisation across asks: twenty asks to personBy, one read', async () => {
   const s = setup();
-  const node = { pins: [s.entry], keys: keysOf(s.p.fetch, () => s.clock.t) };
-  const org = await orgId(s.entry);
+  const keys = keysOf(s.p.fetch, () => s.clock.t);
+  const ask = (proof: unknown): ReturnType<typeof personBy> => personBy(proof, { entry: s.entry, presenterKey: server, keys, now: s.clock.t });
   const real = await proofOf(s.p, s.entry, T0);
-  assert.ok((await proven({ org, proof: real, presenterKey: server }, { ...node, now: s.clock.t })).ok);
+  assert.ok((await ask(real)).ok);
   const before = s.p.reads.keys;
   for (let i = 0; i < 20; i++) {
     s.clock.t = T0 + 10 * MIN + i * 3_000;
-    const proof = { ...real, first: jws(claimsOf(real.first), { ...s.p.listed[0]!, kid: `made-up-${i}` }) };
-    const r = await proven({ org, proof, presenterKey: server }, { ...node, now: s.clock.t });
+    const r = await ask({ ...real, first: jws(claimsOf(real.first), { ...s.p.listed[0]!, kid: `made-up-${i}` }) });
     assert.equal(r.ok, false);
     assert.match((r as { why: string }).why, /`made-up-\d+`, which the provider does not list/);
   }
   assert.equal(s.p.reads.keys - before, 1);
-  assert.ok((await proven({ org, proof: real, presenterKey: server }, { ...node, now: s.clock.t })).ok, 'the real proof still verifies, from the keys held');
+  assert.ok((await ask(real)).ok, 'the real proof still verifies, from the keys held');
   assert.equal(s.p.reads.keys - before, 1);
+});
+
+test('keysOf keeps a provider\'s keys per organisation: two organisations at one issuer read it twice, and one asked again reads nothing', async () => {
+  const p = fakeProvider('https://id.shared.example');
+  const clock = { t: T0 };
+  const keys = keysOf(p.fetch, () => clock.t);
+  const [bluefin, harbor] = [entryAt('bluefin', p.issuer), entryAt('harbor', p.issuer)];
+  await keys(bluefin, []);
+  await keys(bluefin, []);
+  assert.deepEqual(p.reads, { discovery: 1, keys: 1 });
+  await keys(harbor, []);
+  assert.deepEqual(p.reads, { discovery: 2, keys: 2 });
+});
+
+test('keysOf starts afresh when the organisation\'s entry comes to name another issuer: the old provider\'s keys serve nobody', async () => {
+  const old = fakeProvider('https://id.old.example');
+  const fresh = fakeProvider('https://id.new.example');
+  const clock = { t: T0 };
+  const keys = keysOf((input, init) => (String(input).startsWith(fresh.issuer) || String(input).includes(encodeURIComponent(fresh.issuer)) ? fresh.fetch(input, init) : old.fetch(input, init)), () => clock.t);
+  const org = testOrg('bluefin', providerAt(old.issuer));
+  const first = org.entry as ProvidedEntry;
+  assert.deepEqual([...(await keys(first, [])).keys()], [old.listed[0]!.kid]);
+  const moved = org.provider(providerAt(fresh.issuer)) as ProvidedEntry;
+  assert.deepEqual([...(await keys(moved, [])).keys()], [fresh.listed[0]!.kid]);
+  assert.equal(fresh.reads.keys, 1);
+  assert.equal(old.reads.keys, 1, 'the old provider is not asked again');
 });
 
 test('Scenario: A discovery document for another issuer — the entry is refused, and both values are named', async () => {

@@ -3,13 +3,13 @@
 // stories.qnt: at least one story must fail. A guard nobody misses is either dead weight or a hole
 // in the stories; both are worth knowing before anybody builds from the model.
 //
-//   node openspec/model/check-guards.mjs          (about fifteen minutes; prints a markdown table)
+//   node openspec/model/check-guards.mjs          (six to fifteen minutes; prints a markdown table)
 //   QUINT="npx -y @informalsystems/quint@0.35.0"  the command to run Quint with (this is the default)
 //
 // Exit code 0 when every guard has a story that fails without it.
 import { readFileSync, writeFileSync, mkdtempSync, copyFileSync, rmSync } from "node:fs";
-import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
+import { spawn } from "node:child_process";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -20,7 +20,7 @@ const source = readFileSync(join(here, "aven.qnt"), "utf8");
 // [what goes wrong without the guard, [[text of aven.qnt, what replaces it], ...]]
 // Each text must occur exactly once in aven.qnt, so a change to the model that moves a guard
 // stops this script instead of silently skipping the guard.
-const signIns = "live.signIns.filter(s => s.provider == pinOf(b, o) and s.node == n and now < s.until)";
+const signIns = "live.signIns.filter(s => s.provider == providerOf(b, o) and s.node == n and now < s.until)";
 const reach = '    (thingOrg(a.on) == "" or thingOrg(a.on) == o) and (a.from == a.to or a.org == o)';
 const GUARDS = [
   ["an ask from a node that is no member is heard",
@@ -91,31 +91,68 @@ const GUARDS = [
     [["    Risky.contains(toolOf(x)) implies maySession(s, approver, Approve),\n  }", "    true,\n  }"]]],
   ["a session asks in the speaker's name",
     [["mkAsk(live.nextId, hostOf(s), orgOf(s), ownerOf(s), s, act, x, NoEdit,", "mkAsk(live.nextId, hostOf(s), orgOf(s), speaker, s, act, x, NoEdit,"]]],
-  ["anybody signs a node in to an organisation",
-    [["      localOps.get(n).contains(p),\n      not(hasCtx(n, o)),", "      not(hasCtx(n, o)),"]]],
+  ["anybody takes a node into an organisation",
+    [["    localOps.get(n).contains(p),\n    not(hasCtx(n, e.name)),", "    not(hasCtx(n, e.name)),"]]],
+  ["a node can be made to join another organisation under a name it holds",
+    [["    not(hasCtx(n, e.name)),\n", "    true,\n"]]],
+  ["a node joins with an admission nobody signed",
+    [["      signed.admissions.contains(a),\n      a.key == e.key,", "      a.key == e.key,"]]],
+  ["a node joins with the admission of another organisation",
+    [["      a.key == e.key,\n", ""]]],
+  ["a node joins with the admission of another node",
+    [["      a.node == n,                                     // the admission is for this node\n", ""]]],
+  ["a node joins with an entry nobody signed",
+    [["      signed.entries.contains(e),                      // both signatures hold, and are of one key\n", ""]]],
+  ["a node counts as a member without an admission",
+    [["    signed.admissions.contains({ key: pinOf(b, o), node: n }),\n    not(entryOf(b, o).removed.contains(n)),", "    not(entryOf(b, o).removed.contains(n)),"]]],
+  ["a removed node still counts",
+    [["    signed.admissions.contains({ key: pinOf(b, o), node: n }),\n    not(entryOf(b, o).removed.contains(n)),", "    signed.admissions.contains({ key: pinOf(b, o), node: n }),"]]],
+  ["an organisation's word is given where its key is not kept",
+    [["    localOps.get(n).contains(p),\n    keeps(n, o),\n    signed' = {", "    localOps.get(n).contains(p),\n    signed' = {"]]],
+  ["anybody on the node that keeps the key gives the organisation's word",
+    [["    localOps.get(n).contains(p),\n    keeps(n, o),\n    signed' = {", "    keeps(n, o),\n    signed' = {"]]],
+  ["the node that keeps the key is removed",
+    [["    m != n,\n    signed.admissions", "    signed.admissions"]]],
+  ["admitting a removed node again leaves it removed",
+    [["removed: entryOf(n, o).removed.exclude(Set(m)) }", "removed: entryOf(n, o).removed }"]]],
+  ["an entry nobody signed is taken",
+    [["      signed.entries.contains(e),                      // the signature holds\n", ""]]],
+  ["an entry signed with another key is taken",
+    [["      e.key == pinOf(b, e.name),\n", ""]]],
+  ["an older entry is taken",
+    [["      e.key == pinOf(b, e.name),\n      e.number > entryOf(b, e.name).number,\n", "      e.key == pinOf(b, e.name),\n"]]],
+  ["the sign-ins made under another provider stay",
+    [["    live: if (providerOf(n, e.name) == e.provider) live\n", "    live: if (true) live\n"]]],
+  ["anybody makes an organisation on a node",
+    [["      localOps.get(n).contains(p),\n      not(hasCtx(n, o)),\n      not(hist.madeOn", "      not(hasCtx(n, o)),\n      not(hist.madeOn"]]],
+  ["an organisation is made under a name the node holds",
+    [["      not(hasCtx(n, o)),\n      not(hist.madeOn", "      not(hist.madeOn"]]],
+  ["a node that heard it was removed goes on asking for its sessions",
+    [["      else all { accepts(a.from, a.org, a.from), hub'", "      else all { hasCtx(a.from, a.org), hub'"]]],
+  ["a node that heard it was removed goes on asking for its people",
+    [["      else all { accepts(f, o, f), proves(f, o, f, p), hub'", "      else all { proves(f, o, f, p), hub'"]]],
   ["anybody takes a node out of an organisation",
-    [["    localOps.get(n).contains(p),\n    hasCtx(n, o),\n    cfg' = {", "    hasCtx(n, o),\n    cfg' = {"]]],
+    [["    localOps.get(n).contains(p),\n    hasCtx(n, o),\n    keeps(n, o) implies", "    hasCtx(n, o),\n    keeps(n, o) implies"]]],
+  ["the node that keeps the key leaves the others behind",
+    [["    keeps(n, o) implies Nodes.forall(m => m == n or not(accepts(n, o, m))),\n", ""]]],
   ["leaving keeps the rules that named the organisation",
     [["      rules: cfg.rules.filter(r => not(nodeOf(r.on) == n and orgsNamed(r).contains(o))),\n", "      rules: cfg.rules,\n"]]],
   ["leaving keeps the sign-ins made on the node",
-    [["    live' = { ...live, signIns: live.signIns.filter(s => not(s.node == n and s.provider == pinOf(n, o))) },", "    live' = live,"]]],
-  ["a node can be made to join again",
-    [["      not(hasCtx(n, o)),\n", "      true,\n"]]],
-  ["the directory is asked again at a later sign-in",
-    [["    idp.enabled.get(pinOf(n, o)).contains(p),\n    live' = { ...live, signIns: live.signIns.union(Set({\n      provider: pinOf(n, o), person: p, groups: groupsAt(pinOf(n, o), p), node: n, until: now + L })) },",
-      "    idp.enabled.get(hub.directory.get(o)).contains(p),\n    live' = { ...live, signIns: live.signIns.union(Set({\n      provider: hub.directory.get(o), person: p, groups: groupsAt(hub.directory.get(o), p), node: n, until: now + L })) },"]]],
+    [["    live' = { ...live, signIns: live.signIns.filter(s => not(s.node == n and s.provider == providerOf(n, o))) },", "    live' = live,"]]],
   ["a sign-in by any provider counts",
     [[signIns, "live.signIns.filter(s => s.node == n and now < s.until)"]]],
   ["a sign-in never ends",
-    [[signIns, "live.signIns.filter(s => s.provider == pinOf(b, o) and s.node == n)"]]],
+    [[signIns, "live.signIns.filter(s => s.provider == providerOf(b, o) and s.node == n)"]]],
   ["a sign-in is not bound to a node",
-    [[signIns, "live.signIns.filter(s => s.provider == pinOf(b, o) and now < s.until)"]]],
+    [[signIns, "live.signIns.filter(s => s.provider == providerOf(b, o) and now < s.until)"]]],
   ["a member is proved by somebody else's sign-in on the node",
     [["validSignIns(b, o, n).exists(s => s.person == p)", "validSignIns(b, o, n).size() > 0"]]],
   ["a node proves one person with another's sign-in",
     [["validSignIns(b, o, n).filter(s => s.person == p).map(s => s.groups).flatten()", "validSignIns(b, o, n).map(s => s.groups).flatten()"]]],
   ["a disabled account signs in",
-    [["    hasCtx(n, o),\n    idp.enabled.get(pinOf(n, o)).contains(p),", "    hasCtx(n, o),"]]],
+    [["    idp.enabled.get(providerOf(n, o)).contains(p),\n", ""]]],
+  ["somebody signs in where the entry names no provider",
+    [["    Providers.contains(providerOf(n, o)),\n    idp.enabled.get(providerOf(n, o)).contains(p),", "    Providers.contains(providerOf(n, o)) implies idp.enabled.get(providerOf(n, o)).contains(p),"]]],
   ["a change in the chat is applied by anybody",
     [["      allowed(a), fits(a),\n      perform(a, Chat),", "      fits(a),\n      perform(a, Chat),"]]],
   ["a tool nobody opened is plugged in",
@@ -130,9 +167,8 @@ const GUARDS = [
     [["Projects.filter(x => within(AProject(x), a.on) and allowed({ ...a, on: AProject(x) }))", "Projects.filter(x => within(AProject(x), a.on))"]]],
 ];
 
-const rows = [];
-let missed = 0;
-for (const [i, [what, edits]] of GUARDS.entries()) {
+// Every guard's text is looked up before anything runs.
+const without = GUARDS.map(([what, edits], i) => {
   let text = source;
   for (const [from, to] of edits) {
     const count = text.split(from).length - 1;
@@ -142,21 +178,39 @@ for (const [i, [what, edits]] of GUARDS.entries()) {
     }
     text = text.replace(from, () => to);
   }
-  const dir = mkdtempSync(join(tmpdir(), "aven-guard-"));
-  writeFileSync(join(dir, "aven.qnt"), text);
-  copyFileSync(join(here, "stories.qnt"), join(dir, "stories.qnt"));
-  const run = spawnSync(quint[0], [...quint.slice(1), "test", "stories.qnt", "--max-samples=5"], { cwd: dir, encoding: "utf8" });
-  rmSync(dir, { recursive: true, force: true });
-  const out = `${run.stdout ?? ""}${run.stderr ?? ""}`;
-  const failed = [...new Set([...out.matchAll(/^\s+\d+\) (\w+)/gm)].map((m) => m[1]))].sort();
-  if (failed.length === 0 && run.status !== 0) {
-    console.error(`guard ${i + 1} (${what}): the model without it does not run:\n${out.slice(-600)}`);
-    process.exit(2);
+  return text;
+});
+
+const stories = (cwd) => new Promise((done, fail) => {
+  const run = spawn(quint[0], [...quint.slice(1), "test", "stories.qnt", "--max-samples=5"], { cwd });
+  let out = "";
+  for (const s of [run.stdout, run.stderr]) s.setEncoding("utf8").on("data", (d) => { out += d; });
+  run.on("error", fail).on("close", (status) => done({ status, out }));
+});
+
+const rows = new Array(GUARDS.length);
+let missed = 0;
+let turn = 0;
+async function worker() {
+  while (turn < GUARDS.length) {
+    const i = turn++;
+    const what = GUARDS[i][0];
+    const dir = mkdtempSync(join(tmpdir(), "aven-guard-"));
+    writeFileSync(join(dir, "aven.qnt"), without[i]);
+    copyFileSync(join(here, "stories.qnt"), join(dir, "stories.qnt"));
+    const { status, out } = await stories(dir);
+    rmSync(dir, { recursive: true, force: true });
+    const failed = [...new Set([...out.matchAll(/^\s+\d+\) (\w+)/gm)].map((m) => m[1]))].sort();
+    if (failed.length === 0 && status !== 0) {
+      console.error(`guard ${i + 1} (${what}): the model without it does not run:\n${out.slice(-600)}`);
+      process.exit(2);
+    }
+    if (failed.length === 0) missed++;
+    rows[i] = [what, failed];
+    console.error(`${String(i + 1).padStart(2, "0")} ${what}: ${failed.length ? failed.join(", ") : "NO STORY FAILS"}`);
   }
-  if (failed.length === 0) missed++;
-  rows.push([what, failed]);
-  console.error(`${String(i + 1).padStart(2, "0")} ${what}: ${failed.length ? failed.join(", ") : "NO STORY FAILS"}`);
 }
+await Promise.all(Array.from({ length: Math.max(1, Math.min(6, availableParallelism() >> 1)) }, worker));
 console.log("| Without the guard | Stories that fail |\n|---|---|");
 const show = (failed) => failed.slice(0, 3).map((f) => `\`${f}\``).join(", ") + (failed.length > 3 ? ` and ${failed.length - 3} more` : "");
 for (const [what, failed] of rows) console.log(`| ${what} | ${failed.length ? show(failed) : "**none**"} |`);

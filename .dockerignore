@@ -13,11 +13,12 @@ queue.jsonl
 projects.config.json
 /projects.history.jsonl
 /projects.d
-# the node's control-plane state (rules, record, requests, organisations, sign-ins, its key, tools' credentials)
+# the node's control-plane state (rules, record, requests, organisations and their keys, sign-ins, its key, tools' credentials)
 /rules.jsonl
 /record
 /control
 /orgs.json
+/org-keys
 /signins
 /hub-key.json
 /catalogue.json

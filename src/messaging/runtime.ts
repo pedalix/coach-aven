@@ -30,6 +30,7 @@ import { applyHubReports, HubClient, type SocketFactory } from './hubclient.js';
 import { LocalTransport, type LocalNodes } from './local.js';
 import { memoryStore, type PeerTransport } from './transport.js';
 import type { NodeLink } from './nodelink.js';
+import type { SignInAnswer } from './protocol.js';
 import { droppedPeers, endTasksWithPeer, loadPeers, peersPath, type Peers } from './peers.js';
 import type { KeyFile } from './seal.js';
 import { createMessaging, type MemberNodes, type Messaging } from './service.js';
@@ -55,7 +56,7 @@ export interface MessagingRuntime {
   recover(recovering: Map<string, Promise<void>>): void;
   /** `/aven reload`: re-read hub.peers.json and the acceptance of open tasks; what changed, in words. */
   reload(): string[];
-  /** The node's organisations changed (the plane read them again): list it again, or withdraw its listing, at the hub. */
+  /** The node's organisations changed (the plane read them again): the listing at the hub follows, and a new entry goes to the nodes listed with this one. */
   orgsChanged(): void;
   /** `/aven asks` (D17), for the commands. */
   asks: { enabled(): boolean; list(): string; transcript(taskId: string): string; cancel(taskId: string, by: string): string };
@@ -93,6 +94,8 @@ export function messagingRuntime(o: {
   link?: NodeLink;
   /** The node's member nodes, for the question the service answers and asks (`memberNodes` of service.ts), with `RULES=1`. */
   nodes?: MemberNodes;
+  /** A sign-in's answer the hub's page hands over (organisation-membership D5), with `RULES=1`: to whoever keeps the sign-ins that wait. */
+  signin?: (answer: SignInAnswer) => void;
   /** A project's path on the people's endpoint (`/mcp/<slug>`, shared-tools D14), with `RULES=1`: absent, that path stays today's 404. */
   projects?: ProjectPathDeps;
   /** Tests: the hub client's socket. */
@@ -141,7 +144,7 @@ export function messagingRuntime(o: {
         } catch (e) {
           log.error(`agent messaging: HUB_KEY_PATH ${env.hub.keyPath} unreadable (${e instanceof Error ? e.message : String(e)}) — run \`orch hub keygen\`; the hub client does not start`);
         }
-        if (keys) hub = new HubClient({ url: env.hub.url, installation: env.installation, keys, peers: () => peers.current, store: o.store.messagingRecords('hub'), ...(o.socket ? { socket: o.socket } : {}), ...(o.link ? { link: o.link } : {}) });
+        if (keys) hub = new HubClient({ url: env.hub.url, installation: env.installation, keys, peers: () => peers.current, store: o.store.messagingRecords('hub'), ...(o.socket ? { socket: o.socket } : {}), ...(o.link ? { link: o.link } : {}), ...(o.signin ? { signin: o.signin } : {}) });
       }
       // The link's envelopes travel on the hub; between nodes of one process (tests), on the local transport.
       const wires = hub ?? (o.localNodes ? local : undefined);
@@ -216,7 +219,7 @@ export function messagingRuntime(o: {
       return [...notes, ...(ref.current?.reload() ?? [])];
     },
     orgsChanged() {
-      hub?.refreshListing();
+      o.link?.orgsChanged();
     },
     endpoint: () => endpoint,
     stop() {

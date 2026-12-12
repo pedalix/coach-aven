@@ -5,8 +5,8 @@
 //                                       [--out src/fixtures/model/samples.json.gz]
 //
 // It runs `oracle.qnt` (the machine of aven.qnt plus one judged ask per step) in Quint's simulator,
-// and from every step of every trace keeps the state BEFORE the step (the time, the pins, the rules,
-// what is plugged in, the sign-ins) with the ask and what the model's `allowed`, `fits`,
+// and from every step of every trace keeps the state BEFORE the step (the time, what each node holds
+// of each organisation, the admissions, the rules, what is plugged in, the sign-ins) with the ask and what the model's `allowed`, `fits`,
 // `hostAllows` and `available` answered there, and whether the trace was seeded (oracle.qnt says
 // what that is). Equal states are written once. Quint is not a dependency of the
 // repository: run this by hand after the model changes (`npx -y @informalsystems/quint@0.35.0` is
@@ -54,7 +54,9 @@ for (const f of files) {
   const trace = JSON.parse(readFileSync(join(dir, f), 'utf8')).states.map(plain)
   for (let i = 1; i < trace.length; i++) {
     const before = trace[i - 1], p = trace[i].probe
-    const state = { now: before.now, pins: before.cfg.pins, rules: before.cfg.rules, plugged: before.cfg.plugged, signIns: before.live.signIns }
+    const pins = Object.fromEntries(Object.entries(before.cfg.pins).map(([n, orgs]) =>
+      [n, Object.fromEntries(Object.entries(orgs).map(([o, e]) => [o, { key: e.key, provider: e.provider, removed: e.removed }]))]))
+    const state = { now: before.now, pins, admissions: before.signed.admissions, rules: before.cfg.rules, plugged: before.cfg.plugged, signIns: before.live.signIns }
     const key = JSON.stringify(state)
     if (!index.has(key)) { index.set(key, states.length); states.push(state) }
     const sample = {

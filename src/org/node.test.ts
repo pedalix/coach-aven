@@ -1,12 +1,15 @@
-// A node's organisations (OpenSpec `organisation-membership`, tasks 5.1 to 5.4, 5.6, 6.1 to 6.3): sign-ins, the
-// loopback listener, the sign-in files, renewal, the proof an envelope carries, and the contexts in `orgs.json`.
+// A node's people's sign-ins (OpenSpec `organisation-membership`, design D1, D2, D2a, D4, D5, D9, D13; tasks 5.1 to 5.6,
+// 7.3): signing in, the loopback listener and the hub's page, the sign-in files, renewal, the proof an envelope
+// carries, signing out and the machine's own chat. A sign-in names a person; it makes no node a member node (the
+// organisation's admission does: `orgs.ts`, `orgs.test.ts`), and it exists only where the entry names a provider.
 //
-// Every node is a fresh installation directory with its own Ed25519 key. The providers are fake ones
-// (src/fixtures/org/fakeprovider.ts): real HTTPS servers on loopback ports, whose certificates only this test's
-// `fetch` trusts, signing tokens by the test's clock. The person's browser is the fake provider's `browse`, which
-// lands on the node's loopback listener. The hub's directory is a function in this file: nothing reaches any
-// network but loopback. The clock is a fixed instant, T0, moved by hand. The scenarios of the requirements carry
-// their names; the stories of openspec/model/stories.qnt that the tasks name carry theirs, with their steps.
+// Every node is a fresh installation directory with its own Ed25519 key, and holds an organisation through the real verbs
+// of `orgs.ts`: it joins the organisation of a fake provider (`idp.org`) with an admission that organisation signed,
+// or creates one and names the provider. The providers are fake ones (src/fixtures/org/fakeprovider.ts): real HTTPS
+// servers on loopback ports, whose certificates only this test's `fetch` trusts, signing tokens by the test's clock.
+// The person's browser is the fake provider's `browse`, which lands on the node's loopback listener. Nothing reaches
+// any network but loopback. The clock is a fixed instant, T0, moved by hand. The scenarios of the requirements carry
+// their names; the stories of openspec/model/stories.qnt that a sign-in states carry theirs, with their steps.
 import { after, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -15,17 +18,19 @@ import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdi
 import { syncBuiltinESMExports } from 'node:module';
 import { connect, createServer as netServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join as pathJoin, posix } from 'node:path';
+import { join as pathJoin } from 'node:path';
 import { startFakeProvider, type FakeIdp, type FakeProviderOptions } from '../fixtures/org/fakeprovider.js';
 import { claimsOf, nodeKey } from '../fixtures/org/provider.js';
 import type { SignIn } from '../rules.js';
-import { orgId, type OrgEntry } from './entry.js';
+import { signEntry, tokenOf, type NodeCode } from './admission.js';
 import { keysOf } from './keys.js';
-import { commitment, proven, type KeysOf } from './proof.js';
+import { create, join as joinOrg, leave, orgsPath, readContexts, setProvider, signinsDir, takeEntry, type Context } from './orgs.js';
+import { commitment, noProvider, personBy, type KeysOf } from './proof.js';
 import {
-  RETRY_MAX_MS, SIGNIN_PORT, SIGNIN_WAIT_MS, begin, commandLineSigner, complete, join, leave, loopback, orgsPath, proofFor, readContexts, renewSignIns,
-  retryDelay, signIn, signInsOf, signinsDir, type Context, type Outcome, type Redirect, type SignInDeps, type Source,
+  ABANDONED, EXPIRED, MACHINE, RETRY_MAX_MS, SIGNIN_PORT, SIGNIN_WAIT_MS, begin, commandLineSigner, complete, hubPage, loopback, machineUsers,
+  accountsOf, proofFor, renewSignIns, retryDelay, signIn, signInDigest, signInsOf, signOut, type HubPage, type Outcome, type Redirect, type SignInDeps,
 } from './node.js';
+import { SIGNIN_STATE_RE, parseSignInAnswer, signInNode, type SignInAnswer } from '../messaging/protocol.js';
 
 const T0 = Date.UTC(2026, 11, 10, 9, 0, 0);
 const MIN = 60_000;
@@ -38,24 +43,17 @@ const MIRA = 'mira@bluefin.example';
 const SAM = 'sam@bluefin.example';
 const HUB = 'https://hub.example';
 
-// ── the world: three providers, a directory, nodes ─────────────────────────────────────────────
+// ── the world: three providers, nodes ──────────────────────────────────────────────────────────
 
 let idpBluefin: FakeIdp;
 let idpHarbor: FakeIdp;
-let idpEve: FakeIdp; // serves an entry named `bluefin`: what a lying directory points a newcomer to
+let idpEve: FakeIdp; // an organisation of Eve's under the name `bluefin`, with a key of its own
 const providers: FakeIdp[] = [];
 const scratch = mkdtempSync(pathJoin(tmpdir(), 'aven-org-node-'));
 
-const directory = { entries: new Map<string, OrgEntry>(), asked: [] as string[] };
-
-/** The test's only `fetch`: the hub's directory (a function here), and each fake provider at its loopback origin. */
+/** The test's only `fetch`: each fake provider at its loopback origin. */
 const fetchAll: typeof fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
-  if (url.origin === HUB) {
-    directory.asked.push(url.pathname);
-    const e = directory.entries.get(url.pathname.replace(/^\/orgs\//, ''));
-    return e ? Response.json(e) : new Response('{"error": "no such organisation"}', { status: 404 });
-  }
   const p = providers.find((x) => new URL(x.issuer).origin === url.origin);
   if (!p) throw new TypeError(`no network in this test: ${url.origin}`);
   return p.fetch(input, init);
@@ -89,8 +87,6 @@ beforeEach(() => {
   for (const p of providers) Object.assign(p, { claims: {}, refuseRefresh: false, refreshWithoutIdToken: false, unreachable: false });
   idpBluefin.signInAs(OWEN);
   idpEve.signInAs(OWEN);
-  directory.entries = new Map([['bluefin', idpBluefin.entry], ['harbor', idpHarbor.entry]]);
-  directory.asked = [];
 });
 
 const log = { info: (m: string) => void lines.push(m), warn: (m: string) => void lines.push(m) };
@@ -99,64 +95,65 @@ interface TestNode {
   name: string;
   dir: string;
   key: string;
+  /** What an admission names. */
+  me: NodeCode;
 }
 let serial = 0;
 function node(name: string): TestNode {
   const dir = pathJoin(scratch, `${name}-${++serial}`);
   mkdirSync(dir);
-  return { name, dir, key: nodeKey() };
+  const key = nodeKey();
+  return { name, dir, key, me: { name, key } };
 }
 
-/** What block 4 hands a node's command line: its directory and key, RULES, the clock, the browser and the terminal. */
+/** What the command line hands a node's sign-in: its directory and key, RULES, the clock, the browser and the terminal. */
 function deps(n: TestNode, more: Partial<SignInDeps & { rules: boolean }> = {}): SignInDeps & { rules: boolean } {
   return {
     dir: n.dir, signingKey: n.key, rules: true, fetch: fetchAll, now, log, alert: (x) => void alerts.push(x),
     say: (l) => void (said.push(l), events.push(`say ${l}`)),
     open: (url) => {
-      events.push(existsSync(orgsPath(n.dir)) ? 'open (pinned already)' : 'open');
+      events.push('open');
       browse(url).catch(() => {});
     },
     ...more,
   };
 }
 const viaLoopback = (): Redirect => loopback({ port: 0, now });
-const fromHub = (name: string): Source => ({ hub: 'wss://hub.example', name });
-function fromFile(entry: OrgEntry): Source {
-  const file = pathJoin(scratch, `entry-${entry.name}-${++serial}.json`);
-  writeFileSync(file, JSON.stringify(entry));
-  return { file };
-}
 
 function ok(r: Outcome | { ok: boolean; why?: string }): void {
   assert.ok(r.ok, r.ok ? '' : (r as { why: string }).why);
 }
-async function joined(n: TestNode, source: Source, idp: FakeIdp, email: string): Promise<Outcome> {
+/** The node holds the organisation of `idp`: it joins with an admission that organisation signed for it. Nobody is signed in. */
+function holds(n: TestNode, idp: FakeIdp): void {
+  const r = joinOrg(tokenOf(idp.org.entry, idp.org.admit(n.me)), { dir: n.dir, me: n.me, rules: true, log, now });
+  assert.ok(r.ok, r.ok ? '' : r.why);
+}
+async function signedIn(n: TestNode, org: string, idp: FakeIdp, email: string): Promise<Outcome> {
   idp.signInAs(email);
-  const r = await join(source, viaLoopback(), deps(n));
+  const r = await signIn(org, viaLoopback(), deps(n));
   ok(r);
   return r;
 }
-async function signedIn(n: TestNode, org: string, idp: FakeIdp, email: string): Promise<void> {
-  idp.signInAs(email);
-  ok(await signIn(org, viaLoopback(), deps(n)));
+/** The node holds `idp`'s organisation, and `email` signs in at its command line. */
+async function joined(n: TestNode, idp: FakeIdp, email: string): Promise<Outcome> {
+  holds(n, idp);
+  return signedIn(n, idp.org.name, idp, email);
 }
-const contexts = (n: TestNode): Promise<Context[]> => readContexts({ dir: n.dir, rules: true, log });
-const ctxOf = async (n: TestNode, org: string): Promise<Context> => (await contexts(n)).find((c) => c.name === org)!;
-const pinned = (n: TestNode): Record<string, { entry: OrgEntry; from: string; at: string; by: string }> => JSON.parse(readFileSync(orgsPath(n.dir), 'utf8'));
+const contexts = (n: TestNode): Context[] => readContexts({ dir: n.dir, rules: true, log });
+const ctxOf = (n: TestNode, org: string): Context => contexts(n).find((c) => c.name === org)!;
+/** Whether anything is kept of a sign-in on the node: the sign-ins' directory holds a file. */
+const keptOn = (n: TestNode, org = 'bluefin'): string[] => (existsSync(signinsDir(n.dir, org)) ? readdirSync(signinsDir(n.dir, org)) : []);
 
 /**
  * `holder` decides an ask from `from` in `org` for `person`: the ask carries what `proofFor` gives there, and names
- * the person `proofFor` says the proof is of (nobody on a fallback). The node is accepted from any valid proof (the
- * model's `accepts`); a person is proven only from a valid proof of the very person the ask names (`provenGroups`).
+ * the person `proofFor` says the proof is of; a person is proven only from a valid proof of the very person the ask
+ * names (the model's `provenGroups`), under the entry the holder holds of the organisation.
  */
-async function asks(holder: TestNode, org: string, from: TestNode, person?: string): Promise<{ ok: false; why: string } | { ok: true; memberUntil: number; signIn?: SignIn }> {
-  const ctx = await ctxOf(from, org);
-  const carried = ctx ? proofFor(ctx, person, { dir: from.dir, now }) : undefined;
-  const pins = (await contexts(holder)).map((c) => c.entry);
-  const v = await proven({ org: ctx?.id ?? '', ...(carried ? { proof: carried.proof } : {}), presenterKey: from.key }, { pins, keys: keysOf(fetchAll, now), now: t });
-  if (!v.ok) return v;
-  const named = carried?.person;
-  return { ok: true, memberUntil: v.proven.memberUntil, ...(named !== undefined && v.proven.signIn.person === named ? { signIn: v.proven.signIn } : {}) };
+async function asks(holder: TestNode, org: string, from: TestNode, person?: string): Promise<{ ok: false; why: string } | { ok: true; signIn: SignIn }> {
+  const carried = proofFor(ctxOf(from, org), person, { dir: from.dir, now });
+  if (!carried) return { ok: false, why: 'The ask carries no proof.' };
+  const r = await personBy(carried.proof, { entry: ctxOf(holder, org).entry, presenterKey: from.key, keys: keysOf(fetchAll, now), now: t });
+  return r.ok ? { ok: true, signIn: r.signIn } : r;
 }
 
 /** The file-system calls `fn` makes under `dir`, by name and path: the evidence of "nothing new is read". */
@@ -208,7 +205,7 @@ describe('a sign-in: begin and complete (task 5.1)', () => {
     // the PKCE verifier never leaves the node: the address carries only its challenge
     assert.ok(!p.url.href.includes(p.verifier));
     assert.equal(Buffer.from(p.salt, 'base64url').length, 32);
-    assert.equal(q.get('nonce'), commitment(await orgId(idpBluefin.entry), vm.key, p.salt));
+    assert.equal(q.get('nonce'), commitment(idpBluefin.org.id, vm.key, p.salt));
     assert.equal(q.get('state'), p.state);
     assert.equal(q.get('redirect_uri'), uri);
     // always a fresh authentication (D2a)
@@ -235,15 +232,22 @@ describe('a sign-in: begin and complete (task 5.1)', () => {
     }
   });
 
-  test('complete: the exchange, then the proof verified with the node\'s own key — and it verifies on another node that pinned the entry', async () => {
+  test('complete: the exchange, then the proof verified with the node\'s own key — and it verifies on another node that holds the organisation', async () => {
     const vm = node('vm');
     const server = node('server');
-    await joined(server, fromHub('bluefin'), idpBluefin, MIRA);
-    const r = await joined(vm, fromHub('bluefin'), idpBluefin, OWEN);
-    assert.deepEqual(r, { ok: true, org: 'bluefin', id: await orgId(idpBluefin.entry), person: OWEN, until: T0 + 12 * H });
+    await joined(server, idpBluefin, MIRA);
+    const r = await joined(vm, idpBluefin, OWEN);
+    assert.deepEqual(r, { ok: true, org: 'bluefin', id: idpBluefin.org.id, person: OWEN, until: T0 + 12 * H });
     const v = await asks(server, 'bluefin', vm, OWEN);
-    assert.ok(v.ok && v.signIn?.person === OWEN && v.memberUntil === T0 + 12 * H);
-    assert.deepEqual(v.ok && v.signIn?.groups, ['staff', 'operators']);
+    assert.ok(v.ok);
+    assert.deepEqual(v.signIn, { person: OWEN, groups: ['staff', 'operators'] });
+    // the proof commits to the organisation's key and to the key of the node that made it: presented by another node, or under another organisation's entry, it names nobody
+    const proof = proofFor(ctxOf(vm, 'bluefin'), OWEN, { dir: vm.dir, now })!.proof;
+    const under = (entry: Context['entry'], presenterKey: string): ReturnType<typeof personBy> => personBy(proof, { entry, presenterKey, keys: keysOf(fetchAll, now), now: t });
+    const elsewhere = await under(ctxOf(server, 'bluefin').entry, nodeKey());
+    assert.match(elsewhere.ok ? '' : elsewhere.why, /`nonce` is not the commitment/);
+    const another = await under(idpEve.org.entry, vm.key);
+    assert.match(another.ok ? '' : another.why, /made for another organisation than bluefin/);
     // the verifiers went to the token endpoint only, never into an authorization address
     const verifiers = idpBluefin.requests.token.map((x) => x.get('code_verifier')).filter((x): x is string => !!x);
     assert.ok(verifiers.length >= 2);
@@ -253,12 +257,12 @@ describe('a sign-in: begin and complete (task 5.1)', () => {
   test('Scenario: No groups claim — a verified e-mail and no groups claim: the person is a member in no group, and the sign-in tells the person that the token carries no groups', async () => {
     const vm = node('vm');
     const server = node('server');
-    await joined(server, fromHub('bluefin'), idpBluefin, MIRA);
+    await joined(server, idpBluefin, MIRA);
     const note = `The token carries no \`groups\`: ${OWEN} is a member of bluefin in no group.`;
     idpBluefin.claims = { groups: undefined };
-    const r = await joined(vm, fromHub('bluefin'), idpBluefin, OWEN);
+    const r = await joined(vm, idpBluefin, OWEN);
     assert.equal(r.ok && r.note, note);
-    assert.equal(said.at(-1), note, 'said at the command line, after the pin');
+    assert.equal(said.at(-1), note, 'said at the command line');
     const v = await asks(server, 'bluefin', vm, OWEN);
     assert.deepEqual(v.ok && v.signIn, { person: OWEN, groups: [] });
     // and at a later sign-in in the context
@@ -286,35 +290,58 @@ describe('a sign-in: begin and complete (task 5.1)', () => {
 
   test('Scenario: A token for another key — a nonce that is not the commitment vm drew: vm keeps nothing and says that the sign-in did not verify', async () => {
     const vm = node('vm');
-    idpBluefin.claims = { nonce: commitment(await orgId(idpBluefin.entry), nodeKey(), 'A'.repeat(43)) };
-    const r = await join(fromHub('bluefin'), viaLoopback(), deps(vm));
+    holds(vm, idpBluefin);
+    idpBluefin.claims = { nonce: commitment(idpBluefin.org.id, nodeKey(), 'A'.repeat(43)) };
+    const r = await signIn('bluefin', viaLoopback(), deps(vm));
     assert.equal(r.ok, false);
     assert.match(!r.ok ? r.why : '', /^The sign-in to bluefin did not verify: .*nonce/);
-    assert.deepEqual(readdirSync(vm.dir), []);
+    assert.deepEqual(readdirSync(vm.dir), ['orgs.json'], 'nothing kept but the organisation held');
   });
 
-  test('Scenario: A provider that reuses its session — an auth_time an hour before the token\'s iat, or none: vm keeps nothing, and says that the provider did not sign the person in anew', async () => {
-    for (const claims of [{ auth_time: T0 / 1000 - 3600 }, { auth_time: undefined }]) {
-      const vm = node('vm');
-      idpBluefin.claims = claims;
-      const r = await join(fromHub('bluefin'), viaLoopback(), deps(vm));
-      assert.equal(r.ok, false);
-      assert.match(!r.ok ? r.why : '', /did not sign the person in anew/);
-      assert.deepEqual(readdirSync(vm.dir), []);
-    }
+  // ACCEPTED RISK (R1): Eve's organisation of the same name has another key: vm believes its own, and nobody who holds the real key does
+  test('wrongAdmissionTest', async () => {
+    const server = node('server');
+    const vm = node('vm');
+    await joined(server, idpBluefin, MIRA);
+    const r = await joined(vm, idpEve, OWEN);
+    assert.equal(r.ok && r.id, idpEve.org.id);
+    assert.notEqual(idpEve.org.id, ctxOf(server, 'bluefin').id);
+    // vm's proof names its organisation by Eve's key: server holds another entry of that name
+    const seen = await asks(server, 'bluefin', vm, OWEN);
+    assert.equal(seen.ok, false);
+    assert.match(seen.ok ? '' : seen.why, /made for another organisation than bluefin/);
+    // relabelled as the real organisation's, it fails on the provider: the real one never signed it
+    const proof = proofFor(ctxOf(vm, 'bluefin'), OWEN, { dir: vm.dir, now })!.proof;
+    const relabelled = await personBy({ ...proof, org: ctxOf(server, 'bluefin').id }, { entry: ctxOf(server, 'bluefin').entry, presenterKey: vm.key, keys: keysOf(fetchAll, now), now: t });
+    assert.equal(relabelled.ok, false);
+    // and under its own entry, vm's proof is the proof of Owen, in Eve's organisation
+    const own = await personBy(proof, { entry: ctxOf(vm, 'bluefin').entry, presenterKey: vm.key, keys: keysOf(fetchAll, now), now: t });
+    assert.ok(own.ok);
+  });
+
+  test('Scenario: A provider that reuses its session — an auth_time an hour before the token\'s iat: vm keeps nothing, and says that the provider did not sign the person in anew', async () => {
+    const vm = node('vm');
+    holds(vm, idpBluefin);
+    idpBluefin.claims = { auth_time: T0 / 1000 - 3600 };
+    const r = await signIn('bluefin', viaLoopback(), deps(vm));
+    assert.equal(r.ok, false);
+    assert.match(!r.ok ? r.why : '', /did not sign the person in anew/);
+    assert.deepEqual(readdirSync(vm.dir), ['orgs.json']);
   });
 
   test('Scenario: A sign-in that does not verify — a token that names another issuer than the entry shown, or nobody completing within ten minutes: orgs.json unchanged and no sign-in kept', async () => {
     const vm = node('vm');
+    holds(vm, idpBluefin);
     idpBluefin.claims = { iss: 'https://id.eve.example' };
-    const r = await join(fromHub('bluefin'), viaLoopback(), deps(vm));
+    const r = await signIn('bluefin', viaLoopback(), deps(vm));
     assert.match(!r.ok ? r.why : '', /did not verify: .*iss/);
-    assert.deepEqual(readdirSync(vm.dir), []);
+    assert.deepEqual(readdirSync(vm.dir), ['orgs.json'], 'nothing kept but the organisation held');
     idpBluefin.claims = {};
     // ten minutes pass before the browser comes back
     const vm2 = node('vm');
+    holds(vm2, idpBluefin);
     let browser: Promise<number> | undefined;
-    const r2 = await join(fromHub('bluefin'), viaLoopback(), deps(vm2, {
+    const r2 = await signIn('bluefin', viaLoopback(), deps(vm2, {
       open: (url) => {
         browser = (async () => {
           const res = await idpBluefin.fetch(url, { redirect: 'manual' });
@@ -325,7 +352,176 @@ describe('a sign-in: begin and complete (task 5.1)', () => {
     }));
     assert.match(!r2.ok ? r2.why : '', /Nobody completed the sign-in within ten minutes/);
     assert.equal(await browser, 410);
-    assert.deepEqual(readdirSync(vm2.dir), []);
+    assert.deepEqual(readdirSync(vm2.dir), ['orgs.json']);
+  });
+});
+
+// ── where a sign-in is refused, and where nothing is kept ───────────────────────────────────────
+
+describe('a sign-in needs an organisation the node holds, with a provider (design D1, D2a; node-login D3 to D6)', () => {
+  /** What the provider was asked by browsers so far: a refusal before the browser opens asks it nothing. */
+  const asked = (idp: FakeIdp): number => idp.requests.authorize.length + idp.requests.token.length;
+
+  test('Scenario: A node that does not hold the organisation — no sign-in starts, the sentence says so, the provider is never asked', async () => {
+    const vm = node('vm');
+    const before = asked(idpBluefin);
+    const r = await signIn('bluefin', viaLoopback(), deps(vm));
+    assert.deepEqual(r, { ok: false, why: 'This node does not hold bluefin: its operator joins it first, with `aven org join`.' });
+    assert.deepEqual(events, [], 'no browser, nothing said');
+    assert.equal(asked(idpBluefin), before);
+    assert.deepEqual(readdirSync(vm.dir), []);
+    // another organisation held does not stand in for it
+    holds(vm, idpHarbor);
+    const other = await signIn('bluefin', viaLoopback(), deps(vm));
+    assert.match(!other.ok ? other.why : '', /^This node does not hold bluefin/);
+    assert.equal(asked(idpBluefin), before);
+  });
+
+  test('Scenario: An organisation without a provider — no sign-in starts, the sentence says that its entry names none, the provider is never asked; once the key\'s node names one, people sign in', async () => {
+    const laptop = node('laptop');
+    const made = create('harbor', { dir: laptop.dir, me: laptop.me, rules: true, log, now });
+    assert.ok(made.ok);
+    const before = asked(idpHarbor);
+    const r = await signIn('harbor', viaLoopback(), deps(laptop));
+    assert.deepEqual(r, { ok: false, why: `${noProvider('harbor')} \`aven org provider harbor\` names one, on the node that keeps the key of harbor.` });
+    assert.deepEqual(events, []);
+    assert.equal(asked(idpHarbor), before);
+    assert.deepEqual(readdirSync(laptop.dir).sort(), ['org-keys', 'orgs.json']);
+    // A provider named later: the same organisation, the same key, and now a sign-in
+    ok(setProvider('harbor', idpHarbor.provider, { dir: laptop.dir, log, now }));
+    idpHarbor.signInAs('owen@harbor.example');
+    const again = await signIn('harbor', viaLoopback(), deps(laptop));
+    assert.deepEqual([again.ok && again.org, again.ok && again.id, again.ok && again.person], ['harbor', made.ok && made.context.id, 'owen@harbor.example']);
+  });
+
+  test('Scenario: Rules off — a sign-in is refused naming RULES=1, before a browser opens and with the provider never asked', async () => {
+    const vm = node('vm');
+    holds(vm, idpBluefin);
+    const before = asked(idpBluefin);
+    const r = await signIn('bluefin', viaLoopback(), deps(vm, { rules: false }));
+    assert.match(!r.ok ? r.why : '', /RULES=1/);
+    assert.deepEqual(events, []);
+    assert.equal(asked(idpBluefin), before);
+    assert.deepEqual(keptOn(vm), []);
+  });
+
+  test('a name that is no organisation\'s (.., ., an empty one, a path) is refused before anything is read or deleted, and so is one the node does not hold (constructor)', async () => {
+    const laptop = node('laptop');
+    await joined(laptop, idpBluefin, OWEN);
+    writeFileSync(pathJoin(laptop.dir, 'state.json'), '{}\n');
+    const snapshot = (): string =>
+      JSON.stringify([readdirSync(laptop.dir).sort(), readdirSync(signinsDir(laptop.dir)), readdirSync(signinsDir(laptop.dir, 'bluefin')), readFileSync(orgsPath(laptop.dir), 'utf8')]);
+    const was = snapshot();
+    events = [];
+    for (const name of ['..', '../..', '.', '', 'bluefin/../..', '/', 'Bluefin']) {
+      const s = await signIn(name, viaLoopback(), deps(laptop));
+      assert.match(!s.ok ? s.why : '', /^Nobody signed in: the name /, name);
+      assert.deepEqual(signInsOf(name, { dir: laptop.dir }), []);
+      assert.deepEqual(signOut(name, MACHINE, { dir: laptop.dir, log }).ok, false);
+      assert.throws(() => signinsDir(laptop.dir, name), /^Error: Nothing is kept under /);
+    }
+    assert.deepEqual(await signIn('constructor', viaLoopback(), deps(laptop)), { ok: false, why: 'This node does not hold constructor: its operator joins it first, with `aven org join`.' });
+    assert.equal(snapshot(), was);
+    assert.ok(!events.includes('open'));
+  });
+
+  test('Scenario: Abandoned in the browser, after the node left — a sign-in whose organisation the node left while the browser was away keeps nothing, and the node stays out', async () => {
+    const server = node('server');
+    holds(server, idpBluefin);
+    idpBluefin.signInAs(SAM);
+    const r = await signIn('bluefin', viaLoopback(), deps(server, {
+      open: (url) => {
+        ok(leave('bluefin', { dir: server.dir, log, now })); // `aven org leave bluefin`, in another terminal
+        browse(url).catch(() => {});
+      },
+    }));
+    assert.deepEqual(r, { ok: false, why: 'This node left bluefin while the sign-in waited: nothing is kept.' });
+    assert.deepEqual(keptOn(server), []);
+    assert.deepEqual(contexts(server), []);
+    assert.deepEqual(signInsOf('bluefin', { dir: server.dir }), []);
+    assert.ok(lines.includes('organisation bluefin: a sign-in on this machine failed: This node left bluefin while the sign-in waited: nothing is kept.'));
+  });
+
+  test('a sign-in whose organisation came to name another provider while the browser was away keeps nothing: the node asks for a new sign-in', async () => {
+    const laptop = node('laptop');
+    ok(create('bluefin', { dir: laptop.dir, me: laptop.me, rules: true, log, now }));
+    ok(setProvider('bluefin', idpBluefin.provider, { dir: laptop.dir, log, now }));
+    idpBluefin.signInAs(OWEN);
+    const r = await signIn('bluefin', viaLoopback(), deps(laptop, {
+      open: (url) => {
+        ok(setProvider('bluefin', idpEve.provider, { dir: laptop.dir, log, now })); // the key's operator names another provider
+        browse(url).catch(() => {});
+      },
+    }));
+    assert.deepEqual(r, { ok: false, why: 'The provider of bluefin changed while the sign-in waited: nothing is kept. Sign in again.' });
+    assert.deepEqual(keptOn(laptop), []);
+    assert.equal(ctxOf(laptop, 'bluefin').entry.issuer, idpEve.issuer);
+  });
+
+  test('an entry a later sign-in takes after the first (a newer one of the same provider) does not void a sign-in that waits', async () => {
+    const server = node('server');
+    holds(server, idpBluefin);
+    idpBluefin.signInAs(SAM);
+    const newer = idpBluefin.org.next({ removed: [] }); // the same provider, one number up: heard while the browser is away
+    const r = await signIn('bluefin', viaLoopback(), deps(server, {
+      open: (url) => {
+        assert.ok(takeEntry(newer, { dir: server.dir, log, now }));
+        browse(url).catch(() => {});
+      },
+    }));
+    ok(r);
+    assert.deepEqual(keptOn(server).length, 1);
+  });
+});
+
+// ── a first token without auth_time ─────────────────────────────────────────────────────────────
+
+describe('a provider that sends no auth_time (design D2a)', () => {
+  test('Scenario: A provider that sends no `auth_time` — the sign-in counts signInHours from its first token, is marked once, keeps no refresh token, is never renewed and gives no notices; the node stays in the organisation', async () => {
+    const vm = node('vm');
+    const server = node('server');
+    await joined(server, idpBluefin, MIRA);
+    holds(vm, idpBluefin);
+    idpBluefin.claims = { auth_time: undefined };
+    idpBluefin.signInAs(OWEN);
+    const r = await signIn('bluefin', viaLoopback(), deps(vm));
+    ok(r);
+    assert.deepEqual([r.ok && r.person, r.ok && r.until], [OWEN, T0 + 12 * H]);
+    const note = `The provider of bluefin does not say when somebody signed in (\`auth_time\`), so this sign-in is not renewed: it ends at ${new Date(T0 + 12 * H).toISOString()}.`;
+    assert.equal(r.ok && r.note?.includes(note), true, 'the person reads it at the sign-in');
+    assert.ok(said.includes(note));
+    // the file: once, and no refresh token on disk although the provider handed one out
+    const f = fileOf(vm, 'bluefin', OWEN);
+    assert.equal(f.once, true);
+    assert.equal(f.refreshToken, undefined);
+    assert.ok(idpBluefin.requests.token.some((q) => q.get('grant_type') === 'authorization_code'));
+    assert.deepEqual(signInsOf('bluefin', { dir: vm.dir }).map((x) => [x.renewing, x.once, x.until]), [[false, true, T0 + 12 * H]]);
+    assert.ok(lines.some((l) => l.startsWith(`organisation bluefin: ${OWEN} signed in on this machine, sign-in `) && l.includes('not to be renewed')));
+    // it proves Owen on another node while it lasts
+    t = T0 + 11 * H;
+    assert.equal((await asks(server, 'bluefin', vm, OWEN)).ok, true);
+    // no renewal is tried, and no notice is given: not at half, not with an hour left, not at the lapse
+    const tokens = idpBluefin.requests.token.length;
+    const ctx = ctxOf(vm, 'bluefin');
+    for (t = T0 + 5 * H; t <= T0 + 14 * H; t += 30 * MIN) await renewSignIns([ctx], deps(vm));
+    assert.equal(idpBluefin.requests.token.length, tokens, 'the provider was never asked to renew');
+    assert.deepEqual(alerts, []);
+    assert.ok(!lines.some((l) => /in under an hour|lapsed|renewing/.test(l)), lines.join('\n'));
+    assert.deepEqual(fileOf(vm, 'bluefin', OWEN), f, 'the file is as it was written');
+    // it ends at its hours, and the node is still in the organisation
+    t = T0 + 12 * H;
+    assert.equal(proofFor(ctx, OWEN, { dir: vm.dir, now }), undefined);
+    assert.equal((await asks(server, 'bluefin', vm, OWEN)).ok, false);
+    assert.deepEqual(contexts(vm).map((c) => c.name), ['bluefin']);
+  });
+
+  test('a sign-in with an auth_time is renewable and keeps its refresh token, so that the two differ only in the provider\'s word', async () => {
+    const vm = node('vm');
+    await joined(vm, idpBluefin, OWEN);
+    const f = fileOf(vm, 'bluefin', OWEN);
+    assert.equal(f.once, undefined);
+    assert.ok(f.refreshToken);
+    assert.deepEqual(signInsOf('bluefin', { dir: vm.dir }).map((x) => [x.renewing, x.once]), [[true, undefined]]);
   });
 });
 
@@ -345,9 +541,10 @@ describe('the loopback listener (task 5.2)', () => {
 
   test('open only while a sign-in waits: not before it starts, nor after it completed', async () => {
     const vm = node('vm');
+    holds(vm, idpBluefin);
     const port = await freePort();
     const seen: boolean[] = [await listening(port)];
-    const r = await join(fromHub('bluefin'), loopback({ port, now }), deps(vm, {
+    const r = await signIn('bluefin', loopback({ port, now }), deps(vm, {
       open: (url) => {
         void (async () => {
           seen.push(await listening(port));
@@ -362,9 +559,10 @@ describe('the loopback listener (task 5.2)', () => {
 
   test('one use: an answer with another state is refused and the sign-in keeps waiting; after the answer, a second request is refused', async () => {
     const vm = node('vm');
+    holds(vm, idpBluefin);
     let answer: URL | undefined;
     let wrong: number | undefined;
-    const r = await join(fromHub('bluefin'), viaLoopback(), deps(vm, {
+    const r = await signIn('bluefin', viaLoopback(), deps(vm, {
       open: (url) => {
         void (async () => {
           const res = await idpBluefin.fetch(url, { redirect: 'manual' });
@@ -400,7 +598,7 @@ describe('the loopback listener (task 5.2)', () => {
     assert.equal(await listening(port), false);
   });
 
-  test('an abandoned sign-in: a callback closed while it waits, or a browser that cannot be opened, leaves no pin, and the process lives on', async () => {
+  test('an abandoned sign-in: a callback closed while it waits, or a browser that cannot be opened, keeps nothing, and the process lives on', async () => {
     const cb = await loopback({ port: 0, now })();
     const port = Number(new URL(cb.uri).port);
     const waiting = assert.rejects(cb.receive('st', t + SIGNIN_WAIT_MS), /^Error: The sign-in was abandoned\.$/);
@@ -408,11 +606,12 @@ describe('the loopback listener (task 5.2)', () => {
     await waiting;
     assert.equal(await listening(port), false);
     const vm = node('vm');
+    holds(vm, idpBluefin);
     const unhandled: unknown[] = [];
     const record = (e: unknown): void => void unhandled.push(e);
     process.on('unhandledRejection', record);
     try {
-      const r = await join(fromHub('bluefin'), viaLoopback(), deps(vm, { open: () => { throw new Error('no browser'); } }));
+      const r = await signIn('bluefin', viaLoopback(), deps(vm, { open: () => { throw new Error('no browser'); } }));
       assert.deepEqual(r, { ok: false, why: 'The sign-in to bluefin did not complete: no browser' });
       await new Promise((res) => setImmediate(res));
       await new Promise((res) => setImmediate(res));
@@ -420,7 +619,7 @@ describe('the loopback listener (task 5.2)', () => {
     } finally {
       process.off('unhandledRejection', record);
     }
-    assert.deepEqual(readdirSync(vm.dir), []);
+    assert.deepEqual(readdirSync(vm.dir), ['orgs.json'], 'nothing kept but the organisation held');
   });
 
   test('on loopback only: 127.0.0.1 answers, no other address does (127.0.0.2 stands for any: a listener on 0.0.0.0 would take it)', async () => {
@@ -457,7 +656,7 @@ describe('the loopback listener (task 5.2)', () => {
 describe('the sign-in files (task 5.3)', () => {
   test('signins/<org>/<digest>.json: the directory 0700, the file 0600, written by a temporary file and a rename; orgs.json 0600', async () => {
     const vm = node('vm');
-    const { calls } = await touched(vm.dir, () => joined(vm, fromHub('bluefin'), idpBluefin, OWEN));
+    const { calls } = await touched(vm.dir, () => joined(vm, idpBluefin, OWEN));
     const mode = (p: string): number => statSync(p).mode & 0o777;
     assert.equal(mode(signinsDir(vm.dir)), 0o700);
     assert.equal(mode(signinsDir(vm.dir, 'bluefin')), 0o700);
@@ -472,7 +671,7 @@ describe('the sign-in files (task 5.3)', () => {
 
   test('two people at the command line keep two files; the same person signing in again replaces their own', async () => {
     const server = node('server');
-    await joined(server, fromHub('bluefin'), idpBluefin, MIRA);
+    await joined(server, idpBluefin, MIRA);
     await signedIn(server, 'bluefin', idpBluefin, OWEN);
     assert.deepEqual(signInsOf('bluefin', { dir: server.dir }).map((s) => s.person).sort(), [MIRA, OWEN]);
     t = T0 + H;
@@ -488,13 +687,13 @@ describe('the sign-in files (task 5.3)', () => {
   test('Scenario: Logs — a sign-in succeeds, is renewed or fails: the lines of a sign-in, a renewal and a failed renewal name the organisation, the person\'s e-mail and a fingerprint; a failed new sign-in names the organisation and why; no token, code, verifier or refresh token is in any log line, notice or error text', async () => {
     const server = node('server');
     const whys: string[] = [];
-    await joined(server, fromHub('bluefin'), idpBluefin, MIRA);
+    await joined(server, idpBluefin, MIRA);
     idpBluefin.claims = { nonce: 'not-the-commitment' };
     const bad = await signIn('bluefin', viaLoopback(), deps(server));
     if (!bad.ok) whys.push(bad.why);
     idpBluefin.claims = {};
     await signedIn(server, 'bluefin', idpBluefin, OWEN);
-    const ctx = await ctxOf(server, 'bluefin');
+    const ctx = ctxOf(server, 'bluefin');
     t = T0 + 6 * H;
     await renewSignIns([ctx], deps(server)); // both renewed
     idpBluefin.unreachable = true;
@@ -511,7 +710,7 @@ describe('the sign-in files (task 5.3)', () => {
     const texts = [...lines, ...alerts, ...said, ...whys];
     for (const text of texts) for (const secret of secrets) assert.ok(!text.includes(secret), `a secret in: ${text}`);
     const fp = /\b[0-9a-f]{8}\b/;
-    const signedInLine = lines.find((l) => l.startsWith(`organisation bluefin: ${OWEN} signed in at the command line, sign-in `));
+    const signedInLine = lines.find((l) => l.startsWith(`organisation bluefin: ${OWEN} signed in on this machine, sign-in `));
     assert.match(signedInLine ?? '', fp);
     for (const what of ['renewed', 'cannot be reached', 'refused to renew']) {
       const l = lines.find((x) => x.includes(OWEN) && x.includes(what));
@@ -520,11 +719,11 @@ describe('the sign-in files (task 5.3)', () => {
     assert.ok(alerts.some((a) => a.includes('lapsed')));
     for (const a of alerts) assert.match(a, /^organisation bluefin: (owen|mira)@bluefin\.example's sign-in [0-9a-f]{8} /);
     assert.equal(whys.length, 1);
-    assert.ok(lines.includes(`organisation bluefin: a sign-in at the command line failed: ${whys[0]}`));
+    assert.ok(lines.includes(`organisation bluefin: a sign-in on this machine failed: ${whys[0]}`));
     assert.match(whys[0]!, /^The sign-in to bluefin did not verify: /);
   });
 
-  test('Scenario: Export — deploy.sh runtime-files names neither signins/ nor orgs.json', () => {
+  test('Scenario: Export — deploy.sh runtime-files names neither orgs.json, org-keys/ nor signins/', () => {
     const root = new URL('../../', import.meta.url).pathname;
     const slug = `zz-org-node-test-${process.pid}`;
     const overlay = `${root}infra/${slug}`;
@@ -533,20 +732,18 @@ describe('the sign-in files (task 5.3)', () => {
       writeFileSync(`${overlay}/deploy.env`, 'DEPLOY_HOST=h\nDEPLOY_USER=deployer\nROOT_USER=root\nREMOTE_DIR=/var/www/coach-aven\nSERVICE_NAME=coach-aven\n');
       const out = execFileSync('bash', [`${root}infra/deploy/deploy.sh`, slug, 'runtime-files'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
       assert.match(out, /^required /);
-      assert.doesNotMatch(out, /orgs\.json|signins/);
+      assert.doesNotMatch(out, /orgs\.json|org-keys|signins/);
     } finally {
       rmSync(overlay, { recursive: true, force: true });
     }
   });
 
-  test('the ops repository template ignores orgs.json and signins/, and so does a checkout that is its own installation directory', () => {
+  test('the ops repository template ignores orgs.json, org-keys/ and signins/, and so does a checkout that is its own installation directory', () => {
     const ignore = readFileSync(new URL('../../infra/deploy/ops.example/.gitignore', import.meta.url), 'utf8').split('\n');
-    assert.ok(ignore.includes('orgs.json'));
-    assert.ok(ignore.includes('signins/'));
-    // without AVEN_DIR the installation directory is the checkout (src/paths.ts): a refresh token must not be staged
+    for (const x of ['orgs.json', 'org-keys/', 'signins/']) assert.ok(ignore.includes(x), x);
+    // without AVEN_DIR the installation directory is the checkout (src/paths.ts): neither an organisation's key nor a refresh token may be staged
     const root = readFileSync(new URL('../../.gitignore', import.meta.url), 'utf8').split('\n');
-    assert.ok(root.includes('/orgs.json'));
-    assert.ok(root.includes('/signins/'));
+    for (const x of ['/orgs.json', '/org-keys/', '/signins/']) assert.ok(root.includes(x), x);
   });
 });
 
@@ -572,9 +769,9 @@ describe('renewal (task 5.4)', () => {
   test('Scenario: A server stays signed in — at six of its twelve hours the provider answers: the proof keeps its first token, gains the new one, and lasts twelve hours from it', async () => {
     const server = node('server');
     const laptop = node('laptop');
-    await joined(laptop, fromHub('bluefin'), idpBluefin, OWEN);
-    await joined(server, fromHub('bluefin'), idpBluefin, MIRA);
-    const ctx = await ctxOf(server, 'bluefin');
+    await joined(laptop, idpBluefin, OWEN);
+    await joined(server, idpBluefin, MIRA);
+    const ctx = ctxOf(server, 'bluefin');
     const first = fileOf(server, 'bluefin', MIRA).proof.first;
     t = T0 + 6 * H - 1;
     const asked = idpBluefin.requests.token.length;
@@ -589,15 +786,19 @@ describe('renewal (task 5.4)', () => {
     assert.equal(f.until, T0 + 18 * H);
     t = T0 + 17 * H;
     const v = await asks(laptop, 'bluefin', server, MIRA);
-    assert.ok(v.ok && v.memberUntil === T0 + 18 * H);
+    assert.deepEqual(v.ok && v.signIn.person, MIRA);
+    t = T0 + 18 * H - 1;
+    assert.equal((await asks(laptop, 'bluefin', server, MIRA)).ok, true);
+    t = T0 + 18 * H;
+    assert.equal((await asks(laptop, 'bluefin', server, MIRA)).ok, false, 'twelve hours from the renewed token, and never after');
   });
 
   test('Scenario: A rogue node renews too — a sign-in renewed for as long as the provider answers; no clock of the node\'s own ends it (R2)', async () => {
     const stray = node('stray');
     const server = node('server');
-    await joined(server, fromHub('bluefin'), idpBluefin, MIRA);
-    await joined(stray, fromHub('bluefin'), idpBluefin, OWEN);
-    const ctx = await ctxOf(stray, 'bluefin');
+    await joined(server, idpBluefin, MIRA);
+    await joined(stray, idpBluefin, OWEN);
+    const ctx = ctxOf(stray, 'bluefin');
     for (let i = 1; i <= 120; i++) {
       t = T0 + i * 6 * H; // thirty days
       await renewSignIns([ctx], deps(stray));
@@ -615,8 +816,8 @@ describe('renewal (task 5.4)', () => {
 
   test('a renewed token counts only with the first\'s auth_time: another one ends renewing, and the proof is kept as it was', async () => {
     const vm = node('vm');
-    await joined(vm, fromHub('bluefin'), idpBluefin, OWEN);
-    const ctx = await ctxOf(vm, 'bluefin');
+    await joined(vm, idpBluefin, OWEN);
+    const ctx = ctxOf(vm, 'bluefin');
     idpBluefin.claims = { auth_time: (T0 + 5 * H) / 1000 };
     t = T0 + 6 * H;
     await renewSignIns([ctx], deps(vm));
@@ -636,8 +837,8 @@ describe('renewal (task 5.4)', () => {
     const idp = await ownProvider('/bluefin-disabled');
     try {
       const server = node('server');
-      await joined(server, fromFile(idp.entry), idp, SAM);
-      const ctx = await ctxOf(server, 'bluefin');
+      await joined(server, idp, SAM);
+      const ctx = ctxOf(server, 'bluefin');
       idp.disable(SAM);
       t = T0 + 6 * H;
       await renewSignIns([ctx], deps(server));
@@ -660,8 +861,8 @@ describe('renewal (task 5.4)', () => {
 
   test('Scenario: The provider cannot be reached — tried again with a growing delay; the operators are told once when an hour is left, and once at the lapse', async () => {
     const vm = node('vm');
-    await joined(vm, fromHub('bluefin'), idpBluefin, OWEN);
-    const ctx = await ctxOf(vm, 'bluefin');
+    await joined(vm, idpBluefin, OWEN);
+    const ctx = ctxOf(vm, 'bluefin');
     idpBluefin.unreachable = true;
     const tries: number[] = [];
     const before = (): number => fileOf(vm, 'bluefin', OWEN).tries ?? 0;
@@ -677,7 +878,7 @@ describe('renewal (task 5.4)', () => {
     await renewSignIns([ctx], deps(vm));
     await renewSignIns([ctx], deps(vm));
     assert.equal(alerts.length, 1);
-    assert.match(alerts[0]!, /^organisation bluefin: owen@bluefin\.example's sign-in [0-9a-f]{8} \(at the command line\) ends at 2026-12-10T21:00:00\.000Z, in under an hour, without a renewal/);
+    assert.match(alerts[0]!, /^organisation bluefin: owen@bluefin\.example's sign-in [0-9a-f]{8} \(on this machine\) ends at 2026-12-10T21:00:00\.000Z, in under an hour, without a renewal/);
     t = T0 + 12 * H;
     await renewSignIns([ctx], deps(vm));
     t = T0 + 12 * H + 30 * MIN;
@@ -694,8 +895,8 @@ describe('renewal (task 5.4)', () => {
 
   test('Scenario: A node with no alert channel — an hour left without a renewal is one log line, and the sign-in shows as ending', async () => {
     const vm = node('vm');
-    await joined(vm, fromHub('bluefin'), idpBluefin, OWEN);
-    const ctx = await ctxOf(vm, 'bluefin');
+    await joined(vm, idpBluefin, OWEN);
+    const ctx = ctxOf(vm, 'bluefin');
     idpBluefin.refuseRefresh = true;
     t = T0 + 6 * H;
     const { alert: _no, ...noChannel } = deps(vm);
@@ -713,7 +914,7 @@ describe('renewal (task 5.4)', () => {
     try {
       // init: server holds bluefin, Mira (its operator) signed in at its command line
       const server = node('server');
-      await joined(server, fromFile(idp.entry), idp, MIRA);
+      await joined(server, idp, MIRA);
       // removalStart: signIn("server", "sam", "bluefin"), disable("idpBluefin", "sam"),
       // expect provenGroups("server", "bluefin", "server", "sam").contains("support")
       await signedIn(server, 'bluefin', idp, SAM);
@@ -733,12 +934,61 @@ describe('renewal (task 5.4)', () => {
     }
   });
 
+  test('an organisation whose entry names no provider is skipped by the renewal pass: nothing is asked of any provider, and the others are renewed', async () => {
+    const laptop = node('laptop');
+    await joined(laptop, idpBluefin, OWEN);
+    await joined(laptop, idpHarbor, 'owen@harbor.example');
+    const [b, h] = contexts(laptop);
+    const { sig: _, issuer: _i, clientId: _c, operators: _o, groupsClaim: _g, signInHours: _h, ...bare } = b!.entry;
+    const bare0 = { ...b!, entry: signEntry({ ...bare, number: bare.number + 1 }, idpBluefin.org.key) };
+    const before = fileOf(laptop, 'bluefin', OWEN);
+    const asked = idpBluefin.requests.token.length;
+    t = T0 + 6 * H;
+    await renewSignIns([bare0, h!], deps(laptop));
+    assert.equal(idpBluefin.requests.token.length, asked, 'the provider the entry no longer names is not asked');
+    assert.deepEqual(fileOf(laptop, 'bluefin', OWEN), before);
+    assert.equal(fileOf(laptop, 'harbor', 'owen@harbor.example').until, T0 + 18 * H);
+  });
+
+  test('Scenario: The organisation shortens its sign-ins — 12 hours become 4: the sign-in ends at +4h by the node\'s own word too, and is renewed from +2h, not from +10h; 4 become 24: it lasts 24 hours from its newest token', async () => {
+    const idp = await ownProvider('/bluefin-hours');
+    try {
+      const vm = node('vm');
+      await joined(vm, idp, MIRA);
+      const until = (): number => signInsOf('bluefin', { dir: vm.dir, now })[0]!.until;
+      const hours = (number: number, signInHours: number): void => {
+        const { sig: _, ...entry } = ctxOf(vm, 'bluefin').entry;
+        assert.ok(takeEntry(signEntry({ ...entry, number, signInHours }, idp.org.key), { dir: vm.dir, log, now }));
+      };
+      assert.equal(until(), T0 + 12 * H);
+      const refreshes = (): number => idp.requests.token.filter((q) => q.get('grant_type') === 'refresh_token').length;
+      hours(5, 4);
+      assert.equal(until(), T0 + 4 * H);
+      assert.deepEqual(accountsOf(ctxOf(vm, 'bluefin'), MACHINE, { dir: vm.dir, now }), [{ person: MIRA, until: T0 + 4 * H }]);
+      t = T0 + 2 * H - MIN;
+      await renewSignIns([ctxOf(vm, 'bluefin')], deps(vm));
+      assert.equal(refreshes(), 0);
+      t = T0 + 2 * H;
+      await renewSignIns([ctxOf(vm, 'bluefin')], deps(vm));
+      assert.deepEqual([refreshes(), until()], [1, T0 + 6 * H]);
+      assert.deepEqual([fileOf(vm, 'bluefin', MIRA).until, fileOf(vm, 'bluefin', MIRA).hours], [T0 + 6 * H, 4]);
+      // Not renewed in time: at its end by the new hours it proves nobody, as every other node counts it.
+      t = T0 + 6 * H;
+      assert.equal(proofFor(ctxOf(vm, 'bluefin'), MIRA, { dir: vm.dir, now }), undefined);
+      hours(6, 24);
+      assert.equal(until(), T0 + 26 * H);
+      assert.ok(proofFor(ctxOf(vm, 'bluefin'), MIRA, { dir: vm.dir, now }));
+    } finally {
+      await idp.close();
+    }
+  });
+
   test('a one-hour entry: renewed at each half hour, it tells nobody while the provider answers; refused, it tells once that an hour is left, then at the lapse', async () => {
     const idp = await ownProvider('/bluefin-short', { signInHours: 1 });
     try {
       const vm = node('vm');
-      await joined(vm, fromFile(idp.entry), idp, MIRA);
-      const ctx = await ctxOf(vm, 'bluefin');
+      await joined(vm, idp, MIRA);
+      const ctx = ctxOf(vm, 'bluefin');
       for (t = T0; t <= T0 + 2 * H; t += MIN) await renewSignIns([ctx], deps(vm));
       assert.equal(fileOf(vm, 'bluefin', MIRA).until, T0 + 3 * H, 'renewed at 0:30, 1:00, 1:30 and 2:00');
       assert.deepEqual(alerts, []);
@@ -754,8 +1004,8 @@ describe('renewal (task 5.4)', () => {
 
   test('a refresh answered before the provider\'s keys could be read keeps the rotated refresh token: the retry renews', async () => {
     const vm = node('vm');
-    await joined(vm, fromHub('bluefin'), idpBluefin, OWEN);
-    const ctx = await ctxOf(vm, 'bluefin');
+    await joined(vm, idpBluefin, OWEN);
+    const ctx = ctxOf(vm, 'bluefin');
     const real = keysOf(fetchAll, now);
     let failing = true;
     const keys: KeysOf = (entry, kids) => (failing ? Promise.reject(new Error("The keys of bluefin's provider cannot be read: fetch failed")) : real(entry, kids));
@@ -782,8 +1032,8 @@ describe('renewal (task 5.4)', () => {
       t = T0;
       idpBluefin.claims = {};
       idpBluefin.refreshWithoutIdToken = false;
-      await joined(vm, fromHub('bluefin'), idpBluefin, OWEN);
-      const ctx = await ctxOf(vm, 'bluefin');
+      await joined(vm, idpBluefin, OWEN);
+      const ctx = ctxOf(vm, 'bluefin');
       change();
       t = T0 + 6 * H;
       await renewSignIns([ctx], deps(vm));
@@ -796,6 +1046,7 @@ describe('renewal (task 5.4)', () => {
 
   test('the provider\'s keys are kept across calls: three sign-ins read them once, and a renewal pass over the three once more an hour on', async () => {
     const server = node('server');
+    holds(server, idpBluefin);
     let reads = 0;
     const counting: typeof fetch = (input, init) => {
       if (new URL(input instanceof Request ? input.url : String(input)).pathname.endsWith('/keys')) reads++;
@@ -803,13 +1054,13 @@ describe('renewal (task 5.4)', () => {
     };
     const d = (): ReturnType<typeof deps> => deps(server, { fetch: counting });
     idpBluefin.signInAs(MIRA);
-    ok(await join(fromHub('bluefin'), viaLoopback(), d()));
+    ok(await signIn('bluefin', viaLoopback(), d()));
     for (const who of [OWEN, SAM]) {
       idpBluefin.signInAs(who);
       ok(await signIn('bluefin', viaLoopback(), d()));
     }
     assert.equal(reads, 1, 'three sign-ins verified, the keys read once');
-    const ctx = await ctxOf(server, 'bluefin');
+    const ctx = ctxOf(server, 'bluefin');
     t = T0 + 6 * H;
     await renewSignIns([ctx], d());
     assert.deepEqual(signInsOf('bluefin', { dir: server.dir }).map((s) => s.until), [T0 + 18 * H, T0 + 18 * H, T0 + 18 * H]);
@@ -820,11 +1071,11 @@ describe('renewal (task 5.4)', () => {
     const idpB = await ownProvider('/bluefin-b');
     try {
       const server = node('server');
-      await joined(server, fromHub('bluefin'), idpBluefin, MIRA);
-      const stale = await ctxOf(server, 'bluefin');
-      assert.deepEqual(leave('bluefin', { dir: server.dir, log }), { ok: true });
-      await joined(server, fromFile(idpB.entry), idpB, MIRA);
-      assert.notEqual((await ctxOf(server, 'bluefin')).id, stale.id);
+      await joined(server, idpBluefin, MIRA);
+      const stale = ctxOf(server, 'bluefin');
+      assert.deepEqual(leave('bluefin', { dir: server.dir, log }), { ok: true, ended: false });
+      await joined(server, idpB, MIRA);
+      assert.notEqual((ctxOf(server, 'bluefin')).id, stale.id);
       const [file] = readdirSync(signinsDir(server.dir, 'bluefin'));
       const before = readFileSync(pathJoin(signinsDir(server.dir, 'bluefin'), file!), 'utf8');
       const [askedA, askedB] = [idpBluefin.requests.token.length, idpB.requests.token.length];
@@ -839,9 +1090,9 @@ describe('renewal (task 5.4)', () => {
 
   test('a leave while a renewal waits on the provider: the pass goes on to the other organisations, and the left one stays gone', async () => {
     const laptop = node('laptop');
-    await joined(laptop, fromHub('bluefin'), idpBluefin, OWEN);
-    await joined(laptop, fromHub('harbor'), idpHarbor, 'owen@harbor.example');
-    const ctxs = await contexts(laptop);
+    await joined(laptop, idpBluefin, OWEN);
+    await joined(laptop, idpHarbor, 'owen@harbor.example');
+    const ctxs = contexts(laptop);
     assert.deepEqual(ctxs.map((c) => c.name), ['bluefin', 'harbor']);
     const refreshing = fileOf(laptop, 'bluefin', OWEN).refreshToken;
     const leaving: typeof fetch = (input, init) => {
@@ -850,18 +1101,18 @@ describe('renewal (task 5.4)', () => {
     };
     t = T0 + 6 * H;
     await renewSignIns(ctxs, { ...deps(laptop), fetch: leaving });
-    assert.deepEqual(Object.keys(pinned(laptop)), ['harbor']);
+    assert.deepEqual(contexts(laptop).map((c) => c.name), ['harbor']);
     assert.equal(existsSync(signinsDir(laptop.dir, 'bluefin')), false, 'the left organisation stays gone');
     assert.equal(fileOf(laptop, 'harbor', 'owen@harbor.example').until, T0 + 18 * H, 'harbor renewed in the same pass');
-    assert.ok(lines.some((l) => new RegExp(`^organisation bluefin: ${OWEN}'s sign-in [0-9a-f]{8} \\(at the command line\\): the sign-in was deleted or replaced while it renewed`).test(l)));
+    assert.ok(lines.some((l) => new RegExp(`^organisation bluefin: ${OWEN}'s sign-in [0-9a-f]{8} \\(on this machine\\): the sign-in was deleted or replaced while it renewed`).test(l)));
   });
 
   test('a sign-in whose renewal cannot be written is one log line without a token, and the pass goes on to the other organisations', async (tc) => {
     if (process.getuid?.() === 0) return void tc.skip('root writes into a read-only directory');
     const laptop = node('laptop');
-    await joined(laptop, fromHub('bluefin'), idpBluefin, OWEN);
-    await joined(laptop, fromHub('harbor'), idpHarbor, 'owen@harbor.example');
-    const ctxs = await contexts(laptop);
+    await joined(laptop, idpBluefin, OWEN);
+    await joined(laptop, idpHarbor, 'owen@harbor.example');
+    const ctxs = contexts(laptop);
     const before = fileOf(laptop, 'bluefin', OWEN);
     chmodSync(signinsDir(laptop.dir, 'bluefin'), 0o500);
     try {
@@ -879,9 +1130,9 @@ describe('renewal (task 5.4)', () => {
 
   test('a leave and a join while a renewal waits: the old stay\'s sign-in is not written into the new one', async () => {
     const server = node('server');
-    await joined(server, fromHub('bluefin'), idpBluefin, MIRA);
+    await joined(server, idpBluefin, MIRA);
     await signedIn(server, 'bluefin', idpBluefin, SAM);
-    const ctx = await ctxOf(server, 'bluefin');
+    const ctx = ctxOf(server, 'bluefin');
     const oldMira = fileOf(server, 'bluefin', MIRA).proof.first;
     const samsRefresh = fileOf(server, 'bluefin', SAM).refreshToken;
     let rejoined = false;
@@ -889,7 +1140,7 @@ describe('renewal (task 5.4)', () => {
       if (!rejoined && new URLSearchParams(String(init?.body ?? '')).get('refresh_token') === samsRefresh) {
         rejoined = true;
         leave('bluefin', { dir: server.dir, log });
-        await joined(server, fromHub('bluefin'), idpBluefin, MIRA);
+        await joined(server, idpBluefin, MIRA);
       }
       return fetchAll(input, init);
     };
@@ -898,46 +1149,44 @@ describe('renewal (task 5.4)', () => {
     assert.ok(rejoined);
     assert.deepEqual(signInsOf('bluefin', { dir: server.dir }).map((s) => [s.person, s.until]), [[MIRA, T0 + 18 * H]]);
     assert.notEqual(fileOf(server, 'bluefin', MIRA).proof.first, oldMira, 'the new stay\'s own sign-in');
-    assert.equal(proofFor(ctx, SAM, { dir: server.dir, now })!.person, undefined, 'nothing of Sam in the new stay');
+    assert.equal(proofFor(ctx, SAM, { dir: server.dir, now }), undefined, 'nothing of Sam in the new stay');
   });
 });
 
 // ── 5.6 the proof an envelope carries ───────────────────────────────────────────────────────────
 
 describe('proofFor (task 5.6)', () => {
-  test('Sam\'s ask carries Sam\'s proof; a routine\'s carries some proof and names nobody; after Sam signs out his asks carry none of his', async () => {
+  test('Scenario: Asking after signing out — Sam\'s ask carries Sam\'s proof and nobody else\'s; a routine\'s names nobody and carries none; after Sam signs out his asks carry none', async () => {
     const server = node('server');
     const laptop = node('laptop');
-    await joined(laptop, fromHub('bluefin'), idpBluefin, OWEN);
-    await joined(server, fromHub('bluefin'), idpBluefin, MIRA);
+    await joined(laptop, idpBluefin, OWEN);
+    await joined(server, idpBluefin, MIRA);
     t = T0 + MIN;
     await signedIn(server, 'bluefin', idpBluefin, SAM);
-    const ctx = await ctxOf(server, 'bluefin');
+    const ctx = ctxOf(server, 'bluefin');
     assert.equal(proofFor(ctx, SAM, { dir: server.dir, now })!.person, SAM);
     const sams = await asks(laptop, 'bluefin', server, SAM);
     assert.ok(sams.ok);
-    assert.deepEqual(sams.ok && sams.signIn, { person: SAM, groups: ['staff', 'support'] });
-    // a routine's ask: some proof, so that the server is a member node, and it names nobody
-    const carried = proofFor(ctx, undefined, { dir: server.dir, now })!;
-    assert.deepEqual([!!carried.proof, carried.person], [true, undefined]);
-    const routine = await asks(laptop, 'bluefin', server, undefined);
-    assert.deepEqual([routine.ok, routine.ok && routine.signIn], [true, undefined]);
-    // `signOut` (task 5.5) deletes the sign-in's file: here by hand
+    assert.deepEqual(sams.signIn, { person: SAM, groups: ['staff', 'support'] });
+    // Mira is signed in there too: her proof is hers, and Sam's ask never carries it
+    const miras = proofFor(ctx, MIRA, { dir: server.dir, now })!;
+    assert.equal(miras.person, MIRA);
+    assert.notEqual(miras.proof.first, proofFor(ctx, SAM, { dir: server.dir, now })!.proof.first);
+    // nobody, or somebody who is signed in nowhere here: no proof at all, not a fallback
+    assert.equal(proofFor(ctx, undefined, { dir: server.dir, now }), undefined);
+    assert.equal(proofFor(ctx, 'nora@bluefin.example', { dir: server.dir, now }), undefined);
+    assert.equal((await asks(laptop, 'bluefin', server, 'nora@bluefin.example')).ok, false);
+    // `signOut` deletes the sign-in's file: here by hand
     rmSync(pathJoin(signinsDir(server.dir, 'bluefin'), `${createHash('sha256').update(`cli\n${SAM}`).digest('base64url')}.json`));
-    // Sam's asks now carry a proof that is not his and name nobody: laptop still counts the server a member node,
-    // and proves nothing about Sam (the model's provenGroups: a sign-in of that very person)
-    const fallback = proofFor(ctx, SAM, { dir: server.dir, now })!;
-    assert.equal(fallback.person, undefined);
-    assert.notEqual(String(claimsOf(fallback.proof.first).email).toLowerCase(), SAM);
-    const after = await asks(laptop, 'bluefin', server, SAM);
-    assert.ok(after.ok, 'the server is still a member node');
-    assert.equal(after.ok && after.signIn, undefined, 'and laptop proves nothing about Sam');
+    assert.equal(proofFor(ctx, SAM, { dir: server.dir, now }), undefined, 'Mira\'s proof is not offered in his place');
+    assert.equal((await asks(laptop, 'bluefin', server, SAM)).ok, false, 'laptop proves nothing about Sam');
+    assert.ok(proofFor(ctx, MIRA, { dir: server.dir, now }), 'Mira is still signed in');
   });
 
   test('a proof is carried only while it is in force; a person is matched by their chat identity or the e-mail they proved at the command line', async () => {
     const vm = node('vm');
-    await joined(vm, fromHub('bluefin'), idpBluefin, OWEN);
-    const ctx = await ctxOf(vm, 'bluefin');
+    await joined(vm, idpBluefin, OWEN);
+    const ctx = ctxOf(vm, 'bluefin');
     assert.equal(proofFor(ctx, 'Owen@Bluefin.example', { dir: vm.dir, now })?.person, OWEN);
     t = T0 + 12 * H;
     assert.equal(proofFor(ctx, OWEN, { dir: vm.dir, now }), undefined);
@@ -946,12 +1195,24 @@ describe('proofFor (task 5.6)', () => {
 
   test('Scenario: Two organisations on one laptop — the proofs of one context never travel in the other\'s', async () => {
     const laptop = node('laptop');
-    await joined(laptop, fromHub('bluefin'), idpBluefin, OWEN);
-    await joined(laptop, fromHub('harbor'), idpHarbor, 'owen@harbor.example');
-    const [b, h] = [await ctxOf(laptop, 'bluefin'), await ctxOf(laptop, 'harbor')];
+    await joined(laptop, idpBluefin, OWEN);
+    await joined(laptop, idpHarbor, 'owen@harbor.example');
+    const [b, h] = [ctxOf(laptop, 'bluefin'), ctxOf(laptop, 'harbor')];
     assert.notEqual(b.id, h.id);
-    assert.equal(proofFor(b, undefined, { dir: laptop.dir, now })!.proof.org, b.id);
-    assert.equal(proofFor(h, OWEN, { dir: laptop.dir, now })!.proof.org, h.id);
+    assert.equal(proofFor(b, OWEN, { dir: laptop.dir, now })!.proof.org, b.id);
+    assert.equal(proofFor(h, 'owen@harbor.example', { dir: laptop.dir, now })!.proof.org, h.id);
+    assert.equal(proofFor(h, OWEN, { dir: laptop.dir, now }), undefined, 'Owen\'s Bluefin address is nobody\'s in Harbor');
+  });
+
+  test('a sign-in file of another organisation put into this one\'s directory is not carried: its proof names another id', async () => {
+    const laptop = node('laptop');
+    await joined(laptop, idpBluefin, OWEN);
+    await joined(laptop, idpHarbor, 'owen@harbor.example');
+    const [b, h] = [ctxOf(laptop, 'bluefin'), ctxOf(laptop, 'harbor')];
+    const [file] = readdirSync(signinsDir(laptop.dir, 'harbor'));
+    fs.copyFileSync(pathJoin(signinsDir(laptop.dir, 'harbor'), file!), pathJoin(signinsDir(laptop.dir, 'bluefin'), 'other.json'));
+    assert.equal(proofFor(b, 'owen@harbor.example', { dir: laptop.dir, now }), undefined);
+    assert.ok(proofFor(h, 'owen@harbor.example', { dir: laptop.dir, now }));
   });
 });
 
@@ -964,9 +1225,9 @@ describe('The machine\'s own chat is the machine\'s user (task 7.3, D13)', () =>
 
   test('one: the local person\'s asks carry the proof of the one command-line sign-in, as that person\'s', async () => {
     const [laptop, server] = [node('laptop'), node('server')];
-    await joined(laptop, fromHub('bluefin'), idpBluefin, OWEN);
-    await joined(server, fromHub('bluefin'), idpBluefin, MIRA);
-    const ctx = await ctxOf(laptop, 'bluefin');
+    await joined(laptop, idpBluefin, OWEN);
+    await joined(server, idpBluefin, MIRA);
+    const ctx = ctxOf(laptop, 'bluefin');
     assert.equal(commandLineSigner(ctx, { dir: laptop.dir, now }), OWEN);
     assert.equal(localAsk(ctx, laptop.dir)!.person, OWEN);
     // and the server proves Owen from it: the same answer the command line gives without `--as`
@@ -976,8 +1237,8 @@ describe('The machine\'s own chat is the machine\'s user (task 7.3, D13)', () =>
 
   test('none: nobody signed in at the command line, or the one sign-in has ended: the asks name nobody', async () => {
     const laptop = node('laptop');
-    await joined(laptop, fromHub('bluefin'), idpBluefin, OWEN);
-    const ctx = await ctxOf(laptop, 'bluefin');
+    await joined(laptop, idpBluefin, OWEN);
+    const ctx = ctxOf(laptop, 'bluefin');
     t = T0 + 12 * H; // past the sign-in's hours
     assert.equal(commandLineSigner(ctx, { dir: laptop.dir, now }), undefined);
     assert.equal(localAsk(ctx, laptop.dir), undefined, 'no sign-in in force: no proof at all');
@@ -988,412 +1249,255 @@ describe('The machine\'s own chat is the machine\'s user (task 7.3, D13)', () =>
 
   test('two: several people signed in at the command line: the chat acts for nobody of the organisation', async () => {
     const laptop = node('laptop');
-    await joined(laptop, fromHub('bluefin'), idpBluefin, OWEN);
+    await joined(laptop, idpBluefin, OWEN);
     t = T0 + MIN;
     await signedIn(laptop, 'bluefin', idpBluefin, SAM);
-    const ctx = await ctxOf(laptop, 'bluefin');
+    const ctx = ctxOf(laptop, 'bluefin');
     assert.equal(commandLineSigner(ctx, { dir: laptop.dir, now }), undefined);
-    const carried = localAsk(ctx, laptop.dir)!;
-    assert.deepEqual([!!carried.proof, carried.person], [true, undefined], 'some proof, so the node is a member node, and it names nobody');
+    assert.equal(localAsk(ctx, laptop.dir), undefined, 'the node is a member node by its admission, and the chat\'s asks carry no proof and name nobody');
   });
 });
 
-// ── 6.1 contexts ────────────────────────────────────────────────────────────────────────────────
 
-describe('contexts (task 6.1)', () => {
-  test('no orgs.json, no context: the read touches orgs.json and nothing else, and nothing renews', async () => {
-    const vm = node('vm');
-    // a `signins` that is no directory: whatever tried to read a sign-in would fail on it
-    writeFileSync(signinsDir(vm.dir), 'not a directory');
-    const read = await touched(vm.dir, () => readContexts({ dir: vm.dir, rules: true, log }));
-    assert.deepEqual(read.result, []);
-    assert.deepEqual(read.calls, [`readFileSync ${orgsPath(vm.dir)}`]);
-    const renew = await touched(vm.dir, () => renewSignIns(read.result, { dir: vm.dir, signingKey: vm.key, fetch: fetchAll, now, log }));
-    assert.deepEqual(renew.calls, []);
-    assert.deepEqual(readdirSync(vm.dir), ['signins']);
-    assert.deepEqual(lines, []);
-  });
+// ── the hub's page as the way back; a chat person's sign-in (tasks 4.4, 5.5; design D5, D9) ───────────────────────
+// The hub is this file: the provider sends the "browser" to `https://hub.example/signin`, the test reads where, and
+// hands the node what the page would hand on once the person went on (`deliver`, as the hub client does with a
+// `signin` frame). The page itself, and what it refuses to hand on, is tested in workerd (hub/test/hub.test.ts).
+describe("the hub's page as the way back, and a chat person's sign-in (tasks 4.4, 5.5)", () => {
+  const SAM_CHAT = 'slack:U0SAM';
+  const hubOf = (n: TestNode): HubPage => hubPage('wss://hub.example', n.name, { now });
+  /** The address a sign-in hands out, when it does. */
+  function opened(): { url: Promise<URL>; open: (u: URL) => void } {
+    let open!: (u: URL) => void;
+    const url = new Promise<URL>((resolve) => (open = resolve));
+    return { url, open };
+  }
+  /** The person's browser as far as the hub's page: what the provider sent there, as the page reads it. */
+  async function atHubPage(idp: FakeIdp, url: URL): Promise<SignInAnswer> {
+    const res = await idp.fetch(url, { redirect: 'manual' });
+    const to = new URL(res.headers.get('location')!);
+    assert.equal(`${to.origin}${to.pathname}`, 'https://hub.example/signin', 'the one address every node shares');
+    const answer = parseSignInAnswer(Object.fromEntries(to.searchParams));
+    assert.ok(answer, 'an answer the page hands on');
+    return answer;
+  }
+  /** A sign-in begun for `forWho` over the hub's page: its outcome, and the answer waiting at the page. */
+  async function begun(n: TestNode, page: HubPage, forWho: string, idp = idpBluefin): Promise<{ out: Promise<Outcome>; answer: SignInAnswer; url: URL }> {
+    const o = opened();
+    const out = signIn('bluefin', page.redirect, deps(n, { for: forWho, open: o.open }));
+    const url = await o.url;
+    return { out, url, answer: await atHubPage(idp, url) };
+  }
+  const filesOf = (n: TestNode): string[] => (existsSync(signinsDir(n.dir, 'bluefin')) ? readdirSync(signinsDir(n.dir, 'bluefin')).sort() : []);
 
-  test('a bad orgs.json fails the load and names it', async () => {
-    const vm = node('vm');
-    writeFileSync(orgsPath(vm.dir), '{"bluefin": ');
-    await assert.rejects(readContexts({ dir: vm.dir, rules: true, log }), new RegExp(`^Error: ${orgsPath(vm.dir)} is not a valid orgs.json: it is not JSON`));
-    writeFileSync(orgsPath(vm.dir), JSON.stringify({ bluefin: { entry: { ...idpBluefin.entry, issuer: 'http://id.bluefin.example' }, from: 'file', at: new Date(T0).toISOString(), by: OWEN } }));
-    await assert.rejects(readContexts({ dir: vm.dir, rules: true, log }), (e: Error) => e.message.includes(orgsPath(vm.dir)) && /`issuer`/.test(e.message));
-    writeFileSync(orgsPath(vm.dir), JSON.stringify({ harbor: { entry: idpBluefin.entry, from: 'file', at: new Date(T0).toISOString(), by: OWEN } }));
-    await assert.rejects(readContexts({ dir: vm.dir, rules: true, log }), /`harbor` holds the entry of `bluefin`/);
-  });
-
-  test('Scenario: Rules off — RULES unset and Owen joins on vm: refused before a browser opens, naming RULES=1, and vm holds no organisation', async () => {
-    const vm = node('vm');
-    const r = await join(fromHub('bluefin'), viaLoopback(), deps(vm, { rules: false }));
-    assert.equal(r.ok, false);
-    assert.match(!r.ok ? r.why : '', /RULES=1/);
-    assert.deepEqual(events, [], 'nothing shown, no browser');
-    assert.deepEqual(directory.asked, []);
-    assert.deepEqual(readdirSync(vm.dir), []);
-    assert.equal((await signIn('bluefin', viaLoopback(), deps(vm, { rules: false }))).ok, false);
-  });
-
-  test('Scenario: Rules turned off later — vm counts no organisation and says so once in its log; nothing is deleted, and with RULES=1 the context is as it was', async () => {
-    const vm = node('vm');
-    await joined(vm, fromHub('bluefin'), idpBluefin, OWEN);
-    const was = await contexts(vm);
-    lines = [];
-    assert.deepEqual(await readContexts({ dir: vm.dir, rules: false, log }), []);
-    assert.equal(lines.length, 1);
-    assert.match(lines[0]!, /^RULES is off: this node counts none of its organisations \(bluefin\) until RULES=1; nothing is deleted\.$/);
-    assert.deepEqual(readdirSync(vm.dir).sort(), ['orgs.json', 'signins']);
-    assert.equal(signInsOf('bluefin', { dir: vm.dir }).length, 1);
-    assert.deepEqual(await contexts(vm), was);
-  });
-});
-
-// ── 6.2 join ────────────────────────────────────────────────────────────────────────────────────
-
-describe('join (task 6.2)', () => {
-  test('Scenario: A new machine — vm shows the entry\'s six fields, its id and "from hub.example" before the browser opens, and pins the entry once the proof of Owen\'s sign-in verified', async () => {
-    const vm = node('vm');
-    const r = await joined(vm, fromHub('bluefin'), idpBluefin, OWEN);
-    const id = await orgId(idpBluefin.entry);
-    const e = idpBluefin.entry;
-    assert.deepEqual(events, [
-      'say The organisation bluefin, from hub.example:',
-      'say   name         bluefin',
-      `say   issuer       ${e.issuer}`,
-      'say   clientId     aven-nodes',
-      'say   operators    operators',
-      'say   groupsClaim  groups',
-      'say   signInHours  12',
-      `say   id           ${id}`,
-      `say Signing in at ${new URL(e.issuer).host}: the browser opens there.`,
-      'open',
-    ]);
-    assert.deepEqual(directory.asked, ['/orgs/bluefin']);
-    assert.deepEqual(pinned(vm), { bluefin: { entry: e, from: HUB, at: new Date(T0).toISOString(), by: OWEN } });
-    assert.equal(r.ok && r.id, id);
-  });
-
-  test('the sign-in file, then the pin with its time, in that order; no rule written', async () => {
-    const vm = node('vm');
-    const { calls } = await touched(vm.dir, () => joined(vm, fromHub('bluefin'), idpBluefin, OWEN));
-    const renames = calls.filter((c) => c.startsWith('renameSync')).map((c) => c.split(' ')[2]!);
-    assert.equal(renames.length, 2);
-    assert.match(renames[0]!, /\/signins\/bluefin\/[A-Za-z0-9_-]{43}\.json$/);
-    assert.equal(renames[1], orgsPath(vm.dir));
-    assert.equal(existsSync(pathJoin(vm.dir, 'rules.jsonl')), false);
-  });
-
-  test('Scenario: Before the bot ever ran — the sign-in and the pin are written, and the bot reads them at its first start', async () => {
-    const vm = node('vm');
+  test("Scenario: A machine without a browser — the address returns to the hub's page with a state that names the node; the answer the hub hands over completes the sign-in with the node's own verifier", async () => {
     const server = node('server');
-    await joined(server, fromHub('bluefin'), idpBluefin, MIRA);
-    await joined(vm, fromHub('bluefin'), idpBluefin, OWEN);
-    const [ctx] = await contexts(vm);
-    assert.deepEqual([ctx!.name, ctx!.id, ctx!.by], ['bluefin', await orgId(idpBluefin.entry), OWEN]);
-    assert.ok((await asks(server, 'bluefin', vm, OWEN)).ok);
-  });
-
-  test('a directory that holds no such name, serves a bad entry or another name\'s, joins nothing', async () => {
-    const vm = node('vm');
-    for (const [name, entry, why] of [
-      ['caldora', undefined, /holds no organisation caldora/],
-      ['bluefin', { ...idpBluefin.entry, issuer: 'http://id.bluefin.example' }, /serves an entry for bluefin that is refused: .*`issuer`/],
-      ['bluefin', idpHarbor.entry, /answered for bluefin with the entry of harbor/],
-    ] as const) {
-      if (entry) directory.entries.set(name, entry as OrgEntry);
-      const r = await join(fromHub(name), viaLoopback(), deps(vm));
-      assert.match(!r.ok ? r.why : '', why);
-    }
-    const bad = await join(fromHub('session'), viaLoopback(), deps(vm));
-    assert.match(!bad.ok ? bad.why : '', /begins a rule's text form/);
-    assert.deepEqual(readdirSync(vm.dir), []);
-    assert.ok(!events.includes('open'));
-  });
-
-  test('a directory\'s answer over 16 KiB is not read: by its declared length, or cut off as it streams with none declared', async () => {
-    const vm = node('vm');
-    const huge = JSON.stringify({ ...idpBluefin.entry, pad: 'x'.repeat(64 * 1024) });
-    let pulled = 0;
-    const streamed = (): Response =>
-      new Response(new ReadableStream<Uint8Array>({
-        pull(c) {
-          pulled += 1;
-          c.enqueue(new TextEncoder().encode('x'.repeat(4096)));
-        },
-      }), { status: 200, headers: { 'content-type': 'application/json' } });
-    for (const answer of [() => new Response(huge, { status: 200, headers: { 'content-type': 'application/json', 'content-length': String(huge.length) } }), streamed]) {
-      const r = await join(fromHub('bluefin'), viaLoopback(), deps(vm, { fetch: async () => answer() }));
-      assert.match(!r.ok ? r.why : '', /answered for bluefin with more than 16 KiB/);
-    }
-    assert.ok(pulled > 0 && pulled < 16, `the endless body was dropped after ${pulled} chunks`);
-    assert.deepEqual(readdirSync(vm.dir), []);
-    assert.ok(!events.includes('open'));
-  });
-
-  test('a hub without TLS joins nothing and is not asked: an entry is read only from an https directory (R1)', async () => {
-    const vm = node('vm');
-    let fetched = 0;
-    for (const hub of ['ws://hub.example', 'http://hub.example']) {
-      const r = await join({ hub, name: 'bluefin' }, viaLoopback(), deps(vm, { fetch: (i, init) => (fetched++, fetchAll(i, init)) }));
-      assert.deepEqual(r, { ok: false, why: 'The directory of hub.example is not served over TLS: an entry is read only from an https directory, or joined from its file.' });
-    }
-    assert.equal(fetched, 0);
-    assert.deepEqual(events, []);
-    assert.deepEqual(readdirSync(vm.dir), []);
-  });
-
-  test('A pin is final, with two terminals: a leave while a join waits stays done, and the join pins its own beside what is there now', async () => {
-    const laptop = node('laptop');
-    await joined(laptop, fromHub('harbor'), idpHarbor, 'owen@harbor.example');
-    t = T0 + H;
-    let left: ReturnType<typeof leave> | undefined;
-    idpBluefin.signInAs(OWEN);
-    const r = await join(fromHub('bluefin'), viaLoopback(), deps(laptop, {
-      open: (url) => {
-        left = leave('harbor', { dir: laptop.dir, log }); // `aven logout harbor`, in another terminal
-        browse(url).catch(() => {});
-      },
-    }));
+    await joined(server, idpBluefin, OWEN);
+    const page = hubOf(server);
+    assert.equal(page.uri, 'https://hub.example/signin');
+    idpBluefin.signInAs(MIRA);
+    const { out, url, answer } = await begun(server, page, SAM_CHAT);
+    assert.equal(url.searchParams.get('redirect_uri'), 'https://hub.example/signin');
+    assert.equal(url.searchParams.get('prompt'), 'login', 'a fresh authentication, as at the command line');
+    assert.match(answer.state, SIGNIN_STATE_RE);
+    assert.equal(signInNode(answer.state), 'server', 'the page reads whose connection to hand it to');
+    assert.equal(page.deliver(answer), true);
+    const r = await out;
     ok(r);
-    assert.deepEqual(left, { ok: true });
-    assert.deepEqual(Object.keys(pinned(laptop)), ['bluefin'], 'harbor stays gone: its old pin, and the rules of its old stay, do not come back');
-    assert.equal(existsSync(signinsDir(laptop.dir, 'harbor')), false);
-    // a join of another organisation meanwhile keeps its pin
-    const vm = node('vm');
-    const r2 = await join(fromHub('bluefin'), viaLoopback(), deps(vm, {
-      open: (url) =>
-        void (async () => {
-          await joined(vm, fromHub('harbor'), idpHarbor, 'owen@harbor.example');
-          await browse(url);
-        })().catch(() => {}),
-    }));
-    ok(r2);
-    assert.deepEqual(Object.keys(pinned(vm)).sort(), ['bluefin', 'harbor']);
-    assert.deepEqual([signInsOf('bluefin', { dir: vm.dir }).length, signInsOf('harbor', { dir: vm.dir }).length], [1, 1]);
+    assert.deepEqual([r.ok && r.org, r.ok && r.person, r.ok && r.until], ['bluefin', MIRA, T0 + 12 * H]);
+    // Nothing listened on the node for it: no loopback port was opened.
+    assert.ok(!lines.some((l) => l.includes(String(SIGNIN_PORT))));
   });
 
-  test('A pin is final, with two terminals: a join of the same name that pinned first stands, and the later one is refused and keeps nothing', async () => {
-    const vm = node('vm');
-    let first: Outcome | undefined;
-    let kept: string | undefined;
-    const signinFile = pathJoin(signinsDir(vm.dir, 'bluefin'), `${createHash('sha256').update(`cli\n${OWEN}`).digest('base64url')}.json`);
-    const later = await join(fromHub('bluefin'), viaLoopback(), deps(vm, {
-      open: (url) =>
-        void (async () => {
-          first = await join(fromFile(idpBluefin.entry), viaLoopback(), deps(vm));
-          kept = readFileSync(signinFile, 'utf8');
-          await browse(url);
-        })().catch(() => {}),
-    }));
-    assert.ok(first?.ok);
-    assert.match(!later.ok ? later.why : '', /^This node holds bluefin already, pinned to /);
-    assert.equal(pinned(vm).bluefin!.from, 'file');
-    assert.equal(readFileSync(signinFile, 'utf8'), kept, 'the first join\'s sign-in, untouched');
-    assert.deepEqual(readdirSync(signinsDir(vm.dir, 'bluefin')), [signinFile.split('/').pop()]);
-  });
-
-  describe('the model\'s stories', () => {
-    // The story, and the requirement's scenario that says the same.
-    for (const name of ['pinnedOnceTest', 'Scenario: The directory changes later — the directory comes to name id.eve.example after laptop pinned Bluefin\'s issuer, and Owen signs in on laptop again: the sign-in goes to the pinned issuer, and no request reaches the directory']) test(name, async () => {
-      // init: laptop holds bluefin, pinned to idpBluefin, Owen signed in there
-      const laptop = node('laptop');
-      await joined(laptop, fromHub('bluefin'), idpBluefin, OWEN);
-      // hubRedirect("bluefin", "idpEve")
-      directory.entries.set('bluefin', idpEve.entry);
-      directory.asked = [];
-      const eveAsked = idpEve.requests.authorize.length;
-      // signIn("laptop", "owen", "bluefin")
-      t = T0 + H;
-      await signedIn(laptop, 'bluefin', idpBluefin, OWEN);
-      // expect pinOf("laptop", "bluefin") == "idpBluefin", and no sign-in on laptop by idpEve
-      assert.equal(pinned(laptop).bluefin!.entry.issuer, idpBluefin.issuer);
-      assert.deepEqual(directory.asked, [], 'no request reaches the directory');
-      assert.equal(idpEve.requests.authorize.length, eveAsked);
-      const ctx = await ctxOf(laptop, 'bluefin');
-      for (const s of signInsOf('bluefin', { dir: laptop.dir })) assert.equal(s.until, T0 + 13 * H);
-      assert.equal(claimsOf(proofFor(ctx, OWEN, { dir: laptop.dir, now })!.proof.first).iss, idpBluefin.issuer);
-    });
-
-    for (const name of ['rejoinTest', 'Scenario: Joining again — Owen asks laptop, which holds bluefin, to join bluefin: refused with a sentence that names the pinned issuer, and nothing changes']) test(name, async () => {
-      const laptop = node('laptop');
-      await joined(laptop, fromHub('bluefin'), idpBluefin, OWEN);
-      const before = readFileSync(orgsPath(laptop.dir), 'utf8');
-      // hubRedirect("bluefin", "idpEve")
-      directory.entries.set('bluefin', idpEve.entry);
-      directory.asked = [];
-      events = [];
-      // join("laptop", "owen", "bluefin", false, "idpBluefin").fail()
-      const r = await join(fromHub('bluefin'), viaLoopback(), deps(laptop));
-      assert.equal(r.ok, false);
-      assert.match(!r.ok ? r.why : '', new RegExp(`^This node holds bluefin already, pinned to ${idpBluefin.issuer.replace(/[.]/g, '\\.')} on `));
-      assert.deepEqual(directory.asked, []);
-      assert.deepEqual(events, []);
-      assert.equal(readFileSync(orgsPath(laptop.dir), 'utf8'), before);
-      // nor with its own entry file
-      const again = await join(fromFile(idpBluefin.entry), viaLoopback(), deps(laptop));
-      assert.match(!again.ok ? again.why : '', /holds bluefin already/);
-    });
-
-    for (const name of ['directLoginTest', 'Scenario: A lying directory is not asked — Owen joins vm with Bluefin\'s own entry file while the directory names id.eve.example: vm pins Bluefin\'s issuer, its proofs verify on server, and the directory saw no request']) test(name, async () => {
-      const server = node('server');
-      const vm = node('vm');
-      await joined(server, fromHub('bluefin'), idpBluefin, MIRA);
-      // hubRedirect("bluefin", "idpEve")
-      directory.entries.set('bluefin', idpEve.entry);
-      directory.asked = [];
-      // join("vm", "owen", "bluefin", true, "idpBluefin")
-      const source = fromFile(idpBluefin.entry);
-      events = [];
-      await joined(vm, source, idpBluefin, OWEN);
-      // expect pinOf("vm", "bluefin") == "idpBluefin" and accepts("server", "bluefin", "vm")
-      assert.equal(pinned(vm).bluefin!.entry.issuer, idpBluefin.issuer);
-      assert.equal(pinned(vm).bluefin!.from, 'file');
-      assert.equal(events[0], `say The organisation bluefin, from the file ${(source as { file: string }).file}:`);
-      assert.ok((await asks(server, 'bluefin', vm, OWEN)).ok);
-      assert.deepEqual(directory.asked, [], 'the directory saw no request');
-    });
-
-    test('lyingHubTest', async () => {
-      // its first step: a newcomer is shown, and pins, what the directory says
-      const server = node('server');
-      const vm = node('vm');
-      await joined(server, fromHub('bluefin'), idpBluefin, MIRA);
-      // hubRedirect("bluefin", "idpEve")
-      directory.entries.set('bluefin', idpEve.entry);
-      events = [];
-      // join("vm", "owen", "bluefin", false, "idpBluefin")
-      await joined(vm, fromHub('bluefin'), idpEve, OWEN);
-      // expect pinOf("vm", "bluefin") == "idpEve" and not(accepts("server", "bluefin", "vm"))
-      assert.ok(events.includes(`say   issuer       ${idpEve.issuer}`), 'the entry shown is the one pinned');
-      assert.equal(pinned(vm).bluefin!.entry.issuer, idpEve.issuer);
-      const v = await asks(server, 'bluefin', vm, OWEN);
-      assert.equal(v.ok, false);
-      // nor in the real organisation's name
-      const proof = proofFor(await ctxOf(vm, 'bluefin'), OWEN, { dir: vm.dir, now })!.proof;
-      const realId = (await ctxOf(server, 'bluefin')).id;
-      const v2 = await proven({ org: realId, proof, presenterKey: vm.key }, { pins: [idpBluefin.entry], keys: keysOf(fetchAll, now), now: t });
-      assert.equal(v2.ok, false);
-    });
-  });
-});
-
-// ── 6.3 leave ───────────────────────────────────────────────────────────────────────────────────
-
-describe('leave (task 6.3)', () => {
-  test('Scenario: Leaving and joining again — the second join shows the entry afresh and pins it with a new time', async () => {
-    const laptop = node('laptop');
-    await joined(laptop, fromHub('bluefin'), idpBluefin, OWEN);
-    await joined(laptop, fromHub('harbor'), idpHarbor, 'owen@harbor.example');
-    t = T0 + H;
-    assert.deepEqual(leave('harbor', { dir: laptop.dir, log }), { ok: true });
-    assert.deepEqual(Object.keys(pinned(laptop)), ['bluefin']);
-    assert.equal(existsSync(signinsDir(laptop.dir, 'harbor')), false);
-    assert.equal(signInsOf('bluefin', { dir: laptop.dir }).length, 1, 'the other context is untouched');
-    t = T0 + 2 * H;
-    events = [];
-    await joined(laptop, fromHub('harbor'), idpHarbor, 'owen@harbor.example');
-    assert.equal(events[0], 'say The organisation harbor, from hub.example:');
-    assert.equal(pinned(laptop).harbor!.at, new Date(T0 + 2 * H).toISOString());
-  });
-
-  test('the last organisation left takes orgs.json with it: the node is as if it never joined', async () => {
-    const vm = node('vm');
-    await joined(vm, fromHub('bluefin'), idpBluefin, OWEN);
-    assert.deepEqual(leave('bluefin', { dir: vm.dir, log }), { ok: true });
-    assert.deepEqual(readdirSync(vm.dir), ['signins']);
-    assert.deepEqual(await contexts(vm), []);
-    assert.match(lines.at(-1)!, /^organisation bluefin left/);
-  });
-
-  test('Scenario: An interrupted leave — stopped after the sign-ins and before the pin: the node still holds harbor with nobody signed in, and leaving again completes', async () => {
-    const laptop = node('laptop');
-    await joined(laptop, fromHub('harbor'), idpHarbor, 'owen@harbor.example');
-    rmSync(signinsDir(laptop.dir, 'harbor'), { recursive: true }); // what leave does first, and then the stop
-    const [ctx] = await contexts(laptop);
-    assert.equal(ctx!.name, 'harbor');
-    assert.deepEqual(signInsOf('harbor', { dir: laptop.dir }), []);
-    assert.equal(proofFor(ctx!, undefined, { dir: laptop.dir, now }), undefined);
-    assert.deepEqual(leave('harbor', { dir: laptop.dir, log }), { ok: true });
-    assert.deepEqual(await contexts(laptop), []);
-  });
-
-  test('the sign-ins, then the pin: leave deletes signins/<org>/ before it writes orgs.json', async () => {
-    const laptop = node('laptop');
-    await joined(laptop, fromHub('bluefin'), idpBluefin, OWEN);
-    await joined(laptop, fromHub('harbor'), idpHarbor, 'owen@harbor.example');
-    const { result, calls } = await touched(laptop.dir, () => leave('harbor', { dir: laptop.dir, log }));
-    assert.deepEqual(result, { ok: true });
-    const signInsAt = calls.indexOf(`rmSync ${signinsDir(laptop.dir, 'harbor')}`);
-    const pinAt = calls.findIndex((c) => c.startsWith('renameSync ') && c.endsWith(` ${orgsPath(laptop.dir)}`));
-    assert.ok(signInsAt >= 0 && pinAt > signInsAt, calls.join('\n'));
-  });
-
-  test('a leave while a sign-in at the command line waits: the sign-in keeps nothing, and the node stays out', async () => {
+  test('One provider set-up for every node: two nodes on one hub share the address, and each takes only the answer of its own state', async () => {
     const server = node('server');
-    await joined(server, fromHub('bluefin'), idpBluefin, MIRA);
-    idpBluefin.signInAs(SAM);
-    const r = await signIn('bluefin', viaLoopback(), deps(server, {
-      open: (url) => {
-        leave('bluefin', { dir: server.dir, log }); // `aven logout bluefin`, in another terminal
-        browse(url).catch(() => {});
-      },
-    }));
-    assert.deepEqual(r, { ok: false, why: 'This node left bluefin while the sign-in waited: nothing is kept.' });
-    assert.deepEqual(readdirSync(server.dir), ['signins']);
-    assert.deepEqual(readdirSync(signinsDir(server.dir)), []);
-  });
-
-  test('leaving an organisation the node does not hold is refused', () => {
     const vm = node('vm');
-    assert.deepEqual(leave('bluefin', { dir: vm.dir, log }), { ok: false, why: 'This node holds no organisation bluefin.' });
+    await joined(server, idpBluefin, OWEN);
+    await joined(vm, idpBluefin, OWEN);
+    const pages = { server: hubOf(server), vm: hubOf(vm) };
+    assert.equal(pages.server.uri, pages.vm.uri);
+    const a = await begun(server, pages.server, SAM_CHAT);
+    const b = await begun(vm, pages.vm, 'web:mira@home.example');
+    assert.deepEqual([signInNode(a.answer.state), signInNode(b.answer.state)], ['server', 'vm']);
+    assert.equal(pages.vm.deliver(a.answer), false, 'a state another node issued');
+    assert.equal(pages.server.deliver(a.answer), true);
+    assert.equal(pages.vm.deliver(b.answer), true);
+    ok(await a.out);
+    ok(await b.out);
   });
 
-  test('a name that is no organisation\'s (.., ., an empty one, a path) is refused before anything is deleted, and so is one the node does not hold (constructor)', async () => {
-    const laptop = node('laptop');
-    await joined(laptop, fromHub('bluefin'), idpBluefin, OWEN);
-    writeFileSync(pathJoin(laptop.dir, 'state.json'), '{}\n');
-    const snapshot = (): string =>
-      JSON.stringify([readdirSync(laptop.dir).sort(), readdirSync(signinsDir(laptop.dir)), readdirSync(signinsDir(laptop.dir, 'bluefin')), readFileSync(orgsPath(laptop.dir), 'utf8')]);
-    const was = snapshot();
-    events = [];
-    for (const name of ['..', '../..', '.', '', 'bluefin/../..', '/', 'Bluefin']) {
-      const r = leave(name, { dir: laptop.dir, log });
-      assert.match(!r.ok ? r.why : '', /^Nothing left: the name `.*` is not 1 to 32 of a-z, 0-9 and -\.$/, name);
-      const s = await signIn(name, viaLoopback(), deps(laptop));
-      assert.match(!s.ok ? s.why : '', /^Nothing signed in: the name /, name);
-      assert.deepEqual(signInsOf(name, { dir: laptop.dir }), []);
-      assert.throws(() => signinsDir(laptop.dir, name), /^Error: No sign-ins are kept under /);
+  test('Scenario: Another address in the organisation, and Somebody else follows the address — the sign-in is kept for the chat person who started it, under the account that completed it, and the log line names both', async () => {
+    const server = node('server');
+    await joined(server, idpBluefin, OWEN);
+    const page = hubOf(server);
+    idpBluefin.signInAs(MIRA); // whoever completes it: Sam under another address, or Mira who followed his
+    const { out, answer } = await begun(server, page, SAM_CHAT);
+    page.deliver(answer);
+    const r = await out;
+    assert.equal(r.ok && r.person, MIRA);
+    const kept = signInsOf('bluefin', { dir: server.dir, now }).find((s) => s.for === SAM_CHAT);
+    assert.deepEqual([kept?.person, kept?.until], [MIRA, T0 + 12 * H]);
+    assert.ok(filesOf(server).includes(`${signInDigest(SAM_CHAT, MIRA)}.json`), 'under the chat identity, whatever account it names');
+    assert.equal(signInDigest(SAM_CHAT, MIRA), signInDigest(SAM_CHAT, OWEN));
+    assert.ok(lines.some((l) => new RegExp(`^organisation bluefin: ${MIRA} signed in for ${SAM_CHAT}, sign-in [0-9a-f]{8}, until `).test(l)), lines.join('\n'));
+    // Toward other nodes Sam's asks carry that proof and name that account (R2, on an honest node).
+    const ctx = ctxOf(server, 'bluefin');
+    assert.equal(proofFor(ctx, SAM_CHAT, { dir: server.dir, now })?.person, MIRA);
+    assert.equal(proofFor(ctx, 'slack:U0NORA', { dir: server.dir, now })?.person, undefined, 'another chat person is nobody of the organisation');
+  });
+
+  test("Scenario: Signing in as another account — a chat person's later sign-in takes the earlier one's place; the machine's user keeps one per account", async () => {
+    const server = node('server');
+    await joined(server, idpBluefin, OWEN);
+    const page = hubOf(server);
+    const before = filesOf(server);
+    for (const account of [OWEN, MIRA]) {
+      idpBluefin.signInAs(account);
+      t += MIN;
+      const { out, answer } = await begun(server, page, SAM_CHAT);
+      page.deliver(answer);
+      ok(await out);
     }
-    // a valid name that only a plain object's prototype holds
-    assert.deepEqual(leave('constructor', { dir: laptop.dir, log }), { ok: false, why: 'This node holds no organisation constructor.' });
-    assert.deepEqual(await signIn('constructor', viaLoopback(), deps(laptop)), { ok: false, why: 'This node holds no organisation constructor: its operator joins it first.' });
-    assert.equal(snapshot(), was);
-    assert.ok(!lines.some((l) => / left: /.test(l)));
-    assert.ok(!events.includes('open'));
+    assert.equal(filesOf(server).length, before.length + 1, 'one file for the chat person');
+    assert.deepEqual(signInsOf('bluefin', { dir: server.dir, now }).filter((s) => s.for === SAM_CHAT).map((s) => s.person), [MIRA]);
+    // On the machine itself, two accounts are two people (two at one command line).
+    idpBluefin.signInAs(MIRA);
+    const m = await begun(server, page, MACHINE);
+    page.deliver(m.answer);
+    ok(await m.out);
+    assert.deepEqual(machineUsers(ctxOf(server, 'bluefin'), { dir: server.dir, now }), [MIRA, OWEN]);
+    assert.equal(commandLineSigner(ctxOf(server, 'bluefin'), { dir: server.dir, now }), undefined, 'several: the machine acts for nobody');
   });
 
-  test('leaveNeedsTheOperatorTest', async () => {
-    // init: server holds bluefin, Mira (its operator) signed in at its command line
+  test('Scenario: Too late — a code that arrives after the ten minutes keeps nothing, and after a restart nothing waits for it', async () => {
     const server = node('server');
-    await joined(server, fromHub('bluefin'), idpBluefin, MIRA);
-    // leave("server", "sam", "bluefin").fail(): Sam is no operator of server. Leaving is the command line's on the
-    // node's machine, and nothing else may reach it: no chat verb, no ask from another node. An allow-list of the
-    // modules that can reach `leave` or `join` (a named import of either, a namespace import, a re-export, or a
-    // dynamic import of this module): the command line's module only (src/avencli.ts: `aven login`, `aven logout`).
-    const src = new URL('../', import.meta.url).pathname;
-    const reference = /(?:import|export)\s+(?!type\s)([^'";]*?)\s*from\s*['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/g;
-    const reaching = readdirSync(src, { recursive: true, encoding: 'utf8' })
-      .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && f !== 'org/node.ts')
-      .filter((f) =>
-        [...readFileSync(pathJoin(src, f), 'utf8').matchAll(reference)].some((m) => {
-          const spec = m[2] ?? m[3]!;
-          if (posix.normalize(posix.join(dirname(f), spec)) !== 'org/node.js') return false;
-          return m[3] !== undefined || /\*|\b(leave|join)\b/.test(m[1]!);
-        }),
-      );
-    assert.deepEqual(reaching, ['avencli.ts']);
-    assert.deepEqual(Object.keys(pinned(server)), ['bluefin']);
-    assert.deepEqual(signInsOf('bluefin', { dir: server.dir }).map((s) => s.person), [MIRA]);
+    await joined(server, idpBluefin, OWEN);
+    const page = hubOf(server);
+    const before = filesOf(server);
+    const { out, answer } = await begun(server, page, SAM_CHAT);
+    t += SIGNIN_WAIT_MS;
+    page.deliver(answer);
+    const r = await out;
+    assert.deepEqual([r.ok, !r.ok && r.why], [false, EXPIRED]);
+    assert.deepEqual(filesOf(server), before);
+    assert.ok(lines.includes(`organisation bluefin: a sign-in for ${SAM_CHAT} failed: ${EXPIRED}`));
+    // The bot restarted while one waited: its page is a new one, and the old state is nobody's.
+    t = T0;
+    const again = await begun(server, hubOf(server), SAM_CHAT);
+    assert.equal(hubOf(server).deliver(again.answer), false);
+    assert.deepEqual(filesOf(server), before);
+  });
+
+  test('Scenario: The same answer twice — a state works once', async () => {
+    const server = node('server');
+    await joined(server, idpBluefin, OWEN);
+    const page = hubOf(server);
+    const { out, answer } = await begun(server, page, SAM_CHAT);
+    assert.equal(page.deliver(answer), true);
+    assert.equal(page.deliver(answer), false);
+    ok(await out);
+    const kept = readFileSync(pathJoin(signinsDir(server.dir, 'bluefin'), `${signInDigest(SAM_CHAT, OWEN)}.json`), 'utf8');
+    t += MIN;
+    assert.equal(page.deliver(answer), false);
+    assert.equal(readFileSync(pathJoin(signinsDir(server.dir, 'bluefin'), `${signInDigest(SAM_CHAT, OWEN)}.json`), 'utf8'), kept);
+  });
+
+  test("Scenario: A code for somebody else's sign-in — a state the node did not issue reaches nothing, and somebody else's code behind the right state fails the exchange; the sign-in that waits is not spent by the first", async () => {
+    const vm = node('vm');
+    await joined(vm, idpBluefin, OWEN);
+    const page = hubOf(vm);
+    const before = filesOf(vm);
+    const { out, url, answer } = await begun(vm, page, SAM_CHAT);
+    // Eve's own code, from her own request at the same provider, with a state of her making.
+    idpBluefin.signInAs(MIRA);
+    const hers = new URL(url);
+    hers.searchParams.set('code_challenge', 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM');
+    hers.searchParams.set('state', `vm.${'e'.repeat(43)}`);
+    const eve = await atHubPage(idpBluefin, hers);
+    assert.equal(page.deliver(eve), false, 'not a state this node issued');
+    assert.equal(page.deliver({ state: `vm.${'x'.repeat(43)}`, code: answer.code! }), false);
+    // With the state of the sign-in that waits (she saw the address), her code is not the one its verifier made.
+    assert.equal(page.deliver({ state: answer.state, code: eve.code! }), true);
+    const r = await out;
+    assert.equal(r.ok, false);
+    assert.match(!r.ok ? r.why : '', /^The sign-in to bluefin did not verify: /);
+    assert.deepEqual(filesOf(vm), before);
+    for (const secret of [eve.code!, answer.code!]) assert.ok(!lines.some((l) => l.includes(secret)), 'no line carries a code');
+  });
+
+  test("The provider's refusal and its name travel as they came: an error ends the sign-in in a sentence, an `iss` that is the issuer's is accepted, another one is not", async () => {
+    const server = node('server');
+    await joined(server, idpBluefin, OWEN);
+    const page = hubOf(server);
+    const a = await begun(server, page, SAM_CHAT);
+    page.deliver({ state: a.answer.state, error: 'access_denied' });
+    assert.deepEqual(await a.out, { ok: false, why: 'The provider of bluefin refused the sign-in (access_denied).' });
+    const b = await begun(server, page, SAM_CHAT);
+    page.deliver({ ...b.answer, iss: idpBluefin.issuer });
+    ok(await b.out);
+    const c = await begun(server, page, SAM_CHAT);
+    page.deliver({ ...c.answer, iss: idpEve.issuer });
+    const r = await c.out;
+    assert.equal(r.ok, false, 'an answer that names another issuer');
+  });
+
+  test('A sign-in that is abandoned or times out takes no answer; over TLS only', async () => {
+    const page = hubPage('wss://hub.example/connect', 'server', { now });
+    assert.equal(page.uri, 'https://hub.example/signin', 'whatever path the hub is dialled at');
+    assert.equal(hubPage('https://hub.example', 'server').uri, 'https://hub.example/signin');
+    for (const clear of ['ws://hub.example', 'http://hub.example', 'ws://127.0.0.1:8787']) assert.throws(() => hubPage(clear, 'server'), /not reached over TLS: a sign-in comes back through a hub's page over https only/);
+    const cb = await page.redirect();
+    assert.deepEqual([cb.uri, cb.statePrefix], ['https://hub.example/signin', 'server.']);
+    const state = `server.${'r'.repeat(43)}`;
+    const waits = cb.receive(state, now() + SIGNIN_WAIT_MS);
+    cb.close();
+    await assert.rejects(waits, new Error(ABANDONED));
+    assert.equal(page.deliver({ state, code: 'c0de' }), false);
+    cb.close(); // twice is nothing
+    // Its own clock ends a wait nobody answered (a real timer here: one that is due at once).
+    const late = (await page.redirect()).receive(`server.${'s'.repeat(43)}`, now());
+    await assert.rejects(late, new Error(EXPIRED));
+    assert.equal(page.deliver({ state: `server.${'s'.repeat(43)}`, code: 'c0de' }), false);
+  });
+
+  test("A sign-in over the hub's page is kept for the person who started it, and moves nothing of the node: orgs.json is as it was", async () => {
+    const server = node('server');
+    holds(server, idpBluefin);
+    const was = readFileSync(orgsPath(server.dir), 'utf8');
+    const page = hubOf(server);
+    const o = opened();
+    idpBluefin.signInAs(OWEN);
+    const out = signIn('bluefin', page.redirect, deps(server, { for: 'web:owen@home.example', open: o.open }));
+    page.deliver(await atHubPage(idpBluefin, await o.url));
+    ok(await out);
+    assert.deepEqual(signInsOf('bluefin', { dir: server.dir, now }).map((s) => [s.for, s.person]), [['web:owen@home.example', OWEN]]);
+    assert.equal(proofFor(ctxOf(server, 'bluefin'), 'web:owen@home.example', { dir: server.dir, now })?.person, OWEN);
+    assert.equal(readFileSync(orgsPath(server.dir), 'utf8'), was, 'a sign-in neither admits nor removes a node');
+  });
+
+  test("signOut deletes the sign-ins kept for one identity and nobody else's: a chat person's one, the machine's user's every account; the context stays", async () => {
+    const server = node('server');
+    await joined(server, idpBluefin, OWEN); // on the machine
+    await signedIn(server, 'bluefin', idpBluefin, MIRA); // a second account there
+    const page = hubOf(server);
+    for (const who of [SAM_CHAT, 'slack:U0NORA']) {
+      idpBluefin.signInAs(OWEN);
+      const { out, answer } = await begun(server, page, who);
+      page.deliver(answer);
+      ok(await out);
+    }
+    const kept = (): string[] => signInsOf('bluefin', { dir: server.dir, now }).map((s) => `${s.for} ${s.person}`).sort();
+    assert.deepEqual(kept(), [`cli ${MIRA}`, `cli ${OWEN}`, `slack:U0NORA ${OWEN}`, `${SAM_CHAT} ${OWEN}`]);
+    assert.deepEqual(signOut('bluefin', SAM_CHAT, { dir: server.dir, log }), { ok: true, people: [OWEN] });
+    assert.deepEqual(kept(), [`cli ${MIRA}`, `cli ${OWEN}`, `slack:U0NORA ${OWEN}`]);
+    assert.ok(lines.some((l) => new RegExp(`^organisation bluefin: ${OWEN} signed out for ${SAM_CHAT}, sign-in [0-9a-f]{8} deleted$`).test(l)));
+    assert.deepEqual(signOut('bluefin', SAM_CHAT, { dir: server.dir, log }), { ok: true, people: [] }, 'nothing left to sign out');
+    assert.deepEqual(signOut('bluefin', 'slack:U0EVE', { dir: server.dir, log }), { ok: true, people: [] });
+    // The machine's own chat tells nobody apart: its sign-out is every account's signed in there.
+    assert.deepEqual(signOut('bluefin', MACHINE, { dir: server.dir, log }), { ok: true, people: [MIRA, OWEN].sort() });
+    assert.deepEqual(kept(), [`slack:U0NORA ${OWEN}`]);
+    assert.deepEqual((contexts(server)).map((c) => c.name), ['bluefin'], 'the node stays in the organisation: only the command line leaves');
+    for (const bad of ['..', '', 'Blue Fin']) assert.equal(signOut(bad, SAM_CHAT, { dir: server.dir, log }).ok, false);
+    assert.deepEqual(signOut('harbor', SAM_CHAT, { dir: server.dir, log }), { ok: true, people: [] }, 'an organisation the node does not hold has nobody to sign out');
   });
 });

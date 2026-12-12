@@ -11,7 +11,7 @@ export const WEB_LACKS: Record<string, string> = {
   autofix: 'the autofix watcher posts its Fix button to Slack or Teams only (web-chat-driver 5.1)',
 };
 
-export function webHomeBullets(opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean } = {}): string[] {
+export function webHomeBullets(opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean; organisations?: readonly string[] } = {}): string[] {
   return [
     '• *Start a task* — post in a project\'s room: every top-level post starts a thread, no mention needed. Reply in the thread to continue; I remember the conversation.',
     '• *Ask privately* — each project has a 🔒 private conversation in the sidebar that only you see. Or type `/<your question>` anywhere: I answer where you are, for you alone.',
@@ -47,6 +47,12 @@ export function webHomeBullets(opts: { messaging?: boolean; outboundFiles?: bool
     ...(opts.writes
       ? [
           '• *Change a project\'s tools* — `/plug tool:tracker` plugs one of this node\'s tools into this room\'s project, `/unplug tool:tracker` takes it out and `/undo` takes back the project\'s last change; another project is named at the end (`/unplug tool:tracker from project:shop`, `/undo project:shop`), another node\'s tool as `tool:<node>/<name>` (`/plug tool:server/monitoring`). `/add project:<slug> [in context:<org>] repo:<repo> [repo:<repo> …] [plug tool:<name> …]` adds a project. A change the rules let you make is made at once; any other waits as a *🛠 Proposed change* card in the room until somebody who may make it presses *Apply* (or *Dismiss*; it expires after seven days) — except on another node\'s project (`project:<node>/<slug>`), where that node decides at once. Either way the answer is yours alone.',
+        ]
+      : []),
+    // The organisations the node holds (OpenSpec organisation-membership): signing in is the viewer's, the rest its operators'.
+    ...(opts.organisations?.length
+      ? [
+          `• *Organisations* — this node is in ${opts.organisations.map((o) => `\`${o}\``).join(', ')}; each lists its rooms in the sidebar. *Sign in* beside one, or \`/login <organisation>\`, signs you in there, so that other nodes know it is you who asks; \`/logout <organisation>\` signs you out, and \`/login\` alone says who you are in each. An operator joins or creates one with *Add organisation* in the sidebar, and admits or removes nodes there where the organisation's key is kept.`,
         ]
       : []),
     ...(opts.messaging

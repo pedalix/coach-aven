@@ -293,6 +293,7 @@ function compare(shape: Shape, operatorControls: boolean, now: number, mutate: (
     owner: () => '', // not read without RULES=1
     projectOrg: () => '',
     holds: () => false,
+    member: () => false,
     validSignIns: () => [],
     plugged: (p) => pluggedInto(proj(p.name)),
     risky: () => false,

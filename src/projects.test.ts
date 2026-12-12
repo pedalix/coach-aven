@@ -666,7 +666,7 @@ test('Not joined yet: a project of an organisation the node has not joined loads
     const reg = loadProjects(cfg, {});
     const lines = unjoined(reg, ['harbor']);
     assert.equal(lines.length, 1);
-    assert.match(lines[0]!, /project "alpha" is of the organisation "bluefin", which this node has not joined \(aven login bluefin\)/);
+    assert.match(lines[0]!, /project "alpha" is of the organisation "bluefin", which this node has not joined \(`aven org join`, or "Add organisation" in its web chat\)/);
     assert.deepEqual(unjoined(reg, ['bluefin', 'harbor']), []);
     writeFileSync(cfg, JSON.stringify(BASE));
     assert.deepEqual(unjoined(loadProjects(cfg, {}), []), []); // no project names one: nothing to say

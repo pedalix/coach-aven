@@ -3,15 +3,14 @@
 // projects config, state.json, journal of rules, record and `control/` door; its plane is `createPlane`'s, its link
 // rides the messaging runtime's LOCAL transport (runtime.ts `localNodes`), its catalogue, its requests' answers, its
 // host routes and its turn engine are built exactly as root.ts builds them (copied below, line for line, where root.ts
-// has no export to call). Its organisations are joined by the real `aven login` (avencli.ts) against fake identity
-// providers on loopback ports (src/fixtures/org/fakeprovider.ts), whose proofs every node verifies itself; its tools
-// are served by a fake MCP server on another loopback port.
+// has no export to call). Its organisations are created and joined by the real `aven org` and its people signed in by
+// the real `aven login` (avencli.ts) against fake identity providers on loopback ports (src/fixtures/org/fakeprovider.ts);
+// every node checks the admissions and the proofs itself; its tools are served by a fake MCP server on another
+// loopback port.
 //
 // What stands in for something that is not in one process, and why:
-//   - THE HUB. Its two parts here are fed by hand: its list of the organisation's nodes (`listed`, what the hub's
-//     `listed` frame carries), and its directory of organisations (`https://hub.example/orgs/<name>`, answered by the
-//     providers' `fetch` from a map a story may change, as a lying directory would). Envelopes travel on the runtime's
-//     local transport, as runtime.ts carries them between nodes of one process.
+//   - THE HUB. Its list of the organisation's nodes is fed by hand (`listed`, what the hub's `listed` frame carries), and
+//     envelopes travel on the runtime's local transport, as runtime.ts carries them between nodes of one process.
 //   - THE SANDBOX. A session's call goes through the real turn engine (`createTurnEngine` with the node's host router,
 //     its surface and the plane's authority, as root.ts builds it), so every tools/call passes turn.ts' own per-call
 //     seam (`checkCall`, a risky call's approval in the conversation included). What stands in is only what the engine
@@ -19,10 +18,11 @@
 //     `ask` calls the route the engine opened it with, one JSON-RPC message, as the CLI does (as
 //     src/fixtures/turn/authority.ts does over one node); and a chat driver that keeps what the turn posts.
 //   - THE COMMAND LINE. `aven allow|revoke` and `aven plug|unplug|undo|add` are the commands' own functions (runRules,
-//     runChange) through the node's `control/` door; `aven login|logout` are the real commands (`registerAvenCommands`
+//     runChange) through the node's `control/` door; `aven org …` and
+//     `aven login|logout` are the real commands (`registerAvenCommands`
 //     in a commander program), with every effect behind their `AvenDeps` as src/aven.test.ts drives them: the
 //     operator's confirmation is yes, the browser is the provider's own `browse` landing on the loopback listener,
-//     and the running bot is told through control.ts' own `request` — but for a login made before the node's bot
+//     and the running bot is told through control.ts' own `request` — but for a command run before the node's bot
 //     starts, which gets at once what that request answers after its five seconds when no bot takes it
 //     (`the bot is not running`, as aven.test.ts' `noBot`).
 import { readdirSync, readFileSync, statSync, writeFileSync, existsSync, mkdtempSync } from 'node:fs';
@@ -30,7 +30,6 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join as pathJoin } from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { Command } from 'commander';
 import { createCatalogue, type Catalogue } from '../../catalogue.js';
 import type { ConfigJson, HistoryLine } from '../../changes.js';
@@ -155,24 +154,18 @@ export async function startUpstream(): Promise<Upstream> {
   };
 }
 
-// ── the providers and the hub's directory ────────────────────────────────────────────────────────────────
-
-/** The hub every node of the stories is on; its directory is `https://hub.example/orgs/<name>`, answered in-process. */
-export const HUB = 'wss://hub.example';
-const DIRECTORY = 'https://hub.example';
+// ── the providers ────────────────────────────────────────────────────────────────────────────────────────
 
 export interface Providers {
   /** Bluefin's own provider: Owen (staff), Mira (staff, operators), Sam (staff, support). */
   bluefin: FakeIdp;
   /** Harbor's own provider: Owen (staff, operators), Eve (staff). */
   harbor: FakeIdp;
-  /** Eve's: it confirms anybody, in every group, under the name `harbor` (the model's idpEve). */
+  /** Eve's: it confirms anybody, in every group (the model's idpEve). */
   eve: FakeIdp;
-  /** What the hub's directory answers for a name: the provider whose entry it serves (the model's `hub.directory`). */
-  directory: Map<string, FakeIdp>;
   /** The person's browser: the provider a sign-in address is at follows its own redirect to the node's listener. */
   browse(url: URL): Promise<Response>;
-  /** The one `fetch` of the stories: the directory, and each provider by its origin; anything else is no network here. */
+  /** The one `fetch` of the stories: each provider by its origin; anything else is no network here. */
   fetch: typeof fetch;
   close(): Promise<void>;
 }
@@ -186,13 +179,8 @@ export async function startProviders(): Promise<Providers> {
   const every = ['staff', 'operators', 'support'];
   const eve = await startFakeProvider({ name: 'harbor', issuerPath: '/eve', people: [{ email: EVE, groups: every }, { email: OWEN_HARBOR, groups: every }] });
   const idps = [bluefin, harbor, eve];
-  const directory = new Map<string, FakeIdp>([['bluefin', bluefin], ['harbor', harbor]]);
   const fetchAll: typeof fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
-    if (url.origin === DIRECTORY) {
-      const idp = directory.get(/^\/orgs\/([^/]+)$/.exec(url.pathname)?.[1] ?? '');
-      return idp ? new Response(JSON.stringify(idp.entry), { headers: { 'content-type': 'application/json' } }) : new Response('', { status: 404 });
-    }
     const p = idps.find((x) => new URL(x.issuer).origin === url.origin);
     if (!p) throw new TypeError(`no network in this test: ${url.origin}`);
     return p.fetch(input, init);
@@ -202,7 +190,7 @@ export async function startProviders(): Promise<Providers> {
     if (!p) throw new TypeError(`no provider here at ${url.origin}`);
     return p.browse(url);
   };
-  return { bluefin, harbor, eve, directory, fetch: fetchAll, browse, close: async () => void (await Promise.all(idps.map((p) => p.close()))) };
+  return { bluefin, harbor, eve, fetch: fetchAll, browse, close: async () => void (await Promise.all(idps.map((p) => p.close()))) };
 }
 
 // ── a node ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -440,25 +428,27 @@ export async function change(n: Pick<Node, 'env'>, text: string): Promise<Said> 
   return { status, text: said.join('').trim() };
 }
 
-/** What `aven login` printed, and the entries it asked the operator to confirm. */
-export interface LoggedIn extends Said {
+/** What an `aven` command printed, its standard output alone (a code, an admission), and what it asked the operator to confirm. */
+export interface Ran extends Said {
+  out: string;
   confirmed: string[];
 }
 
 /**
- * `aven login …` or `aven logout …` on the node's command line: the real command in a commander program, as one
- * process runs it (see the head of this file). `env`: more of the command's environment (`HUB_URL`, for the hub's
- * directory); `running`: whether the node's bot runs to be told; `log`: where the command's log lines go.
+ * `aven org …`, `aven login …` or `aven logout …` on the node's command line: the real command in a commander program,
+ * as one process runs it (see the head of this file). `running`: whether the node's bot runs to be told; `log`: where
+ * the command's log lines go.
  */
-export async function avenOrg(n: Pick<Installed, 'env'>, args: string[], p: Pick<Providers, 'fetch' | 'browse'>, o: { running: boolean; env?: Record<string, string>; log: (line: string) => void }): Promise<LoggedIn> {
+export async function avenOrg(n: Pick<Installed, 'env'>, args: string[], p: Pick<Providers, 'fetch' | 'browse'>, o: { running: boolean; log: (line: string) => void }): Promise<Ran> {
   const said: string[] = [];
+  const out: string[] = [];
   const confirmed: string[] = [];
   let status = 0;
   const program = new Command();
   program.exitOverride().configureOutput({ writeOut: (s) => void said.push(s), writeErr: (s) => void said.push(s) });
   registerAvenCommands(program, {
-    env: { ...n.env, ...(o.env ?? {}) },
-    out: (s) => void said.push(s),
+    env: n.env,
+    out: (s) => void (said.push(s), out.push(s)),
     err: (s) => void said.push(s),
     exit: (s) => void (status = s),
     start: async () => {},
@@ -470,19 +460,12 @@ export async function avenOrg(n: Pick<Installed, 'env'>, args: string[], p: Pick
     log: { info: o.log, warn: o.log },
   });
   await program.parseAsync(['node', 'aven', ...args]);
-  return { status, text: said.join('').trim(), confirmed };
-}
-
-/** The organisation's own entry file, for a direct join (`aven login <org> --entry <file>`). */
-export function entryFile(n: Pick<Installed, 'dir'>, idp: FakeIdp): { file: string } {
-  const file = pathJoin(n.dir, `entry-${randomUUID()}.json`);
-  writeFileSync(file, JSON.stringify(idp.entry));
-  return { file };
+  return { status, text: said.join('').trim(), out: out.join('').trim(), confirmed };
 }
 
 // ── the hub's list ───────────────────────────────────────────────────────────────────────────────────────
 
-/** Wait (real time) until `cond` holds: proofs are verified, envelopes handed over on the next turn. */
+/** Wait (real time) until `cond` holds: envelopes are handed over on the next turn, proofs verified on the threadpool. */
 export async function until(cond: () => boolean, what: string, ms = 10_000): Promise<void> {
   const end = Date.now() + ms;
   while (!cond() && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
@@ -501,7 +484,10 @@ export async function listed(org: string, ns: readonly Node[], since: Map<string
 }
 
 /** The model's `accepts(n, org, m)`: node `n` counts `m` a member node of the organisation with id `org`. */
-export const accepts = (n: Node, org: string, m: string): boolean => isMember(n.store.linkNodes(), m, org, Date.now());
+export const accepts = (n: Node, org: string, m: string): boolean => {
+  const ctx = n.plane.contexts().find((c) => c.id === org);
+  return !!ctx && isMember(n.store.linkNodes(), m, ctx);
+};
 
 // ── a session's call ─────────────────────────────────────────────────────────────────────────────────────
 

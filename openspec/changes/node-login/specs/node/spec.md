@@ -98,8 +98,8 @@ the key under the name (`organisation`). It SHALL refuse a name the node already
 
 `aven org admit <organisation> <code>` SHALL show the name and the key that the code names and print
 that node's admission (`organisation`), and SHALL work only on the node that keeps that organisation's
-key. It SHALL refuse a name already admitted with another key, and print the admission again for a code
-admitted before. Where the entry names the key as removed, it SHALL first write the next entry without
+key. It SHALL refuse a name already admitted with another key and a key already admitted under another
+name, and print the admission again for a code admitted before. Where the entry names the key as removed, it SHALL first write the next entry without
 it.
 
 #### Scenario: Admitting a new node
@@ -356,7 +356,7 @@ SHALL still hold the organisation, and its admission and its listing there SHALL
 
 Every `aven org` verb, `aven login` and `aven logout` SHALL work whether or not the node's bot runs. A bot that runs
 SHALL be told to read the node's organisations again, and SHALL then list itself or withdraw its listing without a
-restart. A bot that does not run SHALL read them when it starts.
+restart. One the word did not reach SHALL read them within a minute, and one that does not run when it starts.
 
 #### Scenario: Before the first start
 
@@ -364,6 +364,11 @@ restart. A bot that does not run SHALL read them when it starts.
   ran, then `aven org join` with the admission made for the code it printed, and then `aven start`
 - **THEN** the join is complete before the bot starts, and the bot lists `vm` under Bluefin's id at its first
   connection
+
+#### Scenario: A bot that missed the word
+
+- **WHEN** Mira runs `aven org remove bluefin vm` on `server` while its bot is busy with another request of the command line
+- **THEN** the command says that no running bot answered, and within a minute the bot holds the entry that names `vm`'s key as removed and refuses `vm`
 
 #### Scenario: A browser on another machine, the bot running
 
@@ -453,11 +458,11 @@ that organisation. Being listed SHALL NOT make a node a member node.
 
 ### Requirement: A newcomer introduces itself to the nodes listed before it
 
-A node SHALL introduce itself, with an ask that asks nothing, to a node listed before it that is not a
-member node to it, each time the hub shows that node online; and, after it wrote a new entry, to every
-node listed with it, each time the hub shows that node online until it answered. An introduction, and the
-answer to a member node's, SHALL carry the sender's admission and the newest entry it holds; an answer
-`refused: not a member` SHALL carry that entry and no admission.
+A node SHALL introduce itself, with an ask that asks nothing, to a node listed before it that is neither a
+member node to it nor removed by its entry, each time the hub shows it online; and, after it wrote a new
+entry, to every node listed with it until it answered. An introduction, and the answer to a member node's,
+SHALL carry the sender's admission and newest entry; an answer `refused: not a member` SHALL carry that
+entry and no admission.
 
 #### Scenario: A new machine introduces itself
 
@@ -475,6 +480,12 @@ answer to a member node's, SHALL carry the sender's admission and the newest ent
 
 - **WHEN** `server` comes back online after `vm`'s introduction to it passed its deadline
 - **THEN** `vm`, which has not verified `server`, introduces itself again
+
+#### Scenario: A member node that lost its table
+
+- **WHEN** `server` is a member node to `laptop`, `server`'s state was restored without its table of nodes, and
+  `laptop`'s ask is answered `refused: not a member`
+- **THEN** `laptop` introduces itself to `server` again, and its next ask is heard
 
 #### Scenario: A member that was offline
 

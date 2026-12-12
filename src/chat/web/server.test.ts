@@ -18,6 +18,8 @@ import { log } from '../../log.js';
 import { COMMAND_THREAD_NOTE, createWebServer, keyMatches, LOCAL_USER, type WebServer } from './server.js';
 import { csrfToken, sealSession, SESSION_COOKIE, type Identity, type Oidc, type Session } from './auth.js';
 import { buttonSig } from './buttons.js';
+import { providerAt, testOrg } from '../../fixtures/org/orgs.js';
+import { createOrgWeb, ONLY_OPERATORS, type OrgWeb } from '../../org/webjoin.js';
 
 const SECRET = 'k'.repeat(32);
 const reg: RegistryRef = { current: { projects: [{ slug: 'alpha', repos: ['Org/alpha'] }, { slug: 'hidden', repos: ['Org/h'], webRoom: false }] } } as unknown as RegistryRef;
@@ -74,7 +76,7 @@ function recorder() {
   return { calls, core, messages: messages as never, commands: commands as never };
 }
 
-function harness(over: Partial<WebConfig> = {}, oidc: Oidc | undefined = fakeOidc()) {
+function harness(over: Partial<WebConfig> = {}, oidc: Oidc | undefined = fakeOidc(), more: { orgs?: OrgWeb; reg?: RegistryRef } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'aven-web-srv-'));
   const store = new Store(join(dir, 'state.json'));
   const history = new History(join(dir, 'web'));
@@ -83,7 +85,7 @@ function harness(over: Partial<WebConfig> = {}, oidc: Oidc | undefined = fakeOid
   const rec = recorder();
   const cfg: WebConfig = { port: 0, bind: '127.0.0.1', baseUrl: 'http://127.0.0.1:0', auth: oidc ? 'oidc' : 'none', org: 'corp.example', operators: [], allow: ['ann@corp.example', 'group:staff'], sessionSecret: SECRET, maxFileMb: 20, ...over };
   allowLocalFiles(join(dir, 'web'));
-  const server = createWebServer({ cfg, store, reg, history, driver, core: rec.core, messages: rec.messages, commands: rec.commands, filesRoot: join(dir, 'web'), ...(oidc ? { oidc } : {}), ids: () => `p${++seq}` });
+  const server = createWebServer({ cfg, store, reg: more.reg ?? reg, ...(more.orgs ? { orgs: more.orgs } : {}), history, driver, core: rec.core, messages: rec.messages, commands: rec.commands, filesRoot: join(dir, 'web'), ...(oidc ? { oidc } : {}), ids: () => `p${++seq}` });
   return { server, store, history, driver, rec, cfg, oidc, dir };
 }
 
@@ -656,4 +658,99 @@ test('GET /: the page carries what the core puts on a Home — the operator sect
   const op = await (await get('/', { cookie: sessionCookie('op') })).text();
   assert.match(op, /<h3>🛠 Operator<\/h3>/);
   assert.match(op, /<strong>alpha<\/strong> — model <code>opus<\/code>/);
+});
+
+// ── the organisations in the navigation (web-chat-driver 8.1, 8.3; organisation-membership 9.2, 10.9) ──
+
+/** `server`'s organisations as the chat reads them: Bluefin, whose key it keeps and whose entry names a provider, and Harbor, which names none. */
+function orgsOf(o: { held?: boolean; signedIn?: string[] } = {}): OrgWeb {
+  const held = o.held === false ? [] : [{ ...testOrg('harbor'), keeps: undefined }, { ...testOrg('bluefin', providerAt('https://id.bluefin.example')), keeps: true }];
+  return createOrgWeb({
+    chat: {
+      node: 'server', hub: 'hub.example', contexts: () => held as never, keptFor: (p) => p,
+      signIn: async () => assert.fail('nobody signs in here'), signOut: () => assert.fail('nor out'),
+      signedIn: (ctx, who) => (ctx.name === 'bluefin' && o.signedIn?.includes(who) ? [{ person: 'owen@bluefin.example', until: Date.now() + 60_000 }] : []),
+    },
+    dir: mkdtempSync(join(tmpdir(), 'aven-web-orgs-')), me: () => ({ name: 'server', key: testOrg('x').id }), isOperator: (u) => u === 'owen', person: (u) => `web:${u}`,
+    changed: async () => {}, tz: 'UTC', cmd: '/aven',
+  });
+}
+const three: RegistryRef = { current: { projects: [{ slug: 'shop', repos: ['Bluefin/shop'], organisation: 'bluefin' }, { slug: 'clientsite', repos: ['Harbor/site'], organisation: 'harbor' }, { slug: 'ops', repos: ['Org/ops'] }] } } as unknown as RegistryRef;
+async function opened(more: Parameters<typeof harness>[2], run: (o: { page(user: string, path?: string): Promise<string>; step(user: string, body: unknown): Promise<Response> }) => Promise<void>): Promise<void> {
+  const w = harness({}, fakeOidc(), more);
+  const at = `http://127.0.0.1:${(await w.server.listen()).port}`;
+  try {
+    await run({
+      page: async (user, path = '/') => (await fetch(`${at}${path}`, { headers: { cookie: sessionCookie(user) } })).text(),
+      step: (user, body) => {
+        const cookie = sessionCookie(user);
+        return fetch(`${at}/dialog`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', cookie, 'x-csrf': csrf(user, cookie) } });
+      },
+    });
+  } finally {
+    await w.server.close();
+  }
+}
+const navOf = (html: string): string => /<nav class="side">.*?<\/nav>/s.exec(html)![0];
+/** A page without what differs at every load: the CSRF token and the clock. */
+const steady = (html: string): string => html.replace(/<meta name="(csrf|now)" content="[^"]*">|name="csrf" value="[^"]*"/g, '');
+
+test('Scenario: Two organisations and a project of the node\'s own — each organisation lists its project\'s room and private conversation, then the node its own', async () => {
+  await opened({ orgs: orgsOf(), reg: three }, async ({ page }) => {
+    const nav = navOf(await page('sam'));
+    const groups = [...nav.matchAll(/<details class="org" data-group="([^"]+)" open><summary><span class="name">([^<]+)<\/span><\/summary>(.*?)<\/details>/gs)].map((m) => [m[1], m[2], [...m[3]!.matchAll(/href="([^"]+)"/g)].map((x) => x[1])]);
+    assert.deepEqual(groups, [
+      ['org:bluefin', 'bluefin', ['/r/shop', '/p/shop']],
+      ['org:harbor', 'harbor', ['/r/clientsite', '/p/clientsite']],
+      ['node', 'server', ['/r/ops', '/p/ops']],
+    ]);
+  });
+});
+
+test('Scenario: An organisation with no project yet — it is listed with one line that names the setting', async () => {
+  await opened({ orgs: orgsOf(), reg: { current: { projects: [three.current.projects[0]!] } } as RegistryRef }, async ({ page }) => {
+    const nav = navOf(await page('sam'));
+    assert.match(nav, /harbor<\/span><\/summary><p class="meta">No project yet: .*<code>"organisation": "harbor"<\/code>/);
+    assert.doesNotMatch(nav, /data-group="node"/, 'no group for a node without a project of its own');
+  });
+});
+
+test('Scenarios: An operator, Somebody else, Not signed in there, An organisation without a provider — who is offered what', async () => {
+  const offered = (nav: string): string[][] => [...nav.matchAll(/data-org="([a-z]+)"(?: data-name="([^"]+)")?/g)].map((m) => [m[1]!, ...(m[2] ? [m[2]] : [])]);
+  await opened({ orgs: orgsOf({ signedIn: ['web:owen'] }), reg: three }, async ({ page }) => {
+    assert.deepEqual(offered(navOf(await page('owen'))), [['nodes', 'bluefin'], ['add']], 'Owen is signed in, keeps the key, and may add');
+    assert.ok(navOf(await page('owen', '/r/shop')).endsWith('Add organisation</button></nav>'), 'the navigation ends with it, on every page');
+    assert.deepEqual(offered(navOf(await page('sam'))), [['signin', 'bluefin']], 'nobody signs in to harbor, and Sam adds nothing');
+  });
+});
+
+test('Scenarios: A node that holds no organisation, Rules are off, Rules on, no organisation yet — the pages are what they were, but for an operator\'s "Add organisation"', async () => {
+  const paths = ['/', '/r/shop', '/p/ops', '/r/none'];
+  const before: string[] = [];
+  await opened({ reg: three }, async ({ page, step }) => {
+    for (const p of paths) before.push(steady(await page('owen', p)));
+    assert.doesNotMatch(before.join(''), /data-org=|Add organisation/);
+    const r = await step('owen', { org: 'add' });
+    assert.deepEqual([r.status, await r.json()], [404, { error: 'this dialog has expired — open it again' }], 'with the rules off there is no such step');
+  });
+  await opened({ orgs: orgsOf({ held: false }), reg: three }, async ({ page }) => {
+    const button = '<button type="button" class="btn small add-org" data-org="add">Add organisation</button>';
+    for (const [i, p] of paths.entries()) {
+      assert.equal(steady(await page('sam', p)).replaceAll('sam', 'owen'), before[i], `${p} for Sam`);
+      assert.equal(steady(await page('owen', p)).replace(button, ''), before[i], `${p} for Owen`);
+    }
+    assert.ok((await page('owen')).includes(button));
+  });
+});
+
+test('Scenario: Nobody but an operator — a step Sam sends by hand is refused with the sentence that says who can; Owen gets the dialog in the answer', async () => {
+  await opened({ orgs: orgsOf(), reg: three }, async ({ step }) => {
+    const no = await step('sam', { org: 'create', values: { org: 'caldora' } });
+    assert.deepEqual([no.status, await no.json()], [403, { error: ONLY_OPERATORS }]);
+    const yes = await step('owen', { org: 'add' });
+    const { dialog } = (await yes.json()) as { dialog: { title: string; html: string } };
+    assert.deepEqual([yes.status, dialog.title], [200, 'Add organisation']);
+    assert.match(dialog.html, /data-org="join".*data-org="create"/s);
+    assert.equal((await step('owen', { org: 'join', values: 'x' })).status, 200, 'values of the wrong shape read as none');
+  });
 });

@@ -8,6 +8,7 @@
 // Golden-tested: src/chat/web/webviews.test.ts pins every kind (src/fixtures/chat/web/views.json).
 
 import { decidedAt, proposalWaits, type DialogView, type HomeView, type MessageView, type PrivateView } from '../views.js';
+import type { OrgDialog } from '../../org/webjoin.js';
 import type { ProjectConfig } from '../../projects.js';
 import { fmtElapsed, prUrls } from '../../format.js';
 import { plural, shortRepo } from '../slack/blocks.js';
@@ -315,6 +316,47 @@ export function renderDialogView(v: DialogView, c: RenderCtx = {}): RenderedDial
   }
 }
 
+// The organisations' dialogs (organisation-membership D14): each step is a form the page posts to /dialog, whose answer is
+// the next one. Nothing of them stays on the server, so what a form carries is checked there as if typed by hand.
+const orgForm = (step: string, body: Html, submit: string, o: { danger?: string; again?: boolean } = {}): Html =>
+  h`<form class="org-form" data-org="${step}"${o.danger ? h` data-ask="${o.danger}"` : ''}${o.again ? h` data-again` : ''}>${body}<div class="actions"><button type="submit" class="${o.danger ? 'btn danger' : 'btn primary'}">${submit}</button></div></form>`;
+const hidden = (name: string, value: string): Html => h`<input type="hidden" name="${name}" value="${value}">`;
+/** A long word to hand to somebody: whole, selectable, with a button that copies it. */
+const copyable = (value: string, label: string): Html => h`<div class="copy"><textarea readonly rows="3" aria-label="${label}">${value}</textarea><button type="button" class="btn small" data-copy>Copy</button></div>`;
+const whyHtml = (why: string | undefined, c: RenderCtx): Html => (why ? h`<div class="note">${mk(why, c)}</div>` : raw(''));
+
+export function renderOrgDialog(v: OrgDialog, c: RenderCtx = {}): { title: string; html: Html } {
+  switch (v.kind) {
+    case 'add':
+      return {
+        title: 'Add organisation',
+        html: h`${whyHtml(v.why, c)}<h3>Join one</h3><ol><li>Give this node's code to an operator of the node that keeps the organisation's key. They admit it there, and get an admission for you.${copyable(v.code, `The code of ${v.node}`)}</li><li>Paste that admission here. You see what it says before anything is joined.${orgForm('join', h`<textarea name="admission" rows="4" required spellcheck="false" aria-label="The admission"></textarea>`, 'Read the admission')}</li></ol><h3>Create one</h3><p>This node keeps its key, so its operators admit and remove the other nodes.</p>${orgForm('create', h`<label>Name <input name="org" required maxlength="32" pattern="[a-z0-9\\-]+" autocomplete="off" placeholder="bluefin"></label>`, 'Create')}`,
+      };
+    case 'confirm':
+      return {
+        title: `Join ${v.org}?`,
+        html: h`<p>The admission of <strong>${v.node}</strong> to an organisation:</p><table class="rows">${v.rows.map(([k, x]) => h`<tr><th>${k}</th><td><code>${x}</code></td></tr>`)}</table><p>Compare the id with the one the admitting node shows for ${v.org}: another id is another organisation of that name.</p>${orgForm('confirm', hidden('admission', v.admission), `The id is the same: join ${v.org}`)}`,
+      };
+    case 'nodes':
+      return {
+        title: `Nodes of ${v.org}`,
+        html: h`${whyHtml(v.why, c)}<ul class="org-nodes">${v.nodes.map((n) => h`<li><strong>${n.name}</strong> <code title="${n.key}">${n.key.slice(0, 12)}…</code>${n.own ? h` <span class="meta">this node, which keeps the key</span>` : orgForm('remove', h`${hidden('org', v.org)}${hidden('node', n.name)}`, 'Remove', { danger: `Remove ${n.name} from ${v.org}? The nodes of ${v.org} refuse it from then on.` })}</li>`)}</ul><h3>Admit a node</h3>${orgForm('admit', h`${hidden('org', v.org)}<label>Its code, as that node shows it <textarea name="code" rows="2" required spellcheck="false"></textarea></label>`, 'Admit')}<p class="meta">The id of ${v.org}: <code>${v.id}</code></p>`,
+      };
+    case 'admitted':
+      return {
+        title: `${v.node.name} is admitted to ${v.org}`,
+        html: h`<p>${v.again ? 'It was admitted before; this is the same admission.' : 'Give this admission to its operator, who pastes it there.'}</p>${copyable(v.token, `The admission of ${v.node.name}`)}<table class="rows"><tr><th>its key</th><td><code>${v.node.key}</code></td></tr><tr><th>the id of ${v.org}</th><td><code>${v.id}</code></td></tr></table><p>Its operator compares the id with what that node shows before it joins; compare the key with the one in the code it shows.</p>${orgForm('nodes', hidden('org', v.org), 'Back to the nodes')}`,
+      };
+    case 'signIn':
+      return {
+        title: `Sign in to ${v.org}`,
+        html: h`${whyHtml(v.why, c)}<p><a class="btn primary" href="${v.url}" target="_blank" rel="noopener noreferrer">Sign in at ${new URL(v.url).host}</a></p><p>The address works once, for ten minutes, and is yours alone: whoever completes it gives you their account in ${v.org} on ${v.node}. Your browser comes back to ${v.hub}, which asks before it hands the sign-in to ${v.node}.</p>${orgForm('signedin', hidden('org', v.org), 'I have signed in', { again: true })}`,
+      };
+    case 'said':
+      return { title: v.title, html: h`<div class="text">${mk(v.text, c)}</div>` };
+  }
+}
+
 // ── Home ──────────────────────────────────────────────────────────────────────────────────────────
 // The web's own cheat-sheet (webhome.ts — a dedicated application: rooms, no mentions, no DM picker, one
 // organization), with the room links the web serves.
@@ -330,7 +372,7 @@ export function renderHomeView(v: HomeView, rooms: (slug: string) => string | un
     const url = rooms(p.slug);
     return h`<li>${url ? h`<a href="${url}"><strong>${p.slug}</strong></a>` : h`<strong>${p.slug}</strong>`} — ${p.repos.map(shortRepo).join(', ')}</li>`;
   });
-  const bullets = webHomeBullets({ ...(v.messaging ? { messaging: true } : {}), ...(v.outboundFiles ? { outboundFiles: true } : {}), ...(v.operatorControls ? { operatorControls: true } : {}), ...(v.rules ? { rules: true } : {}), ...(v.writes ? { writes: true } : {}) }).map((b) => h`<li>${mrkdwnToHtml(b.replace(/^•\s*/, ''))}</li>`);
+  const bullets = webHomeBullets({ ...(v.messaging ? { messaging: true } : {}), ...(v.outboundFiles ? { outboundFiles: true } : {}), ...(v.operatorControls ? { operatorControls: true } : {}), ...(v.rules ? { rules: true } : {}), ...(v.writes ? { writes: true } : {}), ...(v.organisations?.length ? { organisations: v.organisations } : {}) }).map((b) => h`<li>${mrkdwnToHtml(b.replace(/^•\s*/, ''))}</li>`);
   // The operator's section (operator-controls): a read-out; here the changes are typed in the project's room.
   const op = v.operator
     ? h`<h3>🛠 Operator</h3><p class="meta"><em>Only operators see this section.</em></p>${v.operator.note ? h`<div class="note">${mrkdwnToHtml(v.operator.note)}</div>` : ''}${mrkdwnToHtml(`*Operators:* ${v.operator.operators.join(', ') || '_none_'}`)}<ul class="operator">${v.operator.projects.map((p) => h`<li>${mrkdwnToHtml(p.line)}</li>`)}</ul><p class="meta"><em>Change with <code>/model</code>, <code>/effort</code>, <code>/grant</code> in a project's room; <code>/reload</code> re-reads the config.</em></p>`

@@ -350,7 +350,7 @@ export function renderHomeView(v: HomeView): TeamsMessage {
   if (v.kind === 'onboarding') return { text: "👋 I'm CoachAven. This installation serves no projects yet — ask your operator to bind a channel." };
   const projects = v.projects.map((p: ProjectConfig) => `- **${p.slug}** — ${p.repos.join(', ')}${p.teamsChannel ? '' : ' _(no Teams channel bound yet)_'}`);
   // Teams' own cheat-sheet (teamshome.ts): mentions and reply chains, the 1:1 chat, files through Graph — no Slack words.
-  const bullets = teamsHomeBullets({ ...(v.messaging ? { messaging: true } : {}), ...(v.operatorControls ? { operatorControls: true } : {}), ...(v.rules ? { rules: true } : {}), ...(v.writes ? { writes: true } : {}) }).map(mrkdwnToTeams);
+  const bullets = teamsHomeBullets({ ...(v.messaging ? { messaging: true } : {}), ...(v.operatorControls ? { operatorControls: true } : {}), ...(v.rules ? { rules: true } : {}), ...(v.writes ? { writes: true } : {}), ...(v.organisations?.length ? { organisations: v.organisations } : {}) }).map(mrkdwnToTeams);
   // The operator's section (operator-controls): a read-out; on Teams the changes are typed (`/model`, `/effort`, `/grant`, `/reload`).
   const op = v.operator
     ? `\n\n**🛠 Operator** — only operators see this\n\n${v.operator.note ? `${mrkdwnToTeams(v.operator.note)}\n\n` : ''}` +

@@ -13,6 +13,7 @@ import { cardNews, threadSeenKey } from './unread.js';
 import { fmtSize } from './files.js';
 import { isImage, mimeOf } from '../../attachments.js';
 import type { Mark } from '../driver.js';
+import type { OrgNav } from '../../org/webjoin.js';
 
 export interface Viewer {
   user: string;
@@ -37,6 +38,8 @@ export interface Shell {
   verbs?: string[];
   /** The per-file upload limit, for the client's check before an upload. */
   maxFileMb?: number;
+  /** The node's organisations for this viewer (organisation-membership D14); absent with the rules off. */
+  orgs?: OrgNav;
   /** A URL the page moves on to at once (`<meta http-equiv="refresh">`): the hand-off to the identity provider's sign-out. */
   refresh?: string;
 }
@@ -137,11 +140,37 @@ export function deniedPage(email: string | undefined): Html {
   return h`<section class="denied"><h1>No access</h1><p>${email ? h`<strong>${email}</strong> is signed in but not on this installation's list.` : 'Your account is not on this installation\'s list.'} Ask the operator to add you.</p><p><a class="btn" href="/signing-out">Sign in as someone else</a></p></section>`;
 }
 
+type Links = Pick<Shell, 'active' | 'threadNews' | 'activity'>;
+const roomLink = (p: ProjectConfig, s: Links): Html =>
+  h`<li><a href="/r/${encodeURIComponent(p.slug)}" data-conv="${roomConv(p.slug)}" data-threads="${s.threadNews?.[roomConv(p.slug)] ?? ''}"${s.active?.slug === p.slug && s.active.kind === 'room' ? ' class="active"' : ''}>#${p.slug}</a></li>`;
+const privateLink = (p: ProjectConfig, user: string, s: Links): Html =>
+  h`<li><a href="/p/${encodeURIComponent(p.slug)}" data-conv="${privateConv(user, p.slug)}" data-last="${s.activity?.[privateConv(user, p.slug)] ?? ''}"${s.active?.slug === p.slug && s.active.kind === 'private' ? ' class="active"' : ''}>🔒 ${p.slug}</a></li>`;
+
+/** The rooms and the private conversations, as two lists: every node that holds no organisation. */
+const plainNav = (shell: Shell, user: string): Html =>
+  h`<h2>Rooms</h2><ul>${shell.projects.map((p) => roomLink(p, shell))}</ul><h2>Private</h2><ul>${shell.projects.map((p) => privateLink(p, user, shell))}</ul>`;
+
+/**
+ * One group per organisation the node holds, then the node's own projects under its name (web-chat-driver,
+ * "Organisations in the navigation"). Which are collapsed is the browser's own matter (app.js), as is the count on a
+ * heading. `data-name` is the organisation a heading's button is about.
+ */
+function groupedNav(shell: Shell, orgs: OrgNav, user: string): Html {
+  const names = new Set(orgs.held.map((o) => o.name));
+  const group = (id: string, title: Html | string, projects: ProjectConfig[], empty?: Html): Html =>
+    h`<details class="org" data-group="${id}" open><summary><span class="name">${title}</span></summary>${projects.length ? h`<ul>${projects.map((p) => h`${roomLink(p, shell)}${privateLink(p, user, shell)}`)}</ul>` : (empty ?? '')}</details>`;
+  const own = shell.projects.filter((p) => !p.organisation || !names.has(p.organisation));
+  return h`${orgs.held.map((o) => {
+    const buttons = h`${o.signIn ? h`<button type="button" class="btn small" data-org="signin" data-name="${o.name}">Sign in</button>` : ''}${o.nodes ? h`<button type="button" class="btn small" data-org="nodes" data-name="${o.name}">Nodes</button>` : ''}`;
+    return h`<div class="org-group">${group(`org:${o.name}`, o.name, shell.projects.filter((p) => p.organisation === o.name), h`<p class="meta">No project yet: one belongs here once its registry entry says <code>"organisation": "${o.name}"</code>.</p>`)}${o.signIn || o.nodes ? h`<div class="org-tools">${buttons}</div>` : ''}</div>`;
+  })}${own.length ? h`<div class="org-group">${group('node', orgs.node, own)}</div>` : ''}`;
+}
+
 /** The page shell: sidebar with rooms and private conversations, header with the person, the content, the dialog host. */
 export function layout(shell: Shell, content: Html): string {
   const v = shell.viewer;
   const nav = v
-    ? h`<nav class="side"><a class="brand" href="/">CoachAven</a><h2>Rooms</h2><ul>${shell.projects.map((p) => h`<li><a href="/r/${encodeURIComponent(p.slug)}" data-conv="${roomConv(p.slug)}" data-threads="${shell.threadNews?.[roomConv(p.slug)] ?? ''}"${shell.active?.slug === p.slug && shell.active.kind === 'room' ? ' class="active"' : ''}>#${p.slug}</a></li>`)}</ul><h2>Private</h2><ul>${shell.projects.map((p) => h`<li><a href="/p/${encodeURIComponent(p.slug)}" data-conv="${privateConv(v.user, p.slug)}" data-last="${shell.activity?.[privateConv(v.user, p.slug)] ?? ''}"${shell.active?.slug === p.slug && shell.active.kind === 'private' ? ' class="active"' : ''}>🔒 ${p.slug}</a></li>`)}</ul></nav>`
+    ? h`<nav class="side"><a class="brand" href="/">CoachAven</a>${shell.orgs?.held.length ? groupedNav(shell, shell.orgs, v.user) : plainNav(shell, v.user)}${shell.orgs?.add ? h`<button type="button" class="btn small add-org" data-org="add">Add organisation</button>` : ''}</nav>`
     : raw('');
   const head = v
     ? h`<header class="top"><button type="button" class="btn small" id="notify" title="Browser notifications for answers while this tab is in the background">🔔 Notify</button><span class="viewer">${v.name ?? v.user}</span><form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="${v.csrf}"><button type="submit" class="btn small">Sign out</button></form></header>`

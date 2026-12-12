@@ -35,9 +35,14 @@ export interface ModelAsk {
   act: ModelAction; on: ModelThing; edit: ModelEdit; speaker: string; approver: string;
 }
 export interface ModelSignIn { provider: string; person: string; groups: string[]; node: string; until: number }
+/** What a node holds of an organisation: whose key it took, the provider its newest entry names (`''`: none), and the nodes that entry removed. */
+export interface ModelPin { key: string; provider: string; removed: string[] }
+/** An organisation's key signed for a node. */
+export interface ModelAdmission { key: string; node: string }
 export interface ModelState {
   now: number;
-  pins: Record<string, Record<string, string>>;
+  pins: Record<string, Record<string, ModelPin>>;
+  admissions: ModelAdmission[];
   rules: ModelRule[];
   plugged: Record<string, string[]>;
   signIns: ModelSignIn[];
@@ -62,7 +67,7 @@ export const MaxGrant = 2;
 export const MaxTime = 7;
 export const Forever = 1000;
 
-export const realProvider: Record<string, string> = { bluefin: 'idpBluefin', harbor: 'idpHarbor' };
+export const realKey: Record<string, string> = { bluefin: 'keyBluefin', harbor: 'keyHarbor' };
 /** The accounts each provider has. idpEve is run by an attacker: it confirms anybody. */
 export const accounts0: Record<string, string[]> = {
   idpBluefin: ['owen', 'mira', 'sam'],
@@ -153,19 +158,24 @@ export const rules0: ModelRule[] = [
   ruleBy(InGroup('bluefin', 'operators'), 'Change', AContext('server', 'bluefin'), 'mira'),
 ];
 
-export const pins0: Record<string, Record<string, string>> = {
-  laptop: { bluefin: 'idpBluefin', harbor: 'idpHarbor' },
-  server: { bluefin: 'idpBluefin' },
+/** What a node that joins now holds of an organisation: its key, the provider its entry names, nobody removed. */
+export const pin = (o: string, provider = o === 'bluefin' ? 'idpBluefin' : 'idpHarbor'): ModelPin => ({ key: realKey[o]!, provider, removed: [] });
+export const pins0: ModelState['pins'] = {
+  laptop: { bluefin: pin('bluefin'), harbor: pin('harbor') },
+  server: { bluefin: pin('bluefin') },
   vm: {},
   stray: {},
 };
+export const admissions0: ModelAdmission[] = [
+  { key: 'keyBluefin', node: 'server' }, { key: 'keyBluefin', node: 'laptop' }, { key: 'keyHarbor', node: 'laptop' },
+];
 export const signIns0: ModelSignIn[] = [
   { provider: 'idpBluefin', person: 'owen', groups: groupsAt('idpBluefin', 'owen'), node: 'laptop', until: L },
   { provider: 'idpHarbor', person: 'owen', groups: groupsAt('idpHarbor', 'owen'), node: 'laptop', until: L },
   { provider: 'idpBluefin', person: 'mira', groups: groupsAt('idpBluefin', 'mira'), node: 'server', until: L },
 ];
 /** The model's `init`, as far as the check reads it. */
-export const state0: ModelState = { now: 0, pins: pins0, rules: rules0, plugged: plugged0, signIns: signIns0 };
+export const state0: ModelState = { now: 0, pins: pins0, admissions: admissions0, rules: rules0, plugged: plugged0, signIns: signIns0 };
 
 // ── converters ───────────────────────────────────────────────────────────────────────────────────
 export function thingOf(j: ModelThing): Thing {
@@ -221,7 +231,7 @@ export function askOf(j: ModelAsk): Ask {
  * that have a last tool edit (the model's `lastToolEdit`, read from its history), for `UndoLast`.
  */
 export function factsOf(st: Omit<ModelState, 'rules'>, node: string, lastEdit: Record<string, true> = {}): Facts {
-  const hasCtx = (b: string, o: string): boolean => Nodes.includes(b) && Object.hasOwn(get(st.pins, b, {}), o);
+  const held = (b: string, o: string): ModelPin | undefined => get<ModelPin | undefined>(get(st.pins, b, {}), o, undefined);
   return {
     node,
     nodes: Nodes,
@@ -231,9 +241,13 @@ export function factsOf(st: Omit<ModelState, 'rules'>, node: string, lastEdit: R
     sessionProject: (s) => projectOf(s.name),
     owner: (s) => ownerOf(s.name),
     projectOrg: (p) => get(projectOrg, p.name, ''),
-    holds: (o) => hasCtx(node, o),
+    holds: (o) => held(node, o) !== undefined,
+    member: (b, o, n) => {
+      const p = held(b, o);
+      return p !== undefined && !p.removed.includes(n) && st.admissions.some((a) => a.key === p.key && a.node === n);
+    },
     validSignIns: (b, o, n) =>
-      hasCtx(b, o) ? st.signIns.filter((s) => s.provider === st.pins[b][o] && s.node === n && st.now < s.until) : [],
+      st.signIns.filter((s) => s.provider === held(b, o)?.provider && s.node === n && st.now < s.until),
     plugged: (p) => new Set(Projects.includes(p.name) ? get(st.plugged, p.name, []) : []),
     risky: (t) => Risky.includes(t.name),
     lastToolEdit: (p) => Object.hasOwn(lastEdit, p.name),

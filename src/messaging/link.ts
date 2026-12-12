@@ -1,8 +1,10 @@
 // The link between nodes of an organisation (OpenSpec `node-login`, design D7 to D11): one envelope for every ask,
 // and one order of checks on the node that receives it. Pure: no file, no clock (the time is an argument), no state
 // of its own; the seen ids and the table of nodes come in and go out, and the caller keeps them (`state.json`). The
-// two decisions that are not the link's come in as functions: block 2's verification of a proof (`proven`,
-// `src/org/proof.ts`) and block 3's check and record (`allowed`, `src/rules.ts`; `recordLine`, `src/record.ts`).
+// decisions that are not the link's come in as functions: whom a proof names (`personBy`, `src/org/proof.ts`), and
+// block 3's check and record (`allowed`, `src/rules.ts`; `recordLine`, `src/record.ts`). An admission it checks itself
+// (`isMember`, `src/org/admission.ts`: pure, over the entry this node holds). A newer entry an envelope carries is the
+// caller's to keep before it hands the envelope on: whoever carried it, the organisation signed it (D16).
 //
 // The receiver's order (D9), cheap checks first, so a flood costs a signature check each:
 //   1. the envelope comes from another node to this one (never under this node's own name: the model's
@@ -11,22 +13,26 @@
 //   2. its deadline has not passed by this node's clock, and lies within the bot's task expiry: else dropped;
 //   3. its id was not seen, and is written down before anything is acted on: else dropped;
 //   4. this node holds the organisation the ask is made in: else `refused: not a member`;
-//   5. the proof verifies for it, bound to the key that signed the envelope: else `refused: not a member`;
+//   5. the sender is a member node there, by the table of nodes or by the admission this envelope carries, and the
+//      organisation did not remove the key that signed it: else `refused: not a member`. Then the ask's proof, where it
+//      carries one, names its person; one that does not verify names nobody, and the rules decide without a person;
 //   6. the thing is on this node, and the session named runs on the sender: else `refused: not allowed`;
 //   7. the check, then the act and the record: `ok`, or `refused: not allowed` by the check; the act itself may refuse
 //      `not allowed` with one sentence for the asker, `not approved` or `too large`.
 // Steps 1 to 3 are `admit`, synchronous, so the caller writes the seen id before anything awaits; 4 and 5 are
-// `member` (a question, D14, stops there); 4 to 7 are `decide`. Steps 2 and 3 are the link's own `do` and the
+// `member` and `proven` (a question, D14, stops there); 4 to 7 are `decide`. Steps 2 and 3 are the link's own `do` and the
 // question's: an agent message keeps its task's deadline and seen ids (D10), and an answer is matched to what asked it.
 //
 // Once, by a deadline, no retries (D10): an id is kept until its deadline, and a deadline beyond the task expiry is
 // refused, which bounds what is kept; a redelivery after the deadline fails step 2. Answers say little (D11): `ok`
-// with a result, or `refused` with one of three reasons, a missing thing and a missing rule alike, and an answer
-// carries the answerer's proof only to a member node. The asker uses an answer only from a member node.
+// with a result, or `refused` with one of four reasons, a missing thing and a missing rule alike. The asker uses an
+// answer only from a member node.
 import { parseRule, parseThing, type Ask, type Edit, type Verdict } from '../rules.js';
-import type { Proven, proven } from '../org/proof.js';
+import { entryFrom, isMember as admitted, parseAdmission, type Admission } from '../org/admission.js';
+import { hasProvider, type OrgEntry } from '../org/entry.js';
+import { noProvider, type Proven, type SignIn } from '../org/proof.js';
 import { TASK_EXPIRY_MS } from './expiry.js';
-import { isMember, needsIntroduction, proved, type NodeTable } from './nodes.js';
+import { counted, isMember, type HeldOrg, type NodeTable } from './nodes.js';
 import { heardIn, isPinned, openingKeys, sealBox, type Known, type Listings, type Peers } from './peers.js';
 import { domainClaimOk, parseNodeThing, parseSealed, type Payload, type Sealed, type WireAsk, type WireEdit, type WireEnvelope } from './protocol.js';
 import { open, type KeyFile, type PeerKey } from './seal.js';
@@ -72,11 +78,15 @@ function said(a: Answer): Answer {
   return { ok: false, refused: REFUSALS.includes(a.refused) ? a.refused : 'not allowed', ...(why ? { why } : {}) };
 }
 
-/** One of this node's own sign-ins: the organisation's id, the person, when it ends (ms), and its proof as it travels. */
+/** An organisation this node holds, as the link reads it: its id, the newest entry held, and this node's own admission. */
+export interface Held extends HeldOrg {
+  entry: OrgEntry;
+  admission: Admission;
+}
+/** The sign-in here of the person an envelope is for, in one organisation: their proven e-mail, and the proof as it travels. */
 export interface OwnSignIn {
   org: string;
   person: string;
-  until: number;
   proof: Record<string, unknown>;
 }
 
@@ -85,23 +95,30 @@ export interface LinkNode {
   /** Its name on the hub. */
   name: string;
   keys: KeyFile;
-  /** The organisations it holds: name → id. */
-  orgs: Readonly<Record<string, string>>;
+  /** The organisations it holds, by name. */
+  orgs: Readonly<Record<string, Held>>;
+  /** The sign-ins in force of whom the envelope is for, at most one per organisation; none where it is for nobody, or for somebody not signed in here. */
   signIns: readonly OwnSignIn[];
   peers: Peers;
   listings: Listings;
   nodes: NodeTable;
 }
+/** This node was removed from an organisation it holds, and knows it: it sends no ask there. */
+export const removedHere = (node: Pick<LinkNode, 'keys'>, org: HeldOrg): boolean => org.entry.removed.includes(node.keys.signing.public);
 
-/** Block 2's verification (`proven`), with this node's pins and the providers' keys bound by the caller. */
-export type Verify = (ask: Parameters<typeof proven>[0], now: number) => ReturnType<typeof proven>;
+/**
+ * Whom the proof of an ask names (`personBy`), with the providers' keys bound by the caller, under the entry this node
+ * holds of the organisation; undefined: nobody. Throws where nothing can tell now (the provider's keys cannot be read):
+ * the ask is then left without an answer, since a refusal would say something about the asker.
+ */
+export type Verify = (proof: Record<string, unknown>, o: { entry: OrgEntry; presenterKey: string }, now: number) => Promise<SignIn | undefined>;
 /** What the receiver plugs in for steps 5 and 7. */
 export interface Seams {
   verify: Verify;
   /**
    * Block 3's check with this node's rules and facts, as the model's `deliver` has it: `allowed`, `fits` for every ask
-   * (an edit fits only a change), and a risky call only with its approver named. In it what the ask's proof proved
-   * (`p`) is the only word about the asking node's sign-ins.
+   * (an edit fits only a change), and a risky call only with its approver named. In it what the ask showed (`p`: its
+   * node is a member node of that organisation, and whom its proof names) is the only word about the asking node.
    */
   check: (a: Ask, p: Proven) => Verdict;
   /**
@@ -122,12 +139,13 @@ export interface Seams {
   now?: () => number;
 }
 
-const known = (n: LinkNode): Known => ({ peers: n.peers, listings: n.listings, nodes: n.nodes, held: Object.values(n.orgs) });
+const known = (n: LinkNode): Known => ({ peers: n.peers, listings: n.listings, nodes: n.nodes, held: Object.values(n.orgs).map((o) => o.id) });
 const size = (x: unknown): number => (x === undefined ? 0 : (JSON.stringify(x)?.length ?? 0));
 const obj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
-/** The proof of the sign-in that lasts longest: an answer, an introduction or a session's ask whose owner is not signed in here carries any one. */
-const longest = (s: readonly OwnSignIn[]): OwnSignIn | undefined => s.reduce<OwnSignIn | undefined>((a, b) => (a && a.until >= b.until ? a : b), undefined);
-const inForce = (n: LinkNode, org: string, now: number): OwnSignIn[] => n.signIns.filter((s) => s.org === org && s.until > now);
+const heldBy = (n: LinkNode, id: string | undefined): { name: string; org: Held } | undefined => {
+  const hit = Object.entries(n.orgs).find(([, o]) => o.id === id);
+  return hit && { name: hit[0], org: hit[1] };
+};
 
 // ── the receiver ───────────────────────────────────────────────────────────────────────────────────
 
@@ -214,18 +232,29 @@ export function admit(wire: WireEnvelope, node: LinkNode, seen: Seen, now: numbe
 }
 
 /**
- * Steps 4 and 5: this node holds the organisation the envelope is made in, and its proof verifies there, bound to the
- * key that signed it. Then the sender is a member node, and the table of nodes keeps it (`nodes.ts`); a name the table
- * keeps with another key is no member node, whatever it proves.
+ * Steps 4 and 5: this node holds the organisation the envelope is made in, and its sender is a member node there, by
+ * the table of nodes or by the admission the envelope carries, which names the name it came from and the key that
+ * signed it. The table keeps it (`nodes.ts`), with the box key it carries; a name the table keeps with another key is
+ * no member node, whatever it shows.
  */
-export async function member(o: Opened, node: LinkNode, verify: Verify, now: number): Promise<{ ok: true; proven: Proven; nodes: NodeTable } | { ok: false }> {
-  const { org, proof, box } = o.sealed.payload;
-  if (org === undefined || !Object.values(node.orgs).includes(org)) return { ok: false };
-  const v = await verify({ org, proof, presenterKey: o.signer.sign }, now);
-  if (!v.ok) return { ok: false };
-  const nodes = proved(node.nodes, { name: o.from, sign: o.signer.sign, box: box ?? o.signer.box, org, until: v.proven.memberUntil, now, pinned: o.pinned });
-  return nodes ? { ok: true, proven: v.proven, nodes } : { ok: false };
+export function member(o: Opened, node: LinkNode, now: number): { ok: true; org: string; entry: OrgEntry; nodes: NodeTable } | { ok: false } {
+  const { payload } = o.sealed;
+  const h = heldBy(node, payload.org);
+  if (!h) return { ok: false };
+  const shown = parseAdmission(payload.admission);
+  const byTable = isMember(node.nodes, o.from, h.org) && node.nodes[o.from]!.sign === o.signer.sign;
+  if (!byTable && !(shown && admitted(shown, { name: o.from, key: o.signer.sign }, h.org.entry))) return { ok: false };
+  const nodes = counted(node.nodes, { name: o.from, sign: o.signer.sign, box: payload.box ?? o.signer.box, org: h.org.id, now, pinned: o.pinned });
+  return nodes ? { ok: true, org: h.name, entry: h.org.entry, nodes } : { ok: false };
 }
+/** What a member node's envelope shows the node that decides it: the organisation, and its person, where it carries a proof that verifies. */
+export async function proven(o: Opened, m: { org: string; entry: OrgEntry }, verify: Verify, now: number): Promise<Proven> {
+  const { proof } = o.sealed.payload;
+  const signIn = proof && (await verify(proof, { entry: m.entry, presenterKey: o.signer.sign }, now));
+  return { org: m.org, ...(signIn ? { signIn } : {}) };
+}
+/** The entry an envelope carries, where it reads as one: for the caller, which keeps a newer one before anything else is decided. */
+export const entryIn = (o: Opened): OrgEntry | undefined => (o.sealed.payload.entry === undefined ? undefined : entryFrom(o.sealed.payload.entry));
 
 /** A change's edit, in the receiver's own text form: a rule's `<who> <verb> <what>` and its end, or a tool. */
 function editOf(e: WireEdit, now: number): Edit | undefined {
@@ -262,34 +291,36 @@ function kernelAsk(o: Opened, w: WireAsk, org: string, here: string, now: number
   return { ask, ours };
 }
 
-/** The answer to an admitted `do`, to seal (the caller draws its envelope id) for `to` with `box`; the table of nodes after the ask's proof. */
+/** The answer to an admitted `do`, to seal (the caller draws its envelope id) for `to` with `box`; the table of nodes after the ask. */
 export interface Decided {
   reply: { to: string; box: string; sealed: Sealed };
   nodes: NodeTable;
 }
 
 /**
- * Steps 4 to 7 for an admitted `do`. A member node's introduction (a `do` without an ask) is answered `ok`; an ask goes
- * through step 6, the check, the act and the record, one line whatever the outcome. Every answer to a member node
- * carries this node's proof there, and no other answer does; it says only what D11 lets it say (`said`). An act that
- * throws is recorded refused and leaves the ask without an answer; so does, without a line, an ask whose deadline
- * passed while its proof was verified.
+ * Steps 4 to 7 for an admitted `do`. A member node's introduction (a `do` without an ask) is answered `ok`, with this
+ * node's own admission and the newest entry it holds; a node that is no member node reads `not a member` and that
+ * entry, from which a removed one learns why, and no admission. An ask goes through step 6, the check, the act and the
+ * record, one line whatever the outcome; its answer says only what D11 lets it say (`said`). An act that throws is
+ * recorded refused and leaves the ask without an answer; so does, without a line, an ask whose deadline passed while
+ * its proof was verified.
  */
 export async function decide(o: Opened, node: LinkNode, seams: Seams, now: number): Promise<Decided> {
-  const m = await member(o, node, seams.verify, now);
+  const m = member(o, node, now);
   const nodes = m.ok ? m.nodes : node.nodes;
   const org = o.sealed.payload.org;
-  const reply = (answer: Answer): Decided => {
-    const proof = m.ok && org !== undefined ? longest(inForce(node, org, now))?.proof : undefined;
+  const held = heldBy(node, org)?.org;
+  const reply = (answer: Answer, shows: Pick<Payload, 'admission' | 'entry'> = {}): Decided => {
     const box = sealBox(o.from, { ...known(node), nodes }, new Date(now)) ?? o.signer.box;
-    const payload: Payload = { domain: node.name, marks: {}, depth: 0, ...(org !== undefined ? { org } : {}), box: node.keys.encryption.public, ...(proof ? { proof } : {}), message: answer };
+    const payload: Payload = { domain: node.name, marks: {}, depth: 0, ...(org !== undefined ? { org } : {}), box: node.keys.encryption.public, ...shows, message: answer };
     return { nodes, reply: { to: o.from, box, sealed: linkSealed('done', o.id, payload) } };
   };
-  if (!m.ok) return reply({ ok: false, refused: 'not a member' });
+  if (!m.ok) return reply({ ok: false, refused: 'not a member' }, held ? { entry: { ...held.entry } } : {});
   const w = o.sealed.payload.ask;
-  if (!w) return reply(o.sealed.method === 'do' ? { ok: true } : { ok: false, refused: 'not allowed' });
-  const k = kernelAsk(o, w, m.proven.org, node.name, now);
+  if (!w) return o.sealed.method === 'do' ? reply({ ok: true }, shown(held!)) : reply({ ok: false, refused: 'not allowed' });
+  const k = kernelAsk(o, w, m.org, node.name, now);
   if (!k) return reply({ ok: false, refused: 'not allowed' });
+  const p = await proven(o, m, seams.verify, now);
   // The proof's verification may have waited for a provider's keys. An ask whose deadline passed meanwhile is the one
   // that arrives too late (`admit`): not acted on, not answered, no line; its asker read `no answer` at the deadline.
   if (w.deadline <= (seams.now?.() ?? now)) throw new Error('too late: its deadline passed while its proof was verified');
@@ -298,11 +329,11 @@ export async function decide(o: Opened, node: LinkNode, seams: Seams, now: numbe
     return reply({ ok: false, refused: 'not allowed' });
   };
   if (!k.ours) return refuse({ ok: false });
-  const v = seams.check(k.ask, m.proven);
+  const v = seams.check(k.ask, p);
   if (!v.ok) return refuse(v);
   let done: Answer;
   try {
-    done = said(await seams.act(k.ask, m.proven, w.input, w.deadline));
+    done = said(await seams.act(k.ask, p, w.input, w.deadline));
   } catch (e) {
     seams.record(k.ask, { ok: false }, sentence(e instanceof Error ? e.message : String(e)));
     throw e;
@@ -313,6 +344,9 @@ export async function decide(o: Opened, node: LinkNode, seams: Seams, now: numbe
 }
 
 // ── the sender ─────────────────────────────────────────────────────────────────────────────────────
+
+/** What an introduction and the answer to one carry (D16): this node's admission, and the newest entry it holds. */
+const shown = (org: Held): Pick<Payload, 'admission' | 'entry'> => ({ admission: { ...org.admission }, entry: { ...org.entry } });
 
 /** The seal of a `do` or a `done`. */
 export const linkSealed = (method: 'do' | 'done', task: string, payload: Payload): Sealed => ({ from: LINK_AGENT, to: LINK_AGENT, method, task, payload });
@@ -339,70 +373,65 @@ export interface Outbound {
   box: string;
   payload: Payload;
 }
-/** Decided here; nothing sent; an introduction alone, the ask to be prepared again once it is answered; or the ask. */
-export type Prepared = { here: true } | Unsent | { introduce: Outbound } | { send: Outbound };
+/** Decided here; nothing sent; or the ask. */
+export type Prepared = { here: true } | Unsent | { send: Outbound };
 
 const unsent = (u: Unsent['unsent'], why: string): Unsent => ({ unsent: u, why });
 /** The other node is in that organisation as far as this node knows: counted there, or listed there. */
 const knows = (node: LinkNode, to: string, org: string): boolean =>
-  (Object.hasOwn(node.nodes, to) && Object.hasOwn(node.nodes[to]!.orgs, org)) || (Object.hasOwn(node.listings, org) && node.listings[org]!.some((n) => n.name === to));
+  (Object.hasOwn(node.nodes, to) && node.nodes[to]!.orgs.includes(org)) || (Object.hasOwn(node.listings, org) && node.listings[org]!.some((n) => n.name === to));
+/** Why a person's ask is not sent: they are not signed in here, where somebody can be. */
+const signedOut = (node: LinkNode, name: string): Unsent => unsent('signed out', hasProvider(node.orgs[name]!.entry) ? `run \`aven login ${name}\`` : noProvider(name));
+
+const signInFor = (node: LinkNode, org: HeldOrg): OwnSignIn | undefined => node.signIns.find((s) => s.org === org.id);
 
 /** The organisation an ask is made in, by name, or why there is none. */
-function organisation(out: Outgoing, to: string, node: LinkNode, now: number): string | Unsent {
+function organisation(out: Outgoing, to: string, node: LinkNode): string | Unsent {
   if (out.org === '') return unsent('no organisation', "the session's project is in no organisation, so it asks no other node anything");
   if (out.org !== undefined) return Object.hasOwn(node.orgs, out.org) ? out.org : unsent('no organisation', `this node does not hold ${out.org}`);
-  const shared = Object.keys(node.orgs).filter((name) => knows(node, to, node.orgs[name]!));
+  const shared = Object.keys(node.orgs).filter((name) => knows(node, to, node.orgs[name]!.id));
   if (!shared.length) return unsent('not a member', `${to} is in no organisation with this node`);
-  const signed = shared.filter((name) => inForce(node, node.orgs[name]!, now).some((s) => s.person === out.ask.person));
-  if (!signed.length) return unsent('signed out', `run \`aven login ${shared[0]}\``);
+  const signed = shared.filter((name) => signInFor(node, node.orgs[name]!));
+  if (!signed.length) return signedOut(node, shared.find((name) => hasProvider(node.orgs[name]!.entry)) ?? shared[0]!);
   if (signed.length > 1) return unsent('which organisation', `name one with --org: ${signed.join(', ')}`);
   return signed[0]!;
 }
 
-const basePayload = (node: LinkNode, org: string, proof: Record<string, unknown>): Payload =>
-  ({ domain: node.name, marks: {}, depth: 0, org, box: node.keys.encryption.public, proof });
-
 /**
- * An introduction to `to` in the organisation with id `org` (D8): a `do` without an ask, its deadline ten minutes
- * away, with the proof of a sign-in in force here. Undefined when none is in force, or no key is known to seal to.
+ * An introduction to `to` in the organisation this node holds as `name` (D8): a `do` without an ask, its deadline ten
+ * minutes away, with this node's admission and the newest entry it holds. Undefined when no key is known to seal to.
  */
-export function introduction(to: string, org: string, node: LinkNode, now: number): Outbound | undefined {
-  const mine = longest(inForce(node, org, now));
+export function introduction(to: string, name: string, node: LinkNode, now: number): Outbound | undefined {
+  const org = Object.hasOwn(node.orgs, name) ? node.orgs[name]! : undefined;
   const box = sealBox(to, known(node), new Date(now));
-  return mine && box ? { to, box, payload: { ...basePayload(node, org, mine.proof), message: { deadline: now + INTRODUCTION_MS } } } : undefined;
+  if (!org || !box) return undefined;
+  return { to, box, payload: { domain: node.name, marks: {}, depth: 0, org: org.id, box: node.keys.encryption.public, ...shown(org), message: { deadline: now + INTRODUCTION_MS } } };
 }
 
 /** What every envelope to a member node carries besides its own content. */
-export type Carried = { org: string; box: string; proof: Record<string, unknown> };
+export type Carried = Pick<Payload, 'org' | 'box' | 'proof'>;
 /**
  * Every envelope to a member node, an ask and the question of D14 (`agents`, `shared-tools`' `cards`) alike: in the
- * organisation this node holds as `name`, while a sign-in of this node there is in force, only to a member node there,
- * sealed to the box the table of nodes keeps for it. It carries the organisation's id, this node's box key and exactly
- * one proof: `person`'s sign-in here, else the one in force that lasts longest. The caller puts `carry` into its own
- * payload. To a node of the table whose proof there ended, an introduction and nothing else (D8): the other node is no
- * member node until it answers with its proof, so the caller sends the introduction and asks again after the answer.
+ * organisation this node holds as `name` and was not removed from, only to a member node there, sealed to the box the
+ * table of nodes keeps for it. It carries the organisation's id, this node's box key, and the proof of whom it is for,
+ * where they are signed in here (`node.signIns`). The caller puts `carry` into its own payload.
  */
-export function toMember(to: string, name: string, node: LinkNode, now: number, person?: string): Unsent | { introduce: Outbound } | { box: string; carry: Carried } {
-  if (!Object.hasOwn(node.orgs, name)) return unsent('no organisation', `this node does not hold ${name}`);
-  const org = node.orgs[name]!;
-  const mine = inForce(node, org, now);
-  const proof = (longest(mine.filter((s) => s.person === person)) ?? longest(mine))?.proof;
-  if (!proof) return unsent('signed out', `run \`aven login ${name}\``);
-  const notMember = unsent('not a member', `${to} is not a member node of ${name}`);
-  const box = sealBox(to, known(node), new Date(now));
-  if (!box) return notMember;
-  if (needsIntroduction(node.nodes, to, org, now)) {
-    const intro = introduction(to, org, node, now);
-    return intro ? { introduce: intro } : notMember;
-  }
-  return isMember(node.nodes, to, org, now) ? { box, carry: { org, box: node.keys.encryption.public, proof } } : notMember;
+export function toMember(to: string, name: string, node: LinkNode, now: number): Unsent | { box: string; carry: Carried } {
+  const org = Object.hasOwn(node.orgs, name) ? node.orgs[name]! : undefined;
+  if (!org) return unsent('no organisation', `this node does not hold ${name}`);
+  if (removedHere(node, org)) return unsent('not a member', `this node was removed from ${name}`);
+  const box = isMember(node.nodes, to, org) ? sealBox(to, known(node), new Date(now)) : undefined;
+  if (!box) return unsent('not a member', `${to} is not a member node of ${name}`);
+  const proof = signInFor(node, org)?.proof;
+  return { box, carry: { org: org.id, box: node.keys.encryption.public, ...(proof ? { proof } : {}) } };
 }
 
 /**
  * The sending side (D7 to D10). An ask about a thing of this node is decided here and never sent. Otherwise it is made
- * in one organisation and goes as `toMember` says (an introduction alone first, when one is due), a person's ask only
- * while that person is signed in here; never over 256 KiB, and, unless it is an agent message, never to a node the hub
- * shows offline: that one ends at once as `no answer`. Its deadline stays `SKEW_MS` inside the task expiry, which the
+ * in one organisation and goes as `toMember` says, a person's ask only while that person is signed in here. On the wire
+ * whom it is for is their proven e-mail where they are signed in here, else a session's owner as this node names them.
+ * Never over 256 KiB, and, unless it is an agent message, never to a node the hub shows offline: that one ends at once
+ * as `no answer`. Its deadline stays `SKEW_MS` inside the task expiry, which the
  * receiver's clock judges: one as far as the expiry (an agent message's, its task's) would be dropped as too far by
  * any receiver whose clock is behind.
  */
@@ -411,14 +440,14 @@ export function prepare(out: Outgoing, node: LinkNode, o: { online: readonly str
   if (!thing || thing.node === node.name) return { here: true };
   const to = thing.node;
   if (size(out.ask.input) > MAX_CONTENT) return unsent('too large', `what the ask carries is over ${MAX_CONTENT / 1024} KiB`);
-  const name = organisation(out, to, node, o.now);
+  const name = organisation(out, to, node);
   if (typeof name !== 'string') return name;
-  if (!out.ask.session && !inForce(node, node.orgs[name]!, o.now).some((s) => s.person === out.ask.person)) return unsent('signed out', `run \`aven login ${name}\``);
-  const m = toMember(to, name, node, o.now, out.ask.person);
+  const signIn = signInFor(node, node.orgs[name]!);
+  if (!out.ask.session && !signIn) return signedOut(node, name);
+  const m = toMember(to, name, node, o.now);
   if ('unsent' in m) return m;
   if (!out.message && !o.online.includes(to)) return unsent('no answer', `${to} is offline`);
-  if ('introduce' in m) return m;
-  const ask: WireAsk = { ...out.ask, deadline: Math.min(out.deadline ?? o.now + DO_MS, o.now + TASK_EXPIRY_MS - SKEW_MS) };
+  const ask: WireAsk = { ...out.ask, ...(signIn ? { person: signIn.person } : {}), deadline: Math.min(out.deadline ?? o.now + DO_MS, o.now + TASK_EXPIRY_MS - SKEW_MS) };
   return { send: { to, box: m.box, payload: { domain: node.name, marks: {}, depth: 0, ...m.carry, ask } } };
 }
 
@@ -444,16 +473,16 @@ function parseAnswer(x: unknown): Answer | undefined {
 /**
  * The asker's side of a `done`: undefined when it is no answer to `pending` (another sender, another ask, a bad
  * envelope) or is dropped on arrival (a result over 256 KiB); after the deadline, `no answer`. An answer is used only
- * from a member node: one whose proof does not verify ends `not a member`, its result unused. An answer that verifies
- * keeps its sender in the table of nodes, as an introduction's answer is meant to.
+ * from a member node, by the table or by the admission an introduction's answer carries, which the table then keeps;
+ * from any other it ends `not a member`, its result unused.
  */
-export async function answered(wire: WireEnvelope, pending: Pending, node: LinkNode, verify: Verify, now: number): Promise<{ outcome: Outcome; nodes: NodeTable } | undefined> {
+export function answered(wire: WireEnvelope, pending: Pending, node: LinkNode, now: number): { outcome: Outcome; nodes: NodeTable } | undefined {
   const o = opening(wire, node, now);
   if (!o.ok || o.from !== pending.to || o.sealed.method !== 'done' || o.sealed.task !== pending.id) return undefined;
   if (now >= pending.deadline) return { outcome: { ended: 'no answer' }, nodes: node.nodes };
   const answer = parseAnswer(o.sealed.payload.message);
   if (!answer || (answer.ok && size(answer.result) > MAX_CONTENT)) return undefined;
-  const m = o.sealed.payload.org === pending.org ? await member(o, node, verify, now) : { ok: false as const };
+  const m = o.sealed.payload.org === pending.org ? member(o, node, now) : { ok: false as const };
   if (!m.ok) return { outcome: { ended: 'not a member' }, nodes: node.nodes };
   return { outcome: answer.ok ? answer : { ended: `refused: ${answer.refused}`, ...(answer.why ? { why: answer.why } : {}) }, nodes: m.nodes };
 }

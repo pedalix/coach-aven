@@ -59,8 +59,8 @@ export interface NodeSettings {
   surfaces: readonly Surface[];
   /** OPERATOR_CONTROLS: the operators listed in chat count only with it. */
   operatorControls: boolean;
-  /** The organisations the node holds (block 2), each with its entry's operators group and when the node's present stay in it began (the pin's `at`, ms). */
-  contexts?: readonly { org: string; operators: string; since?: number }[];
+  /** The organisations the node holds (block 2), each with its entry's operators group, where that names a provider, and when the node's present stay in it began (the pin's `at`, ms). */
+  contexts?: readonly { org: string; operators?: string; since?: number }[];
 }
 
 /** What the table reads of state.json; `Store` satisfies it, and nothing here writes it. */
@@ -107,7 +107,8 @@ export function derive(reg: ProjectsRegistry, state: RuleState, node: NodeSettin
   };
 
   // An organisation the node holds: its operators group sees its context (changing it is a rule the node's owners write).
-  for (const c of node.contexts ?? []) add({ group: [c.org, c.operators] }, 'see', { kind: 'context', name: c.org }, `organisation ${c.org} held`);
+  // One whose entry names no provider has no people, so no group.
+  for (const c of node.contexts ?? []) if (c.operators !== undefined) add({ group: [c.org, c.operators] }, 'see', { kind: 'context', name: c.org }, `organisation ${c.org} held`);
 
   // Who reads along (`teamProjects`) and who drives (`effectiveAccess`), per surface and workspace: the home one and
   // every other workspace of the registry that is no surface's home. A surface whose home is unresolved (an OAuth

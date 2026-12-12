@@ -2,9 +2,9 @@
 // openspec/model/stories.qnt): nodes in one process, each composed as the bot composes itself (src/chat/root.ts:
 // `createPlane`, the messaging runtime over the LOCAL transport, the catalogue, the requests' answers, the host router,
 // the turn engine), each in its own installation directory with its own key file, projects config, state.json, journal
-// of rules and record. Their organisations are joined by the real `aven login` against fake providers on loopback
-// ports, and every proof is verified by the node that receives it; their tools answer from a fake MCP server on another
-// loopback port. What stands in for the hub, the sandbox and the command line, and why, is said at the head of
+// of rules and record. Their organisations are created and joined by the real `aven org`, their people signed in by the
+// real `aven login` against fake providers on loopback ports, and every admission and proof is checked by the node that
+// receives it; their tools answer from a fake MCP server on another loopback port. What stands in for the hub, the sandbox and the command line, and why, is said at the head of
 // src/fixtures/controlplane/nodes.ts.
 //
 // A story of the model is a test of the same name, its steps in the model's order (quoted above each step), its
@@ -29,16 +29,16 @@ import { join } from 'node:path';
 import type { ConfigJson } from './changes.js';
 import type { LocalNodes } from './messaging/local.js';
 import { formatNodeThing, type WireEnvelope } from './messaging/protocol.js';
-import { signinsDir } from './org/node.js';
+import { orgKeyPath, signinsDir } from './org/orgs.js';
 import { cataloguePath } from './paths.js';
 import type { RecordLine } from './record.js';
 import { NOT_ALLOWED, NOT_APPROVED } from './remotecall.js';
 import { CLI_PERSON } from './ruletable.js';
 import { orgsNamed } from './rules.js';
 import {
-  EVE, HUB, LOCAL_PERSON, LOCAL_USER, MARKER, MIRA, OWEN, OWEN_HARBOR, RESULT_MARKER, SAM,
-  accepts, approvalWaiting, aven, avenOrg, boot, change, entryFile, everythingIn, install, listed, opened, sessionCalls, startProviders, startUpstream, tap,
-  type Installed, type LoggedIn, type Node, type NodeSpec, type Providers, type Upstream,
+  EVE, LOCAL_PERSON, LOCAL_USER, MARKER, MIRA, OWEN, OWEN_HARBOR, RESULT_MARKER, SAM,
+  accepts, approvalWaiting, aven, avenOrg, boot, change, everythingIn, install, listed, opened, sessionCalls, startProviders, startUpstream, tap, until,
+  type Installed, type Node, type NodeSpec, type Providers, type Ran, type Upstream,
 } from './fixtures/controlplane/nodes.js';
 import type { FakeIdp } from './fixtures/org/fakeprovider.js';
 
@@ -89,7 +89,7 @@ interface World {
   nodes: Node[];
   /** When the hub first listed each node. */
   since: Map<string, string>;
-  /** Bluefin's id (the same on every node that pinned Bluefin's own provider). */
+  /** Bluefin's id: its public key, the same on every node its key admitted. */
   bluefin: string;
   /** Every line the bots and the commands logged during the story. */
   logs: string[];
@@ -99,28 +99,53 @@ interface World {
 
 const quoted = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/**
- * `aven login <args>` on the node's command line (avencli.ts, through a commander program), `person` signing in at
- * `idp`: through the hub's directory (`directory`: the command's HUB_URL), from the organisation's own entry file
- * (`--entry`), or a sign-in added to an organisation the node holds. It must succeed, print the result line naming
- * the organisation and the person, and say what the node's bot did: read the organisations again (`running`), or
- * that none runs yet.
- */
-async function login(w: Pick<World, 'logs'>, n: Pick<Installed, 'env'>, idp: FakeIdp, person: string, args: string[], o: { running: boolean; directory?: true }): Promise<LoggedIn> {
-  idp.signInAs(person);
-  const r = await avenOrg(n, ['login', ...args], p, { running: o.running, log: (l) => void w.logs.push(l), ...(o.directory ? { env: { HUB_URL: HUB } } : {}) });
+type Told = { running: boolean };
+const BOT = /^The running bot read the organisations again: it holds /m;
+const NO_BOT = /^No running bot answered: one that runs reads the organisations within a minute, one that does not when it starts\.$/m;
+/** A command on the node's command line that must succeed, and, where it changed something, say what the node's bot did: read the organisations again, or that none runs yet. */
+async function ran(w: Pick<World, 'logs'>, n: Pick<Installed, 'env'>, args: string[], o: Told): Promise<Ran> {
+  const r = await avenOrg(n, args, p, { running: o.running, log: (l) => void w.logs.push(l) });
   assert.equal(r.status, 0, r.text);
-  assert.match(r.text, new RegExp(`^${quoted(args[0]!)}: ${quoted(person)} is signed in on this node until \\d{4}-`, 'm'));
-  assert.match(r.text, o.running ? /^The running bot read the organisations again: it holds /m : /^No bot runs here: it reads the organisations when it starts\.$/m);
   return r;
 }
 
-/** `aven logout <org>` on the node's command line: its sign-ins and its pin deleted, then the running bot told. */
-async function logout(w: Pick<World, 'logs'>, n: Node, org: string): Promise<LoggedIn> {
-  const r = await avenOrg(n, ['logout', org], p, { running: true, log: (l) => void w.logs.push(l) });
-  assert.equal(r.status, 0, r.text);
-  assert.match(r.text, new RegExp(`^${quoted(org)}: this node left it; its sign-ins and its pin are deleted\\.$`, 'm'));
-  assert.match(r.text, /^The running bot read the organisations again: it holds /m);
+/** `aven org create` and `aven org provider` on node `n`: the organisation whose key it keeps from now on, its people at `idp`. */
+async function creates(w: Pick<World, 'logs'>, n: Pick<Installed, 'env'>, org: string, idp: FakeIdp, o: Told): Promise<void> {
+  const made = await ran(w, n, ['org', 'create', org], o);
+  assert.match(made.text, new RegExp(`^The organisation ${org} exists\\. `, 'm'));
+  const { issuer, clientId, operators } = idp.provider;
+  const named = await ran(w, n, ['org', 'provider', org, '--issuer', issuer, '--client', clientId, '--operators', operators], o);
+  for (const r of [made, named]) assert.match(r.text, o.running ? BOT : NO_BOT);
+}
+
+/**
+ * The three steps of a join, on the two command lines: `aven org join` on `n` prints its code, `aven org admit` on
+ * `keeper`, which keeps the organisation's key, prints the admission made from it, and `aven org join <admission>` on `n`
+ * shows its entry and joins once its operator confirmed. Nothing else passes between the two nodes.
+ */
+async function joins(w: Pick<World, 'logs'>, n: Pick<Installed, 'env' | 'keys'>, keeper: Pick<Installed, 'env'>, org: string, o: Told): Promise<Ran> {
+  const code = (await ran(w, n, ['org', 'join'], o)).out;
+  assert.equal(code.split('.')[1], n.keys.signing.public, "the code is one line: the node's name and its signing key");
+  const admission = (await ran(w, keeper, ['org', 'admit', org, code], { running: true })).out;
+  const joined = await ran(w, n, ['org', 'join', admission], o);
+  assert.deepEqual(joined.confirmed, [`Is that the id the other node shows for ${org}, and shall this node join?`]);
+  assert.match(joined.text, o.running ? BOT : NO_BOT);
+  return joined;
+}
+
+/** `aven login <org>` on the node's command line, `person` signing in at `idp`: it prints who is signed in, and until when. */
+async function login(w: Pick<World, 'logs'>, n: Pick<Installed, 'env'>, idp: FakeIdp, person: string, org: string, o: Told): Promise<Ran> {
+  idp.signInAs(person);
+  const r = await ran(w, n, ['login', org], o);
+  assert.match(r.text, new RegExp(`^${quoted(org)}: ${quoted(person)} is signed in on this node until \\d{4}-`, 'm'));
+  assert.match(r.text, o.running ? BOT : NO_BOT);
+  return r;
+}
+
+/** `aven org leave <org>` on the node's command line: its sign-ins and its pin deleted, then the running bot told. */
+async function leaves(w: Pick<World, 'logs'>, n: Node, org: string): Promise<Ran> {
+  const r = await ran(w, n, ['org', 'leave', org], { running: true });
+  assert.match(r.text, BOT);
   return r;
 }
 
@@ -137,26 +162,32 @@ async function started(t: TestContext, w: Pick<World, 'mesh' | 'nodes' | 'wires'
 }
 
 /**
- * The model's `init`: server and laptop pinned Bluefin's own provider (Mira and Owen signed in at their command lines),
- * laptop Harbor's too; vm holds no organisation. The rules server's owner wrote before the story (the model's `rules0`
+ * The model's `init`: server made Bluefin, keeps its key and admitted laptop; Mira and Owen are signed in there at their
+ * command lines; laptop made Harbor (`harborOn`: or vm did, and admitted laptop), where Owen is signed in too; vm holds
+ * no organisation. The rules server's owner wrote before the story (the model's `rules0`
  * as far as these stories read it, on server's command line): Bluefin's staff call `monitoring` — the rule by which
  * server opens it to Bluefin's staff —, its operators call `orders`, its operators change server's context there (a
  * managed node), `shop`'s sessions call `monitoring`, Bluefin's nodes open `shop`. Then the hub lists the nodes of
  * each organisation.
  */
-async function world(t: TestContext): Promise<World> {
+async function world(t: TestContext, o: { harborOn?: 'laptop' | 'vm' } = {}): Promise<World> {
   up.hits.length = 0;
   const logs: string[] = [];
   for (const k of ['log', 'error', 'warn', 'info'] as const) t.mock.method(console, k, (...a: unknown[]) => void logs.push(a.map(String).join(' ')));
   const w = { mesh: new Map() as LocalNodes, nodes: [] as Node[], wires: [] as WireEnvelope[], logs };
   const server = await started(t, w, { name: 'server', config: serverConfig(), chat: 'slack', operator: 'U0MIRA', env: TOKENS }, async (i) => {
-    await login(w, i, p.bluefin, MIRA, ['bluefin', '--entry', entryFile(i, p.bluefin).file], { running: false });
+    await creates(w, i, 'bluefin', p.bluefin, { running: false });
+    await login(w, i, p.bluefin, MIRA, 'bluefin', { running: false });
+  });
+  const vm = await started(t, w, { name: 'vm', config: VM, chat: 'web' }, async (i) => {
+    if (o.harborOn === 'vm') await creates(w, i, 'harbor', p.harbor, { running: false });
   });
   const laptop = await started(t, w, { name: 'laptop', config: laptopConfig(), chat: 'web' }, async (i) => {
-    await login(w, i, p.bluefin, OWEN, ['bluefin', '--entry', entryFile(i, p.bluefin).file], { running: false });
-    await login(w, i, p.harbor, OWEN_HARBOR, ['harbor', '--entry', entryFile(i, p.harbor).file], { running: false });
+    await joins(w, i, server, 'bluefin', { running: false });
+    await login(w, i, p.bluefin, OWEN, 'bluefin', { running: false });
+    await (o.harborOn === 'vm' ? joins(w, i, vm, 'harbor', { running: false }) : creates(w, i, 'harbor', p.harbor, { running: false }));
+    await login(w, i, p.harbor, OWEN_HARBOR, 'harbor', { running: false });
   });
-  const vm = await started(t, w, { name: 'vm', config: VM, chat: 'web' });
   const rules0 = [
     'bluefin:group:staff call tool:monitoring',
     'bluefin:group:operators call tool:orders',
@@ -171,9 +202,9 @@ async function world(t: TestContext): Promise<World> {
   vm.store.setChat({ threadTs: S4, slug: 'clientsite', owner: LOCAL_PERSON, updatedAt: at });
   const since = new Map<string, string>();
   const bluefin = server.orgId('bluefin');
-  assert.equal(laptop.orgId('bluefin'), bluefin, 'one organisation, one id, on every node that pinned its own provider');
+  assert.equal(laptop.orgId('bluefin'), bluefin, 'one key, one organisation, on every node it admitted');
   await listed(bluefin, [server, laptop], since);
-  await listed(laptop.orgId('harbor'), [laptop], since);
+  await listed(laptop.orgId('harbor'), o.harborOn === 'vm' ? [vm, laptop] : [laptop], since);
   return { ...w, server, laptop, vm, since, bluefin };
 }
 
@@ -217,19 +248,19 @@ const between = (w: World, from: string, to: string): string[] => w.wires.filter
 // ── a new machine (blocks 2, 4, 5) ───────────────────────────────────────────────────────────────────────
 
 test(
-  'newMachineTest — vm joins Bluefin and server counts it without a file edited there; vm asks server what it opens and plugs `server/monitoring` into `clientsite`; Owen\'s session on vm calls it: one request at the tool\'s server with server\'s credential, a record line on both nodes, no credential on vm',
+  'newMachineTest — vm is admitted on server and joins, and every other node counts it with nobody signed in on it and no file of server\'s configuration edited; vm asks server what it opens and plugs `server/monitoring` into `clientsite`; its session\'s call is refused until Owen signs in on vm, then served: one request at the tool\'s server with server\'s credential, a record line on both nodes, no credential on vm',
   async (t) => {
     const w = await world(t);
     const serverFiles = (): Buffer[] => [readFileSync(w.server.path), readFileSync(join(w.server.dir, 'hub.peers.json'))];
     const before = serverFiles();
-    // join("vm", "owen", "bluefin", false, "idpBluefin"): through the hub's directory, which names Bluefin's own provider
-    const joinedVm = await login(w, w.vm, p.bluefin, OWEN, ['bluefin'], { running: true, directory: true });
-    assert.deepEqual(joinedVm.confirmed, ['Join bluefin with this entry?'], 'the entry is shown and its operator confirms it');
-    // .expect(pinOf("vm", "bluefin") == "idpBluefin" and accepts("server", "bluefin", "vm") and accepts("laptop", "bluefin", "vm"))
-    assert.equal(w.vm.plane.contexts().find((c) => c.name === 'bluefin')?.entry.issuer, p.bluefin.issuer);
+    // vmJoined: admit("server", "mira", "bluefin", "vm"), then join("vm", "owen", admission("keyBluefin", "vm"), bluefin1)
+    await joins(w, w.vm, w.server, 'bluefin', { running: true });
+    // .expect(pinOf("vm", "bluefin") == "keyBluefin" and accepts("server", "bluefin", "vm") and accepts("laptop", "bluefin", "vm"))
+    // .expect(accepts("vm", "bluefin", "laptop") and live.signIns.forall(s => s.node != "vm"))
     assert.equal(w.vm.orgId('bluefin'), w.bluefin);
     await listed(w.bluefin, [w.server, w.laptop, w.vm], w.since);
-    assert.ok(accepts(w.server, w.bluefin, 'vm') && accepts(w.laptop, w.bluefin, 'vm'));
+    assert.ok(accepts(w.server, w.bluefin, 'vm') && accepts(w.laptop, w.bluefin, 'vm') && accepts(w.vm, w.bluefin, 'laptop'));
+    assert.equal(existsSync(signinsDir(w.vm.dir, 'bluefin')), false, 'nobody is signed in on vm');
     assert.deepEqual(serverFiles(), before, 'server counts vm with no file of its configuration edited');
     // askAs("vm", "owen", "", Change, AProject("clientsite"), AddTool("monitoring")): vm asks server what it opens to
     // Bluefin before the change is decided, and keeps the answer; the question is no ask, so server records nothing
@@ -247,14 +278,27 @@ test(
     assert.deepEqual((JSON.parse(readFileSync(w.vm.path, 'utf8')) as ConfigJson).projects.find((x) => x.slug === 'clientsite'), { slug: 'clientsite', organisation: 'bluefin', repos: ['Bluefin/clientsite'], tools: ['server/monitoring'] });
     assert.deepEqual(w.vm.history().map((h) => [h.on, h.edit, h.before, h.after]), [['project:clientsite', { plug: 'server/monitoring' }, [], ['server/monitoring']]]);
     assert.deepEqual(lines(w.vm, (l) => l.act === 'change'), [{ via: 'cli', from: 'vm', person: CLI_PERSON, act: 'change', on: 'project:clientsite', answer: 'done', by: 'owner' }]);
-    // call("s4", "monitoring", "owen", "owen"); deliverSent(1)
+    // call("s4", "monitoring", "owen", "owen"); deliverSent(2); .expect(hist.done.forall(d => d.ask.act != Call)): the
+    // tool is open to Bluefin's staff, and nobody's proof came with the call
+    const nobodys = await sessionCalls(w.vm, S4, 'server/monitoring', 'error_rate', { filter: MARKER }, LOCAL_USER);
+    assert.deepEqual(nobodys, { text: `${NOT_ALLOWED}; \`${LOCAL_PERSON}\` is not signed in to \`bluefin\` on this node: \`/aven login bluefin\``, isError: true });
+    assert.deepEqual(up.calls('monitoring'), []);
+    const refusedOnServer = lines(w.server, calls);
+    assert.deepEqual(refusedOnServer.map((l) => [l.from, l.person, l.answer]), [['vm', LOCAL_PERSON, 'refused']]);
+    const refusedOnVm = lines(w.vm, calls);
+    assert.deepEqual(refusedOnVm.map((l) => l.answer), ['refused']);
+    // signIn("vm", "owen", "bluefin")
+    await login(w, w.vm, p.bluefin, OWEN, 'bluefin', { running: true });
+    // call("s4", "monitoring", "owen", "owen"); deliverSent(3)
     const read = await sessionCalls(w.vm, S4, 'server/monitoring', 'error_rate', { filter: MARKER }, LOCAL_USER);
     assert.deepEqual(read, { text: `error_rate: ${RESULT_MARKER}`, isError: false });
     // .expect(hist.done.exists(d => d.ask.session == "s4" and d.ask.on == ATool("monitoring") and d.ask.person == "owen" and d.via == Link))
     assert.deepEqual(lines(w.server, calls), [
+      ...refusedOnServer,
       { via: 'link', from: 'vm', org: 'bluefin', person: OWEN, session: S4, speaker: LOCAL_PERSON, act: 'call', on: 'tool:monitoring', answer: 'done', by: 'bluefin:group:staff call tool:monitoring' },
     ]);
     assert.deepEqual(lines(w.vm, calls), [
+      ...refusedOnVm,
       { via: 'session', from: 'vm', person: LOCAL_PERSON, session: S4, speaker: LOCAL_PERSON, act: 'call', on: 'tool:server/monitoring', answer: 'done', by: 'node:server' },
     ]);
     // ONE request at the tool's server, with server's credential; vm holds none
@@ -310,20 +354,16 @@ test('missingToolTest — Owen\'s session s1 on laptop calls server\'s `monitori
 
 // ── a risky call names its approver (blocks 4, 7) ────────────────────────────────────────────────────────
 
-test('riskyCallNamesItsApproverTest — server opens `orders` to Bluefin\'s nodes; stray, a rogue node where Sam signed in, asks to call it: with no approver nothing is called; naming Sam as the approver, it is served', async (t) => {
+test('riskyCallNamesItsApproverTest — server opens `orders` to Bluefin\'s nodes; stray, a rogue node Mira admitted and Sam signed in on, asks to call it: with no approver nothing is called; naming Sam as the approver, it is served', async (t) => {
   const w = await world(t);
   const serverConfig = readFileSync(w.server.path);
   // askAs("server", "mira", "", Change, ATool("orders"), Allow(rule(NodesOf("bluefin"), Call, ATool("orders"), Forever)))
   const allowed = await aven(w.server, 'allow', 'nodes:bluefin call tool:orders');
   assert.equal(allowed.status, 0, allowed.text);
-  // join("stray", "eve", "bluefin", true, "idpBluefin"): a rogue node pins what it likes, and Eve has no account at
-  // Bluefin's provider, so the pin is the rogue's own file and no sign-in comes with it
-  const stray = await started(t, w, { name: 'stray', config: STRAY, chat: 'web' }, async (i) => {
-    writeFileSync(join(i.dir, 'orgs.json'), JSON.stringify({ bluefin: { entry: p.bluefin.entry, from: 'file', at: new Date().toISOString(), by: EVE } }));
-  });
+  // strayJoined: admit("server", "mira", "bluefin", "stray"), then join("stray", "eve", admission("keyBluefin", "stray"), bluefin1)
+  const stray = await started(t, w, { name: 'stray', config: STRAY, chat: 'web' }, async (i) => void (await joins(w, i, w.server, 'bluefin', { running: false })));
   // signIn("stray", "sam", "bluefin"): Sam, talked into signing in on a machine that is not his
-  const samIn = await login(w, stray, p.bluefin, SAM, ['bluefin'], { running: true });
-  assert.deepEqual(samIn.confirmed, [], 'a sign-in to an organisation the node holds shows no entry');
+  await login(w, stray, p.bluefin, SAM, 'bluefin', { running: true });
   assert.equal(stray.orgId('bluefin'), w.bluefin);
   await listed(w.bluefin, [w.server, w.laptop, stray], w.since);
   // fakeCall(i, "stray", "bluefin", "s2", "sam", "orders"): the rogue's own ask, sent by its link as it is
@@ -352,9 +392,10 @@ test('riskyCallNamesItsApproverTest — server opens `orders` to Bluefin\'s node
   safe(w);
 });
 
-/** vm joins Bluefin through the hub's directory (newMachineTest's first step), and the hub lists it with the others. */
+/** vm is admitted to Bluefin and joins, Owen signs in on it (newMachineTest's steps), and the hub lists it with the others. */
 async function vmInBluefin(w: World): Promise<void> {
-  await login(w, w.vm, p.bluefin, OWEN, ['bluefin'], { running: true, directory: true });
+  await joins(w, w.vm, w.server, 'bluefin', { running: true });
+  await login(w, w.vm, p.bluefin, OWEN, 'bluefin', { running: true });
   await listed(w.bluefin, [w.server, w.laptop, w.vm], w.since);
 }
 
@@ -497,7 +538,7 @@ test('remoteOperatorTest, its changes (the `see` steps wait for node-login 7.2) 
 
 // ── leaving an organisation (blocks 2, 3) ────────────────────────────────────────────────────────────────
 
-test('leaveTakesItsRulesTest — laptop leaves Harbor: its rules about Harbor and its sign-ins there go; rejoined through a directory that names Eve\'s provider, a change of `harborsite` asked from Eve\'s node is refused', async (t) => {
+test('leaveTakesItsRulesTest — laptop leaves Harbor: its rules about Harbor and its sign-ins there go; admitted to another organisation that calls itself `harbor`, which Eve made, it refuses a change of `harborsite` asked from Eve\'s node', async (t) => {
   const w = await world(t);
   const harborRule = 'harbor:group:operators change context:harbor';
   // askAs("laptop", "owen", "", Change, AContext(("laptop", "harbor")), Allow(harborOpsChange))
@@ -505,51 +546,50 @@ test('leaveTakesItsRulesTest — laptop leaves Harbor: its rules about Harbor an
   assert.equal(allowed.status, 0, allowed.text);
   assert.ok(w.laptop.plane.authority.table(Date.now()).some((r) => r.may === 'change' && orgsNamed(r).includes('harbor')));
   // leave("laptop", "owen", "harbor")
-  await logout(w, w.laptop, 'harbor');
+  const first = w.laptop.orgId('harbor');
+  const left = await leaves(w, w.laptop, 'harbor');
+  assert.deepEqual(left.confirmed, ['End the organisation harbor for good?'], 'laptop is its last node, and its key goes too');
+  // .expect(not(signed.keptOn.keys().contains("keyHarbor")))
+  assert.equal(existsSync(orgKeyPath(w.laptop.dir, 'harbor')), false);
   // .expect(not(hasCtx("laptop", "harbor")) and not(cfg.rules.exists(r => namesOrg(r.who) == "harbor")))
   assert.deepEqual(w.laptop.plane.contexts().map((c) => c.name), ['bluefin']);
   assert.deepEqual(w.laptop.plane.authority.table(Date.now()).filter((r) => orgsNamed(r).includes('harbor')), []);
   // .expect(live.signIns.forall(x => not(x.node == "laptop" and x.provider == "idpHarbor")))
   assert.equal(existsSync(signinsDir(w.laptop.dir, 'harbor')), false);
-  // hubRedirect("harbor", "idpEve")
-  p.directory.set('harbor', p.eve);
-  try {
-    // join("laptop", "owen", "harbor", false, "idpHarbor"): through the directory, which names Eve's provider now;
-    // the entry is shown afresh, as at the first join
-    const rejoined = await login(w, w.laptop, p.eve, OWEN_HARBOR, ['harbor'], { running: true, directory: true });
-    assert.deepEqual(rejoined.confirmed, ['Join harbor with this entry?']);
-    // .expect(pinOf("laptop", "harbor") == "idpEve")
-    assert.equal(w.laptop.plane.contexts().find((c) => c.name === 'harbor')?.entry.issuer, p.eve.issuer);
-    // the new stay starts without the rule of the old one: the journal keeps the allow and its take-back
-    assert.equal(w.laptop.plane.authority.table(Date.now()).some((r) => r.may === 'change' && orgsNamed(r).includes('harbor')), false);
-    assert.deepEqual(w.laptop.plane.journal.read().filter((l) => JSON.stringify(l.rule).includes('"harbor"')).map((l) => l.op), ['allow', 'revoke']);
-    // join("stray", "eve", "harbor", true, "idpEve")
-    const stray = await started(t, w, { name: 'stray', config: STRAY, chat: 'web' });
-    await login(w, stray, p.eve, EVE, ['harbor', '--entry', entryFile(stray, p.eve).file], { running: true });
-    const harbor = w.laptop.orgId('harbor');
-    assert.equal(stray.orgId('harbor'), harbor, 'the same entry, the same organisation: stray is a member node of laptop\'s Harbor now');
-    await listed(harbor, [w.laptop, stray], w.since);
-    // rogueSend(mkAsk(1, "stray", "harbor", "eve", "", Change, AProject("harborsite"), AddTool("notes"), "eve", "")); deliverSent(1)
-    const before = readFileSync(w.laptop.path);
-    const asked = await change(stray, 'plug tool:notes into project:laptop/harborsite');
-    assert.equal(asked.status, 1, asked.text);
-    assert.match(asked.text, /not allowed on `laptop`/);
-    // .expect(plugged("harborsite") == Set())
-    assert.deepEqual(w.laptop.tools('harborsite') ?? [], []);
-    assert.deepEqual(readFileSync(w.laptop.path), before);
-    assert.deepEqual(w.laptop.history(), []);
-    assert.deepEqual(lines(w.laptop, (l) => l.via === 'link' && l.act === 'change').map(({ speaker: _, ...l }) => l), [
-      { via: 'link', from: 'stray', org: 'harbor', person: EVE, act: 'change', on: 'project:harborsite', answer: 'refused' },
-    ]);
-    assert.deepEqual(lines(stray, (l) => l.via === 'cli').map((l) => [l.on, l.answer]), [['project:laptop/harborsite', 'refused']]);
-  } finally {
-    p.directory.set('harbor', p.harbor);
-  }
+  // create("stray", "eve", "harbor", "keyEve"); setProvider("stray", "eve", "harbor", "idpEve")
+  const stray = await started(t, w, { name: 'stray', config: STRAY, chat: 'web' });
+  await creates(w, stray, 'harbor', p.eve, { running: true });
+  // admit("stray", "eve", "harbor", "laptop"); join("laptop", "owen", admission("keyEve", "laptop"), …): laptop's operator
+  // takes it for the old one, though the id shown is another
+  const rejoined = await joins(w, w.laptop, stray, 'harbor', { running: true });
+  const harbor = w.laptop.orgId('harbor');
+  assert.equal(harbor, stray.orgId('harbor'));
+  assert.notEqual(harbor, first);
+  assert.ok(rejoined.text.includes(harbor) && rejoined.text.includes(p.eve.issuer), 'the id and the provider are shown before the join');
+  // the new stay starts without the rule of the old one: the journal keeps the allow and its take-back
+  assert.equal(w.laptop.plane.authority.table(Date.now()).some((r) => r.may === 'change' && orgsNamed(r).includes('harbor')), false);
+  assert.deepEqual(w.laptop.plane.journal.read().filter((l) => JSON.stringify(l.rule).includes('"harbor"')).map((l) => l.op), ['allow', 'revoke']);
+  // signIn("stray", "eve", "harbor"); .expect(accepts("laptop", "harbor", "stray"))
+  await login(w, stray, p.eve, EVE, 'harbor', { running: true });
+  await listed(harbor, [w.laptop, stray], w.since);
+  // rogueSend(mkAsk(1, "stray", "harbor", "eve", "", Change, AProject("harborsite"), AddTool("notes"), "eve", "")); deliverSent(1)
+  const before = readFileSync(w.laptop.path);
+  const asked = await change(stray, 'plug tool:notes into project:laptop/harborsite');
+  assert.equal(asked.status, 1, asked.text);
+  assert.match(asked.text, /not allowed on `laptop`/);
+  // .expect(plugged("harborsite") == Set())
+  assert.deepEqual(w.laptop.tools('harborsite') ?? [], []);
+  assert.deepEqual(readFileSync(w.laptop.path), before);
+  assert.deepEqual(w.laptop.history(), []);
+  assert.deepEqual(lines(w.laptop, (l) => l.via === 'link' && l.act === 'change').map(({ speaker: _, ...l }) => l), [
+    { via: 'link', from: 'stray', org: 'harbor', person: EVE, act: 'change', on: 'project:harborsite', answer: 'refused' },
+  ]);
+  assert.deepEqual(lines(stray, (l) => l.via === 'cli').map((l) => [l.on, l.answer]), [['project:laptop/harborsite', 'refused']]);
   // .expect(safe)
   safe(w);
 });
 
-test('node-login "Leaving" — Owen runs `aven logout bluefin` on vm: vm holds Bluefin no more, its rules that name Bluefin count no more, and its session\'s next call of `server/monitoring` is refused on vm and sent nowhere', async (t) => {
+test('node-login "Leaving" — Owen runs `aven org leave bluefin` on vm: vm holds Bluefin no more, its rules that name Bluefin count no more, and its session\'s next call of `server/monitoring` is refused on vm and sent nowhere', async (t) => {
   const w = await world(t);
   await vmInBluefin(w);
   const plugged = await change(w.vm, 'plug tool:server/monitoring into project:clientsite');
@@ -559,7 +599,8 @@ test('node-login "Leaving" — Owen runs `aven logout bluefin` on vm: vm holds B
   const call = () => sessionCalls(w.vm, S4, 'server/monitoring', 'error_rate', { filter: MARKER }, LOCAL_USER);
   assert.deepEqual(await call(), { text: `error_rate: ${RESULT_MARKER}`, isError: false });
   // leave("vm", "owen", "bluefin"), at vm's command line
-  await logout(w, w.vm, 'bluefin');
+  const left = await leaves(w, w.vm, 'bluefin');
+  assert.deepEqual(left.confirmed, [], 'it keeps no key, so there is nothing to confirm');
   assert.deepEqual(w.vm.plane.contexts(), []);
   assert.deepEqual(w.vm.plane.authority.table(Date.now()).filter((r) => orgsNamed(r).includes('bluefin')), []);
   assert.equal(existsSync(signinsDir(w.vm.dir, 'bluefin')), false);
@@ -575,20 +616,49 @@ test('node-login "Leaving" — Owen runs `aven logout bluefin` on vm: vm holds B
     ['session', LOCAL_PERSON, 'tool:server/monitoring', 'done', 'node:server'],
     ['session', LOCAL_PERSON, 'tool:server/monitoring', 'refused', 'not a member'],
   ]);
-  // Not here: the hub's list no longer naming vm (the hub's list is fed by hand), and server refusing vm's asks once
-  // the proof it last verified for vm has ended (a proof's lifetime is the provider's, in real time).
+  // Not here: the hub's list no longer naming vm (the list is fed by hand). server counts vm until Mira removes it.
+  assert.ok(accepts(w.server, w.bluefin, 'vm'));
+  safe(w);
+});
+
+test('node-login "Told it was removed", and admittedAgainTest — Mira removes vm from Bluefin on server\'s command line: vm reads it from server, tells its operators once and keeps the context, its session\'s next call is refused there and sent nowhere, and the hub lists it no more; admitted again, it is served again', async (t) => {
+  const w = await world(t);
+  await vmInBluefin(w);
+  const plugged = await change(w.vm, 'plug tool:server/monitoring into project:clientsite');
+  assert.equal(plugged.status, 0, plugged.text);
+  const call = () => sessionCalls(w.vm, S4, 'server/monitoring', 'error_rate', { filter: MARKER }, LOCAL_USER);
+  assert.deepEqual(await call(), { text: `error_rate: ${RESULT_MARKER}`, isError: false });
+  // remove("server", "mira", "bluefin", "vm"); hear("vm", bluefin2); hear("laptop", bluefin2)
+  const removed = await ran(w, w.server, ['org', 'remove', 'bluefin', 'vm'], { running: true });
+  assert.match(removed.text, BOT);
+  assert.equal(accepts(w.server, w.bluefin, 'vm'), false, 'server refuses it at once');
+  await until(() => w.vm.alerts.length > 0, 'vm read that it was removed');
+  await until(() => !accepts(w.laptop, w.bluefin, 'vm'), 'and laptop, that vm is out');
+  assert.deepEqual(w.vm.alerts.map((a) => a.split(':')[0]), ['This node (`vm`) was removed from the organisation bluefin']);
+  assert.deepEqual(w.vm.plane.link.listing(), []);
+  assert.deepEqual(w.vm.plane.contexts().map((c) => c.name), ['bluefin'], 'the context stays, with its rules and sign-ins, until its own operator leaves');
+  const asks = (): number => between(w, 'vm', 'server').filter((x) => x.includes('"ask"')).length;
+  const before = asks();
+  assert.deepEqual(await call(), { text: 'not a member', isError: true });
+  assert.equal(asks(), before, 'no ask left vm');
+  assert.equal(up.calls('monitoring').length, 1);
+  // admit("server", "mira", "bluefin", "vm"); hear("laptop", bluefin3); hear("vm", bluefin3): the next entry names vm's key as removed no more, and its admission is the one it has
+  const code = (await ran(w, w.vm, ['org', 'join'], { running: true })).out;
+  await ran(w, w.server, ['org', 'admit', 'bluefin', code], { running: true });
+  await listed(w.bluefin, [w.server, w.laptop, w.vm], w.since);
+  await until(() => w.vm.plane.link.listing().length === 1, 'vm read that it is in again');
+  assert.deepEqual(await call(), { text: `error_rate: ${RESULT_MARKER}`, isError: false });
   safe(w);
 });
 
 test('config-writes "After a leave" — Harbor\'s operators changed `harborsite` from vm; laptop left Harbor and joined it again; a plug of `notes` into `harborsite` asked from vm is refused, and the earlier change is still in force and on the record', async (t) => {
-  const w = await world(t);
-  // Owen lets Harbor's operators change laptop's Harbor context; vm joins Harbor, where Owen is one of its operators
+  const w = await world(t, { harborOn: 'vm' });
+  // Owen lets Harbor's operators change laptop's Harbor context; he is one of them, and signs in on vm, which made Harbor
   const allowed = await aven(w.laptop, 'allow', 'harbor:group:operators change context:harbor');
   assert.equal(allowed.status, 0, allowed.text);
-  await login(w, w.vm, p.harbor, OWEN_HARBOR, ['harbor', '--entry', entryFile(w.vm, p.harbor).file], { running: true });
+  await login(w, w.vm, p.harbor, OWEN_HARBOR, 'harbor', { running: true });
   const harbor = w.laptop.orgId('harbor');
   assert.equal(w.vm.orgId('harbor'), harbor);
-  await listed(harbor, [w.laptop, w.vm], w.since);
   // Harbor's operators change `harborsite` from afar
   const earlier = await change(w.vm, 'plug tool:notes into project:laptop/harborsite');
   assert.equal(earlier.status, 0, earlier.text);
@@ -598,9 +668,10 @@ test('config-writes "After a leave" — Harbor\'s operators changed `harborsite`
   const fromVm = (l: RecordLine): boolean => l.via === 'link' && l.from === 'vm' && l.act === 'change';
   const done = { via: 'link', from: 'vm', org: 'harbor', person: OWEN_HARBOR, act: 'change', on: 'project:harborsite', answer: 'done', by: 'harbor:group:operators change context:harbor' };
   assert.deepEqual(lines(w.laptop, fromVm).map(({ speaker: _, ...l }) => l), [done]);
-  // laptop leaves Harbor and joins it again, from Harbor's own entry
-  await logout(w, w.laptop, 'harbor');
-  await login(w, w.laptop, p.harbor, OWEN_HARBOR, ['harbor', '--entry', entryFile(w.laptop, p.harbor).file], { running: true });
+  // laptop leaves Harbor and joins it again: vm gives it the same admission as before
+  await leaves(w, w.laptop, 'harbor');
+  await joins(w, w.laptop, w.vm, 'harbor', { running: true });
+  await login(w, w.laptop, p.harbor, OWEN_HARBOR, 'harbor', { running: true });
   assert.equal(w.laptop.orgId('harbor'), harbor);
   await listed(harbor, [w.laptop, w.vm], w.since);
   // the ask is refused by the rules, which no longer let Harbor's operators change the context: no sentence of a misfit

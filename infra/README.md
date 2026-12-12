@@ -25,7 +25,7 @@ file, and it refuses while the box's copy has more lines than the checkout's, be
 way out: import, commit, export.
 
 **What stays on the machine.** `secrets/` (a tool's credentials, set with `aven secret set` on the
-box), `rules.jsonl`, `record/`, `control/`, `orgs.json`, `signins/`, `catalogue.json` and `calls.json`
-are the node's own state:
+box), `rules.jsonl`, `record/`, `control/`, `orgs.json`, `org-keys/`, `signins/`,
+`catalogue.json` and `calls.json` are the node's own state:
 `export` and `import` never carry them, and `deploy/ops.example/.gitignore` keeps them out of an ops
 repo whose checkout is the installation directory.

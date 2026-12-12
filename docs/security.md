@@ -97,7 +97,6 @@ organisation's context (`context:`) covers no tool: a tool belongs to its node.
 | the holder's check, or a tool the holder no longer has | `not allowed` |
 | the same, and the session's owner has no sign-in in the organisation on this node | `not allowed; <owner> is not signed in to <org> on this node`, with how to sign in |
 | the holder is no member node, or does not count the sender as one | `not a member` |
-| every sign-in of this node in the organisation ended | `this node's sign-in in <org> has ended` |
 | no answer by the deadline (two minutes) | `no answer` |
 | input or result over 256 KiB | `too large` |
 | the bot restarted after the call was sent | `outcome unknown; not sent again` |
@@ -124,18 +123,19 @@ copy. A memory of an organisation's project is never opened in another organisat
 | Written rules and revokes, each with who wrote it and when (`RULES=1`) | `rules.jsonl` | until you delete it; appended, never rewritten |
 | The record: one line per ask the node decided — when, the way it came, the node, the person, session, speaker and approver, the verb, the thing, the answer and the rule that allowed it; never a message's text, a tool's input or its result (`RULES=1`) | `record/<YYYY-MM>.jsonl` | until you delete a month's file |
 | Requests from the command line to the running bot, and its answers | `control/` | a request until the bot takes it (five seconds); an answer until it is read or its deadline passes |
-| The organisations the node joined: each entry, where it came from, when, and who signed in to join | `orgs.json` | until `aven logout <organisation>` |
-| Sign-ins: the provider's ID tokens, the refresh token and the end, one file each (directory 0700, file 0600) | `signins/<org>/` | until `aven logout <organisation>` |
-| The node's key pair, which every sign-in is bound to; `aven login` writes it on a machine without one (file 0600) | `hub-key.json`, or the file `HUB_KEY_PATH` names | until you delete it; without it the node signs in again |
+| The organisations the node is in: each one's key, its newest entry and this node's admission | `orgs.json` | until `aven org leave <organisation>` |
+| An organisation's private key and the admissions made with it, on the one node that created it (directory 0700, file 0600) | `org-keys/<organisation>.json` | until that node, the last one in it, leaves |
+| Sign-ins: whose it is, the provider's ID tokens, the refresh token and the end, one file each (directory 0700, file 0600) | `signins/<org>/` | until `/aven logout` or `aven logout <organisation>` where it was made, `aven org leave`, or an entry that names another provider |
+| The node's key pair, which its admissions and sign-ins are bound to; `aven org` writes it on a machine without one (file 0600) | `hub-key.json`, or the file `HUB_KEY_PATH` names | until you delete it; without it the node is admitted and signs in again |
 | What other nodes open to this one, with their tools' functions (`RULES=1`, and a project that plugs in another node's tool) | `catalogue.json` | until you delete it; a cache, asked again at start and at `/aven reload` |
 | Calls of another node's tool still waiting for their answer: a key each (the call's request id or a digest), never the call's content | `calls.json` | until the answer comes, or the session stops waiting for it |
 | Tools' credentials (directories 0700, files 0600) | `secrets/<tool>/` | until `aven secret unset <tool> <NAME>` |
 | Changes the bot made to its configuration: a project's tools, a tool's definition or an added project, before and after (`CONFIG_WRITES=1`) | `projects.history.jsonl`, beside `projects.config.json` | until you delete it |
 
 Back up `state.json` and the directories above together; delete a project's directories to forget it. `orgs.json`,
-`signins/`, the key file and `secrets/` are not in the ops repository and `deploy.sh` does not carry them: a node
-rebuilt from its ops repository joins its organisations again (`aven login`) and gets its tools' values again
-(`aven secret set`).
+`org-keys/`, `signins/`, the key file and `secrets/` are not in the ops repository and `deploy.sh` does not carry them: a
+node rebuilt from its ops repository has a new key, is admitted to its organisations again (`aven org join`) and gets its
+tools' values again (`aven secret set`). **`org-keys/` is the one of them nothing else can make again: back it up, with `orgs.json`** ([how to restore](runtime-config.md#organisations-orgsjson-signins)).
 
 ## Accepted risks
 
@@ -184,8 +184,17 @@ rebuilt from its ops repository joins its organisations again (`aven login`) and
   second clock.
 - **Removing a person rests on the provider.** A removed person's sign-ins stop renewing only when the provider refuses
   a refresh for the disabled account; each then lapses at its end, within the entry's `signInHours`. Cognito documents
-  that disabling a user revokes its refresh tokens; check what your provider does. To take a node out of an organisation, revoke the sessions of whoever
-  signed in on it, at the provider.
+  that disabling a user revokes its refresh tokens; check what your provider does. The person's nodes stay: removing
+  one is an act of its own (`aven org remove`).
+- **Who joins an organisation rests on two people comparing.** The node's code and the admission go by whatever channel
+  the two operators use. Whoever can change the code on its way gets their own key admitted under the new node's name;
+  whoever can change the admission gives the newcomer an organisation of their own under the real name. Each side is
+  shown what it accepts, the key when it admits and the organisation's id when it joins: compare both over another
+  channel.
+- **A removal reaches a node when it is next online** together with the node that keeps the organisation's key. Until
+  then it still hears the removed one.
+- **One node keeps the organisation's key.** Lost, nobody admits or removes a node any more; taken, whoever has it does.
+  Choose the machine for it and back its files up (`org-keys/` and `orgs.json`).
 
 ## Before you adopt it
 

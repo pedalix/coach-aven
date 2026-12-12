@@ -218,19 +218,22 @@ export interface Payload {
   // and the ask is allowed is the receiver's order (`link.ts`), not the wire's.
   /** The organisation's id (OpenSpec `organisation`), in place of its name. */
   org?: string;
-  /** The sending node's X25519 public key: a member node's changes only in an envelope signed with the key it proved. */
+  /** The sending node's X25519 public key: a member node's changes only in an envelope signed with the key it showed first. */
   box?: string;
-  /** One proof of a sign-in on the sending node; opaque here, verified by the receiver against the entry it pinned. */
+  /** The proof that the ask's person signed in on the sending node, where they did; opaque here, verified by the receiver under the organisation's entry. */
   proof?: Record<string, unknown>;
+  /** On an introduction and its answer: the sending node's admission (`src/org/admission.ts`); opaque here. */
+  admission?: Record<string, unknown>;
+  /** On an introduction, its answer, and a refusal `not a member`: the organisation's newest entry the sender holds; opaque here. */
+  entry?: Record<string, unknown>;
   /** The kernel's ask (`src/rules.ts` `Ask`); its id is the envelope's, which the signature covers. */
   ask?: WireAsk;
 }
 
 // ── an ask between nodes (OpenSpec `node-login`, design D9, D12) ────────────────────────────────
 /**
- * An organisation's id: the unpadded base64url SHA-256 of its entry (OpenSpec `organisation`), so 32
- * bytes in the canonical spelling `KEY_RE` holds keys to. One id, one spelling: the hub files listings
- * under it as a string.
+ * An organisation's id: its public key (OpenSpec `organisation`), in the canonical spelling `KEY_RE` holds
+ * keys to. One id, one spelling: the hub files listings under it as a string.
  */
 export const isOrgId = (s: unknown): s is string => str(s) && KEY_RE.test(s);
 /** The kernel's verbs (`src/rules.ts` `VERBS`, which imports nothing a sibling may): protocol.test.ts holds the two lists equal. */
@@ -403,7 +406,7 @@ export function parsePayload(x: unknown): Payload | undefined {
   }
   if (a.org !== undefined && !isOrgId(a.org)) return undefined;
   if (a.box !== undefined && !(str(a.box) && KEY_RE.test(a.box))) return undefined;
-  if (a.proof !== undefined && !obj(a.proof)) return undefined;
+  if ([a.proof, a.admission, a.entry].some((x) => x !== undefined && !obj(x))) return undefined;
   const ask = a.ask === undefined ? undefined : parseWireAsk(a.ask);
   if (a.ask !== undefined && !ask) return undefined;
   return {
@@ -420,6 +423,8 @@ export function parsePayload(x: unknown): Payload | undefined {
     ...(a.org !== undefined ? { org: a.org } : {}),
     ...(a.box !== undefined ? { box: a.box } : {}),
     ...(a.proof !== undefined ? { proof: a.proof } : {}),
+    ...(a.admission !== undefined ? { admission: a.admission } : {}),
+    ...(a.entry !== undefined ? { entry: a.entry } : {}),
     ...(ask ? { ask } : {}),
   };
 }
@@ -477,7 +482,46 @@ export type HubFrame =
   | { t: 'expired'; id: string }
   | { t: 'presence'; online: string[]; removed?: Removed[] }
   /** The nodes listed under one organisation id, in the order they were listed: only to the nodes listed there (D5). */
-  | { t: 'listed'; org: string; nodes: ListedNode[] };
+  | { t: 'listed'; org: string; nodes: ListedNode[] }
+  /**
+   * The answer of a sign-in that came back through the hub's page (OpenSpec `organisation-membership`, D5): the
+   * state, which names this installation, and the provider's code or its error; `iss` where the provider sent one
+   * (RFC 9207). Only on the connection of the installation the state names; the hub keeps and logs none of it.
+   */
+  | ({ t: 'signin' } & SignInAnswer);
+
+/** What a provider's authorization response carries back to the node that began the sign-in. */
+export interface SignInAnswer {
+  state: string;
+  code?: string;
+  error?: string;
+  iss?: string;
+}
+/**
+ * The state of a sign-in that returns through a hub's page: `<installation>.<random>` (D5). The random half is what
+ * the node drew for this sign-in (43 characters today); the page reads only the name before the first dot.
+ */
+export const SIGNIN_STATE_RE = /^([a-z0-9-]{1,32})\.([A-Za-z0-9_-]{16,128})$/;
+/** The installation a sign-in's state names, or undefined for a state no hub's page hands on. */
+export const signInNode = (state: unknown): string | undefined => (str(state) ? SIGNIN_STATE_RE.exec(state)?.[1] : undefined);
+/** The most a code, an error word and an issuer may be: a provider's are far shorter, and a frame must stay small. */
+export const SIGNIN_CODE_MAX = 4096;
+export const SIGNIN_WORD_MAX = 512;
+/**
+ * An authorization response as a hub's page hands it on, or undefined: a state that names an installation, and a
+ * code or an error (a response with neither says nothing). Used by the page (what it forwards) and by the node
+ * (what it takes from a frame): the same bounds on both sides.
+ */
+export function parseSignInAnswer(x: unknown): SignInAnswer | undefined {
+  if (!obj(x)) return undefined;
+  const a = x as Any;
+  if (signInNode(a.state) === undefined) return undefined;
+  const short = (v: unknown, max: number): v is string => str(v) && v.length > 0 && v.length <= max;
+  const code = short(a.code, SIGNIN_CODE_MAX) ? a.code : undefined;
+  const error = short(a.error, SIGNIN_WORD_MAX) ? a.error : undefined;
+  if (code === undefined && error === undefined) return undefined;
+  return { state: a.state, ...(error !== undefined ? { error } : { code: code! }), ...(short(a.iss, SIGNIN_WORD_MAX) ? { iss: a.iss } : {}) };
+}
 
 const listedNodes = (x: unknown): ListedNode[] | undefined =>
   Array.isArray(x) && x.every((n) => obj(n) && str((n as Any).name) && INSTALLATION_RE.test((n as Any).name) && str((n as Any).sign) && KEY_RE.test((n as Any).sign) && str((n as Any).box) && KEY_RE.test((n as Any).box) && str((n as Any).since))
@@ -538,6 +582,10 @@ export function parseHubFrame(x: unknown): HubFrame | undefined {
     case 'listed': {
       const nodes = listedNodes(a.nodes);
       return isOrgId(a.org) && nodes ? { t: 'listed', org: a.org, nodes } : undefined;
+    }
+    case 'signin': {
+      const answer = parseSignInAnswer(a);
+      return answer ? { t: 'signin', ...answer } : undefined;
     }
     default:
       return undefined;

@@ -62,10 +62,10 @@ registerSourcesCommands(program);
 registerRoutinesCommands(program);
 registerHubCommands(program);
 registerInventoryCommand(program);
-// The control plane's commands (docs/architecture.md), which ask the running bot through `control/`: `start`, `login`,
-// `logout`, `status` (a machine and its organisations; `login` names RULES=1 where the rules are off). `allow`,
-// `revoke`, `rules` exist only with RULES=1, and `plug`, `unplug`, `undo`, `add`, `secret` only with CONFIG_WRITES=1
-// and RULES=1: without them each is an unknown command, as on a release before them.
+// The control plane's commands (docs/architecture.md): `start`, `org`, `login`, `logout`, `status` (a machine and its
+// organisations; they need no running bot, and name RULES=1 where the rules are off). The others ask the running bot
+// through `control/`: `allow`, `revoke`, `rules` exist only with RULES=1, and `plug`, `unplug`, `undo`, `add`, `secret`
+// only with CONFIG_WRITES=1 and RULES=1: without them each is an unknown command, as on a release before them.
 registerAvenCommands(program, { start: runDriver });
 registerRulesCommands(program);
 registerChangeCommands(program);

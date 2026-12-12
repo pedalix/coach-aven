@@ -33,6 +33,8 @@ import type { ChatDriverName } from '../drivers.js';
 import type { MessageView } from '../views.js';
 import { PROPOSED, type ChangesChat } from './changecommands.js';
 import { createCommands } from './commands.js';
+import { testOrg } from '../../fixtures/org/orgs.js';
+import type { OrgChat } from '../../org/chat.js';
 
 const T0 = Date.parse('2026-12-10T14:00:00Z');
 const MIN = 60_000;
@@ -82,7 +84,7 @@ function recordingDriver() {
 }
 
 /** `laptop` with RULES=1 (`rules: false`: without), serving its home workspace on `surface` — Slack unless said. */
-function node(o: { rules?: boolean; surface?: ChatDriverName } = {}) {
+function node(o: { rules?: boolean; surface?: ChatDriverName; orgs?: OrgChat } = {}) {
   const surface = o.surface ?? 'slack';
   const settings: NodeSettings = { ...LAPTOP, surfaces: [{ name: surface, home: HOME }] };
   const dir = mkdtempSync(join(tmpdir(), 'aven-rules-cmd-'));
@@ -103,7 +105,7 @@ function node(o: { rules?: boolean; surface?: ChatDriverName } = {}) {
   const cfg = { operatorControls: true, sandbox: { namePrefix: 'proj-', workDir: '/w', autoStopMinutes: 1 }, projectsConfigPath: '/nonexistent/projects.config.json' } as unknown as Config;
   const commands = createCommands({
     cfg, store, reg: reg as never, engine, channels: createChannels(reg as never, () => HOME), pollers: {} as Pollers, homeTeamId: HOME,
-    ...(authority ? { rules: { authority, surface, clock: () => clock.now } } : {}),
+    ...(authority ? { rules: { authority, surface, clock: () => clock.now, ...(o.orgs ? { orgs: o.orgs } : {}) } } : {}),
   });
   const d = recordingDriver();
   /** `who` types `/aven <text>` in `conv` (a project's channel by default); the private answer to them. */
@@ -644,4 +646,38 @@ test('another node\'s project with nothing to carry the ask: each verb answers `
     assert.equal(await n.type('U0MIRA', text), 'not reachable yet: nothing was asked of `vm`', text);
   }
   assert.deepEqual([n.proposals(), n.posts, n.records(), n.history()], [[], [], [], []]);
+});
+
+// `/aven login|logout <org>` in the router (organisation-membership 7.2): what each says is src/org/chat.test.ts'; here,
+// who it is for, that nobody else reads it, and that every other text stays a question to the agent.
+const orgsStub = (holds: boolean) => {
+  const asked: string[] = [];
+  const orgs: OrgChat = {
+    node: 'laptop',
+    contexts: () => (holds ? [{ ...testOrg('harbor') } as never] : []),
+    keptFor: (p) => p,
+    signIn: async () => assert.fail('harbor names no provider'),
+    signOut: (org, who) => (asked.push(`${who} out of ${org}`), { ok: true, people: [] }),
+    signedIn: () => [],
+  };
+  return { orgs, asked };
+};
+
+test('`/aven login` and `/aven logout` are the caller\'s own, whoever may drive; a client workspace\'s person is named with it', async () => {
+  const { orgs, asked } = orgsStub(true);
+  const n = node({ orgs });
+  assert.match(await n.type('U0SAM', 'login harbor'), /^harbor names no identity provider/);
+  assert.equal(await n.type('U0SAM', 'logout harbor'), 'You were not signed in to `harbor`.');
+  assert.equal(await n.type('U0EVE', 'logout harbor', 'C0SHOP', 'T0HARB'), 'You were not signed in to `harbor`.');
+  assert.deepEqual(asked, ['slack:U0SAM out of harbor', 'slack:T0HARB/U0EVE out of harbor']);
+  assert.match(await n.type('U0OWEN', 'org join eyJ'), /One of the operators of `laptop` does that, at its command line/);
+  assert.deepEqual(n.questions, []);
+});
+
+test('Scenario: No organisation — where the node holds none, or the rules are off, both words are a question to the agent, as is any longer text', async () => {
+  for (const [o, text] of [[{ orgs: orgsStub(false).orgs }, 'login bluefin'], [{ rules: false }, 'login bluefin'], [{ rules: false }, 'org join eyJ'], [{ orgs: orgsStub(true).orgs }, 'login page of the shop is broken']] as const) {
+    const n = node(o);
+    await n.type('U0SAM', text).catch(() => {}); // the agent's own road may post: only where it went matters
+    assert.deepEqual(n.questions, [text]);
+  }
 });

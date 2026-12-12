@@ -139,8 +139,10 @@ through a hub, and each decides by its own rules what the others may ask of it
 
 1. **Rules first.** Add `RULES=1` to `quickstart/.env` and run `quickstart/coach-aven up`. The node then decides every
    ask by its rules ([`rules.md`](rules.md)); you, the one person of the sign-in link, are its operator.
-2. **Joining itself is being rebuilt.** It will take two pastes and no browser: this node's code goes to whoever
-   operates the organisation, their admission comes back, in this chat ("Add organisation") or at the command line
-   (specified, not built yet). The way the code has today, a sign-in at the organisation's provider
-   ([`hub.md`](hub.md#joining-a-hub)), cannot finish in the quickstart's container and is going away: wait for the new
-   one. What this node holds meanwhile: `docker exec coach-aven-quickstart-bot-1 aven status`.
+2. **Two pastes, no browser and no account.** Reload the chat: its navigation ends with **Add organisation**. It shows
+   this node's code; send it to whoever operates the organisation. They admit it and send an admission back; paste it
+   there, compare the organisation's id with them, and confirm. Or create your own organisation there, whose key this node
+   then keeps. If the dialog says the node has no name and key yet, run
+   `docker exec coach-aven-quickstart-bot-1 aven org join --hub <url> --name <name>` once, with the address of the
+   organisation's hub ([`hub.md`](hub.md#joining-a-hub)); it prints the same code.
+3. **See what it holds:** `docker exec coach-aven-quickstart-bot-1 aven status`.

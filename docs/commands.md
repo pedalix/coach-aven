@@ -55,6 +55,14 @@ Shown with `RULES=1` ([`rules.md`](rules.md)):
 
 - **Rules** — what people and sessions may do on this node is one table of rules. `/aven rules` lists those that reach this channel's project, `/aven rules node` those of the whole node. `/aven allow @Mira approve session:<id> for 2h` writes one (a session's id and owner are on its **⚙️ Session** card), and `/aven revoke slack:* write project:shop` takes one out, a derived one too. Another node's thing is written `<kind>:<node>/<name>`: `/aven allow project:vm/clientsite call tool:tracker` lets the sessions of `clientsite` on `vm` call this node's `tracker`. Who may: the node's operators, a session's owner for that session, and whoever a rule lets change the thing; the answer is yours alone.
 
+## On a node of an organisation
+
+Shown on a node that holds an organisation, with its names — here Bluefin ([`runtime-config.md`](runtime-config.md)). `/aven login bluefin`
+answers you alone with the address of its identity provider, good once and for ten minutes, and then says who you are there and until
+when; `/aven logout bluefin` ends it. On any other node both words are a question to the agent:
+
+- **Organisations** — this node is in `bluefin`. `/aven login <organisation>` signs you in there, so that other nodes know it is you who asks; `/aven logout <organisation>` signs you out, and `/aven login` alone says who you are in each. Only you see the answers. Joining another one is an operator's, at the node's command line (`aven org join`) or in its web chat (“Add organisation”).
+
 ## Where the bot changes its configuration
 
 Shown where `CONFIG_WRITES=1` is in force ([`runtime-config.md`](runtime-config.md#changes-from-the-chat-config_writes)):

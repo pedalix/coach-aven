@@ -20,8 +20,9 @@ import { createNodeLink, type NodeLink } from './nodelink.js';
 import { isMember } from './nodes.js';
 import type { ListedNode, Payload, WireEnvelope } from './protocol.js';
 import { memoryStore } from './transport.js';
-import { MIN, T0, entryFor, join as joinOrg, machine, sealAs, signIn, type Machine } from '../fixtures/messaging/nodes.js';
-import { allowingAuthority, contextsOf, machineKeys, proofOfMachine } from '../fixtures/messaging/nodelinks.js';
+import { MIN, T0, orgFor, join as joinOrg, machine, sealAs, signIn, type Machine } from '../fixtures/messaging/nodes.js';
+import { allowingAuthority, contextsOf, machineKeys, proofOfMachine, takeEntryOf } from '../fixtures/messaging/nodelinks.js';
+import type { TestOrg } from '../fixtures/org/orgs.js';
 
 const flush = () => new Promise((r) => setImmediate(r));
 
@@ -141,7 +142,7 @@ interface LinkNodeRt {
 function linkRuntime(m: Machine, dir: string, nodes: LocalNodes, authority?: Authority): LinkNodeRt {
   writeFileSync(join(dir, 'hub.peers.json'), '{}');
   const store = new Store(join(dir, 'state.json'));
-  const link = createNodeLink({ node: m.name, state: store, contexts: () => contextsOf(m), authority: () => authority, keysOf: machineKeys, proofOf: proofOfMachine(m), clock: () => LINK_NOW, alert: () => {} });
+  const link = createNodeLink({ node: m.name, state: store, contexts: () => contextsOf(m), authority: () => authority, takeEntry: takeEntryOf(m), keysOf: machineKeys, proofOf: proofOfMachine(m), clock: () => LINK_NOW, alert: () => {} });
   const acted: string[] = [];
   link.onAsk('call tool', (ask) => (acted.push(ask.id), `called ${ask.on.name} for ${ask.person}`));
   const rt = messagingRuntime({
@@ -153,11 +154,12 @@ function linkRuntime(m: Machine, dir: string, nodes: LocalNodes, authority?: Aut
   return { rt, link, store, acted };
 }
 const listedAt = (m: Machine, since: number): ListedNode => ({ name: m.name, sign: m.keys.signing.public, box: m.keys.encryption.public, since: new Date(since).toISOString() });
-async function bluefinPair(): Promise<{ server: Machine; laptop: Machine; org: string }> {
+async function bluefinPair(): Promise<{ server: Machine; laptop: Machine; org: TestOrg }> {
   const server = machine('server');
   const laptop = machine('laptop');
-  const org = await joinOrg(server, entryFor('bluefin', 'idpBluefin'));
-  await joinOrg(laptop, entryFor('bluefin', 'idpBluefin'));
+  const org = orgFor('bluefin', 'idpBluefin');
+  joinOrg(server, org);
+  joinOrg(laptop, org);
   await signIn(server, 'bluefin', 'mira', T0);
   await signIn(laptop, 'bluefin', 'owen', T0);
   return { server, laptop, org };
@@ -173,10 +175,10 @@ test('A `do` delivered twice around a restart is acted on once: the seen id is i
   const got: WireEnvelope[] = [];
   const lt = new LocalTransport(memoryStore(), { installation: 'laptop', nodes });
   lt.onWire(async (w) => void got.push(w));
-  const list = { org, nodes: [listedAt(server, T0), listedAt(laptop, T0 + MIN)] };
+  const list = { org: org.id, nodes: [listedAt(server, T0), listedAt(laptop, T0 + MIN)] };
   s.link.listed(list);
   const payload = (): Payload => ({
-    domain: 'laptop', marks: {}, depth: 0, org, box: laptop.keys.encryption.public, proof: laptop.signIns[0]!.proof,
+    domain: 'laptop', marks: {}, depth: 0, org: org.id, box: laptop.keys.encryption.public, proof: laptop.signIns[0]!.proof, admission: { ...laptop.orgs.bluefin!.admission },
     ask: { deadline: LINK_NOW + DO_MS, person: laptop.signIns[0]!.person, act: 'call', on: 'tool:server/notes' },
   });
   const once = sealAs({ from: 'laptop', to: 'server', box: server.keys.encryption.public, signing: laptop.keys.signing, sealed: linkSealed('do', 'a1b2c3d4e5f60718293a4b5c', payload()), id: 'a1b2c3d4e5f60718293a4b5c' });
@@ -208,11 +210,11 @@ test('Two in-process nodes on the local transport: listed, introduced, then a `d
   const { authority } = allowingAuthority();
   const s = linkRuntime(server, mkdtempSync(join(tmpdir(), 'aven-runtime-link-')), nodes, authority);
   const l = linkRuntime(laptop, mkdtempSync(join(tmpdir(), 'aven-runtime-link-')), nodes);
-  const list = { org, nodes: [listedAt(server, T0), listedAt(laptop, T0 + MIN)] };
+  const list = { org: org.id, nodes: [listedAt(server, T0), listedAt(laptop, T0 + MIN)] };
   s.link.listed(list);
   l.link.listed(list); // laptop, listed after server, introduces itself
-  await waitFor(() => isMember(l.store.linkNodes(), 'server', org, LINK_NOW));
-  assert.ok(isMember(s.store.linkNodes(), 'laptop', org, LINK_NOW), 'each counts the other');
+  await waitFor(() => isMember(l.store.linkNodes(), 'server', org));
+  assert.ok(isMember(s.store.linkNodes(), 'laptop', org), 'each counts the other');
   const r = await l.link.send('server', { act: 'call', on: 'tool:server/notes' }, { person: laptop.signIns[0]!.person });
   assert.deepEqual(r, { ok: true, result: `called notes for ${laptop.signIns[0]!.person}` });
   assert.equal(s.acted.length, 1);
@@ -228,13 +230,13 @@ async function waitFor(cond: () => boolean): Promise<void> {
 test("The node's organisations changed (`orgsChanged`): it is listed at the hub at once, and its listing withdrawn when none is left", async () => {
   const dir = mkdtempSync(join(tmpdir(), 'aven-runtime-orgs-'));
   const laptop = machine('laptop');
-  const org = await joinOrg(laptop, entryFor('bluefin', 'idpBluefin'));
+  const org = joinOrg(laptop, orgFor('bluefin', 'idpBluefin'));
   const keyPath = join(dir, 'hub-key.json');
   writeFileSync(keyPath, JSON.stringify(laptop.keys));
   writeFileSync(join(dir, 'hub.peers.json'), '{}');
   const store = new Store(join(dir, 'state.json'));
   let held: ReturnType<typeof contextsOf> = []; // what the plane last read: none yet
-  const link = createNodeLink({ node: 'laptop', state: store, contexts: () => held, authority: () => undefined, keysOf: machineKeys, proofOf: proofOfMachine(laptop), alert: () => {} });
+  const link = createNodeLink({ node: 'laptop', state: store, contexts: () => held, authority: () => undefined, takeEntry: takeEntryOf(laptop), keysOf: machineKeys, proofOf: proofOfMachine(laptop), alert: () => {} });
   const conns: FakeConn[] = [];
   const rt = messagingRuntime({
     cfg: { projectsConfigPath: join(dir, 'projects.config.json'), messaging: { installation: 'laptop', hub: { url: 'wss://hub.example', keyPath } } } as unknown as Config,

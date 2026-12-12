@@ -4,8 +4,8 @@
  * aven.qnt. `quint test stories.qnt` runs them.
  *
  * A step that must be refused is written `.fail()` and comes last in its run. Each run ends in
- * `expect(safe)`: every invariant of aven.qnt holds at its end. Three runs show an ACCEPTED RISK
- * instead: what the design knowingly does not prevent.
+ * `expect(safe)`: every invariant of aven.qnt holds at its end. The runs marked ACCEPTED RISK show
+ * what the design knowingly does not prevent.
  *
  * README.md has the table from each guard of the machine to the story that fails without it.
  */
@@ -24,54 +24,117 @@ module stories {
   pure def fakeCall(i: int, f: Node, o: Org, s: Session, p: Person, t: Tool): Ask =
     mkAsk(i, f, o, p, s, Call, ATool(t), NoEdit, p, p)
 
+  /// The admission a node was given, and the entry that came with it when nothing had changed yet.
+  pure def admission(k: Key, n: Node): Admission = { key: k, node: n }
+  /// What an organisation's entry says after `e`, as the node that keeps the key would sign it.
+  pure def after(e: Entry): Entry = { ...e, number: e.number + 1 }
+  pure val bluefin2: Entry = { ...after(bluefin1), removed: Set("vm") }     // `vm` was removed
+  pure val bluefin3: Entry = { ...after(bluefin2), removed: Set() }         // ...and admitted again
+  pure val eves1: Entry = { name: "bluefin", key: "keyEve", number: 1, provider: "", removed: Set() }
+  pure val eves2: Entry = { ...after(eves1), provider: "idpEve" }
+
   pure val bluefinOps: Who = InGroup(("bluefin", "operators"))
   pure val bluefinAll: Who = InGroup(("bluefin", "staff"))
 
   // ================================================================ a new machine (blocks 2, 4, 5)
 
-  /// Sign in, and the organisation's nodes accept the machine. Its agent uses a tool that another
-  /// node opened to the organisation: the credential never leaves that node.
-  run newMachineTest = init
-    .then(join("vm", "owen", "bluefin", false, "idpBluefin"))
-    .expect(pinOf("vm", "bluefin") == "idpBluefin" and accepts("server", "bluefin", "vm") and accepts("laptop", "bluefin", "vm"))
+  /// `vm` is admitted on the node that keeps Bluefin's key, and joins with that admission.
+  run vmJoined = init
+    .then(admit("server", "mira", "bluefin", "vm"))
+    .then(join("vm", "owen", admission("keyBluefin", "vm"), bluefin1))
+  /// `stray` is admitted too: a member node whose software does what its owner likes (R5).
+  run strayJoined = init
+    .then(admit("server", "mira", "bluefin", "stray"))
+    .then(join("stray", "eve", admission("keyBluefin", "stray"), bluefin1))
+
+  /// Admitted and joined, the machine is a member node to every other, with nobody signed in on it:
+  /// its agent has what is open to the organisation's nodes. What is open to people it has once a
+  /// person signs in: then its agent uses a tool that another node opened to the organisation's staff,
+  /// and the credential never leaves that node.
+  run newMachineTest = vmJoined
+    .expect(pinOf("vm", "bluefin") == "keyBluefin" and accepts("server", "bluefin", "vm") and accepts("laptop", "bluefin", "vm"))
+    .expect(accepts("vm", "bluefin", "laptop") and live.signIns.forall(s => s.node != "vm"))
+    .then(asksAgent("s4", "shop", "owen"))
+    .then(deliverSent(0))
+    .expect(hist.done.exists(d => d.ask.session == "s4" and d.ask.act == Open and d.via == Link))
     .then(askAs("vm", "owen", "", Change, AProject("clientsite"), AddTool("monitoring")))
     .then(call("s4", "monitoring", "owen", "owen"))
-    .then(deliverSent(1))
+    .then(deliverSent(2))
+    .expect(hist.done.forall(d => d.ask.act != Call))
+    .then(signIn("vm", "owen", "bluefin"))
+    .then(call("s4", "monitoring", "owen", "owen"))
+    .then(deliverSent(3))
     .expect(hist.done.exists(d => d.ask.session == "s4" and d.ask.on == ATool("monitoring") and d.ask.person == "owen" and d.via == Link))
     .expect(safe)
 
-  /// Connecting an organisation directly, by its provider's address, does not ask the directory.
-  run directLoginTest = init
-    .then(hubRedirect("bluefin", "idpEve"))
-    .then(join("vm", "owen", "bluefin", true, "idpBluefin"))
-    .expect(pinOf("vm", "bluefin") == "idpBluefin" and accepts("server", "bluefin", "vm"))
+  /// Membership has no end: long after every sign-in on it ended, a node is a member node.
+  run membershipHasNoEndTest = vmJoined.then(tick).then(tick).then(tick).then(tick)
+    .expect(accepts("server", "bluefin", "vm") and accepts("laptop", "bluefin", "server"))
+    .then(asksAgent("s4", "shop", "owen"))
+    .then(deliverSent(0))
+    .expect(hist.done.exists(d => d.ask.session == "s4" and d.ask.act == Open and d.via == Link))
     .expect(safe)
 
-  /// A node that joined keeps the provider it pinned, whatever the directory says later...
+  /// Only the node's own operator takes it in.
+  run joinNeedsTheOperatorTest = init
+    .then(admit("server", "mira", "bluefin", "vm"))
+    .then(join("vm", "sam", admission("keyBluefin", "vm"), bluefin1).fail())
+  /// An admission is for the node it names.
+  run admissionIsForOneNodeTest = init
+    .then(admit("laptop", "owen", "harbor", "vm"))
+    .then(join("server", "mira", admission("keyHarbor", "vm"), harbor1).fail())
+  /// Nobody joins with an admission that nobody signed...
+  run admissionNobodySignedTest = init.then(join("vm", "owen", admission("keyBluefin", "vm"), bluefin1).fail())
+  /// ...with another organisation's beside it...
+  run admissionOfAnotherKeyTest = init
+    .then(admit("laptop", "owen", "harbor", "vm"))
+    .then(join("vm", "owen", admission("keyHarbor", "vm"), bluefin1).fail())
+  /// ...or with an entry somebody changed.
+  run joinWithAChangedEntryTest = init
+    .then(admit("server", "mira", "bluefin", "vm"))
+    .then(join("vm", "owen", admission("keyBluefin", "vm"), { ...bluefin1, provider: "idpEve" }).fail())
+
+  /// Only the node that keeps the key admits, though every member holds the organisation...
+  run onlyTheKeyAdmitsTest = init.then(admit("laptop", "owen", "bluefin", "vm").fail())
+  /// ...and only its operator.
+  run admitNeedsTheOperatorTest = init.then(admit("server", "sam", "bluefin", "vm").fail())
+
+  /// A node that joined keeps the key it pinned: an entry of the same name signed with another key
+  /// changes nothing...
   run pinnedOnceTest = init
-    .then(hubRedirect("bluefin", "idpEve"))
+    .then(create("stray", "eve", "bluefin", "keyEve"))
+    .then(setProvider("stray", "eve", "bluefin", "idpEve"))
+    .then(hear("laptop", eves2))
+    .expect(entryOf("laptop", "bluefin") == bluefin1)
     .then(signIn("laptop", "owen", "bluefin"))
-    .expect(pinOf("laptop", "bluefin") == "idpBluefin" and live.signIns.forall(s => s.node != "laptop" or s.provider != "idpEve"))
+    .expect(live.signIns.forall(s => s.node != "laptop" or s.provider != "idpEve"))
     .expect(safe)
-  /// Only the node's own operator signs it in to an organisation.
-  run joinNeedsTheOperatorTest = init.then(join("vm", "sam", "bluefin", false, "idpBluefin").fail())
-  /// ...and cannot be made to join again.
+  /// ...and it cannot join another organisation under a name it holds...
   run rejoinTest = init
-    .then(hubRedirect("bluefin", "idpEve"))
-    .then(join("laptop", "owen", "bluefin", false, "idpBluefin").fail())
+    .then(create("stray", "eve", "bluefin", "keyEve"))
+    .then(admit("stray", "eve", "bluefin", "laptop"))
+    .then(join("laptop", "owen", admission("keyEve", "laptop"), eves1).fail())
+  /// ...or make one.
+  run createUnderAHeldNameTest = init.then(create("laptop", "owen", "bluefin", "keyNew").fail())
+  /// Nobody makes a key that somebody has.
+  run createIsANewKeyTest = init.then(create("vm", "owen", "bluefin", "keyBluefin").fail())
+  /// Only the node's own operator makes an organisation on it.
+  run createNeedsTheOperatorTest = init.then(create("vm", "sam", "harbor", "keyNew").fail())
 
   pure val enterS4: Edit = Allow(rule(Member(("bluefin", "eve")), Write, ASession("s4"), Forever))
 
-  /// ACCEPTED RISK (the hub is trusted at discovery). A directory that names another provider
-  /// captures a newcomer: it joins the attacker's organisation under the real name, and shows her
-  /// operators its picture. It takes her changes only once its owner lets "the organisation's
-  /// operators" change it. She gets nobody into the real organisation: no node that pinned the
-  /// real provider accepts her, or the newcomer.
-  run lyingHubTest = init
-    .then(hubRedirect("bluefin", "idpEve"))
-    .then(join("vm", "owen", "bluefin", false, "idpBluefin"))
-    .expect(pinOf("vm", "bluefin") == "idpEve" and not(accepts("server", "bluefin", "vm")))
-    .then(join("stray", "eve", "bluefin", true, "idpEve"))
+  /// ACCEPTED RISK (R1). An admission goes from one operator to the other by whatever channel they use.
+  /// Whoever can change it there can give a newcomer an organisation of her own under the same name; it
+  /// shows another id, and the operators who do not compare are in it. She shows herself the newcomer's
+  /// picture. She changes it only once its owner lets "the organisation's operators" change it. She
+  /// gets nobody into the real organisation: no node that holds the real key hears her or the newcomer.
+  run wrongAdmissionTest = init
+    .then(create("stray", "eve", "bluefin", "keyEve"))
+    .then(setProvider("stray", "eve", "bluefin", "idpEve"))
+    .then(admit("stray", "eve", "bluefin", "vm"))
+    .then(join("vm", "owen", admission("keyEve", "vm"), eves2))
+    .expect(pinOf("vm", "bluefin") == "keyEve" and not(accepts("server", "bluefin", "vm")) and not(accepts("vm", "bluefin", "server")))
+    .then(signIn("stray", "eve", "bluefin"))
     .expect(accepts("vm", "bluefin", "stray") and not(accepts("server", "bluefin", "stray")) and not(accepts("laptop", "bluefin", "stray")))
     .then(rogueSend(mkAsk(0, "stray", "bluefin", "eve", "", See, AContext(("vm", "bluefin")), NoEdit, "eve", "")))
     .then(deliverSent(0))
@@ -85,14 +148,134 @@ module stories {
     .expect(maySession("s4", "eve", Write))
     .expect(safe)
 
-  /// A node that is no member gets nothing: not even what is open to every node of the organisation.
+  /// A node that was not admitted gets nothing, not even what is open to every node of the
+  /// organisation; and a person signed in on it does not make it a member.
   run notAMemberTest = init
     .then(askAs("laptop", "owen", "", Change, ATool("notes"), Allow(rule(NodesOf("bluefin"), Call, ATool("notes"), Forever))))
-    .then(join("stray", "eve", "bluefin", true, "idpBluefin"))
+    .then(join("stray", "eve", admission("keyBluefin", "stray"), bluefin1))
     .then(rogueSend(fakeCall(1, "stray", "bluefin", "s1", "owen", "notes")))
     .then(deliverSent(1))
+    .then(signIn("stray", "sam", "bluefin"))
+    .then(rogueSend(fakeCall(2, "stray", "bluefin", "s2", "sam", "monitoring")))
+    .then(deliverSent(2))
     .expect(hist.done.forall(d => d.ask.act != Call))
     .expect(safe)
+
+  // ================================================================ an organisation changes (blocks 2, 4)
+
+  /// Anybody makes an organisation, and it needs nothing: no provider, no hub, no second node. Its
+  /// nodes are named by rules; people are nobody in it until its entry names a provider. Naming one
+  /// later keeps the key, the admissions and the rules, and a node that has not heard it yet has no
+  /// people there.
+  run providerNamedLaterTest = init
+    .then(create("vm", "owen", "harbor", "keyNew"))
+    .then(admit("vm", "owen", "harbor", "server"))
+    .then(join("server", "mira", admission("keyNew", "server"), { name: "harbor", key: "keyNew", number: 1, provider: "", removed: Set() }))
+    .expect(accepts("server", "harbor", "vm") and accepts("vm", "harbor", "server") and not(accepts("laptop", "harbor", "server")))
+    .then(askAs("server", "mira", "", Change, ATool("monitoring"), Allow(rule(InGroup(("harbor", "staff")), Call, ATool("monitoring"), Forever))))
+    .then(setProvider("vm", "owen", "harbor", "idpHarbor"))
+    .then(signIn("vm", "owen", "harbor"))
+    .expect(not(proves("server", "harbor", "vm", "owen")) and accepts("server", "harbor", "vm"))
+    .then(hear("server", { name: "harbor", key: "keyNew", number: 2, provider: "idpHarbor", removed: Set() }))
+    .expect(provenGroups("server", "harbor", "vm", "owen").contains("staff") and accepts("server", "harbor", "vm"))
+    .expect(safe)
+  /// Where the entry names no provider, nobody signs in.
+  run noProviderNoPeopleTest = init
+    .then(create("vm", "owen", "harbor", "keyNew"))
+    .then(signIn("vm", "owen", "harbor").fail())
+  /// Another provider: the sign-ins made under the old one go with it, and the nodes stay.
+  run providerChangesTest = init
+    .then(setProvider("server", "mira", "bluefin", "idpHarbor"))
+    .expect(live.signIns.forall(s => s.node != "server") and accepts("server", "bluefin", "laptop"))
+    .expect(not(proves("server", "bluefin", "laptop", "mira")))
+    .then(hear("laptop", { ...after(bluefin1), provider: "idpHarbor" }))
+    .expect(live.signIns.forall(s => s.provider != "idpBluefin"))
+    .expect(safe)
+  /// Only where the key is kept does anybody change what the organisation says.
+  run providerNeedsTheKeyTest = init.then(setProvider("laptop", "owen", "bluefin", "idpEve").fail())
+
+  /// A removed node: the node that removed it, and whoever heard the new entry, refuse it at once.
+  /// ACCEPTED RISK (R4): a member that has not heard it yet goes on serving it until it does.
+  run removedNodeTest = strayJoined
+    .then(askAs("laptop", "owen", "", Change, ATool("notes"), Allow(rule(NodesOf("bluefin"), Call, ATool("notes"), Forever))))
+    .then(remove("server", "mira", "bluefin", "stray"))
+    .expect(not(accepts("server", "bluefin", "stray")) and accepts("laptop", "bluefin", "stray"))
+    .then(rogueSend(mkAsk(1, "stray", "bluefin", "", "", Open, AProject("shop"), NoEdit, "", "")))
+    .then(deliverSent(1))
+    .expect(hist.done.forall(d => d.ask.from != "stray"))
+    .then(rogueSend(fakeCall(2, "stray", "bluefin", "s2", "sam", "notes")))
+    .then(deliverSent(2))
+    .expect(hist.done.exists(d => d.ask.from == "stray" and d.ask.to == "laptop"))
+    .then(hear("laptop", { ...after(bluefin1), removed: Set("stray") }))
+    .then(rogueSend(fakeCall(3, "stray", "bluefin", "s2", "sam", "notes")))
+    .then(deliverSent(3))
+    .expect(hist.done.filter(d => d.ask.from == "stray").size() == 1)
+    .expect(safe)
+  /// The removal of a node does not depend on who is signed in on it.
+  run removedWithAPersonTest = strayJoined
+    .then(signIn("stray", "sam", "bluefin"))
+    .then(remove("server", "mira", "bluefin", "stray"))
+    .then(rogueSend(fakeCall(0, "stray", "bluefin", "s2", "sam", "monitoring")))
+    .then(deliverSent(0))
+    .expect(hist.done.size() == 0)
+    .expect(safe)
+  /// The removed node shows an old entry, in which it is still a member: the newest one counts.
+  run olderEntryTest = strayJoined
+    .then(remove("server", "mira", "bluefin", "stray"))
+    .then(hear("laptop", { ...after(bluefin1), removed: Set("stray") }))
+    .then(hear("laptop", bluefin1))
+    .expect(not(accepts("laptop", "bluefin", "stray")))
+    .expect(safe)
+  /// Nobody signed it: it changes nothing, whatever its number.
+  run forgedEntryTest = init
+    .then(hear("laptop", { ...bluefin1, number: 9, provider: "idpEve", removed: Set("server") }))
+    .expect(entryOf("laptop", "bluefin") == bluefin1)
+    .expect(safe)
+  /// A node that is told it was removed keeps its context, and asks nobody there any more...
+  run removedAndToldTest = vmJoined
+    .then(remove("server", "mira", "bluefin", "vm"))
+    .then(hear("vm", bluefin2))
+    .expect(hasCtx("vm", "bluefin"))
+    .then(asksAgent("s4", "shop", "owen").fail())
+  /// ...and so does a person who is signed in there.
+  run removedAndToldPersonTest = vmJoined
+    .then(signIn("vm", "owen", "bluefin"))
+    .then(remove("server", "mira", "bluefin", "vm"))
+    .then(hear("vm", bluefin2))
+    .then(askAs("vm", "owen", "bluefin", Open, AProject("shop"), NoEdit).fail())
+  /// Admitted again, it counts again wherever the next entry is heard, the node itself included; the
+  /// rules it wrote in its stay are still there.
+  run admittedAgainTest = vmJoined
+    .then(remove("server", "mira", "bluefin", "vm"))
+    .then(hear("vm", bluefin2)).then(hear("laptop", bluefin2))
+    .expect(not(accepts("laptop", "bluefin", "vm")) and not(accepts("vm", "bluefin", "vm")))
+    .then(admit("server", "mira", "bluefin", "vm"))
+    .expect(entryOf("server", "bluefin") == bluefin3 and accepts("server", "bluefin", "vm") and not(accepts("laptop", "bluefin", "vm")))
+    .then(hear("laptop", bluefin3)).then(hear("vm", bluefin3))
+    .expect(accepts("laptop", "bluefin", "vm") and accepts("vm", "bluefin", "vm"))
+    .then(asksAgent("s4", "shop", "owen"))
+    .then(deliverSent(0))
+    .expect(hist.done.exists(d => d.ask.session == "s4" and d.via == Link))
+    .expect(safe)
+  /// Only where the key is kept is anybody removed...
+  run removeNeedsTheKeyTest = vmJoined.then(remove("laptop", "owen", "bluefin", "vm").fail())
+  /// ...and never the node that keeps it: it leaves, last.
+  run keeperIsNotRemovedTest = init.then(remove("server", "mira", "bluefin", "server").fail())
+
+  /// ACCEPTED RISK (R6). One node keeps the key. Lost, it leaves the members as they are, and nobody
+  /// admits another...
+  run lostKeyTest = init
+    .then(moveKey("keyBluefin", ""))
+    .expect(accepts("server", "bluefin", "laptop") and accepts("laptop", "bluefin", "server"))
+    .then(admit("server", "mira", "bluefin", "vm").fail())
+  /// ...and whoever takes it from that node's files speaks for the organisation: she admits herself.
+  run takenKeyTest = init
+    .then(join("stray", "eve", admission("keyBluefin", "stray"), bluefin1))
+    .expect(not(accepts("laptop", "bluefin", "stray")))
+    .then(moveKey("keyBluefin", "stray"))
+    .then(admit("stray", "eve", "bluefin", "stray"))
+    .expect(accepts("laptop", "bluefin", "stray") and accepts("server", "bluefin", "stray"))
+    .expect(not(onlyTheKeyAdmits))
 
   // ================================================================ leaving (block 2)
 
@@ -101,17 +284,20 @@ module stories {
 
   /// A node's own operator takes it out of an organisation: the rules there that named the
   /// organisation count no more, and the sign-ins go. Whoever stands behind that name the next
-  /// time the node joins starts with the one rule of holding it: a directory that lies by then
-  /// gets a picture, and not the changes the owner once allowed the real operators.
+  /// time the node joins starts with the one rule of holding it: another organisation of that name
+  /// gets a picture, and not the changes the owner once allowed the first one's operators.
   run leaveTakesItsRulesTest = init
     .then(askAs("laptop", "owen", "", Change, AContext(("laptop", "harbor")), Allow(harborOpsChange)))
-    .then(leave("laptop", "owen", "harbor"))
+    .then(leave("laptop", "owen", "harbor"))                  // the last node of Harbor: its key goes too
+    .expect(not(signed.keptOn.keys().contains("keyHarbor")))
     .expect(not(hasCtx("laptop", "harbor")) and not(cfg.rules.exists(r => namesOrg(r.who) == "harbor")))
     .expect(live.signIns.forall(x => not(x.node == "laptop" and x.provider == "idpHarbor")))
-    .then(hubRedirect("harbor", "idpEve"))
-    .then(join("laptop", "owen", "harbor", false, "idpHarbor"))
-    .expect(pinOf("laptop", "harbor") == "idpEve")
-    .then(join("stray", "eve", "harbor", true, "idpEve"))
+    .then(create("stray", "eve", "harbor", "keyEve"))
+    .then(setProvider("stray", "eve", "harbor", "idpEve"))
+    .then(admit("stray", "eve", "harbor", "laptop"))
+    .then(join("laptop", "owen", admission("keyEve", "laptop"), { name: "harbor", key: "keyEve", number: 2, provider: "idpEve", removed: Set() }))
+    .then(signIn("stray", "eve", "harbor"))
+    .expect(accepts("laptop", "harbor", "stray"))
     .then(rogueSend(mkAsk(1, "stray", "harbor", "eve", "", Change, AProject("harborsite"), AddTool("notes"), "eve", "")))
     .then(deliverSent(1))
     .expect(plugged("harborsite") == Set())
@@ -128,7 +314,17 @@ module stories {
     .expect(not(cfg.rules.exists(r => r.who == From(AContext(("laptop", "harbor"))))))
     .expect(safe)
   /// Only the node's own operator takes it out.
-  run leaveNeedsTheOperatorTest = init.then(leave("server", "sam", "bluefin").fail())
+  run leaveNeedsTheOperatorTest = init.then(leave("laptop", "sam", "bluefin").fail())
+  /// The node that keeps the key does not leave the others without anybody who can admit or remove...
+  run keeperLeavesLastTest = init.then(leave("server", "mira", "bluefin").fail())
+  /// ...and leaves once they are removed. A node that left stays admitted until somebody removes it.
+  run keeperLeavesTest = init
+    .then(leave("laptop", "owen", "bluefin"))
+    .expect(accepts("server", "bluefin", "laptop"))
+    .then(remove("server", "mira", "bluefin", "laptop"))
+    .then(leave("server", "mira", "bluefin"))
+    .expect(not(hasCtx("server", "bluefin")) and not(signed.keptOn.keys().contains("keyBluefin")))
+    .expect(safe)
   /// A rule can name only an organisation the node holds: it would otherwise wait for whoever
   /// comes under that name.
   run ruleNeedsItsOrganisationTest = init
@@ -186,7 +382,8 @@ module stories {
   /// A member of one organisation reaches nothing of another on a node that is in both; and a node
   /// that cannot prove a session's owner gets only what the holder opened to the organisation's nodes.
   run otherOrganisationTest = init
-    .then(join("stray", "eve", "harbor", true, "idpHarbor"))
+    .then(admit("laptop", "owen", "harbor", "stray"))
+    .then(join("stray", "eve", admission("keyHarbor", "stray"), harbor1))
     .expect(accepts("laptop", "harbor", "stray") and not(accepts("laptop", "bluefin", "stray")))
     .then(askAs("laptop", "owen", "", Change, ATool("notes"), Allow(rule(NodesOf("bluefin"), Call, ATool("notes"), Forever))))
     // in Harbor's name: the rule is for Bluefin's nodes
@@ -211,7 +408,8 @@ module stories {
   /// the approval was given, that node cannot check (R5): its rules decide.
   run riskyCallNamesItsApproverTest = init
     .then(askAs("server", "mira", "", Change, ATool("orders"), Allow(rule(NodesOf("bluefin"), Call, ATool("orders"), Forever))))
-    .then(join("stray", "eve", "bluefin", true, "idpBluefin"))
+    .then(admit("server", "mira", "bluefin", "stray"))
+    .then(join("stray", "eve", admission("keyBluefin", "stray"), bluefin1))
     .then(signIn("stray", "sam", "bluefin"))
     .then(rogueSend({ ...fakeCall(1, "stray", "bluefin", "s2", "sam", "orders"), approver: "" }))
     .then(deliverSent(1))
@@ -225,14 +423,15 @@ module stories {
     .then(askAs("server", "mira", "", Change, ATool("orders"), Allow(rule(NodesOf("bluefin"), Call, ATool("orders"), Forever))))
     .then(call("s2", "orders", "sam", "sam").fail())
 
-  /// ACCEPTED RISK. A person talked into signing in on a machine that is not theirs gives that
-  /// machine their own rights for L, and nothing more: it cannot act as anybody else, it
+  /// ACCEPTED RISK (R2). A person talked into signing in on a member node that is not theirs gives that
+  /// node their own rights for L, and nothing more: it cannot act as anybody else, it
   /// is not the owner of his sessions elsewhere, and no node answers it for a thing it does not have.
   run phishedSignInTest = init
-    .then(join("stray", "eve", "bluefin", true, "idpBluefin"))
-    .expect(not(accepts("server", "bluefin", "stray")))
+    .then(admit("server", "mira", "bluefin", "stray"))
+    .then(join("stray", "eve", admission("keyBluefin", "stray"), bluefin1))
+    .expect(not(proves("server", "bluefin", "stray", "sam")))
     .then(signIn("stray", "sam", "bluefin"))
-    .expect(accepts("server", "bluefin", "stray"))
+    .expect(proves("server", "bluefin", "stray", "sam"))
     .then(rogueSend(fakeCall(0, "stray", "bluefin", "s2", "sam", "monitoring")))
     .then(deliverSent(0))
     .expect(hist.done.exists(d => d.ask.from == "stray" and d.ask.person == "sam"))
@@ -262,7 +461,7 @@ module stories {
   run noRuleNoCallTest = init
     .then(askAs("server", "mira", "", Change, ATool("monitoring"), Revoke(shopMonitoring)))
     .then(call("s2", "monitoring", "sam", "sam").fail())
-  /// ...until he signs in on the node from its chat: then his membership counts there.
+  /// ...until he signs in on the node from its chat: then he is one of Bluefin's staff there.
   run chatSignInTest = init
     .then(askAs("server", "mira", "", Change, ATool("monitoring"), Revoke(shopMonitoring)))
     .then(signIn("server", "sam", "bluefin"))
@@ -291,7 +490,9 @@ module stories {
     .expect(safe)
   /// Opening a session with a project's agent is not writing into the sessions it already has.
   run openIsNotWriteTest = init
-    .then(join("vm", "owen", "bluefin", false, "idpBluefin"))
+    .then(admit("server", "mira", "bluefin", "vm"))
+    .then(join("vm", "owen", admission("keyBluefin", "vm"), bluefin1))
+    .then(signIn("vm", "owen", "bluefin"))
     .then(askAs("vm", "owen", "bluefin", Open, AProject("shop"), NoEdit))
     .then(deliverSent(0))
     .expect(hist.done.exists(d => d.ask.act == Open and d.ask.person == "owen" and d.via == Link))
@@ -362,7 +563,9 @@ module stories {
 
   /// A grant for a session of another node: the holder decides, the session's node carries the ask.
   run grantForAnotherNodeTest = init
-    .then(join("vm", "owen", "bluefin", false, "idpBluefin"))
+    .then(admit("server", "mira", "bluefin", "vm"))
+    .then(join("vm", "owen", admission("keyBluefin", "vm"), bluefin1))
+    .then(signIn("vm", "owen", "bluefin"))
     .then(askAs("vm", "owen", "", Change, AProject("clientsite"), AddTool("orders")))
     .then(askAs("server", "mira", "", Change, ATool("orders"), Allow(rule(From(ASession("s4")), Call, ATool("orders"), 2))))
     .then(call("s4", "orders", "owen", "owen"))
@@ -386,7 +589,8 @@ module stories {
   /// A person the node knows only from its own chat is nobody from afar, and so is its operator:
   /// a member node that names her gets neither her place in the session nor her word over it.
   run localIsLocalTest = operatorJoined
-    .then(join("stray", "eve", "bluefin", true, "idpBluefin"))
+    .then(admit("server", "mira", "bluefin", "stray"))
+    .then(join("stray", "eve", admission("keyBluefin", "stray"), bluefin1))
     .then(signIn("stray", "sam", "bluefin"))
     .then(rogueSend(mkAsk(2, "stray", "bluefin", "mira", "", Write, ASession("s2"), NoEdit, "mira", "")))
     .then(deliverSent(2))
@@ -439,7 +643,8 @@ module stories {
   /// cannot use her name.
   run shareNeedsHerSignInTest = init
     .then(askAs("laptop", "owen", "", Change, ASession("s1"), shareS1(Write)))
-    .then(join("stray", "eve", "bluefin", true, "idpBluefin"))
+    .then(admit("server", "mira", "bluefin", "stray"))
+    .then(join("stray", "eve", admission("keyBluefin", "stray"), bluefin1))
     .then(signIn("stray", "sam", "bluefin"))
     .then(rogueSend(mkAsk(1, "stray", "bluefin", "mira", "", Write, ASession("s1"), NoEdit, "mira", "")))
     .then(deliverSent(1))

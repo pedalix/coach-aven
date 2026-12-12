@@ -90,7 +90,7 @@ describe('listed nodes beside the pins', () => {
   const HARBOR = 'L7dUvM9Sx0Wq4cR2bJ8nF3hT6yK1pA5eG0iZ9oX2wQs';
   const T = Date.UTC(2026, 11, 10, 9, 0, 0);
   const node = (name: string, minutes: number, k = keyPair()): ListedNode => ({ name, ...k, since: new Date(T + minutes * 60_000).toISOString() });
-  const row = (k: { sign: string; box: string }, since: number, org = ORG) => ({ ...k, since, orgs: { [org]: T + 3_600_000 } });
+  const row = (k: { sign: string; box: string }, since: number, org = ORG) => ({ ...k, since, orgs: [org] });
 
   test('a node in no organisation: today\'s allow list and today\'s keys, whatever the table kept from before a leave', () => {
     const peers = { northwind: [k1], bluefin: [{ ...k2, notAfter: '2026-10-20T00:00:00Z' }, k1] };
@@ -128,7 +128,7 @@ describe('listed nodes beside the pins', () => {
     assert.deepEqual(frames.at(-1), { t: 'allow', installations: ['bluefin'] }, 'each new connection: the list once');
   });
 
-  test('order: pins (sorted), then member nodes as first proved, then listed nodes as listed (ties by name); each name once, never its own', () => {
+  test('order: pins (sorted), then member nodes as first counted, then listed nodes as listed (ties by name); each name once, never its own', () => {
     const listings = {
       [ORG]: [node('server', 0), node('home', 1), node('vm', 2), node('alpha', 2), node('bluefin', 3), node('laptop', 6), node('kiosk', 7)],
       [HARBOR]: [node('stray', 1), node('server', 4)],
@@ -221,13 +221,12 @@ describe('listed nodes beside the pins', () => {
     assert.equal(hub([minute[0]! + 5, ...minute.slice(1)]), false);
   });
 
-  test("nothing else: a row of the table that no list names any more is on no allow list; one still listed stays a member node there, whenever its proof ends; until a list has come, the table's rows stand in for it", () => {
-    const ended = { ...keyPair(), since: T - 400 * 86_400_000, orgs: { [ORG]: T - 365 * 86_400_000 } };
-    const inForce = row(keyPair(), T);
-    const nodes = { gone: ended, vm: inForce };
+  test("nothing else: a row of the table that no list names any more is on no allow list; one still listed stays a member node there, however long ago it was counted; until a list has come, the table's rows stand in for it", () => {
+    const old = row(keyPair(), T - 400 * 86_400_000);
+    const nodes = { gone: old, vm: row(keyPair(), T) };
     const at = (listings: Known['listings'], held = [ORG]) => allowList('home', { peers: {}, listings, nodes, held });
-    assert.deepEqual(at({ [ORG]: [] }), [], 'logged out, or a name released: whatever its proof');
-    assert.deepEqual(at({ [ORG]: [node('server', 0), node('gone', 9)] }), ['gone', 'server'], 'still listed: first, as a node it once proved');
+    assert.deepEqual(at({ [ORG]: [] }), [], 'a node that left, or a name released: however long ago it was counted');
+    assert.deepEqual(at({ [ORG]: [node('server', 0), node('gone', 9)] }), ['gone', 'server'], 'still listed: first, as a node it was counted first');
     assert.deepEqual(at({ [ORG]: [node('server', 0), node('vm', 9)] }), ['vm', 'server']);
     assert.deepEqual(at({}), ['gone', 'vm'], 'a new connection, before its list came');
     assert.deepEqual(at({ [ORG]: [], [HARBOR]: [node('gone', 0)] }, [ORG, HARBOR]), ['gone'], "listed under Harbor's id alone: a listed node there, no more");
@@ -241,7 +240,7 @@ describe('listed nodes beside the pins', () => {
     assert.deepEqual(heldListings({ ...two, [HARBOR]: [] }, [HARBOR]), { [HARBOR]: [] });
   });
 
-  test('keys: a listed node opens with its listing\'s keys, a node of the table with the key it proved and no other, a pin with its pins', () => {
+  test('keys: a listed node opens with its listing\'s keys, a node of the table with the key it showed and no other, a pin with its pins', () => {
     const listedKey = keyPair();
     const provedKey = keyPair();
     const known: Known = { peers: { northwind: [k1] }, listings: { [ORG]: [node('vm', 0, listedKey), node('server', 1, keyPair())] }, nodes: { server: row(provedKey, T) }, held: [ORG] };
@@ -281,7 +280,7 @@ describe('listed nodes beside the pins', () => {
     assert.equal(heardIn('vm', undefined, known), false);
   });
 
-  test('Scenario: Another key under a listed name — an envelope from vm signed with a key neither in its listing nor the one it proved is discarded as a bad signature', () => {
+  test('Scenario: Another key under a listed name — an envelope from vm signed with a key neither in its listing nor the one it showed is discarded as a bad signature', () => {
     const server = generateKeyFile();
     const vmListed = generateKeyFile();
     const vmProved = generateKeyFile();
@@ -294,8 +293,8 @@ describe('listed nodes beside the pins', () => {
     assert.deepEqual(tryOpen(other, {}), { ok: false, reason: 'bad_signature' }, 'listed only: another key');
     assert.equal(tryOpen(vmListed, {}).ok, true, 'listed only: its listing\'s key');
     const kept = { vm: row({ sign: vmProved.signing.public, box: vmProved.encryption.public }, T) };
-    assert.deepEqual(tryOpen(other, kept), { ok: false, reason: 'bad_signature' }, 'proved: another key');
-    assert.deepEqual(tryOpen(vmListed, kept), { ok: false, reason: 'bad_signature' }, 'proved: the listing\'s other key is not heard either');
-    assert.equal(tryOpen(vmProved, kept).ok, true, 'proved: the key it proved');
+    assert.deepEqual(tryOpen(other, kept), { ok: false, reason: 'bad_signature' }, 'shown: another key');
+    assert.deepEqual(tryOpen(vmListed, kept), { ok: false, reason: 'bad_signature' }, 'shown: the listing\'s other key is not heard either');
+    assert.equal(tryOpen(vmProved, kept).ok, true, 'shown: the key it proved');
   });
 });

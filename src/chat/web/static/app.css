@@ -23,6 +23,14 @@ nav.side h2 { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.0
 nav.side ul { list-style: none; margin: 0; padding: 0; }
 nav.side li a { display: block; padding: 0.3rem 0.5rem; border-radius: 6px; color: var(--ink); text-decoration: none; }
 nav.side li a:hover, nav.side li a.active { background: var(--bot); }
+/* Organisations: a collapsible group each, its buttons beneath the heading, the sum of its unread while collapsed. */
+nav.side .org-group { margin: 0.75rem 0; }
+nav.side details.org > summary { cursor: pointer; padding: 0.2rem 0; color: var(--muted); font-size: 0.85rem; font-weight: 600; }
+nav.side details.org > summary .name { color: var(--ink); }
+nav.side details.org[open] > summary > .badge { display: none; }
+nav.side details.org .meta { margin: 0.25rem 0 0.25rem 0.5rem; }
+nav.side .org-tools { display: flex; gap: 0.35rem; margin: 0.25rem 0 0 0.5rem; }
+nav.side .add-org { margin-top: 0.75rem; }
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 header.top { display: flex; justify-content: flex-end; align-items: center; gap: 0.75rem; padding: 0.5rem 1.25rem; border-bottom: 1px solid var(--line); background: var(--panel); }
 header.top .viewer { color: var(--muted); }
@@ -79,7 +87,16 @@ body.out main { max-width: 480px; margin: 10vh auto; }
 .trail li { margin: 0.2rem 0; }
 .reasons label { display: block; margin: 0.25rem 0; }
 .dialog-form label { display: block; margin: 0.5rem 0; }
-.dialog-form textarea { width: 100%; font: inherit; padding: 0.5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); }
+.org-form { margin: 0.35rem 0; }
+.org-form label { display: block; margin: 0.35rem 0; }
+.org-form input:not([type="hidden"]) { font: inherit; padding: 0.35rem 0.5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); }
+.org-nodes { list-style: none; padding: 0; }
+.org-nodes li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.35rem 0; }
+.org-nodes .org-form .actions { margin: 0; }
+.copy { display: flex; gap: 0.5rem; align-items: flex-start; margin: 0.35rem 0; }
+.rows th { font-weight: 600; white-space: nowrap; }
+.rows code, .copy textarea { word-break: break-all; }
+.org-form textarea, .copy textarea, .dialog-form textarea { width: 100%; font: inherit; padding: 0.5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); }
 
 dialog#dlg { width: min(720px, 92vw); max-height: 85vh; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); padding: 1rem 1.25rem; }
 dialog#dlg::backdrop { background: rgba(0, 0, 0, 0.35); }
@@ -92,6 +109,7 @@ dialog#dlg::backdrop { background: rgba(0, 0, 0, 0.35); }
   nav.side { width: auto; height: auto; position: static; display: flex; gap: 1rem; align-items: baseline; overflow-x: auto; }
   nav.side h2 { margin: 0; }
   nav.side ul { display: flex; gap: 0.25rem; }
+  nav.side .org-group, nav.side .add-org { margin: 0; flex: none; }
   main { padding: 0.75rem 1rem 5rem; }
 }
 

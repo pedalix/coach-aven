@@ -71,147 +71,81 @@ and the schema version. A deploy drops every socket, and the bots reconnect.
 
 ## Joining a hub
 
-**About to change.** This section describes what the code does today: a person's sign-in makes the node a member. No
-installation has joined an organisation this way. It is being replaced by an admission signed with the organisation's
-key, and the directory of organisations goes with it ([`architecture.md`](architecture.md#who-is-who), OpenSpec
-`organisation-membership` section 10 and `node-login` section 10).
+A node is in an organisation by an admission: the organisation's own signature over the node's name and signing key. It
+has no end date, needs no hub, no identity provider and no browser, and a sign-in of a person neither makes nor keeps a
+node a member. An installation that joins no organisation pins its peers by hand instead
+([Outside any organisation](#outside-any-organisation-pins-by-hand)).
 
-A node joins a hub, and an organisation with it, by one command on its own machine: `aven login <organisation>`. The
-organisation's other nodes learn of it through the hub and its sign-in; nobody edits a file on them. An installation
-that joins no organisation pins its peers by hand instead ([Outside any organisation](#outside-any-organisation-pins-by-hand)).
+Run the commands on the node's machine, as the bot's user and with the bot's `AVEN_DIR`. They need no running bot. In a
+container installation they run in the bot's container, whose image has `aven` on its path; from
+`<installation directory>/compose/`: `docker compose exec bot aven status`. Every one needs `RULES=1` in the node's
+`.env` ([`rules.md`](rules.md)); without it the command stops before it reads or writes anything.
 
-Run the commands on the node's machine, as the bot's user and with the bot's `AVEN_DIR`; `orch login` is the same
-command as `aven login`. `login`, `logout` and `status` need no running bot. In a container installation they run in
-the bot's container, whose image has `aven` on its path; from `<installation directory>/compose/`:
-`docker compose exec bot aven status`.
+### `aven org`: the node's operator
 
-### `aven login <organisation>`
+The organisation is a key. It is made on one node, whose operator is the organisation's operator, and its private half
+never leaves that node (`org-keys/<name>.json`).
 
-**Rules first.** Joining needs `RULES=1` in the node's `.env` ([`rules.md`](rules.md)). Without it the command stops
-before it reads, claims or writes anything. Set it and restart the bot before you join: a bot started without it does
-not take the command's request, so `aven login` says `No bot runs here` and that bot counts no organisation until it
-restarts.
+1. **Create.** `aven org create bluefin` on `laptop` makes the key, signs the first entry (it names no provider) and
+   admits `laptop` itself. Nothing is sent anywhere.
+2. **Admit.** On `vm`, `aven org join` with nothing after it prints `vm`'s code: its name and signing key, which is no
+   secret (`aven status` shows it too). On `laptop`, `aven org admit bluefin <code>` shows the name and key it admits
+   and prints one admission, a token. The
+   admission names one key, so it is useless on any other node.
+3. **Join.** On `vm`, `aven org join <admission>` checks both signatures, checks that the admission names `vm`'s own name
+   and key, shows the entry and the organisation's id, and pins the key once its operator confirms. Compare the key at
+   step 2 and the id at step 3 with the other operator: that is what stands against a code or an admission changed on its
+   way.
+4. **Remove, name a provider.** On the node that keeps the key, `aven org remove bluefin stray` names `stray`'s key as
+   removed, and `aven org provider bluefin --issuer … --client … --operators …` names the identity provider where
+   people are to sign in (`--none` takes it away). Each signs the next entry, one number up; the newest a node holds
+   counts. A node removed is no member node to the others from then on, and admitting its key again takes it off the
+   list.
+5. **Leave.** `aven org leave bluefin` takes this node out. On the node that keeps the key it is refused while another
+   node is admitted, since nobody could then admit or remove; for the last node it ends the organisation.
 
-**Where the entry comes from.** An organisation is its entry: six fields written by whoever runs its sign-in
-([`runtime-config.md`](runtime-config.md#organisations-orgsjson-signins)).
+Losing the key file freezes the organisation: its nodes go on, and nobody can admit, remove or change the entry. Back it
+up; no node copies it.
 
-| You give | The entry comes from |
-| --- | --- |
-| `--entry bluefin.json` | the organisation's own file; no hub is asked, and a file of another organisation is refused |
-| `--hub wss://hub.example.com` | that hub's directory, `https://hub.example.com/orgs/bluefin` ([The directory](#organisations-at-the-hub)) |
-| neither, on a node with `HUB_URL` | the directory of the hub the node is on |
+Steps 1 to 4 are in the node's web chat too, for its operators, but for the provider: **Add organisation** at the end of
+its navigation, **Nodes** beside the name of an organisation whose key it keeps ([`web.md`](web.md#organisations)).
 
-A directory is read over TLS only, and once: from then on the node believes the entry it pinned.
+The node has no hub in all of this. It is the next part that needs one: a node that holds an organisation and is on a hub
+lists itself under the organisation's id, and its peers find it there ([Organisations at the hub](#organisations-at-the-hub)).
 
-**What it shows, then asks.** Before anything is claimed, written or opened:
+### `aven login <organisation>`: a person
 
-```
-$ aven login bluefin --hub wss://hub.example.com --name vm
-The organisation bluefin, from hub.example.com:
-  name         bluefin
-  issuer       https://login.bluefin.example/realms/staff
-  clientId     aven-nodes
-  operators    aven-operators
-  groupsClaim  groups
-  signInHours  12
-  id           <the organisation's id>
-Signing in at login.bluefin.example: the browser opens there.
-Join bluefin with this entry? [y/N]
-```
+A person signs in on a node only where the organisation's entry names a provider. The command prints the provider's
+address; open it in a browser on the same machine and sign in with your own account: it comes back to
+`http://localhost:8735/signin`.
 
-Check the issuer: that provider says who is who in Bluefin on this node. Anything but `y` or `yes` joins nothing. The
-id is a hash of the six fields: an entry with any field changed is another organisation.
+In a chat it is `/aven login bluefin` (in the web chat also the **Sign in** button), and the browser can be anywhere:
+the provider sends it back to the hub's page `/signin` with the answer, and the hub hands it to the node that asked, on
+its live connection. The page names the node and asks before it passes anything on: go on only if you started the
+sign-in yourself. The hub keeps no code and logs none.
 
-**The key file and the name.** Every sign-in is bound to the node's signing key, in its key file. After you confirm:
+Either way the sign-in is the person's own, kept on that node (`signins/bluefin/…`, directory 0700, file 0600);
+`aven logout bluefin`, or `/aven logout bluefin` in the chat it was made in, deletes it.
+Neither moves the node: it stays a member node. Where the provider's first token carries no `auth_time`, the sign-in
+counts the entry's `signInHours` from then and is never renewed.
 
-| The machine has | `aven login` |
-| --- | --- |
-| `HUB_URL` and its key file | uses them, and claims nothing; a `--hub` naming another hub is refused |
-| no `HUB_URL`, and `--hub` | claims the node's name at that hub on one connection; only then writes the key file (a new key, unless one is there) and `INSTALLATION_ID`, `HUB_URL`, `HUB_KEY_PATH` into `.env` |
-| no `HUB_URL`, no `--hub` | uses the key file, or writes a new one and `HUB_KEY_PATH`: the node is on no hub, and its sign-ins still need a key |
-
-The key file is `hub-key.json` in the installation directory unless `HUB_KEY_PATH` names another (mode 0600). The name
-is `--name`, else `INSTALLATION_ID` (unless it is the placeholder `local`), else the host's name; a claim never renames
-an installation that has its `INSTALLATION_ID`. `--name` goes with a claim; run again after its claim, the same command
-claims nothing and passes.
-
-| The hub answers the claim | What happens |
-| --- | --- |
-| the name is this key's now | `vm is this node's name at hub.example.com now: …`; the bot connects there when it starts: a bot already running connects only after a restart |
-| `name taken`, or `reserved` for other keys | nothing is written: choose another `--name` |
-| this key holds another name | nothing is written: give that name with `--name` |
-| `closed`: it claims no new names | the `reserved` entry is printed and the key file kept; the hub's operator reserves the name ([Deploying it](#deploying-it-from-the-operators-ops-repo)), then run the command again |
-
-**The sign-in.** The command prints the provider's address, `Open this address in a browser on this machine:`; sign
-in there with your own account. The provider sends the browser back to `http://localhost:8735/signin`, which listens
-on the machine's loopback only while the sign-in waits, ten minutes at most, for one answer. The hub serves no
-sign-in page yet, so the browser must reach that port. (The page is specified, OpenSpec `organisation-membership`
-D5 and D14: with it a sign-in finishes from any browser, and a node is joined in its web chat.) Until then:
-
-- on a server, forward it first from the machine your browser runs on: `ssh -L 8735:localhost:8735 server.example`;
-- in a container, the port is the host's only where the bot's container shares the host's network, as
-  `infra/deploy/compose.yaml`'s does; the quickstart's does not, so a sign-in cannot finish there yet. On Docker
-  Desktop host networking is its VM's: check that the browser reaches the port, or join from a node that runs outside
-  a container.
-
-The node keeps the sign-in only when the provider's tokens verify as a proof of this node, bound to its key, as every
-other node will verify them.
-
-**What it writes, in order.** The key file and the `.env` lines above, where the machine lacked them; the sign-in,
-`signins/bluefin/<digest>.json` (the provider's ID tokens, the refresh token and the end; directory 0700, file 0600);
-last the pin in `orgs.json`: the entry, where it came from, when, and who signed in to join. A join that stops before
-the pin leaves no organisation. Then it prints the result and tells a running bot to read the organisations again:
-
-```
-bluefin: owen@bluefin.example is signed in on this node until 2026-12-11T21:30:00.000Z.
-The running bot read the organisations again: it holds bluefin.
-```
-
-With no bot running, or one started without `RULES=1`: `No bot runs here: it reads the organisations when it starts.`
-Exit status 0 when an organisation was joined or a sign-in added, 1 otherwise. A pin is final: joining a name the node
-holds is refused, and only `aven logout` removes it.
-
-**Another person on a node that holds it.** Mira runs `aven login bluefin` on the same node: no entry is shown, she signs
-in, and her sign-in is kept beside Owen's. The same person signing in again replaces their own.
+A sign-in names a person to the nodes that receive an ask: the ask carries it, and a rule that names a person or a group
+needs it ([`rules.md`](rules.md#who)).
 
 ### `aven start`
 
 `aven start` runs the bot with the web chat, as `orch web` does ([`web.md`](web.md)); `aven start slack` and
 `aven start teams` run it with that chat; in a container installation the bot's service is what starts it. A node
 that holds an organisation and is on a hub lists itself there under the organisation's id when it connects,
-introduces itself to the nodes listed before it that the hub shows online, and counts each that answers with its proof
-as a member node ([The link between member nodes](#the-link-between-member-nodes)).
+introduces itself to the nodes listed before it that the hub shows online, and counts each that answers with its
+admission as a member node ([The link between member nodes](#the-link-between-member-nodes)).
 
 ### `aven status`
 
-What the installation's files say, with or without a running bot; exit status 0 unless they cannot be read:
-
-```
-hub: vm at wss://hub.example.com
-bluefin  <the organisation's id>
-  joined 2026-12-11T09:30:00.000Z by owen@bluefin.example, entry from https://hub.example.com, provider https://login.bluefin.example/realms/staff
-  owen@bluefin.example  at the command line  until 2026-12-11T21:30:00.000Z, renewing
-  node server: a member node until 2026-12-11T20:10:00.000Z
-```
-
-- `hub:` the node's name and hub, `none — this node is listed on no hub`, or `none in use` with what is wrong.
-- Each sign-in: whom it proves, where it was made, its end. `renewing`: the provider gave a refresh token, and the node
-  renews it at half its lifetime. `ending`: an hour or less is left. For a sign-in of more than two hours, that means
-  no renewal came; a one-hour sign-in (`signInHours: 1`) always reads so. `nobody is signed in`.
-- Each node the bot counted as a member node of the organisation: until when, or since when no longer (its table in
-  `state.json`).
-- With `RULES` off, a last line says that the node counts none of these organisations; nothing is deleted.
-
-### `aven logout <organisation>`
-
-`aven logout bluefin` deletes the node's sign-ins there, then the pin, and tells a running bot to read the
-organisations again (one that is not running reads them when it starts). The bot then withdraws the node's listing
-under Bluefin at the hub, and takes back the written rules that name Bluefin: a rule that names an organisation lasts
-one stay in it ([`rules.md`](rules.md#who)). The key file and the hub settings stay: the node is still on its hub.
-
-Logging out cuts nothing off at once. The other nodes count it as a member node until the last proof of it they
-verified ends, at most the entry's `signInHours` after its last sign-in or renewal; `aven status` on them shows until
-when.
+What the installation's files say, with or without a running bot; exit status 0 unless they cannot be read. It shows the
+hub the node is on (or that it is on none), each organisation it holds with its id, the entry's number and the provider
+if one is named, the sign-ins on this node with their ends, and the nodes the bot counts as member nodes. With `RULES`
+off, a last line says that the node counts none of these organisations; nothing is deleted.
 
 ### Outside any organisation: pins by hand
 
@@ -269,72 +203,67 @@ when.
 
 ## Organisations at the hub
 
-An organisation is a set of nodes and people behind one identity provider (OpenSpec `organisation-membership`,
-`node-login`). The hub helps an organisation's nodes find each other. It decides nothing about them: who is a
-member is proved between the nodes, with sign-in proofs the hub never sees.
+An organisation is a key (OpenSpec `organisation-membership`, `node-login`). The hub helps its nodes find each other.
+It decides nothing about them and holds nothing about an organisation but its id and the nodes listed under it. Who is a
+member is proved between the nodes, with admissions the hub never sees.
 
-- **The directory.** `HUB_CONFIG` may carry `orgs`, the entries the hub's operator wrote:
-  ```json
-  { "registration": "open",
-    "orgs": { "bluefin": { "name": "bluefin",
-                           "issuer": "https://login.bluefin.example/realms/staff",
-                           "clientId": "aven-nodes",
-                           "operators": "aven-operators" } } }
-  ```
-  - An entry has six fields: `name` (the key it is filed under), `issuer`, `clientId`, `operators` (the group
-    of the organisation's operators), and the optional `groupsClaim` (default `groups`) and `signInHours`
-    (default 12; 1 to 24). An unknown field, a missing one or an entry filed under another name makes the whole
-    configuration invalid, like any other mistake in it.
-  - `GET /orgs/<name>` answers the entry as JSON, without authentication. Any other name, and `/orgs/` itself,
-    gets the 404 every unknown path gets: the directory lists nothing.
-  - **Who writes it.** The hub's operator, in `HUB_CONFIG`, deployed as `reserved` is. No request adds or changes
-    an entry: every other method on `/orgs/` is an unknown path. Serving the directory keeps nothing at rest.
-  - **No sign-in page yet.** A sign-in goes from the node's machine to the organisation's provider and back to that
-    machine ([Joining a hub](#joining-a-hub)): the hub sees none of it.
-  - **What a newcomer trusts it for.** A node that joins an organisation by name reads the entry here once,
-    shows it to its operator, and pins it. From then on it believes its pin, never the directory. An
-    organisation that does not want to trust the hub's operator for that one read hands its nodes the entry as
-    a file.
-  - **What nobody trusts it for.** An entry proves nobody a member. Two nodes are in one organisation when
-    they pinned the same six values, and each proves a sign-in at that provider to the other.
-  - Organisation names are a namespace of their own: an installation may hold the hub name `bluefin`
-    whatever `orgs` says.
-- **Listings.** A node lists itself under the id of each organisation it holds. The id is a hash of the
-  entry's six values, so the hub never learns which provider it names unless the entry is in its own
-  directory.
-  - The hub sends the list of an id (each node's name, public keys and since when) to the nodes listed
-    under that id, when it changes, and to nobody else. An installation that never lists itself never
-    hears of a listing.
-  - A listing routes nothing and proves nothing: who reaches whom stays with the allow lists, and a listed
-    node is believed a member only once its proof verifies.
-  - A node sends its whole set at once. The hub takes at most 10 sets per connection in 10 minutes, a budget
-    apart from the allow lists'; the next one closes the connection (`allow throttled`), and the bot sends
-    its current set once after it reconnects.
-  - Limits: 16 listings per name and 1000 names per id. The oldest are kept: a newer listing past a limit is
-    refused and logged (`hub.listing.capped`), never an older one dropped.
-  - A removed or released name's listings go with it, and the nodes listed beside it get the list without
-    it. A reserved name whose key rotates is sent again to the nodes listed beside it.
+- **No directory.** The hub keeps no list of organisations, serves no entry and takes no setting for one: a `HUB_CONFIG`
+  with an `orgs` key is refused like any other unknown key, and `GET /orgs/<name>` is the 404 every unknown path gets. A
+  newcomer gets the organisation's entry with its admission, signed by the organisation, so the hub is believed about
+  nothing concerning an organisation.
+- **The id.** An organisation's id is its public key. To the hub it is an opaque string: the hub does not know a name, a
+  provider or a member.
+- **Listings.** A node lists itself under the id of each organisation it holds.
+  - The hub sends the list of an id (each node's name, public keys and since when) to the nodes listed under that id,
+    when it changes, and to nobody else. An installation that never lists itself never hears of a listing.
+  - A listing routes nothing and proves nothing: who reaches whom stays with the allow lists, and a listed node is
+    counted a member node only once it shows its admission.
+  - Two organisations never share an id, whatever their names or their provider: an id is a key. A new entry (a node
+    removed, a provider named) changes no id, so it changes no listing.
+  - A node sends its whole set at once. The hub takes at most 10 sets per connection in 10 minutes, a budget apart from the
+    allow lists'; the next one closes the connection (`allow throttled`), and the bot sends its current set once after it
+    reconnects.
+  - Limits: 16 listings per name and 1000 names per id. The oldest are kept: a newer listing past a limit is refused and
+    logged (`hub.listing.capped`), never an older one dropped.
+  - A removed or released name's listings go with it, and the nodes listed beside it get the list without it. A reserved
+    name whose key rotates is sent again to the nodes listed beside it.
+  - A node the organisation removed withdraws its listing, so nobody introduces themselves to it.
+- **The sign-in page.** `/signin` is answered by the Worker alone. It names the node a sign-in is for, asks whether to go
+  on, and only a confirmed answer reaches the object, which hands it to that node's live connection and keeps nothing. A
+  node that is connected, one that is not and a malformed request get the same page, so the page tells nobody who is
+  online.
+- **What the hub cannot do.** It cannot make a node a member, remove one or name a provider: it has no key of the
+  organisation. A hub that lists a stranger under an id gets nothing from it: a listed node is heard only once its
+  admission verifies.
 
 ## The link between member nodes
 
 Nodes that hold one organisation ask each other through the hub without pinning each other: the link (OpenSpec
-`node-login`). It needs `RULES=1`, the organisation joined (`aven login`) and a hub (`HUB_URL`). A node that holds no
+`node-login`). It needs `RULES=1`, the organisation joined (`aven org join`) and a hub (`HUB_URL`). A node that holds no
 organisation sends and hears exactly what it did before.
 
-**Member nodes.** For a node, another node is a member node of an organisation while a proof of a sign-in on it, which
-this node verified under the entry it pinned, has not ended: at most the entry's `signInHours` after the sign-in or its
-last renewal.
+**Member nodes.** For a node, another node is a member node of an organisation when it showed an admission that verifies
+under the key this node pinned for the organisation and names both the name the envelope came from and the key that signed
+it, and the newest entry this node holds does not name that key as removed. No provider, no hub and no clock take part, so
+a member node stays one when nobody is signed in on it. Inside an organisation, the organisation and not the hub says which
+key a name has.
 
-- **Introductions.** On presence, a node introduces itself to each node listed before it in the organisation that the
-  hub shows online and that it never counted there: an envelope with its proof and no ask, ten minutes to answer. The
-  other node verifies it and answers with its own proof; from then on each counts the other. To a node whose proof here
-  has ended, a node introduces itself again before its next ask. A stranger listed under the id, whose proof does not
-  verify, is answered `not a member`, which carries no proof: it collects nobody's.
-- **The table of nodes** in `state.json`: per name, the signing key it first proved itself with, its box key, and per
-  organisation until when its proof holds. Nothing about people: who asked is the ask's proof's, for that ask alone.
+- **Introductions.** On presence, a node introduces itself to each node listed before it in the organisation that the hub
+  shows online and has not answered yet: an envelope with its admission and the newest entry it holds, and no ask, ten
+  minutes to answer. The other node verifies it and answers with its own admission and entry; from then on each counts the
+  other. Nothing is sent again when a person's sign-in is renewed. A stranger listed under the id, whose admission does not
+  verify, is answered `not a member`, which carries the entry and no admission: it collects nobody's.
+- **A new entry travels the same way.** After the node that keeps the key signs the next entry, it introduces itself again
+  to every node listed with it, each time the hub shows that node online until it answered. A node keeps the valid entry
+  with the highest number, whoever carried it, because the organisation signed it. A removed node learns why from the
+  `not a member` of the first member it asks, tells its operators once, withdraws its listing and asks nothing more there.
+- **The table of nodes** in `state.json`: per name, the signing key it first proved itself with, its box key, since when,
+  and the organisations it was admitted to. Nothing about people: who asked is the ask's proof's, for that ask alone.
 - **A name keeps its first key.** A hub that later lists another key under that name is not heard, and the node's
-  operators are told once (``The hub lists `server` with another key than the one it proved itself with here``). Only
-  a pin in `hub.peers.json` replaces the key.
+  operators are told once (``The hub lists `server` with another key than the one it proved itself with here``). A machine
+  set up again has a new key: its organisation's operator removes the old key and admits the new one
+  ([A node of an organisation](#rotating-keys)). Only a pin in
+  `hub.peers.json` replaces the key of a name that really changed hands.
 - **The allow list.** After its pins, a node in an organisation names the member nodes it counted, then the other
   nodes listed there: 1000 names at most, the newest listed left out first. A changed list goes at most once a minute.
 
@@ -345,7 +274,8 @@ sees the two nodes, never what is inside. Sealed inside, besides the method and 
 | --- | --- |
 | `org` | the organisation's id, never its name |
 | `box` | the sending node's encryption key |
-| `proof` | one proof of a sign-in on the sending node: the asking person's own where they are signed in there, else the one in force that lasts longest |
+| `admission`, `entry` | on an introduction and its answer, and `entry` on a refusal `not a member` |
+| `proof` | on an ask: a proof of the asking person's sign-in on the sending node, where they are signed in there, else none |
 | `ask` | on an ask only, as below |
 
 An ask is the method `do`, its answer `done`. The ask carries its deadline; for whom (`person`) and from which session
@@ -353,7 +283,7 @@ An ask is the method `do`, its answer `done`. The ask carries its deadline; for 
 what the verb needs beyond its thing (`input`: a call's function and arguments); and, for the record, who spoke
 (`speaker`) and who approved (`approver`). The question what a node opens is the method `agents`, its answer `cards`
 ([Another node's tools](#another-nodes-tools)). A proof names a person, their e-mail and groups: a node shows it only to
-member nodes, and in an introduction.
+member nodes. It proves a person, never a node.
 
 **The receiver's order.** Cheap checks first, so that a stranger's flood costs a signature check each:
 
@@ -363,12 +293,14 @@ member nodes, and in an introduction.
 | 2 | it has a deadline that has not passed by this node's clock and is at most the task expiry (eight days) away; an ask's input is at most 256 KiB | dropped |
 | 3 | its id is new; it is written down before anything is acted on | dropped |
 | 4 | this node holds the organisation the ask is made in | `refused: not a member` |
-| 5 | the proof verifies for that organisation, bound to the key that signed the envelope | `refused: not a member` |
+| 5 | the sender is a member node there, by the table or by the admission the envelope carries, and the organisation did not remove its key; then the ask's proof, if any, names its person | `refused: not a member` |
 | 6 | the thing is on this node, and the session the ask names runs on the sender | `refused: not allowed` |
 | 7 | the rules' check ([`rules.md`](rules.md)), then the act | `ok`, or `refused: not allowed`; the act may still refuse `not allowed`, `not approved` or `too large` |
 
 - Dropped is no answer at all. Steps 2 and 3 are for an ask, an introduction and the question; the question stops after
   step 5.
+- A proof that does not verify names nobody: the ask is decided without a person, and only a rule that needs none can let
+  it through.
 - One line in the node's record for every ask it refused at step 6 or later, or acted on (`via: link`). An envelope
   refused `not a member` leaves none.
 - A proof the node cannot verify for want of the provider's keys refuses nothing: the ask is left without an answer.
@@ -407,10 +339,10 @@ node, and the asker uses an answer only from a member node.
 | --- | --- |
 | `ok` | answered, with the result |
 | `refused: <reason>` | a member node answered `not allowed`, `not approved` or `too large`, perhaps with its `why` |
-| `not a member` | the answer carries no proof that verifies here, as a refusal `not a member` never does; or this node introduced itself first, and the other node still is no member node here |
+| `not a member` | the answer comes from a node that is no member node here, as a refusal `not a member` always does; or this node introduced itself first, and the other node still is no member node here |
 | `no answer` | nothing by the deadline; at once, with nothing sent, for a node the hub shows offline or with no hub connection |
-| `not a member`, nothing sent | the other node is in no organisation with this node, or is no member node of it |
-| `signed out`, nothing sent | no sign-in of this node in the organisation is in force; its text says to run `aven login bluefin` |
+| `not a member`, nothing sent | the other node is in no organisation with this node, is no member node of it, or this node was removed from the organisation |
+| `signed out`, nothing sent | the ask is a person's and no sign-in of theirs on this node is in force; its text says to run `aven login bluefin`, or, where the entry names no provider, that the organisation has nodes and no people |
 | `no organisation`, nothing sent | the session's project is in no organisation, or the node does not hold the one named |
 | `which organisation`, nothing sent | the ask names no organisation, and the asking person is signed in to several the other node is in too. Its text names `--org`, which no command takes yet; only `add project:<node>/<slug> in context:<org>` names the organisation |
 | `too large`, nothing sent | the ask's input is over 256 KiB |
@@ -467,10 +399,9 @@ record line for the call, without its arguments or its result.
 | `not plugged in` | this node: a reload took the tool out of the project |
 | `not approved` | this node: the approval was refused or timed out; or the holder holds the tool risky and the call named no approver, and then this node asks it again what it opens, so that the next call waits for an approval |
 | `not allowed` | the holder's check, or a tool the holder no longer has |
-| ``not allowed; `<owner>` is not signed in to `<org>` on this node: `/aven login <org>` `` | the same, in a chat session whose owner has no sign-in of their own in the organisation on this node. `/aven login` is a chat command that is not built yet: such a person cannot sign in from the chat. The one person of a web chat without an identity provider counts as the person signed in at the command line, where exactly one is |
+| ``not allowed; `<owner>` is not signed in to `<org>` on this node: `/aven login <org>` `` | the same, in a chat session whose owner has no sign-in of their own in the organisation on this node. They sign in there and ask again. The one person of a web chat without an identity provider counts as the person signed in at the command line, where exactly one is |
 | ``not allowed; `mcp:<e-mail>` is not signed in to `<org>` on this node: `aven login <org>` at the node's command line`` | the same, in a person's own client's session, where the people's endpoint listens on loopback and nobody's sign-in at the command line is in force ([`agent-messaging.md`](agent-messaging.md#a-persons-own-client-at-a-projects-path)) |
 | `not a member` | the holder is no member node here, or does not count this node as one; or the project's organisation is not one this node holds |
-| ``this node's sign-in in `<org>` has ended`` | no sign-in of this node in the organisation is in force: nothing was sent |
 | `no answer` | nothing by the deadline; the holder offline, or no hub connection; the hub refused the envelope |
 | `too large` | the input or the result is over 256 KiB |
 | `outcome unknown; not sent again` | the bot restarted after the call was sent |
@@ -505,11 +436,17 @@ organisation both hold.
      `notAfter`.
   3. Add the new pair to the peers' `hub.peers.json` next to the old one, again with a `notAfter`.
   4. Remove the old entries after the grace period.
+- **A node of an organisation**, after its key changed (a rotation, or the machine set up again) and the hub lets it in
+  under its name (see the other points): on the node that keeps
+  the organisation's key `aven org remove bluefin vm`, then `aven org admit bluefin <vm's new code>`; on `vm` `aven org
+  join <admission>`. Until then no other node counts it, which `aven status` and the bot's log say on `vm`. Its rules
+  stay; whoever was signed in there signs in again. The node that keeps the key does the same three steps on itself.
 - **A claimed name** is bound to one key. Rotating it needs key succession, which is not built yet. Until
   then the hub's operator can reserve the name for the new key, or the installation takes a new name and
   its peers re-pin it.
 - **Changing an installation's name** makes its old domain foreign: marks that name it stay, and its open
-  tasks fail. Change it only with no open tasks (`/aven asks`).
+  tasks fail. Change it only with no open tasks (`/aven asks`). In an organisation a key keeps the name it was admitted
+  under, so rotate the key with the name, and then admit the node as above.
 
 ## Moving to protocol version 2
 
@@ -546,10 +483,11 @@ judged by the receiving node's clock, and a token issued more than five minutes 
   ciphertext or payload, kept in `state.json` until the task expiry, so that an expiry report — which
   names only the envelope id — finds its task.
 - **On a node of an organisation:**
-  - in `state.json`: the table of nodes (per name its first signing key, its box key, and per organisation
-    until when its proof holds; nothing about people), the id of each ask it received until the ask's
+  - in `state.json`: the table of nodes (per name its first signing key, its box key, since when, and the
+    organisations it was admitted to; nothing about people), the id of each ask it received until the ask's
     deadline, and the organisations it last listed itself under;
-  - `orgs.json` and `signins/` ([`runtime-config.md`](runtime-config.md#organisations-orgsjson-signins));
+  - `orgs.json` (per organisation the pinned key, the newest entry, the node's admission), `signins/`, and
+    on the node that keeps an organisation's key, `org-keys/` ([`runtime-config.md`](runtime-config.md#organisations-orgsjson-signins));
   - `catalogue.json` and `calls.json` ([Another node's tools](#another-nodes-tools));
   - one record line per ask it decided, never an ask's input or its result ([`security.md`](security.md#retention)).
 
@@ -559,8 +497,8 @@ None of it goes to the ops repo.
     times;
   - every name's binding (name, key, when bound and last seen), the allow lists, the tombstones, and the
     claim counts per address (an IPv4 address, an IPv6 /64) per day.
-  - the listings: an organisation's id, the node's name and box key, and since when. No entry, proof,
-    person or group: the directory's entries are configuration, not state.
+  - the listings: an organisation's id, the node's name and box key, and since when. No entry, admission, proof,
+    person or group.
 
   No agent names, methods or task ids. An ask between member nodes, its answer and the question what a node
   opens are sealed envelopes like any other: the hub keeps nothing more of them, not even their organisation.

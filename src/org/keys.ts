@@ -1,4 +1,4 @@
-// The provider's signing keys, read under the pinned issuer only (OpenSpec `organisation-membership`, design D7).
+// The provider's signing keys, read under the entry's issuer only (OpenSpec `organisation-membership`, design D7).
 // `fetch` and the clock are given, so the tests run on neither the network nor the wall clock.
 //
 // The discovery document is read at `<issuer>/.well-known/openid-configuration`, and its `issuer` must be exactly
@@ -15,7 +15,7 @@
 // rotation drops the old key with the read that finds the new one: a proof whose first token the old key signed
 // fails from then on, and its node signs in again (design, Risks).
 import { createPublicKey, type JsonWebKey, type KeyObject } from 'node:crypto';
-import { orgId, type OrgEntry } from './entry.js';
+import type { ProvidedEntry } from './entry.js';
 import type { KeysOf } from './proof.js';
 
 export const REFRESH_MS = 60 * 60_000;
@@ -40,7 +40,7 @@ async function getJson(fetchFn: typeof fetch, url: string): Promise<unknown> {
 }
 
 /** One read: the discovery document under the issuer, then the key set it names; signing keys only, by id. */
-async function readKeys(entry: OrgEntry, fetchFn: typeof fetch): Promise<Map<string, KeyObject>> {
+async function readKeys(entry: ProvidedEntry, fetchFn: typeof fetch): Promise<Map<string, KeyObject>> {
   const where = `${entry.issuer.replace(/\/$/, '')}/.well-known/openid-configuration`;
   const doc = await getJson(fetchFn, where);
   if (!isObject(doc) || doc.issuer !== entry.issuer) {
@@ -64,8 +64,8 @@ async function readKeys(entry: OrgEntry, fetchFn: typeof fetch): Promise<Map<str
   return keys;
 }
 
-/** The keys of the provider an entry pins. */
-export function providerKeys(entry: OrgEntry, fetchFn: typeof fetch = fetch, now: () => number = Date.now): ProviderKeys {
+/** The keys of the provider an entry names. */
+export function providerKeys(entry: ProvidedEntry, fetchFn: typeof fetch = fetch, now: () => number = Date.now): ProviderKeys {
   let keys: Map<string, KeyObject> | undefined;
   let readAt = -Infinity;
   let triedAt = -Infinity;
@@ -97,15 +97,15 @@ export function providerKeys(entry: OrgEntry, fetchFn: typeof fetch = fetch, now
 }
 
 /**
- * The node's `KeysOf` for `proven`: one `providerKeys` per pinned entry, by its id, held across asks. The limits
- * above count per `providerKeys`, so one made for each ask would read the provider on every made-up key id.
+ * The node's `KeysOf`: one `providerKeys` per organisation, held across asks, and begun afresh when its entry comes to
+ * name another issuer. The limits above count per `providerKeys`, so one made for each ask would read the provider on
+ * every made-up key id.
  */
 export function keysOf(fetchFn: typeof fetch = fetch, now: () => number = Date.now): KeysOf {
-  const held = new Map<string, ProviderKeys>();
+  const held = new Map<string, { issuer: string; pk: ProviderKeys }>();
   return async (entry, kids) => {
-    const id = await orgId(entry);
-    let pk = held.get(id);
-    if (!pk) held.set(id, (pk = providerKeys(entry, fetchFn, now)));
-    return pk.keys(kids);
+    let h = held.get(entry.key);
+    if (h?.issuer !== entry.issuer) held.set(entry.key, (h = { issuer: entry.issuer, pk: providerKeys(entry, fetchFn, now) }));
+    return h.pk.keys(kids);
   };
 }

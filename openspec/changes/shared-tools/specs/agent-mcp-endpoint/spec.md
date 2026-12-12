@@ -107,7 +107,7 @@ The owner of a session at a project's path SHALL count as a member of the projec
 - **THEN** the ask names Nora as a person of `laptop`, so on `server` a rule for Bluefin's nodes or for `caldora`'s sessions can cover it, and a rule for a group cannot
 
 #### Scenario: An owner who never signed in
-- **WHEN** `server` opens `monitoring` to Bluefin's staff only, `laptop`'s endpoint listens on 127.0.0.1, the command-line sign-in that joined `laptop` to Bluefin has ended while Sam's chat sign-in there is in force, and Owen's client calls `monitoring_error_rate` on `/mcp/caldora`
+- **WHEN** `server` opens `monitoring` to Bluefin's staff only, `laptop`'s endpoint listens on 127.0.0.1, the command-line sign-in on `laptop` in Bluefin has ended while Sam's chat sign-in there is in force, and Owen's client calls `monitoring_error_rate` on `/mcp/caldora`
 - **THEN** his client reads `not allowed`, and that Owen is not signed in to Bluefin on `laptop`: `aven login bluefin` at `laptop`'s command line
 
 #### Scenario: An owner signed in at the command line

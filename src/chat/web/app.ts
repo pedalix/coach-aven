@@ -31,6 +31,10 @@ import { projectOfConv, roomConv } from './keys.js';
 import { createWebServer, LOCAL_USER, webNameOf } from './server.js';
 import { randomBytes } from 'node:crypto';
 import { openTasksOf } from '../core/rulescommands.js';
+import { createOrgWeb } from '../../org/webjoin.js';
+import { ROUTINE_TZ } from '../../pollers.js';
+import { personOf } from '../../ruletable.js';
+import { CMD } from '../slack/blocks.js';
 
 /** The boot line that carries the `link` key — the one place it appears. */
 export const signInLine = (baseUrl: string, key: string): string => `Web chat sign-in: ${baseUrl}/login?key=${key}`;
@@ -75,9 +79,16 @@ export const webSurface: SurfacePlugin = {
         boundOnly: () => true,
       },
       hasHome: true,
-      async wire({ cfg, store, reg, engine, channels, pollers, messaging, surface, plane, changes }: SharedDeps): Promise<WiredSurface> {
+      async wire({ cfg, store, reg, engine, channels, pollers, messaging, surface, plane, changes, orgsRead }: SharedDeps): Promise<WiredSurface> {
         // The control plane (RULES=1): the node's authority answers `/allow|revoke|rules` and a risky call's approval.
-        const rules = plane ? { authority: plane.authority, surface: 'web' as const, tasks: openTasksOf(messaging.messaging, store) } : undefined;
+        const rules = plane ? { authority: plane.authority, surface: 'web' as const, tasks: openTasksOf(messaging.messaging, store), orgs: plane.people } : undefined;
+        // The organisations in the navigation and their dialogs (organisation-membership D14), for the same node.
+        const orgs = plane
+          ? createOrgWeb({
+              chat: plane.people, dir: plane.dir, me: plane.me, isOperator, person: (user) => personOf('web', org, user, org),
+              changed: async () => void (await orgsRead?.()), tz: ROUTINE_TZ, cmd: CMD,
+            })
+          : undefined;
         const actor = createActorGate(store, org);
         const servedTenant = (t: string | undefined) => t === org;
         const configuredOperators = [...web.operators, ...(web.auth === 'link' ? [LOCAL_USER.user] : [])];
@@ -87,7 +98,7 @@ export const webSurface: SurfacePlugin = {
         const commands = createCommands({ cfg, store, reg, engine, channels, pollers, homeTeamId: org, isOperator, configuredOperators, operate, home: core.home, onReload: () => messaging.reload(), asks: messaging.asks, ...(surface ? { surface } : {}), ...(rules ? { rules } : {}), ...(changes ? { changes } : {}) });
         // `link`: a fresh key per boot, so a link in an old log line is dead (sessions survive: the cookie's secret persists).
         const loginKey = web.auth === 'link' ? randomBytes(32).toString('base64url') : undefined;
-        const server = createWebServer({ cfg: web, store, reg, history, driver, core, messages, commands, filesRoot, ...(oidc ? { oidc } : {}), ...(loginKey ? { loginKey } : {}) });
+        const server = createWebServer({ cfg: web, store, reg, history, driver, core, messages, commands, filesRoot, ...(oidc ? { oidc } : {}), ...(loginKey ? { loginKey } : {}), ...(orgs ? { orgs } : {}) });
         return {
           async start() {
             if (oidc) await oidc.warmup(); // a wrong issuer or an unreachable one fails the boot here, by name
