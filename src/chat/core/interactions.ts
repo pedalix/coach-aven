@@ -32,6 +32,7 @@ import { log } from '../../log.js';
 import type { Actor, ChatAction, ChatDriver, DialogSubmit } from '../driver.js';
 import type { ActorGate } from './gates.js';
 import type { Messaging } from '../../messaging/service.js';
+import type { OrgChat } from '../../org/chat.js';
 import type { HomeView, MessageView, PrivateView } from '../views.js';
 import { applyProposal, CHANGES_OFF, dismissProposal, type ChangesChat, type Decided } from './changecommands.js';
 
@@ -56,7 +57,8 @@ export interface InteractionDeps {
   projectConv?: (d: ChatDriver, project: ProjectConfig, tenant: string | undefined) => Promise<string | undefined>;
   // With RULES=1 only: this surface's own name, as the rules name its people (`slack:U0MIRA`) — who pressed a risky
   // call's Approve or Refuse (session-authority D7). Absent: no call ever waits for an approval.
-  rules?: { surface: ChatDriverName };
+  // `orgs`: the organisations the node holds (src/org/chat.ts), which the Home names.
+  rules?: { surface: ChatDriverName; orgs?: Pick<OrgChat, 'contexts'> };
   // A proposal card's Apply and Dismiss (OpenSpec chat-write-path D8; changecommands.ts): built only where the
   // installation lets the bot write its configuration. Absent: a press answers that changes are off.
   changes?: ChangesChat;
@@ -616,6 +618,11 @@ export function createInteractions(deps: InteractionDeps): Interactions {
     }, project);
   };
 
+  /** The node's organisations, for its own workspace's people (views.ts HomeView); nothing on a node that holds none. */
+  const organisationsFor = (who: Pick<Actor, 'tenant'>): { organisations?: string[] } => {
+    const names = normalizeTenant(who.tenant, homeTeamId) === undefined ? (deps.rules?.orgs?.contexts() ?? []).map((c) => c.name) : [];
+    return names.length ? { organisations: names } : {};
+  };
   const homeView = (who: Pick<Actor, 'tenant' | 'user'>, note?: string): HomeView => {
     const mine = servedTenant(who.tenant) ? teamProjects(reg.current, who.tenant, homeTeamId) : [];
     return mine.length
@@ -630,6 +637,7 @@ export function createInteractions(deps: InteractionDeps): Interactions {
           // (`rules` with RULES=1; `changes` where CONFIG_WRITES is in force, config.ts configWritesEnv).
           ...(deps.rules ? { rules: true } : {}),
           ...(deps.changes ? { writes: true } : {}),
+          ...organisationsFor(who),
           ...(operatorPartFor(who, note)),
         }
       : // The node's own workspace on a node that holds no project (it loads so only where the bot writes its file):

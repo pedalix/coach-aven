@@ -12,7 +12,7 @@ const verbsIn = (text: string, prefix: string): Set<string> => {
 };
 
 // Every line on: the rules' and the changes' verbs (RULES=1, CONFIG_WRITES) are compared too.
-const ALL = { messaging: true, operatorControls: true, rules: true, writes: true } as const;
+const ALL = { messaging: true, operatorControls: true, rules: true, writes: true, organisations: ['bluefin'] } as const;
 
 test('every Slack Home verb is on the web Home, or listed as one the web lacks', () => {
   const slack = verbsIn(homeBullets(ALL).join('\n'), `${CMD} `);
@@ -55,6 +55,15 @@ test('the rules line only with the rules, the changes line only with writes; off
   assert.doesNotMatch(webHomeBullets({ messaging: true, operatorControls: true, outboundFiles: true }).join('\n'), /`\/(allow|revoke|rules|plug|unplug|undo|add)\b/);
   // The new lines come with the rest unchanged, whatever else is on.
   const on = webHomeBullets(ALL);
-  const both = [...added({ rules: true }), ...added({ writes: true })];
+  const both = [...added({ rules: true }), ...added({ writes: true }), ...webHomeBullets({ organisations: ALL.organisations }).filter((b) => !webHomeBullets().includes(b))];
   assert.deepEqual(on.filter((b) => !both.includes(b)), webHomeBullets({ messaging: true, operatorControls: true }));
+});
+
+test('the organisations line only on a node that holds one: its names, the two verbs, and where an operator joins', () => {
+  assert.deepEqual(webHomeBullets({ organisations: [] }), webHomeBullets());
+  const line = webHomeBullets({ organisations: ['bluefin', 'harbor'] }).filter((b) => !webHomeBullets().includes(b));
+  assert.equal(line.length, 1);
+  assert.match(line[0]!, /this node is in `bluefin`, `harbor`/);
+  assert.deepEqual(verbsIn(line[0]!, '`/'), new Set(['login', 'logout']));
+  assert.match(line[0]!, /\*Add organisation\* in the sidebar/);
 });

@@ -62,6 +62,7 @@ import { toolError, type ToolResult } from './mcpprobe.js';
 import { DO_MS } from './messaging/link.js';
 import { Refused, type NodeLink, type Sent } from './messaging/nodelink.js';
 import { formatNodeThing } from './messaging/protocol.js';
+import { severalText } from './org/chat.js';
 import type { Proven } from './org/proof.js';
 import { callNodeTool, nodeToolsOf, type NodeToolDeps } from './nodetools.js';
 import type { ProjectsRegistry } from './projects.js';
@@ -220,6 +221,8 @@ export interface RemoteCallsDeps {
   credentials: NodeToolDeps;
   /** Whether `person` has a sign-in of their own in force in the organisation `org` (by name) on this node: the proof their asks carry. */
   signedIn: (person: string, org: string) => boolean;
+  /** Where the machine's own chat acts for nobody because several accounts are signed in (organisation-membership D13): those accounts. */
+  several?: (person: string, org: string) => string[];
   /**
    * For a person's own client's session (an owner `mcp:<e-mail>`): whether `aven login <org>` at the node's command line
    * could help — the people's endpoint listens on loopback and no sign-in made there is in force (D18). Absent: never.
@@ -250,7 +253,9 @@ export function createRemoteCalls(deps: RemoteCallsDeps): RemoteCalls {
   const hint = (owner: string | undefined, org: string): string | undefined => {
     if (!owner || !org) return undefined; // a routine's session: nobody to sign in
     if (owner.startsWith('mcp:')) return deps.commandLine?.(org) ? notSignedIn(owner, org, 'command line') : undefined;
-    return deps.signedIn(owner, org) ? undefined : notSignedIn(owner, org, 'chat');
+    if (deps.signedIn(owner, org)) return undefined;
+    const many = deps.several?.(owner, org) ?? [];
+    return many.length > 1 ? `${NOT_ALLOWED}; ${severalText(org, many, '/aven')}` : notSignedIn(owner, org, 'chat');
   };
 
   return {

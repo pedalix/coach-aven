@@ -77,7 +77,7 @@ export const webSurface: SurfacePlugin = {
       hasHome: true,
       async wire({ cfg, store, reg, engine, channels, pollers, messaging, surface, plane, changes }: SharedDeps): Promise<WiredSurface> {
         // The control plane (RULES=1): the node's authority answers `/allow|revoke|rules` and a risky call's approval.
-        const rules = plane ? { authority: plane.authority, surface: 'web' as const, tasks: openTasksOf(messaging.messaging, store) } : undefined;
+        const rules = plane ? { authority: plane.authority, surface: 'web' as const, tasks: openTasksOf(messaging.messaging, store), orgs: plane.people } : undefined;
         const actor = createActorGate(store, org);
         const servedTenant = (t: string | undefined) => t === org;
         const configuredOperators = [...web.operators, ...(web.auth === 'link' ? [LOCAL_USER.user] : [])];

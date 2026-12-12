@@ -10,7 +10,7 @@ import type bolt from '@slack/bolt';
 import { slackDriver, type SlackActionCtx } from './driver.js';
 import type { ChatAction, DialogSubmit } from '../driver.js';
 import { createActorGate } from '../core/gates.js';
-import { createInteractions } from '../core/interactions.js';
+import { createInteractions, type InteractionDeps } from '../core/interactions.js';
 import type { ChangesChat } from '../core/changecommands.js';
 import { createMessages } from '../core/messages.js';
 import type { Config } from '../../config.js';
@@ -55,7 +55,7 @@ export interface EventDeps {
   // The operator's actions (core/operate.ts), shared with the commands: the Home's section and the card's part.
   operate?: Operate;
   // With RULES=1 only (core/interactions.ts): the surface as the rules name its people.
-  rules?: { surface: ChatDriverName };
+  rules?: InteractionDeps['rules'];
   // With CONFIG_WRITES only (core/changecommands.ts): a proposal's Apply and Dismiss.
   changes?: ChangesChat;
   // The tenant-gate predicate (slack.ts). The gate middleware passes block_actions

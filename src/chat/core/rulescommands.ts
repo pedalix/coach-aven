@@ -34,6 +34,7 @@ import type { Authority } from '../../authority.js';
 import type { Messaging } from '../../messaging/service.js';
 import { parseAddress, parseGroup, senderPerson } from '../../messaging/protocol.js';
 import type { InTask } from '../../messaging/records.js';
+import type { OrgChat } from '../../org/chat.js';
 import type { Via } from '../../record.js';
 import { covers, formatRule, formatWho, parseRule, parseThing, within, type Ask, type RuleText, type Thing, type Who } from '../../rules.js';
 import { personOf, type JournalLine } from '../../ruletable.js';
@@ -232,6 +233,8 @@ export interface RulesChat {
   surface: ChatDriverName;
   tasks?: OpenTasks;
   clock?: () => number;
+  /** The organisations the node holds, for `/aven login` and `/aven logout` (src/org/chat.ts). */
+  orgs?: OrgChat;
 }
 
 /** The chat's half: the caller and the mentions are people of this surface, in the caller's workspace (`tenant`, `home`). */

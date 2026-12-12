@@ -162,7 +162,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
   const runtime = messagingRuntime({
     cfg, store, reg, home: () => def.homeTenantId(), platform: defaultName,
     // With the plane: the link, and the member nodes whose question the service answers (what this node opens) and asks.
-    ...(plane ? { link: plane.link, nodes: memberNodes({ link: plane.link, state: store, contexts: () => plane.contexts(), node: plane.node, functions: (t) => plane.tools.ownFunctions(t.name) }) } : {}),
+    ...(plane ? { link: plane.link, signin: (answer) => plane.signInAnswer(answer), nodes: memberNodes({ link: plane.link, state: store, contexts: () => plane.contexts(), node: plane.node, functions: (t) => plane.tools.ownFunctions(t.name) }) } : {}),
     // A person's own client at a project's path of the people's endpoint (shared-tools D14): the project's plugged tools,
     // each call decided by the node's authority as that person's session of the project.
     ...(plane ? { projects: { registry: () => reg.current, authority: plane.authority, tools: plane.tools, signIns: (org: string) => signInsOf(org, { dir: installDir(options.env ?? process.env) }) } } : {}),

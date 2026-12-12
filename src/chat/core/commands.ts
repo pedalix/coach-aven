@@ -37,6 +37,8 @@ import type { PrivateView, ProjectStatus, StatusReport } from '../views.js';
 import { applyOperatorsCmd, isOperatorNow, operatorsListText, parseOperatorsCmd, parseSettingCmd } from '../../operators.js';
 import { createOperate, type Operate } from './operate.js';
 import { chatRules, isRulesVerb, type RulesChat } from './rulescommands.js';
+import { orgCommand } from '../../org/chat.js';
+import { personOf } from '../../ruletable.js';
 import { chatChange, isChangeVerb, type ChangesChat } from './changecommands.js';
 import { log } from '../../log.js';
 
@@ -395,6 +397,15 @@ export function createCommands(deps: CommandDeps) {
       const caller = { user: cmd.actor.user, ...(tenant ? { tenant } : {}), home: homeTeamId, ...(project ? { project: project.slug } : {}) };
       await say(chatRules(verb, cmdText.slice(verb.length), caller, deps.rules, { tz: ROUTINE_TZ, cmd: CMD }).text);
       return;
+    }
+
+    // `/aven login|logout <org>` (organisation-membership D9, D13; src/org/chat.ts), only where the node holds an
+    // organisation, and the one sentence `/aven org …` gets in a chat. Who someone is at their organisation's provider
+    // is theirs to prove, whether or not this workspace lets them drive; every answer is the caller's alone. A
+    // sign-in is answered twice: its address, then, within ten minutes, how it ended.
+    if (deps.rules?.orgs) {
+      const person = personOf(deps.rules.surface, tenant, cmd.actor.user, homeTeamId);
+      if (await orgCommand(cmdText, person, deps.rules.orgs, say, { tz: ROUTINE_TZ, cmd: CMD })) return;
     }
 
     // `/aven plug|unplug|undo|add` (chat-write-path 4.1, 4.8; changecommands.ts): with CONFIG_WRITES in force only. Made

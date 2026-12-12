@@ -257,7 +257,7 @@ export const slackSurface: SurfacePlugin = {
         // One set of operator actions for the commands and for the Home's and the Session card's controls (operate.ts).
         const operate = createOperate({ cfg, store, reg, pollers, ...(homeTeamId ? { homeTeamId } : {}), ...(surface ? { surface } : {}), onReload: () => messaging.reload() });
         // The control plane (RULES=1): the node's authority answers `/aven allow|revoke|rules` and a risky call's approval.
-        const rules = plane ? { authority: plane.authority, surface: 'slack' as const, tasks: openTasksOf(messaging.messaging, store) } : undefined;
+        const rules = plane ? { authority: plane.authority, surface: 'slack' as const, tasks: openTasksOf(messaging.messaging, store), orgs: plane.people } : undefined;
         registerEvents(app, { cfg, store, reg, engine, channels, botUserId, homeTeamId, servedTenant, messaging: messaging.messaging, operate, ...(surface ? { surface } : {}), ...(rules ? { rules } : {}), ...(changes ? { changes } : {}) });
         registerCommands(app, { cfg, store, reg, engine, channels, pollers, homeTeamId, onReload: () => messaging.reload(), asks: messaging.asks, operate, ...(surface ? { surface } : {}), ...(rules ? { rules } : {}), ...(changes ? { changes } : {}) });
         return {

@@ -532,12 +532,19 @@ export function commandLineSigner(ctx: Context, deps: Deps = {}): string | undef
   return people.length === 1 ? people[0] : undefined;
 }
 
-/** The accounts signed in on this machine in `ctx` with a sign-in in force: its command line's and its own chat's (D13). */
-export function machineUsers(ctx: Context, deps: Deps = {}): string[] {
+/** The accounts signed in under `forWho` in `ctx` with a sign-in in force, by name: one at most for a chat identity. */
+export function accountsOf(ctx: Context, forWho: string, deps: Deps = {}): { person: string; until: number }[] {
   const c = resolved(deps);
   const now = c.now();
-  return [...new Set(readSignIns(c.dir, ctx.name).map((x) => x.s).filter((s) => s.for === MACHINE && s.until > now && s.proof.org === ctx.id).map((s) => s.person))].sort();
+  return readSignIns(c.dir, ctx.name)
+    .map((x) => x.s)
+    .filter((s) => s.for === forWho && s.until > now && s.proof.org === ctx.id)
+    .map((s) => ({ person: s.person, until: s.until }))
+    .sort((a, b) => a.person.localeCompare(b.person));
 }
+
+/** The accounts signed in on this machine in `ctx`: its command line's and its own chat's (D13). */
+export const machineUsers = (ctx: Context, deps: Deps = {}): string[] => accountsOf(ctx, MACHINE, deps).map((a) => a.person);
 
 /** A sign-in as `aven status` shows it: whom it proves, where it was made, when it ends, and whether it renews. */
 export interface SignInStatus {

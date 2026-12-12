@@ -40,11 +40,13 @@ import { createConfigStore, readHistory, type ConfigStore } from './confighistor
 import { log } from './log.js';
 import { KEY_FILE } from './messaging/join.js';
 import { createNodeLink, proofOnFiles, type NodeLink, type ProofOf } from './messaging/nodelink.js';
+import type { SignInAnswer } from './messaging/protocol.js';
 import type { KeyFile } from './messaging/seal.js';
 import { createNodeToolTokens, type NodeToolDeps } from './nodetools.js';
 import { keysOf } from './org/keys.js';
 import { hasProvider, type OrgEntry } from './org/entry.js';
-import { commandLineSigner, renewSignIns, signInsOf } from './org/node.js';
+import type { OrgChat } from './org/chat.js';
+import { accountsOf, commandLineSigner, hubPage, MACHINE, machineUsers, renewSignIns, signIn, signInsOf, signOut, type HubPage } from './org/node.js';
 import { readContexts, takeEntry, type Context } from './org/orgs.js';
 import { historyPath, installDir, installPath, settingPath } from './paths.js';
 import { unjoined, type RegistryRef } from './projects.js';
@@ -111,6 +113,10 @@ export interface Plane {
   opens(ask: Opens): void;
   /** The organisations the node holds, as last read. */
   contexts(): readonly Context[];
+  /** Signing in and out of them from a chat (src/org/chat.ts). */
+  people: OrgChat;
+  /** A sign-in's answer the hub handed over (`signin` frame): to the one that waits for its state, if any does. */
+  signInAnswer(answer: SignInAnswer): void;
   /** Read `orgs.json` again: at `/aven reload`, and when the command line says it changed. */
   reload(): Promise<void>;
   /** The command line asks the running bot (`control/`): the part that owns the request's `op` answers it. Naming an `op` twice is a mistake of the composition. */
@@ -273,6 +279,10 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
       const c = contexts.find((x) => x.name === org);
       return !!c && proofOf(c, person, clock())?.person !== undefined;
     },
+    several: (person, org) => {
+      const c = contexts.find((x) => x.name === org);
+      return c && ownChat(person) ? machineUsers(c, { dir, now: clock }) : [];
+    },
     // Whether `aven login <org>` at this machine's command line could help the endpoint's person a holder refused (D10, D18).
     commandLine: (org) => commandLineHelps(endpointOnLoopback, signInsOf(org, { dir }), clock()),
     // A holder that refused for want of an approval is asked again what it opens: the next call waits at the seam.
@@ -350,6 +360,33 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
         renewing = false;
       });
   };
+  /**
+   * Signing in from a chat (D9, D13): its code comes back through the page of the node's own hub (D5). Where the node
+   * is on no hub, or on one not reached over TLS (a hub of a test), a chat has no way back, and says so.
+   */
+  const page = ((): HubPage | undefined => {
+    const hub = cfg.messaging.hub?.url;
+    if (!hub) return undefined;
+    try {
+      return hubPage(hub, node, { now: clock });
+    } catch (e) {
+      log.warn(`organisations: nobody signs in from a chat here: ${e instanceof Error ? e.message : String(e)}`);
+      return undefined;
+    }
+  })();
+  const people: OrgChat = {
+    node,
+    contexts: () => contexts,
+    ...(page ? { hub: new URL(page.uri).host } : {}),
+    keptFor: (person) => (ownChat(person) ? MACHINE : person),
+    async signIn(org, forWho, open) {
+      const key = signingKey();
+      if (!page || !key) return { ok: false, why: `Nobody signs in from a chat here: ${page ? "the node's key file cannot be read" : 'the node is on no hub'}.` };
+      return signIn(org, page.redirect, { dir, rules: true, signingKey: key, keys, now: clock, alert, for: forWho, open, ...(deps.fetch ? { fetch: deps.fetch } : {}) });
+    },
+    signOut: (org, forWho) => signOut(org, forWho, { dir, now: clock }),
+    signedIn: (ctx, forWho) => accountsOf(ctx, forWho, { dir, now: clock }),
+  };
   const renewal = setInterval(renew, RENEW_EVERY_MS);
   renewal.unref();
   log.info(`rules: on for ${node}: ${rules.journal.read().length} journal line(s), ${contexts.length} organisation(s)`);
@@ -368,6 +405,11 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
       opens = ask;
     },
     contexts: () => contexts,
+    people,
+    signInAnswer(answer) {
+      // One that nothing waits for is dropped: answered already, ten minutes old, or not this node's at all.
+      if (!page?.deliver(answer)) log.info('organisations: an answer of the hub\'s sign-in page waited for no sign-in here: dropped');
+    },
     async reload() {
       contexts = readContexts({ dir, rules: true });
       for (const line of unjoined(reg.current, contexts.map((c) => c.name))) log.warn(line);
