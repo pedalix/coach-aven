@@ -80,8 +80,6 @@ export const TOO_LARGE = 'too large';
 export const OUTCOME_UNKNOWN = 'outcome unknown; not sent again';
 /** The holder's tool error, carried as `ok`, for a tool whose credential it cannot resolve now: nothing of it said. */
 export const CANNOT_BE_CALLED = 'the tool cannot be called on its holder now';
-/** Every sign-in of this node in the organisation ended: nothing was sent. */
-export const signInEnded = (org: string): string => `this node's sign-in in \`${org}\` has ended`;
 /**
  * `not allowed`, and that signing in could help (D10, D18): in a chat, `/aven login <org>`; for a person's own
  * client's session, `aven login <org>` at the node's command line, the only sign-in that counts for it.
@@ -94,12 +92,11 @@ export const notSignedIn = (owner: string, org: string, where: 'chat' | 'command
  * organisation the ask was made in. Nothing sent for want of a member node there, or of an organisation, is `not a
  * member`; the hub's rejection is `no answer` (none can come); a thing of this node never goes, and reads as a refusal.
  */
-export function reasonOf(s: Sent, org: string): string | undefined {
+export function reasonOf(s: Sent): string | undefined {
   if ('ok' in s) return undefined;
   if ('here' in s) return NOT_ALLOWED;
   if ('rejected' in s) return NO_ANSWER;
   if ('unsent' in s) {
-    if (s.unsent === 'signed out') return signInEnded(org);
     if (s.unsent === 'too large') return TOO_LARGE;
     if (s.unsent === 'no answer') return NO_ANSWER;
     return NOT_A_MEMBER;
@@ -294,7 +291,7 @@ export function createRemoteCalls(deps: RemoteCallsDeps): RemoteCalls {
         deps.authority.record(ask, { ok: true, by: `node:${node}` }, 'session');
         return resultOf(s.result, node);
       }
-      const reason = reasonOf(s, org) ?? NO_ANSWER;
+      const reason = reasonOf(s) ?? NO_ANSWER;
       if (reason === NOT_APPROVED) deps.reask?.(node, org);
       return fail(reason, reason === NOT_ALLOWED ? (hint(ask.person, org) ?? reason) : reason);
     },

@@ -3,7 +3,7 @@
 // stories.qnt: at least one story must fail. A guard nobody misses is either dead weight or a hole
 // in the stories; both are worth knowing before anybody builds from the model.
 //
-//   node openspec/model/check-guards.mjs          (about fifteen minutes; prints a markdown table)
+//   node openspec/model/check-guards.mjs          (six to fifteen minutes; prints a markdown table)
 //   QUINT="npx -y @informalsystems/quint@0.35.0"  the command to run Quint with (this is the default)
 //
 // Exit code 0 when every guard has a story that fails without it.

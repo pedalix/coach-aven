@@ -181,7 +181,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
     plane.remote({ functions: catalogue.functions, risky: catalogue.risky, riskyTool: catalogue.riskyTool });
   }
   // The node's organisations are read at start, at `/aven reload` and when the command line says they changed
-  // (`aven login`, `aven logout`): after each read the node lists itself at the hub again, or withdraws.
+  // (`aven org …`, `aven login`, `aven logout`) or the web chat changed them: after each read the node lists itself at the hub again, or withdraws.
   const orgsRead = async (): Promise<void> => {
     await plane?.reload();
     runtime.orgsChanged();

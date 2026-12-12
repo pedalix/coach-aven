@@ -354,12 +354,12 @@ tests of tasks 2, 5, 6 and 7 carry the stories' names.
 | Model (guard, invariant, story) | Requirement(s) |
 |---|---|
 | `join`: the node's own operator (`joinNeedsTheOperatorTest`) | A node joins an organisation by its admission; A node's operator adds an organisation in its web chat |
-| `join`: `not(hasCtx)` (`rejoinTest`); `signIn` reads `pinOf` (`pinnedOnceTest`) | A pin is final; The newest entry counts |
+| `join`: no other key under a name the node holds (`rejoinTest`); `hear` takes only what the pinned key signed (`pinnedOnceTest`) | A pin is final; The newest entry counts |
 | `join` writes the see rule | block 3: Holding an organisation lets its operators see its context |
-| `validSignIns`: `provider == pinOf` (a sign-in by any provider) | A proof is believed only when bound, signed by the entry's provider and in time; The provider's keys come from the entry's issuer |
+| `validSignIns`: `provider == providerOf` (a sign-in by any provider) | A proof is believed only when bound, signed by the entry's provider and in time; The provider's keys come from the entry's issuer |
 | `validSignIns`: `node == n` (not bound to a node) | A sign-in is bound to the node's key; A sign-in is its own authentication; A proof is believed only when ... |
 | `validSignIns`: `now < until` (never ends; `removalWaitsTest`) | A proof is believed only when ...; A node renews its sign-ins before they end |
-| `join`, `signIn`: the account is enabled (`removalNoNewSignInTest`) | A node renews its sign-ins before they end |
+| `signIn`: the account is enabled (`removalNoNewSignInTest`) | A node renews its sign-ins before they end |
 | `provenGroups`: `person == p` (one person with another's sign-in) | A proof names one person and their groups; Member nodes and proven groups |
 | `proves`: a sign-in in force, whatever its groups (`shareNeedsHerSignInTest`) | Member nodes and proven groups |
 | `accepts`, `hasCtx`, `pinOf`; `newMachineTest`, first two steps | Member nodes and proven groups; A project names at most one organisation |
@@ -367,32 +367,33 @@ tests of tasks 2, 5, 6 and 7 carry the stories' names.
 | `leave`: the node's own operator (`leaveNeedsTheOperatorTest`) | Leaving ends the context |
 | The model's `leave` drops every rule naming the organisation, as who or as the context it is about, then the pin (`leaveTakesItsRulesTest`, `leaveTakesTheContextsRulesTest`) | Leaving ends the context (the pin, and no rule written); block 3: A rule about an organisation lasts one stay in it (its table takes such rules back when it reads the contexts) |
 | Invariant 10 `rulesKeepToTheirPin` | block 3: A rule about an organisation lasts one stay in it; its `allow` refuses an organisation the node does not hold (`ruleNeedsItsOrganisationTest`) |
-| `Org`, one value per organisation | An organisation's id is its key |
+| `pinOf`, the key pinned at the join | An organisation's id is its key |
 | `disable` (R4) | A proof is believed only when ...; A node renews its sign-ins before they end |
-| Invariant 3 `hubAdmitsNobody` | A proof is believed only when ...; The provider's keys ...; A pin is final |
+| Invariant 3 `onlyTheKeyAdmits` | Only the node that keeps the key admits a node; An organisation's entry is one document signed with its key; A pin is final; Member nodes and proven groups |
 | Invariant 5 `removalIsBounded` | A proof is believed only when ... (counted from the newest token); A node renews ... |
 | Invariant 6 `organisationsDoNotMix`, the facts' part | Contexts on one node stay apart |
 
 The web chat's join is the model's `join` by the node's own operator: D14 adds no guard, only a second place where
 that operator acts.
 
-What the model must change, in its own change (task 10.1; `openspec/model/` is not edited here). `join` takes an
-admission made with the organisation's key, pins that key, and loses `direct`, `hub.directory` and `hubRedirect`, with
-`directLoginTest` and `lyingHubTest`'s directory step; a join under the pinned key takes a newer entry, one under
-another key is refused (`rejoinTest`). The provider is no longer what is pinned: `signIn` and `validSignIns` read it
-from the newest entry the node holds (`pinnedOnceTest` becomes a story about the key). `accepts` counts a node from its
-admission until the entry the counting node holds names its key as removed: no member node lapses by time, and
-`validSignIns` proves persons only, on an ask from a member node. New actions, all by the operator of the node that
-keeps the key: `create`, `admit`, `remove` and `provider`, the last two signing the next entry, which reaches each
-member at an introduction, at once or later; `leave` is refused there while another node is admitted. `newMachineTest`
-makes `vm` a member node with nobody signed in. The table then also names: An organisation's entry is one document
-signed with its key; An organisation's key is made on the node that creates it and stays there; Only the node that
-keeps the key admits a node; The newest entry counts; Only the node that keeps the key changes the entry; An
-organisation without a provider has nodes and no people.
+The organisation's key in the model (task 10.1, done 2026-12-12 with Quint 0.35.0): `create`, `admit`, `remove` and
+`setProvider` are the acts of an operator on the node that keeps the key, and the last two sign the next entry;
+`join` takes an admission and an entry, both signed, and pins the key; `hear` is a node reading an entry that somebody
+hands it, and `moveKey` the key file lost or taken (R6). Nothing of the hub's directory is left in it.
+
+| Model (guard, invariant, story) | Requirement(s) |
+|---|---|
+| `create`: an operator, under a name the node does not hold (`createNeedsTheOperatorTest`, `createUnderAHeldNameTest`) | An organisation's key is made on the node that creates it and stays there |
+| `admit`, `remove`: where the key is kept, by an operator (`onlyTheKeyAdmitsTest`, `admitNeedsTheOperatorTest`, `removeNeedsTheKeyTest`, `keeperIsNotRemovedTest`, `admittedAgainTest`) | Only the node that keeps the key admits a node; Only the node that keeps the key changes the entry |
+| `join`: the admission is signed, for this node, with the entry's key (`admissionNobodySignedTest`, `admissionIsForOneNodeTest`, `admissionOfAnotherKeyTest`, `joinWithAChangedEntryTest`) | A node joins an organisation by its admission |
+| `hear`: signed, with the key pinned, a higher number (`forgedEntryTest`, `pinnedOnceTest`, `olderEntryTest`) | An organisation's entry is one document signed with its key; The newest entry counts |
+| `setProvider` (`providerNeedsTheKeyTest`, `providerNamedLaterTest`, `providerChangesTest`, `noProviderNoPeopleTest`) | Only the node that keeps the key changes the entry; An organisation without a provider has nodes and no people |
+| `accepts`: admitted and not removed by the entry held (`removedNodeTest`, R4) | Member nodes and proven groups |
+| `leave`, where the key is kept (`keeperLeavesLastTest`, `keeperLeavesTest`) | Leaving ends the context |
+| `wrongAdmissionTest` (R1), `lostKeyTest`, `takenKeyTest` (R6) | accepted risks, below |
 
 Coarser in the model: a person is one name everywhere, where D9 and D13 tie a chat's person to a proven one; a
-sign-in is one value, where D2a tells a first token from a renewed one; an organisation is one value, where D12 makes
-it a key and D17 an entry that changes under it.
+sign-in is one value, where D2a tells a first token from a renewed one.
 
 ## Risks / Trade-offs
 

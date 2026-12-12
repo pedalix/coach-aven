@@ -89,6 +89,28 @@ survive restarts: without `WEB_SESSION_SECRET` the bot generates one on its firs
 `web-session.secret` in the installation directory (owner-only). Cookies on `localhost` are not scoped by port, so
 another local dev server on the same machine receives the session cookie too.
 
+## Organisations
+
+With `RULES=1` the navigation shows the organisations the node is in (what an organisation is, and the same at the
+command line: [`runtime-config.md`](runtime-config.md#organisations-orgsjson-signins)).
+
+- **Groups.** One collapsible group per organisation, with the rooms and private conversations of the projects whose
+  registry entry names it, then the node's other projects under the node's own name. Which groups are collapsed is this
+  browser's; a collapsed one shows the sum of its unread. An organisation without a project has one line that names the
+  setting. A node in no organisation keeps the two plain lists.
+- **Add organisation**, at the end, for the node's operators (`WEB_OPERATORS`; under `link` the one local user). It
+  shows this node's code, to give to whoever operates the organisation, and takes the admission they send back: the
+  entry and the organisation's id are shown, and nothing is joined before you confirm that the id is the one the other
+  node shows. It also creates an organisation, whose key this node then keeps.
+- **Nodes**, beside an organisation whose key this node keeps, for its operators: admit a node by its code and copy its
+  admission, or remove one.
+- **Sign in**, beside an organisation that names an identity provider, for every viewer who is not signed in there. The
+  sign-in is the viewer's own in this chat; `/logout <organisation>` ends it. The node must be on a hub, whose page the
+  browser comes back through.
+
+Who may do it is asked again at every step: a step sent by hand by somebody else is refused with a sentence that says
+who can. Naming the identity provider and leaving an organisation stay at the command line.
+
 ## What differs for people (the parity matrix)
 
 | Slack | Web |

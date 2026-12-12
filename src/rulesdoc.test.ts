@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { createAuthority, type Authority } from './authority.js';
 import { answerRules, chatRules, ruleOf, rulesThing, withPeople, type RulesAnswer } from './chat/core/rulescommands.js';
 import type { ProjectsRegistry } from './projects.js';
-import { NOT_A_MEMBER, NOT_ALLOWED, NOT_APPROVED, NO_ANSWER, OUTCOME_UNKNOWN, TOO_LARGE, notSignedIn, signInEnded } from './remotecall.js';
+import { NOT_A_MEMBER, NOT_ALLOWED, NOT_APPROVED, NO_ANSWER, OUTCOME_UNKNOWN, TOO_LARGE, notSignedIn } from './remotecall.js';
 import { KINDS } from './rules.js';
 import { CLI_PERSON, personOf, rulesAtBoot, type NodeSettings } from './ruletable.js';
 import { Store } from './state.js';
@@ -190,7 +190,6 @@ test('docs/security.md: the table of what a refused call reads names every reaso
   const reasons = [
     refusalText('tool:notes is not plugged into project:shop').split(':')[0]!,
     NOT_APPROVED, NOT_ALLOWED, NOT_A_MEMBER, NO_ANSWER, TOO_LARGE, OUTCOME_UNKNOWN,
-    plain(signInEnded('<org>')),
     plain(notSignedIn('<owner>', '<org>', 'chat')).split(':')[0]!,
   ];
   for (const r of reasons) assert.ok(cells.some((c) => c.startsWith(`\`${r}\``)), `docs/security.md names no refusal \`${r}\`: ${cells.join(' / ')}`);
@@ -205,7 +204,6 @@ test('docs/hub.md: the table of what a call that brings no result reads names ev
   const reasons = [
     refusalText('tool:notes is not plugged into project:shop').split(':')[0]!,
     NOT_APPROVED, NOT_ALLOWED, NOT_A_MEMBER, NO_ANSWER, TOO_LARGE, OUTCOME_UNKNOWN,
-    plain(signInEnded('<org>')),
     plain(notSignedIn('<owner>', '<org>', 'chat')),
     plain(notSignedIn('mcp:<e-mail>', '<org>', 'command line')),
   ];

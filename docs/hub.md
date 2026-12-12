@@ -88,8 +88,9 @@ never leaves that node (`org-keys/<name>.json`).
 
 1. **Create.** `aven org create bluefin` on `laptop` makes the key, signs the first entry (it names no provider) and
    admits `laptop` itself. Nothing is sent anywhere.
-2. **Admit.** On `vm`, take its code: its name and signing key, which is no secret. On `laptop`,
-   `aven org admit bluefin <code>` shows the name and key it is about to admit and prints one admission, a token. The
+2. **Admit.** On `vm`, `aven org join` with nothing after it prints `vm`'s code: its name and signing key, which is no
+   secret (`aven status` shows it too). On `laptop`, `aven org admit bluefin <code>` shows the name and key it admits
+   and prints one admission, a token. The
    admission names one key, so it is useless on any other node.
 3. **Join.** On `vm`, `aven org join <admission>` checks both signatures, checks that the admission names `vm`'s own name
    and key, shows the entry and the organisation's id, and pins the key once its operator confirms. Compare the key at
@@ -106,16 +107,25 @@ never leaves that node (`org-keys/<name>.json`).
 Losing the key file freezes the organisation: its nodes go on, and nobody can admit, remove or change the entry. Back it
 up; no node copies it.
 
+Steps 1 to 4 are in the node's web chat too, for its operators, but for the provider: **Add organisation** at the end of
+its navigation, **Nodes** beside the name of an organisation whose key it keeps ([`web.md`](web.md#organisations)).
+
 The node has no hub in all of this. It is the next part that needs one: a node that holds an organisation and is on a hub
 lists itself under the organisation's id, and its peers find it there ([Organisations at the hub](#organisations-at-the-hub)).
 
 ### `aven login <organisation>`: a person
 
 A person signs in on a node only where the organisation's entry names a provider. The command prints the provider's
-address; sign in there with your own account. The provider sends the browser back to the hub's page `/signin` with the
-answer, and the hub hands it to the node that asked, on its live connection. The page names the node and asks before it
-passes anything on: go on only if you started the sign-in yourself. The hub keeps no code and logs none. The sign-in is
-the person's own, kept on that node (`signins/bluefin/…`, directory 0700, file 0600); `aven logout bluefin` deletes it.
+address; open it in a browser on the same machine and sign in with your own account: it comes back to
+`http://localhost:8735/signin`.
+
+In a chat it is `/aven login bluefin` (in the web chat also the **Sign in** button), and the browser can be anywhere:
+the provider sends it back to the hub's page `/signin` with the answer, and the hub hands it to the node that asked, on
+its live connection. The page names the node and asks before it passes anything on: go on only if you started the
+sign-in yourself. The hub keeps no code and logs none.
+
+Either way the sign-in is the person's own, kept on that node (`signins/bluefin/…`, directory 0700, file 0600);
+`aven logout bluefin`, or `/aven logout bluefin` in the chat it was made in, deletes it.
 Neither moves the node: it stays a member node. Where the provider's first token carries no `auth_time`, the sign-in
 counts the entry's `signInHours` from then and is never renewed.
 
@@ -388,10 +398,9 @@ record line for the call, without its arguments or its result.
 | `not plugged in` | this node: a reload took the tool out of the project |
 | `not approved` | this node: the approval was refused or timed out; or the holder holds the tool risky and the call named no approver, and then this node asks it again what it opens, so that the next call waits for an approval |
 | `not allowed` | the holder's check, or a tool the holder no longer has |
-| ``not allowed; `<owner>` is not signed in to `<org>` on this node: `/aven login <org>` `` | the same, in a chat session whose owner has no sign-in of their own in the organisation on this node. `/aven login` is a chat command that is not built yet: such a person cannot sign in from the chat. The one person of a web chat without an identity provider counts as the person signed in at the command line, where exactly one is |
+| ``not allowed; `<owner>` is not signed in to `<org>` on this node: `/aven login <org>` `` | the same, in a chat session whose owner has no sign-in of their own in the organisation on this node. They sign in there and ask again. The one person of a web chat without an identity provider counts as the person signed in at the command line, where exactly one is |
 | ``not allowed; `mcp:<e-mail>` is not signed in to `<org>` on this node: `aven login <org>` at the node's command line`` | the same, in a person's own client's session, where the people's endpoint listens on loopback and nobody's sign-in at the command line is in force ([`agent-messaging.md`](agent-messaging.md#a-persons-own-client-at-a-projects-path)) |
 | `not a member` | the holder is no member node here, or does not count this node as one; or the project's organisation is not one this node holds |
-| ``this node's sign-in in `<org>` has ended`` | no sign-in of this node in the organisation is in force: nothing was sent |
 | `no answer` | nothing by the deadline; the holder offline, or no hub connection; the hub refused the envelope |
 | `too large` | the input or the result is over 256 KiB |
 | `outcome unknown; not sent again` | the bot restarted after the call was sent |

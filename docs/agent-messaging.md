@@ -238,7 +238,7 @@ sequenceDiagram
 
 ## Between member nodes
 
-Installations that hold one organisation ([`hub.md`](hub.md#joining-a-hub): `RULES=1`, `aven login`, a hub) are
+Installations that hold one organisation ([`hub.md`](hub.md#joining-a-hub): `RULES=1`, `aven org join`, a hub) are
 member nodes to each other once each verified the other's sign-in ([`hub.md`](hub.md#the-link-between-member-nodes)).
 Nobody pins them. For an agent whose project names that organisation (`"organisation": "bluefin"`) and may send:
 

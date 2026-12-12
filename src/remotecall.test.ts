@@ -38,7 +38,7 @@ import { organisationsOf } from './plane.js';
 import type { ProjectConfig, ProjectsRegistry } from './projects.js';
 import type { RecordLine } from './record.js';
 import {
-  CANNOT_BE_CALLED, NO_ANSWER, NOT_A_MEMBER, NOT_ALLOWED, NOT_APPROVED, OUTCOME_UNKNOWN, TOO_LARGE, createRemoteCalls, notSignedIn, reasonOf, signInEnded,
+  CANNOT_BE_CALLED, NO_ANSWER, NOT_A_MEMBER, NOT_ALLOWED, NOT_APPROVED, OUTCOME_UNKNOWN, TOO_LARGE, createRemoteCalls, notSignedIn, reasonOf,
   type CarriedCall, type RemoteCalls, type RemoteCallsDeps,
 } from './remotecall.js';
 import { CLI_PERSON, rulesAtBoot, type NodeSettings } from './ruletable.js';
@@ -453,20 +453,19 @@ describe('4.2 what the agent reads when no result comes: one tool error per reas
       [{ ended: 'not a member' }, NOT_A_MEMBER],
       [{ unsent: 'not a member', why: 'server is not a member node of bluefin' }, NOT_A_MEMBER],
       [{ unsent: 'no organisation', why: 'this node does not hold bluefin' }, NOT_A_MEMBER],
-      [{ unsent: 'signed out', why: 'run `aven login bluefin`' }, signInEnded('bluefin')],
       [{ ended: 'no answer' }, NO_ANSWER],
       [{ unsent: 'no answer', why: 'server is offline' }, NO_ANSWER],
       [{ rejected: 'unknown installation' }, NO_ANSWER],
       [{ ended: 'refused: too large' }, TOO_LARGE],
       [{ unsent: 'too large', why: 'what the ask carries is over 256 KiB' }, TOO_LARGE],
     ];
-    assert.deepEqual([NOT_APPROVED, NOT_ALLOWED, NOT_A_MEMBER, signInEnded('bluefin'), NO_ANSWER, TOO_LARGE, OUTCOME_UNKNOWN], [
-      'not approved', 'not allowed', 'not a member', "this node's sign-in in `bluefin` has ended", 'no answer', 'too large', 'outcome unknown; not sent again',
+    assert.deepEqual([NOT_APPROVED, NOT_ALLOWED, NOT_A_MEMBER, NO_ANSWER, TOO_LARGE, OUTCOME_UNKNOWN], [
+      'not approved', 'not allowed', 'not a member', 'no answer', 'too large', 'outcome unknown; not sent again',
     ]);
     for (const [s, text] of table) {
       const lines: unknown[][] = [];
       const sent = SENT();
-      assert.equal(reasonOf(s, 'bluefin'), text, JSON.stringify(s));
+      assert.equal(reasonOf(s), text, JSON.stringify(s));
       assert.deepEqual(await over(s, lines).call('server', 'monitoring', 'error_rate', {}, 1_000, PROJECT, sent), toolError(text), JSON.stringify(s));
       assert.deepEqual(lines, [[sent.ask.id, 'session', 'refused', undefined, text]], `one line: ${JSON.stringify(s)}`);
     }
@@ -474,7 +473,7 @@ describe('4.2 what the agent reads when no result comes: one tool error per reas
     const lines: unknown[][] = [];
     const sent = SENT();
     const result = { content: [{ type: 'text', text: 'ok' }], structuredContent: { n: 3 } };
-    assert.equal(reasonOf({ ok: true, result }, 'bluefin'), undefined);
+    assert.equal(reasonOf({ ok: true, result }), undefined);
     assert.deepEqual(await over({ ok: true, result }, lines).call('server', 'monitoring', 'error_rate', {}, 1_000, PROJECT, sent), result);
     assert.deepEqual(lines, [[sent.ask.id, 'session', 'done', 'node:server', undefined]]);
     assert.deepEqual(await over({ ok: true, result: 'text' }, []).call('server', 'monitoring', 'error_rate', {}, 1_000, PROJECT, SENT()), toolError('the answer of `server` is not a tool result'));

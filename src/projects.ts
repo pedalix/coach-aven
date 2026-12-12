@@ -126,7 +126,7 @@ export interface ProjectConfig {
   // Plugging one in writes no rule (D4): the rules decide each call. Loads only with RULES=1.
   tools?: string[];
   // The ONE organisation whose context holds this project (OpenSpec organisation-membership), by the name the
-  // node joined it under (`aven login <organisation>`). Absent: a local project, which is every project today.
+  // node joined it under (`aven org join`). Absent: a local project, which is every project today.
   // The field gives nobody anything by itself: what the organisation's people and nodes may do here is the
   // rules' decision. A name the node has not joined loads, and `unjoined` names it for the boot log.
   organisation?: string;
@@ -160,7 +160,7 @@ export interface ProjectsRegistry {
 export function unjoined(reg: ProjectsRegistry, held: readonly string[]): string[] {
   return reg.projects
     .filter((p) => p.organisation !== undefined && !held.includes(p.organisation))
-    .map((p) => `project "${p.slug}" is of the organisation "${p.organisation}", which this node has not joined (aven login ${p.organisation}): nobody is in that context here until it does`);
+    .map((p) => `project "${p.slug}" is of the organisation "${p.organisation}", which this node has not joined (\`aven org join\`, or "Add organisation" in its web chat): nobody is in that context here until it does`);
 }
 
 /** The privilege warnings for a loaded registry, from the process settings (logged at boot and at /aven reload). */

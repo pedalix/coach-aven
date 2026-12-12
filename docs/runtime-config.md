@@ -947,82 +947,115 @@ operator: [`rules.md`](rules.md). Who may drive the agent is still answered by t
 
 ## Organisations (`orgs.json`, `signins/`)
 
-A node joins an organisation so that the organisation's people and other nodes count here: a rule can name them
-(`bluefin:group:staff`, `nodes:bluefin`; [`rules.md`](rules.md#who)) and a project can belong to it. OpenSpec
+A node joins an organisation so that the organisation's nodes and people count here: a rule can name them
+(`nodes:bluefin`, `bluefin:group:staff`; [`rules.md`](rules.md#who)) and a project can belong to it. OpenSpec
 `organisation-membership`; the parts are `src/org/` and `src/avencli.ts`. It needs `RULES=1`; with the rules off the
 node counts none of the organisations it holds, and deletes nothing.
 
-**Joining.** On the node's machine:
+**An organisation is a key.** It is made on one node and kept there alone, in `org-keys/<organisation>.json`; its
+public half is the organisation's id. A node is in the organisation by an **admission**, that key's signature over the
+node's own name and key. Which node may do what is in [`hub.md`](hub.md#aven-org-the-nodes-operator); in short:
 
-```
-aven login bluefin --entry bluefin.json
-```
+| On | Command | In the node's web chat |
+| --- | --- | --- |
+| the node that is to keep the key | `aven org create bluefin` | **Add organisation** → *Create one* |
+| the node that joins | `aven org join` prints its code | **Add organisation** shows it |
+| the node that keeps the key | `aven org admit bluefin <code>` prints the admission | **Nodes** beside the organisation's name |
+| the node that joins | `aven org join <admission>` | **Add organisation**: paste it, compare the id, confirm |
+| the node that keeps the key | `aven org remove bluefin <node>` | **Nodes** |
+| the node that keeps the key | `aven org provider bluefin …` | not there |
+| any node of it | `aven org leave bluefin` | not there |
 
-The command shows the organisation's entry (from the file, or from a hub's directory with `--hub <url>` or the hub of
-`HUB_URL`), asks you to confirm it, prints the provider's sign-in address (open it in a browser on this machine), and
-keeps the organisation once your sign-in verifies. On an organisation the node already holds it adds your sign-in.
-On a machine without a key file it first writes one, `hub-key.json` or the file `HUB_KEY_PATH` names, and where
-`.env` has no `HUB_KEY_PATH` yet it adds that line: every sign-in is bound to that key. With `--hub` on a node that is
-on no hub yet, it also claims the node's name at that hub and writes `INSTALLATION_ID` and `HUB_URL` into `.env`. No
-running bot is needed; a running one reads the organisations again. `aven status` shows each organisation with its
-id, who is signed in and until when; `aven logout bluefin` deletes the node's sign-ins there, then the organisation.
+On a machine without a key file `aven org` first writes one, `hub-key.json` or the file `HUB_KEY_PATH` names, and where
+`.env` has no `HUB_KEY_PATH` yet it adds that line: every admission and sign-in is bound to that key. With
+`--hub <url>`, `create` and `join` also claim the node's name at that hub and write `INSTALLATION_ID` and `HUB_URL`
+into `.env`. No running bot is needed; a running one reads the organisations again. `aven status` shows this node's
+code and each organisation with its id, who is signed in, and, where its key is kept, every node admitted or removed.
 
-**The entry** is six fields, written by the organisation:
+**The entry** is everything the organisation says about itself, signed with its key:
 
 ```json
 {
   "name": "bluefin",
+  "key": "KGc9fPstWaWsQJ-u1FqPfYOWRUF0sqd8gxwTT2q1CEc",
+  "number": 2,
+  "at": "2026-12-01T09:01:00.000Z",
   "issuer": "https://id.bluefin.example",
   "clientId": "aven-nodes",
   "operators": "aven-operators",
   "groupsClaim": "groups",
-  "signInHours": 12
+  "signInHours": 12,
+  "removed": [],
+  "sig": "-7F4aggP4xC-RWBBpTfHKdslZ6nwe6tTRg5X-kfBjD5VEwsajuqAcyAqEkZSJyLj3lYq29ayILVRSKiOLZVNAQ"
 }
 ```
 
 | Field | What |
 | --- | --- |
 | `name` | 1 to 32 of `a-z`, `0-9` and `-`; not a word a rule begins with (`slack`, `teams`, `web`, `mcp`, `nodes`, `tool`, `session`, `project`, `context`, `node`) |
-| `issuer` | the provider's `https` issuer, without user, query or fragment |
-| `clientId` | the organisation's public client for nodes |
+| `key` | the organisation's public key: its id, the same for as long as it exists |
+| `number`, `at` | 1 for the first entry, one more at each change; the highest a node has seen counts |
+| `issuer` | the identity provider's `https` issuer, without user, query or fragment |
+| `clientId` | the organisation's public client for nodes, at that provider |
 | `operators` | the group whose members are the organisation's operators |
 | `groupsClaim` | the ID token's claim with a person's groups; default `groups` |
 | `signInHours` | how long a sign-in counts, 1 to 24; default 12 |
+| `removed` | the keys of the nodes it removed, at most 256 |
+| `sig` | the signature over all of it |
 
-The whole entry is the organisation's id (`aven status` shows it): an entry with any field changed is another
-organisation, which every node has to join again.
+Nobody writes one by hand: `create`, `remove` and `provider` sign the next. The five fields from `issuer` to
+`signInHours` come together or not at all. An entry without them is an organisation with nodes and no people, and
+naming a provider later changes nothing for the nodes.
 
-**The node's own state.** `orgs.json` in the installation directory holds the organisations the node joined: each
-entry, where it came from, when and by whom. Only `aven login` and `aven logout` write it. `signins/<org>/` holds one
-file per sign-in (directory 0700, file 0600). Neither is in the ops repository, and `deploy.sh` `export` and `import`
-carry neither: they are true of this machine and its key only, so a rebuilt box joins again with `aven login`.
+**The node's own state.** `orgs.json` in the installation directory holds the organisations the node is in: the key
+pinned, the newest entry seen and this node's admission. `org-keys/<organisation>.json` (directory 0700, file 0600) is
+the organisation's private key with the admissions made with it, on the one node that created it. `signins/<org>/` holds
+one file per sign-in (directory 0700, file 0600). None of them is in the ops repository, and `deploy.sh` `export` and
+`import` carry none: they are true of this machine and its key only. A rebuilt box has a new key and is admitted again.
 
-**Signing in.** The sign-in is the authorization code with PKCE against the entry's issuer, a fresh login each time,
-asking for `openid email`, and `offline_access` where the provider's discovery document lists it. The code comes back
-to `http://localhost:8735/signin` (the port is fixed: `SIGNIN_PORT` in `src/org/node.ts`), which listens on loopback
-only while a sign-in waits, ten minutes at most. So the browser runs on the node's machine: the hub's sign-in page,
-for a browser elsewhere, is not built yet. On a server, forward the port from the machine your browser runs on before
-you open the address: `ssh -L 8735:localhost:8735 server.example`. Inside the quickstart's container the port cannot
-be reached from outside, so a sign-in cannot finish there yet. The node renews a sign-in at half its lifetime for as
-long as the provider renews it, and tells the operators when one made at the command line has an hour left without a
-renewal, and when it lapsed.
+> **Back up `org-keys/`.** No other node has a copy. Without the file the nodes go on as they are, and nobody can
+> admit or remove one, or change the provider, ever again. Whoever reads the file can do all three, so keep the copy
+> where you keep other private keys.
+
+**Signing in.** A person signs in on a node that holds the organisation, where its entry names a provider: from any chat
+with `/aven login bluefin` (in the web chat also the **Sign in** button), or at the node's command line with `aven login
+bluefin`. The two differ in who the sign-in is kept for and how the browser comes back:
+
+| | In a chat | At the command line |
+| --- | --- | --- |
+| It is | the chat person's who asked for it, whichever account they sign in with | the machine's user's |
+| The browser comes back to | `https://<the hub's host>/signin`, so the node must be on a hub; the browser can be on a phone | `http://localhost:8735/signin` on the node's own machine |
+| It counts for | what that person asks in that chat | the people's MCP endpoint on loopback, and the machine's own web chat where it has one local person |
+
+It is the authorization code with PKCE against the entry's issuer, a fresh login each time, asking for `openid email`,
+and `offline_access` where the provider's discovery document lists it. The address works once, for ten minutes. Port
+8735 is fixed (`SIGNIN_PORT` in `src/org/node.ts`) and listens on loopback only while a sign-in waits; from another
+machine's browser, forward it first: `ssh -L 8735:localhost:8735 server.example`. The node renews a sign-in at half its
+lifetime for as long as the provider renews it, and tells the operators when one made at the command line has an hour
+left without a renewal, and when it lapsed. `/aven logout bluefin` and `aven logout bluefin` delete the sign-ins made
+there; the node stays in the organisation. When the entry names another issuer or client, the sign-ins made under the
+former are deleted.
 
 **A project's `organisation` field** names the one organisation whose context holds the project, by the name the node
 joined it under: `"organisation": "bluefin"`. It gives nobody anything by itself. Only such a project may plug in
 another node's tool, and its memory belongs to that organisation. A project of an organisation the node has not joined
 loads, and the log of the start and of each reload says so:
 
-> project "caldora" is of the organisation "bluefin", which this node has not joined (aven login bluefin): nobody is in
-> that context here until it does
+> project "caldora" is of the organisation "bluefin", which this node has not joined (`aven org join`, or "Add
+> organisation" in its web chat): nobody is in that context here until it does
 
-**The provider's side.** The organisation registers one client for its nodes, used for nothing else: public, with no
-secret, with the redirect address `http://localhost:8735/signin` registered exactly as written (providers such as
-Cognito match it exactly). Register `https://<the hub's host>/signin` beside it at the same time: the hub's sign-in
-page is not built yet, and once it is, no node that joins will need anything more at the provider. The ID token
-must carry a verified
-e-mail (an absent `email_verified` counts, `false` does not), `auth_time`, and the groups as a list of strings in the
-entry's `groupsClaim`. A provider that sends no `auth_time` gives no sign-in. What is known of each provider, read
-from its documentation and, but for the last row, not tried here:
+**The provider's side.** One set-up per organisation, whatever nodes join later. Register one client, used for nothing
+else: public, with no secret, with two redirect addresses exactly as written here (providers such as Cognito match them
+exactly): `http://localhost:8735/signin` and `https://<the hub's host>/signin`. Then, on the node that keeps the key:
+
+```
+aven org provider bluefin --issuer https://id.bluefin.example --client aven-nodes --operators aven-operators
+```
+
+The ID token must carry a verified e-mail (an absent `email_verified` counts, `false` does not) and the groups as a list
+of strings in the entry's `groupsClaim`. Where it carries `auth_time` too, the node renews the sign-in; where it does
+not, the sign-in counts the entry's `signInHours` from then and ends. What is known of each provider, read from its
+documentation and, but for the last row, not tried here:
 
 | Provider | `groupsClaim` | `auth_time` | Note |
 | --- | --- | --- | --- |
@@ -1031,7 +1064,7 @@ from its documentation and, but for the last row, not tried here:
 | Okta | `groups`, once configured | not known here: check that the ID token carries it | |
 | Keycloak | the claim you set up | not known here: check that the ID token carries it | |
 | Auth0 | a namespaced claim, set by an Action | not known here: check that the ID token carries it | |
-| Cloudflare Access (an OIDC application) | `groups`, under the `groups` scope, which a node does not ask for | not sent | tried on 2026-12-11, a whole sign-in by a mailed code: no sign-in comes of it today. A public client (PKCE, no secret) and the loopback address are accepted, and the token carries the `nonce` and the e-mail; but no `auth_time`, no refresh token though refresh tokens were on for the application, and `max_age=0` did not make a signed-in person sign in again. Its sign-in page works for five minutes after it opened. Specified, not built: such a sign-in counts for the entry's hours, unrenewed (OpenSpec `organisation-membership` D2a) |
+| Cloudflare Access (an OIDC application) | `groups`, under the `groups` scope, which a node does not ask for | not sent | tried on 2026-12-11, a whole sign-in by a mailed code: a public client (PKCE, no secret) and the loopback address are accepted, and the token carries the `nonce` and the e-mail; no `auth_time`, no refresh token though they were on for the application, and `max_age=0` did not make a signed-in person sign in again. So a sign-in there counts `signInHours`, unrenewed, and without groups nobody is an operator of the organisation. Its sign-in page works for five minutes after it opened |
 
 Google is not among them: its ID token carries no groups, and it wants a client secret even for an installed app.
 

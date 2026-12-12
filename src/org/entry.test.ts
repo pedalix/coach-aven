@@ -3,6 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { KINDS, parseRule } from '../rules.js';
+import { entryHolds } from './admission.js';
 import { hasProvider, orgNameError, parseOrgEntry, providerFields, providerOf, providerProblems, RULE_WORDS } from './entry.js';
 
 const KEY = '11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo';
@@ -84,4 +86,35 @@ test("Scenario: A name the rules already use — no organisation has the first w
   for (const w of ['nodes', 'tool', 'session', 'project', 'context', 'node']) assert.ok(rules.includes(`'${w}'`), w);
   for (const n of ['bluefin', 'a', '0', 'a-b', 'x'.repeat(32), 'constructor']) assert.equal(orgNameError(n), undefined);
   for (const n of ['', 'x'.repeat(33), 'Bluefin', 'blue.fin', '..', 7, undefined]) assert.match(orgNameError(n) ?? '', /is not 1 to 32/);
+});
+
+test('the refused words are exactly the first words that a rule reads as no organisation (src/rules.ts)', () => {
+  assert.deepEqual(new Set(Object.keys(RULE_WORDS)), new Set(['slack', 'teams', 'web', 'mcp', 'nodes', ...KINDS]));
+  for (const w of Object.keys(RULE_WORDS)) {
+    const r = parseRule(`${w}:group:staff see node`, 0, 'UTC');
+    assert.ok('error' in r || !('group' in r.who), `${w}:group:staff is no group of an organisation`);
+  }
+  const r = parseRule('bluefin:group:staff see node', 0, 'UTC');
+  assert.ok(!('error' in r) && 'group' in r.who && r.who.group[0] === 'bluefin');
+});
+
+test('every refusal is one sentence, however much is wrong', () => {
+  for (const raw of [{}, { ...bare, name: 'node', number: 0, colour: 'blue' }, { ...bare, issuer: 'http://x' }, 7]) {
+    const t = why(raw);
+    assert.equal(t.split(/\.(\s|$)/).filter((x) => x.trim()).length, 1, t);
+  }
+});
+
+test('docs: the entry runtime-config.md documents under *Organisations* parses and its signature holds, its table names every field, and the words it says no name may be are RULE_WORDS', () => {
+  const md = readFileSync(new URL('../../docs/runtime-config.md', import.meta.url), 'utf8');
+  const section = md.slice(md.indexOf('\n## Organisations ('), md.indexOf('\n## Changes from the chat'));
+  const block = /```json\n([\s\S]*?)```/.exec(section.slice(section.indexOf('**The entry**')));
+  assert.ok(block, 'a json block after **The entry**');
+  const e = parseOrgEntry(JSON.parse(block[1]!));
+  assert.ok(entryHolds(e));
+  assert.deepEqual(providerOf(e), { ...provider, groupsClaim: 'groups', signInHours: 12 });
+  const rows = [...section.matchAll(/^\| ((?:`\w+`(?:, )?)+) \|/gm)].flatMap((m) => [...m[1]!.matchAll(/`(\w+)`/g)].map((x) => x[1]!));
+  assert.deepEqual(rows.sort(), Object.keys(e).sort());
+  const row = /^\| `name` \|(.*)$/m.exec(section)!;
+  assert.deepEqual([...row[1]!.matchAll(/`([a-z]+)`/g)].map((m) => m[1]).sort(), Object.keys(RULE_WORDS).sort());
 });

@@ -262,13 +262,13 @@ deadline, SHALL be answered `ok` with a tool error.
 ### Requirement: A failed call is a tool error the agent reads
 
 Every call of a plugged tool that brings no result SHALL return to the agent as the tool's error, naming
-one reason: not plugged in, not approved, not allowed, not a member, the node's sign-in in the organisation
-has ended, no answer, or too large. A missing tool and a missing rule SHALL read alike.
+one reason: not plugged in, not approved, not allowed, not a member, no answer, or too large. A missing tool and a missing rule SHALL read alike.
 
-#### Scenario: The node's sign-in ended
+#### Scenario: Nobody is signed in on the node
 
 - **WHEN** every sign-in on `vm` in `bluefin` has ended and a session of `clientsite` calls `monitoring`
-- **THEN** nothing is sent, and the agent reads that `vm`'s sign-in in Bluefin has ended
+- **THEN** the ask goes to `server` without a proof, and `server` answers it by its rules for nodes, projects and
+  sessions, as for any member node
 
 #### Scenario: A tool the holder no longer has
 

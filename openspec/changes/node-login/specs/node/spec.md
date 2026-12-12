@@ -453,11 +453,11 @@ that organisation. Being listed SHALL NOT make a node a member node.
 
 ### Requirement: A newcomer introduces itself to the nodes listed before it
 
-A node SHALL introduce itself, with an ask that asks nothing, to a node listed before it that is not a
-member node to it, each time the hub shows that node online; and, after it wrote a new entry, to every
-node listed with it, each time the hub shows that node online until it answered. An introduction, and the
-answer to a member node's, SHALL carry the sender's admission and the newest entry it holds; an answer
-`refused: not a member` SHALL carry that entry and no admission.
+A node SHALL introduce itself, with an ask that asks nothing, to a node listed before it that is neither a
+member node to it nor removed by its entry, each time the hub shows it online; and, after it wrote a new
+entry, to every node listed with it until it answered. An introduction, and the answer to a member node's,
+SHALL carry the sender's admission and newest entry; an answer `refused: not a member` SHALL carry that
+entry and no admission.
 
 #### Scenario: A new machine introduces itself
 
@@ -475,6 +475,12 @@ answer to a member node's, SHALL carry the sender's admission and the newest ent
 
 - **WHEN** `server` comes back online after `vm`'s introduction to it passed its deadline
 - **THEN** `vm`, which has not verified `server`, introduces itself again
+
+#### Scenario: A member node that lost its table
+
+- **WHEN** `server` is a member node to `laptop`, `server`'s state was restored without its table of nodes, and
+  `laptop`'s ask is answered `refused: not a member`
+- **THEN** `laptop` introduces itself to `server` again, and its next ask is heard
 
 #### Scenario: A member that was offline
 

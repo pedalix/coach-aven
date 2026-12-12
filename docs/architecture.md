@@ -176,8 +176,7 @@ something in the sandbox, which widens the project for everybody who can drive i
 | **R5.** A member node may run changed software. | It gets whatever was opened to the organisation's nodes, whatever it says about who is asking. | The holder's rules: name a group, not the nodes, for what matters. |
 | **R6.** One node keeps the organisation's key. | If it is lost, nobody can admit or remove a node any more; whoever takes it over can do both. | The members go on as they are. Its operator backs the key file up and chooses the machine for it. |
 
-Each is a story in the model that passes, on purpose (R1 as it reads now and R6 are still to be
-written there). The changes cite them as R1 to R6, and the
+Each is a story in the model that passes, on purpose. The changes cite them as R1 to R6, and the
 sign-in's lifetime, twelve hours unless an organisation's entry says otherwise, as L.
 
 ## Where things are kept
@@ -302,14 +301,13 @@ interface, and which of the other 66 wait for it, is in
 ## The model
 
 [`openspec/model/`](../openspec/model/README.md) states this page as a state machine in Quint, with
-the attackers built in: a hub that lies, replays and forges; a provider run by an attacker; a
-member node that asserts what it likes; a person who signs in on the wrong machine; the clock. Sixty-six
-stories play the scenarios of the vision and the attacks on them; a script removes each of the
-forty-nine guards in turn and checks that a story fails. It checks the design, not the code. Adding
+the attackers built in: a hub that replays and forges; whoever carries the two pastes of a join; a
+provider run by an attacker; a member node that asserts what it likes; a key file taken; a person
+who signs in on the wrong machine; the clock. Ninety-two stories play the scenarios of the vision and
+the attacks on them; a script removes each of the sixty-eight guards in turn and checks that a story
+fails. It checks the design, not the code. Adding
 a project is not modelled; to the model a project's memory is one more tool, and a person's own
-client one more session of the project. The model still joins a node by a person's sign-in and has a
-hub that lies about an organisation; stating admissions, removals and the signed entry there is the
-first task of the change (`organisation-membership`, section 10), before its code.
+client one more session of the project.
 
 ## Patterns from other open projects
 

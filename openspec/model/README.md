@@ -12,15 +12,9 @@ contradiction shows up here, in minutes, instead of in the code.
 | File | What it is |
 |---|---|
 | `aven.qnt` | The machine: the kernel, what can happen, what must always hold. |
-| `stories.qnt` | 66 stories: the scenarios of the vision and the attacks on them, step by step. |
+| `stories.qnt` | 92 stories: the scenarios of the vision and the attacks on them, step by step. |
 | `check-guards.mjs` | Takes one guard out of the machine at a time and checks that a story fails. |
 | `check-tasks.mjs` | Reads the seven changes' task lists and checks what each task waits for in another block. |
-
-**Behind the specs in one place** (2026-12-12). The machine still makes a node a member by a person's
-sign-in and has the hub's directory of organisations. The specs now say that an organisation is a key
-that admits nodes, and that a sign-in is about a person only. Bringing the machine there is
-`organisation-membership` 10.1, before any code of that section; what it changes is in the `## Model`
-sections of that change and of `node-login`.
 
 ## The kernel
 
@@ -35,8 +29,9 @@ Three nouns and one verb. Everything else in the target is said with them.
 
 A thing's owner needs no rule and writes its rules: a session's owner is whoever opened it, and
 everything else on a node belongs to the node's operators. A rule on a container covers what is in
-it. The hub carries asks between nodes and tells a newcomer which provider stands behind an
-organisation's name. It can change none of the three nouns.
+it. An organisation is a key: it admits nodes and removes them, and names the provider its people
+sign in at, if it has one. The hub carries asks between nodes. It can change none of the three nouns
+and admits nobody.
 
 `allowed` in `aven.qnt` is the one check. It is nine lines long:
 
@@ -76,11 +71,11 @@ simulator checks all of them after every step.
 
 | # | Invariant | It says |
 |---|---|---|
-| 1 | `nothingWithoutARule` | Whatever a node did, it did to a thing it has; and the thing's owner asked for it on the node itself (or one of the node's operators changed it there), or a rule of that node allowed it at that hour and the asker was who the rule names, by the provider the node had pinned then. |
+| 1 | `nothingWithoutARule` | Whatever a node did, it did to a thing it has; and the thing's owner asked for it on the node itself (or one of the node's operators changed it there), or a rule of that node allowed it at that hour and the asker was who the rule names, by the provider that the entry on that node named then. |
 | 2 | `rulesComeFromOwners` | Every rule was written by the thing's owner or through a change the node itself checked. A rule for one session has an end, unless the session is a routine of the node that wrote it. |
-| 3 | `hubAdmitsNobody` | A node that pinned the real provider accepts only what that provider signed for one of its accounts. Once pinned, a node stays pinned whatever the directory says later, until its own operator takes it out. |
+| 3 | `onlyTheKeyAdmits` | Everything signed with an organisation's key was signed on the node the key was made on, by one of its operators. What a node that is not rogue holds of an organisation was signed with the key it pinned when it joined, and it did nothing for another node but one that this key had admitted and its entry did not name as removed. |
 | 4 | `onceAndReallySent` | What a node did for another node was sent by the node it names, and was done once. |
-| 5 | `removalIsBounded` | No sign-in of a disabled account outlives the disabling by more than the sign-in lifetime. |
+| 5 | `removalIsBounded` | No sign-in of a disabled account outlives the disabling by more than the sign-in lifetime. (A node's removal waits for the entry to be heard, and for no clock.) |
 | 6 | `organisationsDoNotMix` | An ask made in one organisation's name touched nothing of another's and was shown nothing of another's. |
 | 7 | `sessionActsAsOwner` | A session's ask names its owner, whoever spoke in it. |
 | 8 | `onlyWhatIsPlugged`, `riskyWasApproved`, `onlySpeakersCause` | On a node that is not rogue: a session calls only tools plugged into its project; what is risky was approved by somebody who may approve for the session; only somebody who may write into a session made it act, or nobody, in a routine's. |
@@ -89,11 +84,13 @@ simulator checks all of them after every step.
 
 ## Who attacks it
 
-- **The hub**: answers a newcomer with another provider, delivers an ask twice or late, makes asks
-  up.
+- **The hub**: delivers an ask twice or late, makes asks up.
+- **Whoever carries the two pastes**: hands a newcomer the admission of another organisation under the
+  same name, one meant for another node, one that nobody signed, or an entry that was changed.
 - **A provider run by an attacker**: confirms anybody, in any group.
 - **A rogue member node**: skips every check of its own and sends whatever it likes under its own
-  key.
+  key. A removed one goes on doing so.
+- **Whoever gets the organisation's key file**: admits whom she likes.
 - **A person who signs in on the wrong machine.**
 - **The clock**: sign-ins and rules end; accounts are disabled without anybody being told.
 
@@ -101,15 +98,16 @@ simulator checks all of them after every step.
 
 Each of these is a story that passes. They are decisions, not oversights.
 [`docs/architecture.md`](../../docs/architecture.md#what-the-design-knowingly-does-not-prevent)
-has the same five with what limits each.
+has the same six with what limits each.
 
 | Risk | Story | What happens |
 |---|---|---|
-| R1 The hub is trusted when an organisation is first looked up. | `lyingHubTest` | A lying directory captures a newcomer: it joins the attacker's organisation under the real name and shows her operators its picture. It takes her changes only once its owner lets the organisation's operators change it. Nobody gets into the real organisation this way. Connecting directly (`directLoginTest`) avoids it. |
+| R1 The code and the admission go by whatever channel the two operators use. | `wrongAdmissionTest` | Whoever can change the admission on its way gives a newcomer an organisation of her own under the real name, and shows herself its picture. She changes it only once its owner lets the organisation's operators change it, and she gets nobody into the real organisation. The id is another one: the operators who compare it are not caught. |
 | R2 A person signs in on a rogue node. | `phishedSignInTest` | That node can ask in the person's name, for what rules give that person, until the sign-in ends and for as long as it can renew it: the organisation bounds that at its provider. It cannot act as anybody else, and it is not the owner of their sessions elsewhere. |
 | R3 The sessions of one project share a sandbox. | `sandboxNeighbourTest` | One session can use another's control channel to the bot, and the bot cannot tell. A risky call still waits for a person in the other session's thread (`neighbourCannotApproveTest`). |
-| R4 A removal waits. | `removalWaitsTest` | An account disabled at the provider keeps working until its sign-ins end. No new one is given (`removalNoNewSignInTest`). |
+| R4 A removal waits. | `removalWaitsTest`, `removedNodeTest` | An account disabled at the provider keeps working until its sign-ins end; no new one is given (`removalNoNewSignInTest`). A member that has not heard the entry that removes a node goes on serving that node until it does. |
 | R5 A rogue member node skips its own checks. | `otherOrganisationTest` | What a holder opened to the organisation's nodes, a rogue member node gets, whatever it says about who is asking. The holder's rules are the holder's only protection. |
+| R6 One node keeps the organisation's key. | `lostKeyTest`, `takenKeyTest` | Lost, the members go on as they are and nobody admits or removes a node again. Taken, whoever has it admits herself. |
 
 ## Running it
 
@@ -120,7 +118,7 @@ Node.js is enough; `npx` fetches Quint (Apache-2.0). The version is pinned becau
 cd openspec/model
 npx -y @informalsystems/quint@0.35.0 test stories.qnt                 # the stories, about 2 min
 npx -y @informalsystems/quint@0.35.0 run aven.qnt --max-samples=300000 --max-steps=40   # random runs, about 4 min
-node check-guards.mjs                                                  # every guard is needed, about 15 min
+node check-guards.mjs                                                  # every guard is needed, 6 to 15 min
 ```
 
 `test` runs every `run` of `stories.qnt` whose name ends in `Test`. `run` plays random traces of
@@ -128,13 +126,14 @@ node check-guards.mjs                                                  # every g
 it also reports how many traces reached each `observation`, because an invariant over a record that
 never fills proves nothing. The first `run` downloads Quint's evaluator into `~/.quint`.
 
-Last run, on 2026-12-10, with Quint 0.35.0:
+Last run, on 2026-12-12, with Quint 0.35.0:
 
-- `test`: 66 stories pass.
+- `test`: 92 stories pass.
 - `run`: 300 000 random runs of 40 steps, no invariant violated (four minutes on twelve cores). Each
-  of the twelve observations was reached. The rarest were a grant that was used (28 runs) and a rule
-  written from another node (41 runs): the stories, not the random runs, are what exercises those.
-- `check-guards.mjs`: 49 guards, and each has a story that fails without it.
+  of the fifteen observations was reached, some hardly: a rule written from another node in one run,
+  a change on another node in 11, a grant that was used in 17. The stories, not the random runs, are
+  what exercises those.
+- `check-guards.mjs`: 68 guards, and each has a story that fails without it.
 - `verify` (the model checker, Apalache 0.62.4, which needs Java 21) was tried once, on the first
   version of the model, to a depth of two steps. It checked every invariant after the first step
   and ran into its 25-minute limit in the second, without a violation. It was not repeated. So the
@@ -146,7 +145,7 @@ Last run, on 2026-12-10, with Quint 0.35.0:
 
 | Without the guard | Stories that fail |
 |---|---|
-| an ask from a node that is no member is heard | `notAMemberTest`, `otherOrganisationTest` |
+| an ask from a node that is no member is heard | `notAMemberTest`, `otherOrganisationTest`, `removedNodeTest` and 1 more |
 | a node answers for a thing it does not have | `phishedSignInTest` |
 | a rule counts after its end | `grantEndsTest` |
 | an ask is acted on twice | `replayTest` |
@@ -171,24 +170,43 @@ Last run, on 2026-12-10, with Quint 0.35.0:
 | a rule is written about another thing | `operatorEntersTest`, `ruleAboutAnotherThingTest` |
 | a change from afar is not checked for sense | `operatorEntersTest` |
 | a rule taken back stays | `grantRevokedTest`, `missingToolTest`, `noRuleNoCallTest` and 2 more |
-| a new rule is not stamped by the node | `agentAsksAgentTest`, `grantForAnotherNodeTest`, `grantTest` and 17 more |
+| a new rule is not stamped by the node | `agentAsksAgentTest`, `grantForAnotherNodeTest`, `grantTest` and 19 more |
 | anybody may write into a session | `noSpeakerOnlyInARoutineTest`, `operatorNeedsTheRuleTest`, `unshareTest` and 1 more |
 | a turn nobody started runs in somebody's session | `noSpeakerOnlyInARoutineTest` |
 | a session calls a tool that is not plugged in | `notPluggedInTest` |
 | a risky call needs no approval | `approvalNeedsARightTest` |
 | a session asks in the speaker's name | `operatorJoinsNoRightsTest`, `operatorJoinsTest`, `operatorWritesTheRuleTest` and 1 more |
-| anybody signs a node in to an organisation | `joinNeedsTheOperatorTest` |
+| anybody takes a node into an organisation | `joinNeedsTheOperatorTest` |
+| a node can be made to join another organisation under a name it holds | `rejoinTest` |
+| a node joins with an admission nobody signed | `admissionNobodySignedTest` |
+| a node joins with the admission of another organisation | `admissionOfAnotherKeyTest` |
+| a node joins with the admission of another node | `admissionIsForOneNodeTest` |
+| a node joins with an entry nobody signed | `joinWithAChangedEntryTest` |
+| a node counts as a member without an admission | `keeperLeavesTest`, `leaveTakesItsRulesTest`, `leaveTakesTheContextsRulesTest` and 5 more |
+| a removed node still counts | `admittedAgainTest`, `keeperLeavesTest`, `olderEntryTest` and 4 more |
+| an organisation's word is given where its key is not kept | `lostKeyTest`, `onlyTheKeyAdmitsTest`, `providerNeedsTheKeyTest` and 1 more |
+| anybody on the node that keeps the key gives the organisation's word | `admitNeedsTheOperatorTest` |
+| the node that keeps the key is removed | `keeperIsNotRemovedTest` |
+| admitting a removed node again leaves it removed | `admittedAgainTest` |
+| an entry nobody signed is taken | `forgedEntryTest` |
+| an entry signed with another key is taken | `pinnedOnceTest` |
+| an older entry is taken | `olderEntryTest` |
+| the sign-ins made under another provider stay | `providerChangesTest` |
+| anybody makes an organisation on a node | `createNeedsTheOperatorTest` |
+| an organisation is made under a name the node holds | `createUnderAHeldNameTest` |
+| a node that heard it was removed goes on asking for its sessions | `removedAndToldTest` |
+| a node that heard it was removed goes on asking for its people | `removedAndToldPersonTest` |
 | anybody takes a node out of an organisation | `leaveNeedsTheOperatorTest` |
-| leaving keeps the rules that named the organisation | `leaveTakesItsRulesTest`, `leaveTakesTheContextsRulesTest` |
+| the node that keeps the key leaves the others behind | `keeperLeavesLastTest` |
+| leaving keeps the rules that named the organisation | `keeperLeavesTest`, `leaveTakesItsRulesTest`, `leaveTakesTheContextsRulesTest` |
 | leaving keeps the sign-ins made on the node | `leaveTakesItsRulesTest` |
-| a node can be made to join again | `rejoinTest` |
-| the directory is asked again at a later sign-in | `pinnedOnceTest` |
-| a sign-in by any provider counts | `agentAsksAgentTest`, `chatSignInTest`, `directLoginTest` and 29 more |
+| a sign-in by any provider counts | `grantTest`, `pictureNeedsARuleTest`, `providerNamedLaterTest` and 1 more |
 | a sign-in never ends | `removalWaitsTest` |
-| a sign-in is not bound to a node | `localIsLocalTest`, `lyingHubTest`, `notAMemberTest` and 3 more |
-| a member is proved by somebody else's sign-in on the node | `shareNeedsHerSignInTest` |
+| a sign-in is not bound to a node | `localIsLocalTest`, `newMachineTest`, `otherOrganisationTest` and 2 more |
+| a member is proved by somebody else's sign-in on the node | `providerChangesTest`, `shareNeedsHerSignInTest` |
 | a node proves one person with another's sign-in | `addNeedsAnApplierTest`, `grantEndsTest`, `grantRevokedTest` and 6 more |
 | a disabled account signs in | `removalNoNewSignInTest` |
+| somebody signs in where the entry names no provider | `noProviderNoPeopleTest` |
 | a change in the chat is applied by anybody | `addNeedsAnApplierTest` |
 | a tool nobody opened is plugged in | `addNeedsARuleForItsNodeTest`, `addNeedsAnOpenToolTest` |
 | a rule for another node's sessions makes a tool available here | `addNeedsARuleForItsNodeTest` |
@@ -204,14 +222,15 @@ Last run, on 2026-12-10, with Quint 0.35.0:
 - **Bounded.** A small cast (four nodes, four people, two organisations, seven sessions), traces of
   40 steps, random sampling. The simulator finds counterexamples; it does not prove their absence.
 - **Coarse.** What the specifications say and the model does not:
-  - Cryptography is one fact per ask ("the node it names sent it"). A node is one name: that a name
-    keeps the key it was first proved with, whatever the hub lists later, is block 4's.
+  - Cryptography is one fact per ask ("the node it names sent it"), and one per entry and admission
+    ("this key signed it"). A node is one name: that a name keeps the key it was first proved with,
+    whatever the hub lists later, is block 4's; that an admission names a key beside the name, block 2's.
   - Time is whole hours: a rule taken back during an hour counts as usable for that hour.
   - A sign-in is one fact, not a token and a signature, and every node sees it at once: how its
     proof travels with an ask, that it is a fresh authentication, and that a renewal keeps the
     first one's time, are blocks 2 and 4.
-  - An organisation is one name, matched by its provider alone. In the specification it is its
-    whole entry, and a changed entry is another organisation (block 2).
+  - An entry reaches another node in one step of its own (`hear`), from anybody and in any order. That it
+    travels with introductions and refusals, and to whom, is block 4's.
   - A person is one name everywhere. How a node's own chat knows a person, and when that person's
     sign-in counts for them, is block 2's.
   - Every node here names its operators. The specification turns rules on only where they are
@@ -309,21 +328,22 @@ it there.
 - **The model's own answers are replayed.** `oracle.qnt` runs the machine and, in the state before
   every step, puts one ask to the model's `allowed` and `fits`, one session to `hostAllows`, and
   every project and tool to `available`. `gen-samples.mjs` writes the answers to
-  `src/fixtures/model/samples.json.gz` (12 000 questions over 4 717 states), and
+  `src/fixtures/model/samples.json.gz` (12 000 questions over 4 198 states), and
   `src/rules.model.test.ts` requires the code to give the same answer to each, at every `npm test`.
   A random ask is almost always refused for a dull reason, so most questions are shaped after a
   rule in the table and a sign-in that is kept, with one thing wrong: the person, the node, the
-  organisation, the verb or the time. Half of the traces also put rules and sign-ins straight into
-  the state, because the machine rarely writes a rule on a whole node or one that has ended, and
+  organisation, the verb or the time. Half of the traces also put rules, sign-ins and admissions
+  straight into the state, or change what a node's entry says, because the machine rarely writes a rule on a whole node or one that has ended, and
   a clause that no state exercises is a clause that nothing checks. Those states need not be
   reachable: there the code is compared with the model as a function.
 - **The tests are shown to notice a broken check.** `check-kernel.mjs` takes one clause out of a
-  copy of `src/rules.ts` at a time (fifty-one of them: in `reaches`, `covers`, `allowed`, `fits`,
+  copy of `src/rules.ts` at a time (fifty-five of them: in `reaches`, `covers`, `allowed`, `fits`,
   `available` and the check before a session asks) and requires a test to fail. It is to the code
-  what `check-guards.mjs` is to the model. On 2026-12-10 every clause was caught, fifty of them by
-  the replay alone. The last is not the model's to catch: nobody, in whose name a routine's
-  session asks, is never one of a node's operators, and the model's cast has no node where that
-  could be otherwise. A test in `src/rules.test.ts` holds it.
+  what `check-guards.mjs` is to the model. On 2026-12-12 every clause was caught, fifty of them by
+  the replay alone. The other five are not the model's to catch, and tests in `src/rules.test.ts`
+  hold them: nobody, in whose name a routine's session asks, is never one of a node's operators (the
+  model's cast has no node where that could be otherwise); an end that is no moment; and the three
+  clauses about the organisation of a project's memory, which the model does not have.
 
 After the model changes: `node openspec/model/gen-samples.mjs` (the same seed gives the same
 file), `npm test`, then `node openspec/model/check-kernel.mjs`, and commit the fixture. A
