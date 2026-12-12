@@ -133,16 +133,14 @@ quickstart/` (your `.env`, the state and the chat's history go with them).
 
 ## Going on: join an organisation
 
-An organisation is several nodes, and the people who use them, behind one sign-in provider. Its nodes find each other
-through a hub, and each decides by its own rules what the others may ask of it ([`hub.md`](hub.md#joining-a-hub)).
+An organisation is several nodes that one key admitted, and the people who use them. Its nodes find each other
+through a hub, and each decides by its own rules what the others may ask of it
+([`architecture.md`](architecture.md#who-is-who)).
 
 1. **Rules first.** Add `RULES=1` to `quickstart/.env` and run `quickstart/coach-aven up`. The node then decides every
    ask by its rules ([`rules.md`](rules.md)); you, the one person of the sign-in link, are its operator.
-2. **What joining takes:** your own account at the organisation's sign-in provider, and its entry: a file from whoever
-   runs that sign-in (`aven login <organisation> --entry <file>`), or a hub's directory (`--hub <url>`).
-3. **Not yet in the quickstart.** The sign-in comes back to `http://localhost:8735/signin` on the machine where
-   `aven login` runs, and the quickstart's container does not publish that port yet: a sign-in started there cannot
-   finish. Join from a node that runs on its own machine, or in a container on the host's network, as
-   [`hub.md`](hub.md#joining-a-hub) shows. The plan is a button in this chat, "Add organisation", for the operator of
-   a node that is on a hub (specified, not built yet). What this node holds meanwhile:
-   `docker exec coach-aven-quickstart-bot-1 aven status`.
+2. **Joining itself is being rebuilt.** It will take two pastes and no browser: this node's code goes to whoever
+   operates the organisation, their admission comes back, in this chat ("Add organisation") or at the command line
+   (specified, not built yet). The way the code has today, a sign-in at the organisation's provider
+   ([`hub.md`](hub.md#joining-a-hub)), cannot finish in the quickstart's container and is going away: wait for the new
+   one. What this node holds meanwhile: `docker exec coach-aven-quickstart-bot-1 aven status`.

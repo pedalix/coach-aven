@@ -32,9 +32,9 @@ a tool to the organisation: each is one rule, written by the thing's owner in on
 ## The picture
 
 ```
-            the organisation's identity provider
-                 │  who is who, who its operators are
-   ┌─────────────┼──────────────────┐
+   the organisation's key          which nodes are its own
+   its identity provider           who a person is, who its operators are
+   ┌─────────────┬──────────────────┐
    ▼             ▼                  ▼
  a laptop      a server        a client's VM        ← nodes: the same bot on each
  things        things          things                 (no model in it; it starts the sandboxes,
@@ -46,11 +46,13 @@ a tool to the organisation: each is one rule, written by the thing's owner in on
 
 Names below are fictional.
 
-- **A new machine.** Owen gets a VM for a client project. `aven login bluefin` shows which
-  provider stands behind that name and opens its sign-in; he signs in with his Bluefin account.
-  `aven start`. The VM is a node of Bluefin. The other nodes know it without anybody editing a
-  file on them, and Bluefin's operators see it in their picture. Its agent can be given any tool
-  the organisation's nodes open to it, and no credential moves.
+- **A new machine.** Owen gets a VM for a client project. `aven org join` prints the VM's code. Mira
+  admits that code on the node that keeps Bluefin's key and sends him the admission; he pastes it,
+  sees which organisation it is and confirms. `aven start`. The VM is a node of Bluefin, and stays
+  one until Mira removes it. The other nodes know it without anybody editing a file on them, and
+  Bluefin's operators see it in their picture. Its agent can be given any tool the organisation's
+  nodes open to it, and no credential moves. Owen signs in there with his Bluefin account when he
+  wants what Bluefin's rules give him by name.
 - **A missing tool.** A developer asks the `caldora` agent for last night's error rate, and the
   agent has no monitoring. Another node has it, and its owner opened it to the organisation. Where
   the installation lets the bot change its configuration, "add it" in the chat is enough: the bot
@@ -86,11 +88,12 @@ Each of these, and the attack on each, is a story in the formal model
 1. **Control, not thinking.** The control plane is deterministic code. Every piece of thinking
    happens in a sandbox, on the organisation's own model credit.
 2. **No closed cloud.** You run the nodes. The hub between them is a relay that cannot read what
-   it carries, and a directory that tells a newcomer which provider stands behind an
-   organisation's name. It issues no identity and decides no right. Run your own, use a public
-   one, or connect an organisation directly without one.
-3. **The organisation's identity, not ours.** Who is who comes from the organisation's own
-   identity provider. CoachAven keeps no passwords and no registry of people.
+   it carries, with a list by which an organisation's nodes find each other. It issues no identity,
+   decides no right and has no say in who belongs to an organisation. Run your own, or use a public
+   one.
+3. **The organisation's identity, not ours.** Which machines belong to an organisation is signed
+   with its own key, on its own machine. Who a person is comes from its own identity provider.
+   CoachAven keeps no passwords and no registry of people.
 4. **A key stays where it is.** A credential lives on the machine that uses it. Other nodes call
    the tool; they never receive the key.
 5. **The node that has the thing decides, when it is asked.** Not the caller, not the hub. Without
@@ -116,7 +119,8 @@ Each of these, and the attack on each, is a story in the formal model
 | A key stays where it is | True for the orchestrator's own credentials and for what sits behind a gateway. The credentials a project declares are files in its sandbox. |
 | No cloud in the middle | True: self-hosted, and the relay is sealed end to end. |
 
-All seven blocks are specified. None is built.
+All seven blocks are specified, and most of blocks 1 to 6 is built, behind flags
+([`rollout.md`](rollout.md)). The table describes an installation that turned none of them on.
 
 ## How we get there
 
@@ -132,8 +136,8 @@ in this order:
    one-node half of 5).
 3. **Another project's memory.** A project reads its neighbour's memory as the tool
    `memory-<slug>`, when a rule lets it (block 5).
-4. **A new machine.** `aven login <organisation>`, `aven start`: the node joins the organisation,
-   and people and nodes are known by the organisation's provider (blocks 2 and 4).
+4. **A new machine.** `aven org join`, `aven start`: the organisation's key admits the node, and its
+   people are known by the organisation's provider, where it has one (blocks 2 and 4).
 5. **A tool on another node.** A project plugs `<node>/<tool>`, and the node that holds it decides
    each call. A person's own coding agent uses the same tools beside the node, at a project's path
    (block 5).

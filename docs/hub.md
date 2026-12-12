@@ -71,6 +71,11 @@ and the schema version. A deploy drops every socket, and the bots reconnect.
 
 ## Joining a hub
 
+**About to change.** This section describes what the code does today: a person's sign-in makes the node a member. No
+installation has joined an organisation this way. It is being replaced by an admission signed with the organisation's
+key, and the directory of organisations goes with it ([`architecture.md`](architecture.md#who-is-who), OpenSpec
+`organisation-membership` section 10 and `node-login` section 10).
+
 A node joins a hub, and an organisation with it, by one command on its own machine: `aven login <organisation>`. The
 organisation's other nodes learn of it through the hub and its sign-in; nobody edits a file on them. An installation
 that joins no organisation pins its peers by hand instead ([Outside any organisation](#outside-any-organisation-pins-by-hand)).

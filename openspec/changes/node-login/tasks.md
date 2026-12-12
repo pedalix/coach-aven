@@ -3,7 +3,8 @@
 Every task ends with `npm run typecheck` and `npm test` passing (and `npm test` in `hub/` for the
 hub's tasks). Groups 1 to 5 need no other block, but for task 1.3, which waits for `rules`' request
 with an answer: block 2's verification and block 3's check enter them as functions, faked in their
-tests, and group 6 plugs the real ones in.
+tests, and group 6 plugs the real ones in. Group 10 (2026-12-11) replaces membership by a sign-in with
+admissions: the done tasks above it say what was built then, and group 10 says what changes.
 
 ## 1. The `aven` name and a fresh machine
 
@@ -123,7 +124,7 @@ tests, and group 6 plugs the real ones in.
   told through `control/` to read the contexts again, the listing made and withdrawn at its next
   frame; verify in `src/aven.test.ts` with block 2's test provider, including that a login after a
   logout shows the entry afresh and that a join before the first start is listed at the first
-  connection. [needs: who.entry (organisation-membership 1.2), who.directory (organisation-membership 4.2), who.context (organisation-membership 6.4), who.sign-in (organisation-membership 5.5)]
+  connection. [needs: who.entry (organisation-membership 1.2), who.context (organisation-membership 6.4), who.sign-in (organisation-membership 5.5)]
 - [ ] 6.5 Bring a sign-in's code back to the command: the loopback address; else the hub's page, on
   the command's own connection when no bot took its request within 5 s, and through the bot
   otherwise (a `signin` frame whose state the bot did not issue goes to the request that names that
@@ -134,7 +135,7 @@ tests, and group 6 plugs the real ones in.
   step for as long as that flag exists; verify with `src/doclinks.test.ts`.
 - [ ] 6.7 Give a compose installation, one that runs from the published image, its `aven` verbs:
   they run in the bot's container with the installation's files, `docker compose exec bot aven
-  <verb> …` (`login`, `logout`, `status`, and the other blocks' `inventory` and `secret set`);
+  <verb> …` (`org`, `login`, `logout`, `status`, and the other blocks' `inventory` and `secret set`);
   `aven start` is the compose service itself. `quickstart/compose/compose.yaml` publishes the
   sign-in's fixed port (`organisation-membership` D5) on `127.0.0.1` only, its listener bound in the
   container as the web chat's is, so the host's browser reaches it; `quickstart/coach-aven aven
@@ -182,6 +183,79 @@ tests, and group 6 plugs the real ones in.
 
 - [ ] 9.1 Run the canary of design.md (Migration Plan) between two nodes run by one person, in a
   test organisation, and note the date and what it showed in the ledger row.
+
+## 10. Admissions between nodes (replaces membership by a sign-in)
+
+- [ ] 10.1 Move the fresh-machine step of `src/messaging/join.ts` (1.4) from `aven login` to
+  `aven org create` and `aven org join` (`--hub`, `--name`), claiming with the node's key when it has
+  one; with no hub, write the key the first time the node's code is printed; verify in
+  `src/messaging/join.test.ts` and `src/aven.test.ts` with every scenario of *`aven org` puts a machine
+  on a hub*.
+- [ ] 10.2 Add `aven org create <name>` and `aven org join [<admission>]` (no argument: the node's
+  code; an admission: checked, its entry and id shown, pinned on confirmation; under the key already
+  pinned, a newer entry taken and said so) to `src/avencli.ts`; verify in `src/aven.test.ts` with
+  every scenario of *`aven org create` makes an organisation* and *`aven org join` joins with an
+  admission*. [needs: who.admission (organisation-membership 10.3)]
+- [ ] 10.3 Add the three verbs that write the next entry, only on the node that keeps the key:
+  `aven org admit <organisation> <code>` (the name and key shown; a removed key admitted again),
+  `aven org remove <organisation> <node>` and `aven org provider <organisation>` (the provider's flags
+  all or none, or `--none`), with their refusals; verify in `src/aven.test.ts` with every scenario of
+  *`aven org admit` admits a node by its code*, *`aven org remove` removes a node* and
+  *`aven org provider` names the organisation's provider*. [needs: who.admission (organisation-membership 10.3)]
+- [ ] 10.4 Add `aven org leave <organisation>`: the sign-ins, then the pin, the listing withdrawn;
+  refused on the node that keeps the key while other nodes are admitted, and for the last node asked
+  once more, the key file deleted with the pin; verify in `src/aven.test.ts` with every scenario of
+  *`aven org leave` takes the node out of an organisation*.
+  [needs: who.admission (organisation-membership 10.3), who.context (organisation-membership 6.4)]
+- [ ] 10.5 After every `aven org` verb, tell a running bot through `control/` to read the
+  organisations again, as 6.4 does for `login` and `logout`: it lists itself, withdraws its listing,
+  or after a new entry introduces itself again to every listed node; a bot that does not run does so
+  when it starts; verify in `src/aven.test.ts` and `src/plane.test.ts` (*Before the first start*, *The
+  bot stopped*).
+- [ ] 10.6 Narrow `aven login <organisation>` to a person's sign-in: one sentence when the node does
+  not hold the organisation or its entry names no provider; `--entry`, the join and the directory
+  lookup gone from it. `aven logout <organisation>` deletes the sign-ins made on the machine itself
+  and keeps the pin and the chat people's; verify in `src/aven.test.ts` with every scenario of
+  *`aven login` adds a person's sign-in* and *`aven logout` signs out the machine's own accounts*.
+  [needs: who.entry (organisation-membership 1.2)]
+- [ ] 10.7 Carry `admission` and `entry` on an introduction and on its answer, `entry` on every
+  refusal `not a member`, and `proof` only on an ask made for a person signed in on the sending node,
+  in `src/messaging/protocol.ts` and `link.ts`; hand each entry that arrives to block 2, which keeps
+  the newest; the sending side no longer refuses when the node's own sign-ins ended; verify in
+  `src/messaging/protocol.test.ts` (an envelope without `org` seals byte for byte as today) and
+  `src/messaging/link.test.ts` (*A removed node that was not told*, *A session whose owner never
+  signed in*). [needs: who.admission (organisation-membership 10.3)]
+- [ ] 10.8 Whom a node introduces itself to, in `src/messaging/nodes.ts`: listed before it and no
+  member node, as today; after a new entry, every listed node until it answered; `needsIntroduction`
+  and the introduction before an ask removed; verify in `src/messaging/nodes.test.ts` with every
+  scenario of *A newcomer introduces itself to the nodes listed before it*.
+- [ ] 10.9 The member-node check in `nodes.ts` and `link.ts` (design D7, D9 step 5): a row per name
+  with the organisations it was admitted to and no end; the admission's name and key compared with the
+  sender's; a member node while the newest entry held does not name its key as removed; a kept key let
+  go once every organisation in which the name was counted has removed it; a person's proof names only
+  the person; verify in `src/messaging/nodes.test.ts` and `src/messaging/link.test.ts` with every
+  scenario of *A node is a member node from its admission until it is removed*, *A name keeps the key
+  it was first proved with*, *The receiver acts once, before the deadline, for a member node* and
+  *Every ask gets one answer or none*. [needs: who.admission (organisation-membership 10.3), who.verify (organisation-membership 2.5)]
+- [ ] 10.10 A removed node, in `src/messaging/nodelink.ts`: on an entry that names its own key as
+  removed, tell its operators once, withdraw its listing for that organisation and send no ask in it,
+  keeping its context; verify in `src/messaging/nodelink.test.ts` with every scenario of *A removed
+  node stops asking in that organisation*. [needs: who.admission (organisation-membership 10.3)]
+- [ ] 10.11 `aven status`: the node's code; per organisation its id, whether this node keeps its key,
+  when it was admitted, the people signed in where the entry names a provider, the member nodes it
+  knows; on the node that keeps the key, every node admitted and every key removed; verify in
+  `src/aven.test.ts` with every scenario of *`aven status` shows the node's organisations*.
+  [needs: who.admission (organisation-membership 10.3)]
+- [ ] 10.12 Where the Home tab (`homeBlocks` in `src/chat/slack/blocks.ts`), the Teams list
+  (`src/chat/teams/teamshome.ts`) and the web list (`src/chat/web/webhome.ts`) say how a node joins an
+  organisation, name `aven org join` at its command line and the web chat's "Add organisation", and
+  `/aven login` as a person's own sign-in; Slack and Teams offer no `org` verb. Re-render
+  `docs/commands.md` and the snapshots on purpose with `UPDATE_SNAPSHOTS=1`; verify with their tests
+  and `src/commandsdoc.test.ts`.
+- [ ] 10.13 Rewrite for the `aven org` verbs and admissions: `docs/hub.md` ("Joining a hub",
+  `aven login`, `logout` and `status`, introductions and member nodes, no directory), `docs/runtime-config.md`
+  (where it joins with `aven login --entry`), `docs/rules.md` (an organisation the node holds) and
+  `docs/quickstart.md` ("Going on: join an organisation"); verify with `src/doclinks.test.ts`.
 
 ## Workflow follow-up
 

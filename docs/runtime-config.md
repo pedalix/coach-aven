@@ -1022,7 +1022,7 @@ page is not built yet, and once it is, no node that joins will need anything mor
 must carry a verified
 e-mail (an absent `email_verified` counts, `false` does not), `auth_time`, and the groups as a list of strings in the
 entry's `groupsClaim`. A provider that sends no `auth_time` gives no sign-in. What is known of each provider, read
-from its documentation and not tried here:
+from its documentation and, but for the last row, not tried here:
 
 | Provider | `groupsClaim` | `auth_time` | Note |
 | --- | --- | --- | --- |
@@ -1031,7 +1031,7 @@ from its documentation and not tried here:
 | Okta | `groups`, once configured | not known here: check that the ID token carries it | |
 | Keycloak | the claim you set up | not known here: check that the ID token carries it | |
 | Auth0 | a namespaced claim, set by an Action | not known here: check that the ID token carries it | |
-| Cloudflare Access (an OIDC application) | `groups`, under the `groups` scope, which a node does not ask for | not documented: check that the ID token carries it | tried on 2026-12-11 up to its sign-in page: a public client (PKCE, no secret) and the loopback address are accepted; its discovery document lists no `offline_access` |
+| Cloudflare Access (an OIDC application) | `groups`, under the `groups` scope, which a node does not ask for | not sent | tried on 2026-12-11, a whole sign-in by a mailed code: no sign-in comes of it today. A public client (PKCE, no secret) and the loopback address are accepted, and the token carries the `nonce` and the e-mail; but no `auth_time`, no refresh token though refresh tokens were on for the application, and `max_age=0` did not make a signed-in person sign in again. Its sign-in page works for five minutes after it opened. Specified, not built: such a sign-in counts for the entry's hours, unrenewed (OpenSpec `organisation-membership` D2a) |
 
 Google is not among them: its ID token carries no groups, and it wants a client secret even for an installed app.
 

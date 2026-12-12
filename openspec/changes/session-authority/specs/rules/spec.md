@@ -179,8 +179,8 @@ its contexts it SHALL take back every rule that fails this, with a line in the j
 
 #### Scenario: Leaving and joining again while the bot is down
 
-- **WHEN** Owen runs `aven logout harbor` and then `aven login harbor` on `laptop` while its bot is stopped, and
-  starts it
+- **WHEN** Owen runs `aven org leave harbor` and then `aven org join` with `laptop`'s admission to `harbor` while its
+  bot is stopped, and starts it
 - **THEN** the rules written during the first stay are taken back at that start, and the context has its one
   derived rule
 
