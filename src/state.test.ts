@@ -599,7 +599,7 @@ test('the link — absent until written; the table of nodes, the seen ids and th
   assert.deepEqual([store.linkNodes(), store.linkSeen(), store.linkListed()], [{}, {}, []]);
   store.setLinkListed([]); // a node in no organisation that never listed itself
   assert.equal(existsSync(path), false, 'an installation in no organisation never writes the block');
-  const row = { sign: 'S'.repeat(43), box: 'B'.repeat(43), since: 1, orgs: { ['O'.repeat(43)]: 2 } };
+  const row = { sign: 'S'.repeat(43), box: 'B'.repeat(43), since: 1, orgs: ['O'.repeat(43)] };
   store.setLinkNodes({ server: row });
   store.setLinkSeen({ ['server/' + 'a'.repeat(24)]: 3 });
   store.setLinkListed(['O'.repeat(43)]);

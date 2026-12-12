@@ -17,7 +17,7 @@ import { parseCatalogue } from './catalogue.js';
 import { endpointEnv } from './messaging/config.js';
 import { configWritesEnv, operatorControlsEnv, rulesEnv, webConfigFrom, type WebConfig } from './config.js';
 import { configFingerprint, inventory, inventoryText, onlyProject, type HasSecret, type InventorySettings, type KeptAnswer } from './inventory.js';
-import { readContexts } from './org/node.js';
+import { readContexts } from './org/orgs.js';
 import { cataloguePath, installDir, projectsConfigDefault, settingPath, statePath } from './paths.js';
 import { loadProjects } from './projects.js';
 import { secretValue } from './secrets.js';
@@ -139,14 +139,14 @@ export async function runInventory(args: { slug?: string; json?: boolean }, io: 
 /**
  * What other nodes open to this one, as the bot last kept it (`catalogue.json`, catalogue.ts): read, never asked
  * afresh. The file keys an answer by the organisation's id, a KeptAnswer by its name (a project's `organisation`):
- * each id is mapped through the organisations the node joined (org/node.ts `readContexts`: files only), and an
+ * each id is mapped through the organisations the node joined (org/orgs.ts `readContexts`: files only), and an
  * answer of an organisation the node is no longer in is left out.
  */
 async function keptAnswers(io: InventoryIo): Promise<KeptAnswer[]> {
   const path = cataloguePath(io.env);
   if (!existsSync(path)) return [];
   const say = (text: string): void => io.err(`${text}\n`);
-  const orgs = await readContexts({ dir: installDir(io.env), rules: rulesEnv(io.env.RULES), log: { info: say, warn: say } });
+  const orgs = readContexts({ dir: installDir(io.env), rules: rulesEnv(io.env.RULES), log: { info: say, warn: say } });
   const names = new Map(orgs.map((o) => [o.id, o.name]));
   return Object.entries(parseCatalogue(readFileSync(path, 'utf8'))).flatMap(([holder, byId]) =>
     Object.entries(byId).flatMap(([id, k]) => (names.has(id) ? [{ holder, organisation: names.get(id)!, at: k.at, tools: k.tools }] : [])),

@@ -140,7 +140,7 @@ function scratch(clock: { now: number }): Authority {
   assert.ok(rules);
   return createAuthority({
     settings: SETTINGS, registry: () => REGISTRY, state: store, journal: rules.journal, record: rules.record, clock: () => clock.now, tz: TZ,
-    organisations: { holds: (o) => o === 'bluefin', validSignIns: () => [], projectOrg: () => '' },
+    organisations: { holds: (o) => o === 'bluefin', member: () => false, validSignIns: () => [], projectOrg: () => '' },
   });
 }
 

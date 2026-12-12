@@ -218,19 +218,22 @@ export interface Payload {
   // and the ask is allowed is the receiver's order (`link.ts`), not the wire's.
   /** The organisation's id (OpenSpec `organisation`), in place of its name. */
   org?: string;
-  /** The sending node's X25519 public key: a member node's changes only in an envelope signed with the key it proved. */
+  /** The sending node's X25519 public key: a member node's changes only in an envelope signed with the key it showed first. */
   box?: string;
-  /** One proof of a sign-in on the sending node; opaque here, verified by the receiver against the entry it pinned. */
+  /** The proof that the ask's person signed in on the sending node, where they did; opaque here, verified by the receiver under the organisation's entry. */
   proof?: Record<string, unknown>;
+  /** On an introduction and its answer: the sending node's admission (`src/org/admission.ts`); opaque here. */
+  admission?: Record<string, unknown>;
+  /** On an introduction, its answer, and a refusal `not a member`: the organisation's newest entry the sender holds; opaque here. */
+  entry?: Record<string, unknown>;
   /** The kernel's ask (`src/rules.ts` `Ask`); its id is the envelope's, which the signature covers. */
   ask?: WireAsk;
 }
 
 // ── an ask between nodes (OpenSpec `node-login`, design D9, D12) ────────────────────────────────
 /**
- * An organisation's id: the unpadded base64url SHA-256 of its entry (OpenSpec `organisation`), so 32
- * bytes in the canonical spelling `KEY_RE` holds keys to. One id, one spelling: the hub files listings
- * under it as a string.
+ * An organisation's id: its public key (OpenSpec `organisation`), in the canonical spelling `KEY_RE` holds
+ * keys to. One id, one spelling: the hub files listings under it as a string.
  */
 export const isOrgId = (s: unknown): s is string => str(s) && KEY_RE.test(s);
 /** The kernel's verbs (`src/rules.ts` `VERBS`, which imports nothing a sibling may): protocol.test.ts holds the two lists equal. */
@@ -403,7 +406,7 @@ export function parsePayload(x: unknown): Payload | undefined {
   }
   if (a.org !== undefined && !isOrgId(a.org)) return undefined;
   if (a.box !== undefined && !(str(a.box) && KEY_RE.test(a.box))) return undefined;
-  if (a.proof !== undefined && !obj(a.proof)) return undefined;
+  if ([a.proof, a.admission, a.entry].some((x) => x !== undefined && !obj(x))) return undefined;
   const ask = a.ask === undefined ? undefined : parseWireAsk(a.ask);
   if (a.ask !== undefined && !ask) return undefined;
   return {
@@ -420,6 +423,8 @@ export function parsePayload(x: unknown): Payload | undefined {
     ...(a.org !== undefined ? { org: a.org } : {}),
     ...(a.box !== undefined ? { box: a.box } : {}),
     ...(a.proof !== undefined ? { proof: a.proof } : {}),
+    ...(a.admission !== undefined ? { admission: a.admission } : {}),
+    ...(a.entry !== undefined ? { entry: a.entry } : {}),
     ...(ask ? { ask } : {}),
   };
 }

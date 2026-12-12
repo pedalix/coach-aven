@@ -247,17 +247,17 @@ describe('facts: each from its real source, never from the ask', () => {
   test('what later blocks provide answers none until they plug it in, then theirs', () => {
     const f = home().boot().facts(T0);
     assert.deepEqual(
-      [f.nodes, f.holds('bluefin'), f.validSignIns('server', 'bluefin', 'laptop'), f.projectOrg(thing('project', 'shop')), f.peer('laptop'), f.lastToolEdit(thing('project', 'shop')), [...f.localGroups('mcp:mira@bluefin.example')], f.maxGrant, f.node],
-      [['server'], false, [], '', false, false, [], 4 * HOUR, 'server'],
+      [f.nodes, f.holds('bluefin'), f.member('server', 'bluefin', 'laptop'), f.validSignIns('server', 'bluefin', 'laptop'), f.projectOrg(thing('project', 'shop')), f.peer('laptop'), f.lastToolEdit(thing('project', 'shop')), [...f.localGroups('mcp:mira@bluefin.example')], f.maxGrant, f.node],
+      [['server'], false, false, [], '', false, false, [], 4 * HOUR, 'server'],
     );
     const g = home({
-      organisations: { holds: (o) => o === 'bluefin', validSignIns: () => [{ person: 'mira@bluefin.example', groups: ['operators'] }], projectOrg: (p) => (p.name === 'shop' ? 'bluefin' : '') },
+      organisations: { holds: (o) => o === 'bluefin', member: (b, o, n) => b === 'server' && o === 'bluefin' && n === 'laptop', validSignIns: () => [{ person: 'mira@bluefin.example', groups: ['operators'] }], projectOrg: (p) => (p.name === 'shop' ? 'bluefin' : '') },
       link: { nodes: () => ['laptop', 'server'], peer: (n) => n === 'laptop' },
       toolEdits: { lastToolEdit: (p) => p.name === 'shop' },
     }).boot().facts(T0);
     assert.deepEqual(
-      [g.nodes, g.holds('bluefin'), g.validSignIns('server', 'bluefin', 'laptop').length, g.projectOrg(thing('project', 'shop')), g.peer('laptop'), g.lastToolEdit(thing('project', 'shop'))],
-      [['server', 'laptop'], true, 1, 'bluefin', true, true],
+      [g.nodes, g.holds('bluefin'), g.member('server', 'bluefin', 'laptop'), g.member('server', 'bluefin', 'vm'), g.validSignIns('server', 'bluefin', 'laptop').length, g.projectOrg(thing('project', 'shop')), g.peer('laptop'), g.lastToolEdit(thing('project', 'shop'))],
+      [['server', 'laptop'], true, true, false, 1, 'bluefin', true, true],
     );
   });
 
@@ -436,14 +436,14 @@ describe('a rule names another node only once it proved itself (node-login)', ()
     { installation: 'laptop', surfaces: [{ name: 'slack', home: 'T0BLUEFIN' }], operatorControls: true, contexts: [{ org: 'bluefin', operators: 'operators' }] },
     { projects: [{ slug: 'caldora', repos: ['Bluefin/caldora'], organisation: 'bluefin', tools: ['notes'] }], tools: [{ name: 'notes', url: 'https://notes.example/mcp', risky: false }] },
     { operators: [operator('U0OWEN')] },
-    { organisations: { holds: (o) => o === 'bluefin', validSignIns: () => [], projectOrg: (p) => (p.name === 'caldora' && (p.node ?? 'laptop') === 'laptop' ? 'bluefin' : '') }, ...(link ? { link } : {}) },
+    { organisations: { holds: (o) => o === 'bluefin', member: () => false, validSignIns: () => [], projectOrg: (p) => (p.name === 'caldora' && (p.node ?? 'laptop') === 'laptop' ? 'bluefin' : '') }, ...(link ? { link } : {}) },
   );
   const BUILDBOX = 'session:buildbox/routine:r1 call tool:notes';
   const NOT_PROVED = '`buildbox` has not proved itself here: a rule names another node only once that node has';
   const onLaptop = (op: 'allow' | 'revoke', rule: string): RuleEdit => ({ ...edit('cli', op, rule), from: 'laptop' });
   /** Whoever the hub lists as `buildbox`, a member of Bluefin by a proof that verified: its routine r1 calls laptop's notes. */
   const routineCall = (a: Authority): boolean =>
-    a.proving({ org: 'bluefin', memberUntil: T0 + HOUR, signIn: { person: 'eve@bluefin.example', groups: [] } }, 'buildbox')
+    a.proving({ org: 'bluefin', signIn: { person: 'eve@bluefin.example', groups: [] } }, 'buildbox')
       .check({ id: 'x1', from: 'buildbox', org: 'bluefin', session: { id: 'routine:r1', project: 'ops' }, act: 'call', on: tool('notes', 'laptop') }, 'link').ok;
 
   test('Scenario: A name nobody proved — Owen runs `aven allow session:buildbox/routine:r1 call tool:notes` on laptop, which never counted a buildbox: refused saying so, with the one record line of a refused change, and a node that takes the name later finds no rule waiting for it', () => {
@@ -498,12 +498,12 @@ describe('a rule names another node only once it proved itself (node-login)', ()
       { projects: [{ slug: 'shop', repos: ['Bluefin/shop'], organisation: 'bluefin', messaging: { accept: ['buildbox/ops'] } }] },
       { operators: [operator('U0OWEN')] },
       // buildbox is in the table: a member of Bluefin claimed the name and its proof verified
-      { organisations: { holds: (o) => o === 'bluefin', validSignIns: () => [], projectOrg: (p) => (p.name === 'shop' && (p.node ?? 'laptop') === 'laptop' ? 'bluefin' : '') }, link: { nodes: () => ['buildbox'], peer: () => pinned } },
+      { organisations: { holds: (o) => o === 'bluefin', member: () => false, validSignIns: () => [], projectOrg: (p) => (p.name === 'shop' && (p.node ?? 'laptop') === 'laptop' ? 'bluefin' : '') }, link: { nodes: () => ['buildbox'], peer: () => pinned } },
     );
     const a = s.boot();
     const named = (): string[] => a.table(T0).filter((r) => 'from' in r.who && r.who.from.node === 'buildbox').map((r) => formatRule(r, T0, TZ));
     const opens = (id: string): boolean =>
-      a.proving({ org: 'bluefin', memberUntil: T0 + HOUR, signIn: { person: 'eve@bluefin.example', groups: [] } }, 'buildbox')
+      a.proving({ org: 'bluefin', signIn: { person: 'eve@bluefin.example', groups: [] } }, 'buildbox')
         .check({ id, from: 'buildbox', org: 'bluefin', session: { id: 'thread:1', project: 'ops' }, act: 'open', on: { kind: 'project', name: 'shop', node: 'laptop' } }, 'link').ok;
     assert.deepEqual(named(), []);
     assert.equal(opens('x1'), false);
@@ -692,7 +692,7 @@ function realAsk(a: Ask): Ask {
 /** Block 2's facts of node `n`, as the cast has them (its sign-ins for chat people renamed). */
 function castOrganisations(n: string): Organisations {
   const f = factsOf(state0, n);
-  return { holds: f.holds, projectOrg: f.projectOrg, validSignIns: (b, o, from) => f.validSignIns(b, o, from).map((s) => ({ ...s, person: person(s.person) })) };
+  return { holds: f.holds, member: f.member, projectOrg: f.projectOrg, validSignIns: (b, o, from) => f.validSignIns(b, o, from).map((s) => ({ ...s, person: person(s.person) })) };
 }
 const castLink: Link = { nodes: () => Nodes, peer: () => false };
 const chatsOf = (sessions: string[]) =>
@@ -935,11 +935,11 @@ describe('the model\'s stories on one node, through the authority (openspec/mode
   });
 
   test('localIsLocalTest', () => {
-    // join("stray", …, "bluefin") and signIn("stray", "sam", "bluefin"): server's provider verifies Sam's sign-in on
-    // stray, so stray is a member node of Bluefin there — and names Mira, whom server knows from its own chat only.
+    // server holds an admission of stray's by Bluefin's key and Sam's sign-in on stray, so stray is a member node of Bluefin there — and names Mira, whom server knows from its own chat only.
     const cast = castOrganisations('server');
     const w = serverNode({
       ...cast,
+      member: (b, o, n) => cast.member(b, o, n) || (b === 'server' && o === 'bluefin' && n === 'stray'),
       validSignIns: (b, o, n) => [...cast.validSignIns(b, o, n), ...(b === 'server' && o === 'bluefin' && n === 'stray' ? [{ person: person('sam'), groups: ['staff'] }] : [])],
     });
     // operatorJoined

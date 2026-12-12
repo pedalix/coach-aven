@@ -13,14 +13,15 @@ projects.config.json
 # the bot's own edits of that file (CONFIG_WRITES): the history beside it
 /projects.history.jsonl
 # the node's control-plane state when the checkout is the installation directory (no AVEN_DIR): the written rules
-# and the record, requests to the running bot, joined organisations and sign-ins (refresh tokens), what other
-# nodes open to this one, and the tools' credentials. Anchored: fixtures under src/ may use the same names.
+# and the record, requests to the running bot, joined organisations, the keys of those made here, sign-ins
+# (refresh tokens), what other nodes open to this one, and the tools' credentials. Anchored: fixtures under src/ may use the same names.
 /rules.jsonl
 /record/
 /control/
 /orgs.json
+/org-keys/
 /signins/
-# the node's key, written by `aven login` when HUB_KEY_PATH names no other file
+# the node's key, written by `aven org join` when HUB_KEY_PATH names no other file
 /hub-key.json
 /catalogue.json
 /calls.json

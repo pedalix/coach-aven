@@ -787,7 +787,7 @@ describe('Storage', () => {
 const orgIdOf = async (text: string): Promise<string> => bytesToB64u(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))));
 const BLUEFIN = orgIdOf('coach-aven-org/1\nbluefin\nhttps://id.bluefin.example\naven-nodes');
 const HARBOR = orgIdOf('coach-aven-org/1\nharbor\nhttps://id.bluefin.example\naven-nodes'); // the same provider and client
-const LIED = orgIdOf('coach-aven-org/1\nbluefin\nhttps://id.eve.example\naven-nodes'); // what a lying directory gave
+const LIED = orgIdOf('coach-aven-org/1\nbluefin\nhttps://id.eve.example\naven-nodes'); // an id the others do not hold
 const boxKey = (): string => bytesToB64u(crypto.getRandomValues(new Uint8Array(32)));
 const NODES = ['server', 'vm', 'laptop', 'stray'] as const;
 type NodeName = (typeof NODES)[number];
@@ -917,7 +917,7 @@ describe('A node lists itself for each organisation it holds', () => {
     expect(listedFrames(stray, fromStray).map((f) => [f.org, f.nodes.map((n: Any) => n.name)])).toEqual([[harbor, ['stray']]]);
   });
 
-  it('A newcomer a lying directory misled: `vm` is listed under its entry’s id, and neither `server` nor `laptop` is listed to it, nor it to them', async () => {
+  it('A newcomer listed under an id of its own: `vm` is listed under it, and neither `server` nor `laptop` is listed to it, nor it to them', async () => {
     const [server, laptop, vm] = await unlisted('server', 'laptop', 'vm');
     const [bluefin, lied] = [await BLUEFIN, await LIED];
     await list(server, [bluefin]);
@@ -1174,9 +1174,7 @@ describe('Storage, with listings', () => {
   });
 });
 
-// ── OpenSpec `organisation-membership`: the hub's directory (tasks 4.1, 4.2) ───────────────────────
-const ENTRY = { name: 'bluefin', issuer: 'https://id.bluefin.example', clientId: 'aven-nodes', operators: 'aven-operators' };
-const withOrgs = (orgs: Any): string => JSON.stringify({ ...JSON.parse((env as Any).HUB_CONFIG), orgs });
+// ── The configuration and the Worker's paths: no directory of organisations ─────────────────────────
 /** A request to the Worker itself, with the configuration `cfg` (default: the test one) and no object unless `object`. */
 async function worker(path: string, o: { cfg?: string; method?: string; object?: boolean } = {}): Promise<Response> {
   const w = (await import('../src/index.js')).default as Any;
@@ -1188,14 +1186,13 @@ async function worker(path: string, o: { cfg?: string; method?: string; object?:
   return res;
 }
 
-describe('The hub’s directory serves the entries its operator wrote', () => {
-  it('Every existing configuration parses as before: no `orgs` key, nothing new in what it parses to', () => {
+describe('The hub holds no directory of organisations', () => {
+  it('Every existing configuration parses as before: nothing new in what it parses to', () => {
     const base = JSON.parse((env as Any).HUB_CONFIG);
     for (const raw of [base, { ...base, registration: 'closed' }, { ...base, limits: { allowMax: 2 } }, { ...base, reserved: { ...base.reserved, northwind: null } }, {}]) {
       expect(Object.keys(parseHubConfig(JSON.stringify(raw))).sort(), JSON.stringify(raw)).toEqual(['limits', 'registration', 'reserved']);
     }
-    // The same five shapes with made-up keys, against what the parser before `orgs` made of them (recorded by
-    // running it): the same values, the same text.
+    // The same five shapes with made-up keys, against what the parser made of them: the same values, the same text.
     const K1 = 'A'.repeat(43);
     const K2 = 'w'.repeat(43);
     const shape = { registration: 'open', reserved: { home: { sign: [{ key: K1 }] }, bluefin: { sign: [{ key: K2, notAfter: '2020-01-01T00:00:00Z' }, { key: K1.slice(0, 42) + 'E' }] }, mallory: null } };
@@ -1211,84 +1208,24 @@ describe('The hub’s directory serves the entries its operator wrote', () => {
     for (const [raw, parsed] of before) expect(JSON.stringify(parseHubConfig(JSON.stringify(raw))), JSON.stringify(raw)).toBe(parsed);
   });
 
-  it('A known organisation: `GET /orgs/bluefin` answers that entry as JSON, its defaults filled in, without waking the object', async () => {
-    const res = await worker('/orgs/bluefin', { cfg: withOrgs({ bluefin: ENTRY }) });
-    expect(res.status).toBe(200);
-    expect(res.headers.get('content-type')).toBe('application/json');
-    expect(await res.json()).toEqual({ ...ENTRY, groupsClaim: 'groups', signInHours: 12 });
-    expect(parseHubConfig(withOrgs({ bluefin: { ...ENTRY, groupsClaim: 'roles', signInHours: 4 } })).orgs?.bluefin).toMatchObject({ groupsClaim: 'roles', signInHours: 4 });
-  });
-
-  it('Nothing to list: `GET /orgs/harbor`, which the configuration does not hold, and `GET /orgs/` answer 404 with the same body', async () => {
-    const cfg = withOrgs({ bluefin: ENTRY });
-    const answers = [];
-    for (const path of ['/orgs/harbor', '/orgs/', '/orgs', '/orgs/constructor', '/orgs/bluefin/', '/orgs/BLUEFIN', '/nowhere']) {
-      const res = await worker(path, { cfg });
-      answers.push([path, res.status, await res.text()]);
-    }
-    // No request adds or changes an entry: every method but GET is an unknown path.
-    for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', 'HEAD']) {
-      const res = await worker('/orgs/bluefin', { cfg, method });
-      answers.push([`${method} /orgs/bluefin`, res.status, await res.text()]);
-    }
-    for (const a of answers) expect(a.slice(1), String(a[0])).toEqual([404, 'not found']);
-    expect(parseHubConfig(cfg).orgs, 'and the configuration is as it was').toEqual({ bluefin: { ...ENTRY, groupsClaim: 'groups', signInHours: 12 } });
-  });
-
-  it('Dot segments resolve before the directory is asked: they reach the entries it serves and nothing else', async () => {
-    const cfg = withOrgs({ bluefin: ENTRY });
-    const entry = await worker('/orgs/../orgs/bluefin', { cfg });
-    expect([entry.status, await entry.json()]).toEqual([200, { ...ENTRY, groupsClaim: 'groups', signInHours: 12 }]);
-    for (const path of ['/orgs/%2e%2e/orgs/harbor', '/orgs/..%2Fhealth', '/orgs/bluefin%2F..', '/orgs/%2e%2e', '/orgs/.']) {
-      const res = await worker(path, { cfg });
-      expect([res.status, await res.text()], path).toEqual([404, 'not found']);
-    }
-  });
-
-  it('Organisations are not installations: an installation holds the hub name `bluefin`, the configuration no organisation — 404, and it keeps connecting', async () => {
-    const first = await login('bluefin');
-    expect(first.frames.find(hello)).toBeDefined();
-    const res = await worker('/orgs/bluefin');
-    expect([res.status, await res.text()]).toEqual([404, 'not found']);
-    const again = await login('bluefin');
-    expect(again.frames.find(hello)).toBeDefined();
-    // The same with a directory that holds other organisations, not `bluefin`.
-    const HARBOR_ENTRY = { name: 'harbor', issuer: 'https://id.harbor.example', clientId: 'aven-nodes', operators: 'aven-operators' };
-    const cfg = withOrgs({ harbor: HARBOR_ENTRY });
-    expect((await worker('/orgs/harbor', { cfg })).status).toBe(200);
-    const other = await worker('/orgs/bluefin', { cfg });
-    expect([other.status, await other.text()]).toEqual([404, 'not found']);
-    await withConfig(JSON.parse(cfg), async () => {
-      const under = await login('bluefin');
-      expect(under.frames.find(hello)).toBeDefined();
-    });
-  });
-
-  it('A bad entry: `orgs.bluefin` with an `http` issuer — no connection admitted, an error naming the entry logged, the health check failing', async () => {
-    const bad = { ...JSON.parse((env as Any).HUB_CONFIG), orgs: { bluefin: { ...ENTRY, issuer: 'http://id.bluefin.example' } } };
-    expect(() => parseHubConfig(JSON.stringify(bad))).toThrow(/orgs\.bluefin: .*`issuer`/);
-    const lines: Any[] = [];
-    const spy = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void lines.push(JSON.parse(String(a[0]))));
+  it('A configuration that carries `orgs` is refused like any other unknown key, and the health check fails on it', async () => {
+    const base = JSON.parse((env as Any).HUB_CONFIG);
+    const cfg = JSON.stringify({ ...base, orgs: { bluefin: { name: 'bluefin' } } });
+    expect(() => parseHubConfig(cfg)).toThrow('HUB_CONFIG: unknown key "orgs" in the configuration');
+    expect(() => parseHubConfig(JSON.stringify({ ...base, orgs: {}, registraton: 'closed' }))).toThrow('HUB_CONFIG: unknown keys "orgs", "registraton" in the configuration');
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
-      expect((await worker('/health', { cfg: JSON.stringify(bad) })).status).toBe(503);
-      expect((await worker('/orgs/bluefin', { cfg: JSON.stringify(bad) })).status, 'a directory that does not parse serves nothing').toBe(503);
+      expect((await worker('/health', { cfg })).status).toBe(503);
     } finally {
       spy.mockRestore();
     }
-    expect(lines[0]).toMatchObject({ event: 'hub.config.invalid', error: expect.stringMatching(/orgs\.bluefin/) });
-    await withConfig(bad, async () => {
-      const c = await login('home');
-      expect(await waitClosed(c)).toEqual({ code: 4003, reason: 'bad config' });
-    });
   });
 
-  it('An entry is validated as a node validates one: a misspelt field, a word of the rules, an entry filed under another name', () => {
-    const { operators, ...rest } = ENTRY;
-    expect(() => parseHubConfig(withOrgs({ bluefin: { ...rest, operator: operators } }))).toThrow(/orgs\.bluefin: .*`operator`.*`operators`/);
-    expect(() => parseHubConfig(withOrgs({ session: { ...ENTRY, name: 'session' } }))).toThrow(/orgs\.session: .*begins a rule's text form/);
-    expect(() => parseHubConfig(withOrgs({ harbor: ENTRY }))).toThrow(/orgs\.harbor holds the entry of "bluefin"/);
-    expect(() => parseHubConfig(withOrgs([ENTRY]))).toThrow(/orgs must be an object/);
-    expect(parseHubConfig(withOrgs({})).orgs).toEqual({});
+  it('`GET /orgs/<name>` is the 404 every unknown path gets, whatever the configuration, and wakes no object', async () => {
+    for (const path of ['/orgs/bluefin', '/orgs/harbor', '/orgs/', '/orgs', '/orgs/../orgs/bluefin', '/nowhere']) {
+      const res = await worker(path);
+      expect([path, res.status, await res.text()]).toEqual([path, 404, 'not found']);
+    }
   });
 });
 
@@ -1512,22 +1449,20 @@ describe('The authorization code comes back to the node', () => {
   });
 });
 
-// ── docs/hub.md: the `HUB_CONFIG` the page documents (OpenSpec `organisation-membership` 4.5) ──────────────────────
-// The page's example with a directory is what an operator pastes into the secret: it must be a configuration this hub
-// runs, whose directory serves the entry it names and no other. Read as text through Vite's `?raw` (workerd has no
-// file system); the `as string` keeps TypeScript from resolving a Markdown module, and is gone before Vite sees it.
+// ── docs/hub.md: the `HUB_CONFIG` the page documents ──────────────────────────────────────────────
+// The page's example is what an operator pastes into the secret: it must be a configuration this hub runs. Read as text
+// through Vite's `?raw` (workerd has no file system); the `as string` keeps TypeScript from resolving a Markdown module,
+// and is gone before Vite sees it.
 describe('The configuration docs/hub.md documents', () => {
-  it('Its directory example parses, passes the health check, and `GET /orgs/bluefin` serves the entry it names with its defaults', async () => {
+  it('Every JSON example with a `registration` parses and passes the health check', async () => {
     const page = ((await import('../../docs/hub.md?raw' as string)) as { default: string }).default;
-    const examples = [...page.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1]!).filter((j) => j.includes('"orgs"'));
-    expect(examples, 'one documented HUB_CONFIG with a directory').toHaveLength(1);
-    const cfg = examples[0]!;
-    const entry = parseHubConfig(cfg).orgs?.bluefin;
-    expect(entry).toMatchObject({ name: 'bluefin', groupsClaim: 'groups', signInHours: 12 });
-    expect((await worker('/health', { cfg })).status).toBe(200);
-    const res = await worker('/orgs/bluefin', { cfg });
-    expect([res.status, await res.json()]).toEqual([200, entry]);
-    const other = await worker('/orgs/harbor', { cfg });
-    expect([other.status, await other.text()]).toEqual([404, 'not found']);
+    const examples = [...page.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1]!).filter((j) => j.includes('"registration"'));
+    expect(examples.length, 'a documented HUB_CONFIG').toBeGreaterThan(0);
+    for (const example of examples) {
+      // The placeholders an operator fills in with `orch hub keygen`'s output.
+      const cfg = example.replace(/<[^>"]*>/g, 'A'.repeat(43));
+      expect(() => parseHubConfig(cfg)).not.toThrow();
+      expect((await worker('/health', { cfg })).status).toBe(200);
+    }
   });
 });

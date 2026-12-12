@@ -115,7 +115,9 @@ export interface Facts {
   projectOrg(project: Thing): string;
   /** hasCtx(node, o): this node holds the organisation. */
   holds(org: string): boolean;
-  /** validSignIns(b, o, n): the sign-ins node `b` verifies for node `n` in organisation `o` (for another node `b`: what it told this one). */
+  /** accepts(b, o, n), in an organisation: `n` is a member node of `b`'s organisation `o` — admitted with its key, and not removed as far as `b` knows. */
+  member(b: string, org: string, n: string): boolean;
+  /** validSignIns(b, o, n): the sign-ins node `b` verifies for node `n` in organisation `o` (for another node `b`: what it told this one). They name people; they make no node a member. */
   validSignIns(b: string, org: string, n: string): readonly SignIn[];
   /** cfg.plugged: the names of the tools plugged into a project. */
   plugged(project: Thing): ReadonlySet<string>;
@@ -172,7 +174,7 @@ export const owns = (p: string, x: Thing, f: Facts): boolean =>
 
 // accepts: `n` is a member node of `b`'s organisation `o`; not in the model: in no organisation's name, a pinned peer of this node
 export const accepts = (b: string, o: string, n: string, f: Facts): boolean =>
-  o === '' ? b === f.node && f.peer(n) : f.validSignIns(b, o, n).length > 0;
+  o === '' ? b === f.node && f.peer(n) : f.member(b, o, n);
 
 // proves
 export const proves = (b: string, o: string, n: string, p: string, f: Facts): boolean =>

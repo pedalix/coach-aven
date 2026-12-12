@@ -59,6 +59,7 @@ function factsOf(reg: ProjectsRegistry, state: RuleState, n: NodeSettings, now =
     owner: (s) => SESSIONS[s.name]?.owner ?? '',
     projectOrg: () => '',
     holds: () => false,
+    member: () => false,
     validSignIns: () => [],
     plugged: (p) => {
       const c = reg.projects.find((x) => x.slug === p.name);
@@ -169,11 +170,19 @@ describe('derive (task 2.1): an organisation the node holds', () => {
     const f = factsOf(reg, state, n, T0, {
       nodes: ['vm', 'server'],
       holds: (o) => o === 'bluefin',
+      member: (b, o, from) => b === 'vm' && o === 'bluefin' && from === 'server',
       validSignIns: (b, o, from) => (b === 'vm' && o === 'bluefin' && from === 'server' ? [{ person: 'mira@bluefin.example', groups: ['aven-operators'] }] : []),
     });
     const mira = (act: Ask['act'], on: Thing): Ask => ({ id: 'm', from: 'server', org: 'bluefin', person: 'mira@bluefin.example', act, on });
     assert.equal(byOf(allowed(mira('see', thing('context', 'bluefin')), rules, f)), 'bluefin:group:aven-operators see context:bluefin');
     assert.equal(allowed(mira('change', thing('context', 'bluefin')), rules, f).ok, false, 'changing it is a rule vm\'s operators write');
+  });
+
+  test('an organisation whose entry names no provider has no operators group: it gets no derived rule, and the node still holds it', () => {
+    const none = node({ installation: 'vm', contexts: [{ org: 'bluefin' }, { org: 'harbor', operators: 'aven-operators' }] });
+    const texts = derivedTexts(reg, stateWith(), none);
+    assert.ok(texts.includes('harbor:group:aven-operators see context:harbor'));
+    assert.deepEqual(texts.filter((t) => t.includes('context:bluefin')), []);
   });
 
   test('Scenario: Revoked like any derived rule', () => {
@@ -776,6 +785,7 @@ describe('rules [<what>] (task 4.4): the listing', () => {
     owner: (s) => (s.name === S6 ? 'slack:U0SAM' : NO_SUCH_SESSION),
     projectOrg: (p) => ({ caldora: 'bluefin', harborsite: 'harbor' })[p.name] ?? '',
     holds: (o) => o === 'bluefin' || o === 'harbor',
+    member: (b, o, from) => b === 'laptop' && o === 'bluefin' && from === 'server',
     validSignIns: (b, o, from) => (b === 'laptop' && o === 'bluefin' && from === 'server' ? [{ person: 'mira@bluefin.example', groups: ['operators'] }] : []),
   });
 

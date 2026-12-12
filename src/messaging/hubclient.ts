@@ -206,8 +206,9 @@ export class HubClient implements PeerTransport {
     if (this.authed) this.sendAllow('reload');
   }
   /**
-   * The node's organisations changed (`aven login`/`logout` told the bot, or a reload read them): list it
-   * again, or withdraw its listing, and let the allow list follow. Not connected: the next `hello` does.
+   * The node's organisations changed (a verb of `aven org` told the bot, a reload read them, or an entry named this
+   * node as removed): list it again, or withdraw its listing, and let the allow list follow. Not connected: the next
+   * `hello` does.
    */
   refreshListing(): void {
     if (!this.authed) return;
@@ -460,14 +461,14 @@ export class HubClient implements PeerTransport {
   }
 
   /**
-   * The ids of the organisations the node holds, with its box key (D5): the whole set, sent when it differs
-   * from the last on this connection. A node that never listed itself and holds none sends nothing (today's
+   * The ids of the organisations the node holds and was not removed from, with its box key (D5): the whole set, sent
+   * when it differs from the last on this connection. A node that never listed itself and holds none sends nothing (today's
    * frames); one that left its last organisation withdraws its listing, also after a restart.
    */
   private sendListing(): void {
     const link = this.o.link;
     if (!link) return;
-    const orgs = [...link.known().held].sort();
+    const orgs = [...link.listing()].sort();
     const json = JSON.stringify(orgs);
     if (json === this.sentListing || (this.sentListing === undefined && !orgs.length && !link.lastListing().length)) return;
     this.sentListing = json;
@@ -479,7 +480,7 @@ export class HubClient implements PeerTransport {
     this.online = [...online];
     this.removed = [...removed];
     for (const h of this.presenceHooks) h({ online: [...online], removed: [...removed] });
-    if (this.inOrg()) this.o.link!.presence(online);
+    if (this.inOrg()) this.o.link!.presence();
   }
 
   private settleDirect(id: string, outcome: SendOutcome): void {

@@ -55,7 +55,7 @@ export interface MessagingRuntime {
   recover(recovering: Map<string, Promise<void>>): void;
   /** `/aven reload`: re-read hub.peers.json and the acceptance of open tasks; what changed, in words. */
   reload(): string[];
-  /** The node's organisations changed (the plane read them again): list it again, or withdraw its listing, at the hub. */
+  /** The node's organisations changed (the plane read them again): the listing at the hub follows, and a new entry goes to the nodes listed with this one. */
   orgsChanged(): void;
   /** `/aven asks` (D17), for the commands. */
   asks: { enabled(): boolean; list(): string; transcript(taskId: string): string; cancel(taskId: string, by: string): string };
@@ -216,7 +216,7 @@ export function messagingRuntime(o: {
       return [...notes, ...(ref.current?.reload() ?? [])];
     },
     orgsChanged() {
-      hub?.refreshListing();
+      o.link?.orgsChanged();
     },
     endpoint: () => endpoint,
     stop() {

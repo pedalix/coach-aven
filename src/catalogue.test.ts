@@ -33,8 +33,8 @@ import { memoryStore, type PeerTransport } from './messaging/transport.js';
 import { createToolServer, notReachable } from './toolserve.js';
 import type { NodeToolDeps } from './nodetools.js';
 import { groupsAt } from './fixtures/model/cast.js';
-import { MIN, T0, entryFor, join as joinOrg, listing, machine, signIn, type Machine } from './fixtures/messaging/nodes.js';
-import { contextsOf, machineKeys, proofOfMachine } from './fixtures/messaging/nodelinks.js';
+import { MIN, T0, orgFor, join as joinOrg, listing, machine, signIn, type Machine } from './fixtures/messaging/nodes.js';
+import { contextsOf, machineKeys, proofOfMachine, takeEntryOf } from './fixtures/messaging/nodelinks.js';
 
 // ── over a fake question ─────────────────────────────────────────────────────────────────────────
 
@@ -227,7 +227,7 @@ function node(m: Machine, mesh: LocalNodes, dir: string, reg: RegistryRef, rules
     journal.allow({ ...r, since: T0, by: MIRA }, `rule-${text}`);
   }
   // As the plane builds them: the link reads the authority late, the authority the link's nodes and the node's organisations.
-  const link: NodeLink = createNodeLink({ node: m.name, state: store, contexts: () => contextsOf(m), authority: () => authority, keysOf: machineKeys, proofOf: proofOfMachine(m), clock: () => NOW, alert: () => {} });
+  const link: NodeLink = createNodeLink({ node: m.name, state: store, contexts: () => contextsOf(m), authority: () => authority, takeEntry: takeEntryOf(m), keysOf: machineKeys, proofOf: proofOfMachine(m), clock: () => NOW, alert: () => {} });
   const authority: Authority = createAuthority({
     settings: { installation: m.name, surfaces: [{ name: 'slack' }], operatorControls: false, contexts: Object.keys(m.orgs).map((org) => ({ org, operators: 'operators', since: 0 })) },
     registry: () => reg.current, state: store, journal, record: new RecordLog(join(dir, 'record')), clock: () => NOW, tz: 'UTC',
@@ -241,7 +241,7 @@ function node(m: Machine, mesh: LocalNodes, dir: string, reg: RegistryRef, rules
   const svc = createMessaging({
     installation: m.name, store, reg, home: () => undefined, peers, engine: {} as MessagingEngine, local, hub: viaHubClient(m, link, local, peers),
     shadow: shadowDriver({ dir: join(dir, 'shadow') }), platform: 'slack', driverFor: () => undefined, now: () => new Date(NOW),
-    nodes: memberNodes({ link, state: store, contexts: () => contextsOf(m), node: m.name, clock: () => NOW, functions: async (t) => (t.name === 'monitoring' ? ERROR_RATE : []) }),
+    nodes: memberNodes({ link, state: store, contexts: () => contextsOf(m), node: m.name, functions: async (t) => (t.name === 'monitoring' ? ERROR_RATE : []) }),
   });
   local.onWire(async (wire) => {
     const r = await link.inbound(wire);
@@ -278,8 +278,9 @@ function vmFiles(dir: string) {
  */
 async function story(o: { vmPinsServer?: boolean } = {}) {
   const [laptop, server, vmm] = [machine('laptop'), machine('server'), machine('vm')];
-  const bluefin = await joinOrg(server, entryFor('bluefin', 'idpBluefin'));
-  await joinOrg(laptop, entryFor('bluefin', 'idpBluefin'));
+  const bluefin = orgFor('bluefin', 'idpBluefin');
+  joinOrg(server, bluefin);
+  joinOrg(laptop, bluefin);
   await signIn(server, 'bluefin', 'mira', T0, groupsAt('idpBluefin', 'mira'));
   await signIn(laptop, 'bluefin', 'owen', T0, groupsAt('idpBluefin', 'owen'));
   const mesh: LocalNodes = new Map();
@@ -291,17 +292,17 @@ async function story(o: { vmPinsServer?: boolean } = {}) {
   ]);
   const l = node(laptop, mesh, fresh('laptop'), registry([{ slug: 'caldora', organisation: 'bluefin', repos: ['Bluefin/caldora'] }]));
   // join("vm", "owen", "bluefin", false, "idpBluefin")
-  await joinOrg(vmm, entryFor('bluefin', 'idpBluefin'));
+  joinOrg(vmm, bluefin);
   const owen = await signIn(vmm, 'bluefin', 'owen', T0 + MIN, groupsAt('idpBluefin', 'owen'));
   const vdir = fresh('vm');
   const files = vmFiles(vdir);
   const pins: Peers = o.vmPinsServer ? { server: [{ sign: server.keys.signing.public, box: server.keys.encryption.public }] } : {};
   const v = node(vmm, mesh, vdir, files.reg, [], pins);
   const listed = [listing(laptop, T0), listing(server, T0), listing(vmm, T0 + MIN)];
-  for (const n of [l, s, v]) n.link.listed({ org: bluefin, nodes: listed });
+  for (const n of [l, s, v]) n.link.listed({ org: bluefin.id, nodes: listed });
   // Each node counts each other one: vm counts server and laptop only once their answers to its introductions are back.
   const all = [l, s, v];
-  await until(() => all.every((n) => all.every((x) => x === n || isMember(n.store.linkNodes(), x.m.name, bluefin, NOW))), 'every node counts every other one');
+  await until(() => all.every((n) => all.every((x) => x === n || isMember(n.store.linkNodes(), x.m.name, bluefin))), 'every node counts every other one');
   return { bluefin, s, l, v, vdir, files, owen: owen.person, mesh };
 }
 
@@ -320,9 +321,9 @@ function vmSide(w: Awaited<ReturnType<typeof story>>, waitMs?: number) {
 test('newMachineTest', async () => {
   // join("vm", "owen", "bluefin", false, "idpBluefin"), and its expectation
   const w = await story();
-  assert.equal(w.v.m.pins.find((e) => e.name === 'bluefin')?.issuer, entryFor('bluefin', 'idpBluefin').issuer, 'pinOf("vm", "bluefin") == "idpBluefin"');
-  assert.ok(isMember(w.s.store.linkNodes(), 'vm', w.bluefin, NOW), 'accepts("server", "bluefin", "vm")');
-  assert.ok(isMember(w.l.store.linkNodes(), 'vm', w.bluefin, NOW), 'accepts("laptop", "bluefin", "vm")');
+  assert.equal(w.v.m.orgs.bluefin?.entry.issuer, w.bluefin.entry.issuer, 'pinOf("vm", "bluefin") == "idpBluefin"');
+  assert.ok(isMember(w.s.store.linkNodes(), 'vm', w.bluefin), 'accepts("server", "bluefin", "vm")');
+  assert.ok(isMember(w.l.store.linkNodes(), 'vm', w.bluefin), 'accepts("laptop", "bluefin", "vm")');
 
   // askAs("vm", "owen", "", Change, AProject("clientsite"), AddTool("monitoring")): on vm's own command line
   const side = vmSide(w);

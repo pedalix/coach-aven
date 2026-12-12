@@ -16,9 +16,10 @@
  * anything at all.
  *
  * Half of the traces only walk the machine: every state in them is one the model reaches. In the
- * other half (`seeded`), between the machine's steps, a rule or a sign-in is put straight into the
- * state: a rule on a whole node, one that has ended, one for another organisation than its thing's,
- * a sign-in on a second node. The machine writes such rules rarely or never (`fits` refuses some of
+ * other half (`seeded`), between the machine's steps, a rule, a sign-in or an admission is put
+ * straight into the state, or what a node's entry says is changed: a rule on a whole node, one that
+ * has ended, one for another organisation than its thing's, a sign-in on a second node, a node
+ * removed where only one other heard it. The machine writes such rules rarely or never (`fits` refuses some of
  * them), so those states need not be reachable. There the check is compared as a function, clause by
  * clause: that is what catches a clause the reachable states never exercise.
  *
@@ -34,7 +35,7 @@ module oracle {
     open: Set[(Project, Tool)]                                 // the model's `available`: what a project could plug in
   }
   var probe: Probe
-  /// This trace also puts rules and sign-ins straight into the state.
+  /// This trace also puts rules, sign-ins, admissions and entries straight into the state.
   var seeded: bool
 
   pure val nothing: Ask = { id: -1, from: "", to: "", org: "", person: "", session: "", act: See, on: ANode(""),
@@ -50,7 +51,8 @@ module oracle {
     }
   }
 
-  /// Not a step of the machine: a rule, a sign-in or both, put straight into the state.
+  /// Not a step of the machine: a rule, a sign-in, both, an admission, or another entry on one node,
+  /// put straight into the state.
   action seed = {
     nondet n = Nodes.oneOf()
     nondet p = People.oneOf()
@@ -86,10 +88,23 @@ module oracle {
     nondet spr = Providers.oneOf()
     nondet sgs = Groups.powerset().oneOf()
     nondet sd = Set(0, 1, 2, Forever).oneOf()
-    nondet what = Set(0, 1, 2).oneOf()
+    nondet what = 0.to(6).oneOf()
+    nondet en = Nodes.oneOf()
+    nondet eo = Orgs.oneOf()
+    nondet epr = Providers.union(Set("")).oneOf()
+    nondet gone = Nodes.oneOf()
+    val k = if (hasCtx(en, eo)) pinOf(en, eo) else realKey.get(eo)
+    // another provider, or one more node removed, or the node in (it holds the organisation from now on)
+    val e: Entry = if (hasCtx(en, eo))
+        (if (what == 5) { ...entryOf(en, eo), provider: epr } else { ...entryOf(en, eo), removed: Set(gone) })
+      else { name: eo, key: k, number: 1, provider: epr, removed: Set() }
     all {
-      cfg' = if (what != 1) { ...cfg, rules: cfg.rules.union(Set(r)) } else cfg,
-      live' = if (what != 0) { ...live, signIns: live.signIns.union(Set({ provider: spr, person: sp, groups: sgs, node: sn, until: now + sd })) }
+      cfg' = if (what == 0 or what == 2) { ...cfg, rules: cfg.rules.union(Set(r)) }
+             else if (what >= 5) { ...cfg, pins: cfg.pins.setBy(en, m => m.put(eo, e)) }
+             else cfg,
+      signed' = if (what == 3 or what == 4) { ...signed, admissions: signed.admissions.union(Set({ key: k, node: sn })) }
+                else signed,
+      live' = if (what == 1 or what == 2 or what == 3) { ...live, signIns: live.signIns.union(Set({ provider: spr, person: sp, groups: sgs, node: sn, until: now + sd })) }
               else live,
       hist' = hist, hub' = hub, idp' = idp, now' = now,
     }

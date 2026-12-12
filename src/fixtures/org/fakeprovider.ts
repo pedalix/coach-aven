@@ -8,7 +8,7 @@
 // is the provider of a round trip, for `src/oidc.ts` and `src/org/node.ts`: the node's real HTTP client talks to it,
 // the test's "browser" follows its redirect to the node's loopback listener, and its switches stand for what an
 // organisation does at its provider: disable a person, refuse a refresh, renew without an ID token, be unreachable,
-// or sign tokens that a node must refuse (`claims`). Everything it issued is kept in `issued`, so that a test can show that no code, token or
+// sign tokens that a node must refuse, or leave out `auth_time` as Cloudflare Access does (`claims`). Everything it issued is kept in `issued`, so that a test can show that no code, token or
 // refresh token reaches a log line.
 //
 // It is a test fixture, and it refuses to listen on anything but a loopback address. By hand, for a smoke run:
@@ -16,8 +16,8 @@
 //   node --import tsx src/fixtures/org/fakeprovider.ts --port 8443 --issuer-path /bluefin \
 //     --person owen@bluefin.example:staff,operators --person mira@bluefin.example:staff --ca-file /tmp/fake-ca.pem
 //
-// prints the organisation's entry (the six fields of `src/org/entry.ts`) as one JSON line on start; a node that
-// signs in against it needs `NODE_EXTRA_CA_CERTS` set to the certificate file, and a browser has to accept the
+// prints what an entry says of a provider (the five fields of `src/org/entry.ts`, the flags of `aven org provider`)
+// as one JSON line on start; a node that signs in against it needs `NODE_EXTRA_CA_CERTS` set to the certificate file, and a browser has to accept the
 // certificate once. The first `--person` is the one the authorization endpoint signs in, unless the browser's
 // address names another with `&login_hint=<e-mail>`.
 import { createHash, randomBytes } from 'node:crypto';
@@ -26,7 +26,8 @@ import { createServer, request, type Server } from 'node:https';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { parseOrgEntry, type OrgEntry } from '../../org/entry.js';
+import { PROVIDER_FIELDS, type OrgProvider, type ProvidedEntry } from '../../org/entry.js';
+import { providerAt, testOrg, type TestOrg } from './orgs.js';
 import { jws, newKey } from './provider.js';
 import { selfSigned } from './selfsigned.js';
 
@@ -44,7 +45,7 @@ export interface FakeProviderOptions {
   host?: string;
   /** The issuer's path on the server, `/bluefin` say; the default is `/` + the entry's name. */
   issuerPath?: string;
-  /** The entry's fields; `name` defaults to the issuer path's last segment, else `bluefin`. */
+  /** The organisation's name and the entry's provider fields; `name` defaults to the issuer path's last segment, else `bluefin`. */
   name?: string;
   clientId?: string;
   operators?: string;
@@ -58,8 +59,12 @@ export interface FakeProviderOptions {
 
 export interface FakeIdp {
   issuer: string;
-  /** The organisation's entry: the six fields, defaults filled in. */
-  entry: OrgEntry;
+  /** What an entry says of it: the five fields, defaults filled in. */
+  provider: OrgProvider;
+  /** An organisation whose entry names it, its key with it: to admit nodes, remove them, sign the next entry. */
+  org: TestOrg;
+  /** That organisation's first entry. */
+  entry: ProvidedEntry;
   /** The TLS certificate (PEM), its own authority. */
   ca: string;
   /** A `fetch` that trusts the certificate, for loopback addresses only; plain `http` goes to the global one. */
@@ -147,10 +152,12 @@ export async function startFakeProvider(opts: FakeProviderOptions): Promise<Fake
   });
   const port = (server.address() as { port: number }).port;
   const issuer = `https://${host.includes(':') ? `[${host}]` : host}:${port}${path}`;
-  const entry = parseOrgEntry({
-    name, issuer, clientId: opts.clientId ?? 'aven-nodes', operators: opts.operators ?? 'operators',
-    groupsClaim: opts.groupsClaim ?? 'groups', signInHours: opts.signInHours ?? 12,
+  const provider = providerAt(issuer, {
+    ...(opts.clientId !== undefined ? { clientId: opts.clientId } : {}), ...(opts.operators !== undefined ? { operators: opts.operators } : {}),
+    ...(opts.groupsClaim !== undefined ? { groupsClaim: opts.groupsClaim } : {}), ...(opts.signInHours !== undefined ? { signInHours: opts.signInHours } : {}),
   });
+  const org = testOrg(name, provider);
+  const entry = org.entry as ProvidedEntry;
 
   const idToken = (email: string, authTime: number, nonce?: string): string => {
     const p = people.get(email)!;
@@ -253,6 +260,8 @@ export async function startFakeProvider(opts: FakeProviderOptions): Promise<Fake
   const trusted = trustingFetch(tls.cert);
   const idp: FakeIdp = {
     issuer,
+    provider,
+    org,
     entry,
     ca: tls.cert,
     fetch: trusted,
@@ -331,8 +340,8 @@ async function main(argv: string[]): Promise<void> {
     writeFileSync(values['ca-file'], idp.ca);
     process.stderr.write(`The certificate is in ${values['ca-file']}: start the node with NODE_EXTRA_CA_CERTS=${values['ca-file']}.\n`);
   } else process.stderr.write(`The certificate (give a node NODE_EXTRA_CA_CERTS with it, or start with --ca-file <path>):\n${idp.ca}`);
-  // the entry is the last thing said: whoever reads the line finds the certificate written and a stop handled
-  process.stdout.write(`${JSON.stringify(idp.entry)}\n`);
+  // the provider is the last thing said: whoever reads the line finds the certificate written and a stop handled
+  process.stdout.write(`${JSON.stringify(idp.provider, [...PROVIDER_FIELDS])}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -13,8 +13,8 @@
  * A thing's owner needs no rule and writes its rules. A rule on a container covers what is in it.
  * A node's operators write the rules of everything on their node, a session included: to do
  * anything in somebody's session they first write a rule that the session's owner can read.
- * The hub carries asks between nodes and tells a newcomer which provider stands behind an
- * organisation's name. It can change none of the three nouns.
+ * The hub carries asks between nodes. It can change none of the three nouns, and nobody asks it
+ * who belongs to an organisation: an organisation is a key, and what was signed with it says so.
  *
  * Everything else is one of these:
  *
@@ -27,9 +27,9 @@
  *
  * WHAT THIS FILE IS FOR. `allowed` is THE check. Every other guard is a requirement of one of the
  * blocks. The invariants are the sentences of docs/vision.md that must survive the adversaries
- * modelled here: a hub that lies about a provider, replays and forges; a provider run by an
- * attacker; a member node that asserts what it likes; a person who signs in on the wrong machine;
- * the clock. Remove a guard and a story in stories.qnt fails (README.md has the table).
+ * modelled here: a hub that replays, forges and withholds; an organisation of the same name with
+ * an attacker's key, and a provider she runs; a member node that asserts what it likes; a person
+ * who signs in on the wrong machine; the clock. Remove a guard and a story in stories.qnt fails (README.md has the table).
  *
  * WHAT IT IS NOT: a proof about the code. It checks the design, on a small cast, to a bounded
  * depth. Sessions exist from the start; one of them, a routine's, has no owner. Opening one is
@@ -41,6 +41,7 @@ module aven {
   type Node = str
   type Person = str
   type Org = str
+  type Key = str
   type Provider = str
   type Group = str
   type Tool = str
@@ -49,22 +50,25 @@ module aven {
 
   pure val Nodes: Set[Node] = Set("laptop", "server", "vm", "stray")
   pure val People: Set[Person] = Set("owen", "mira", "sam", "eve")
+  /// Names of organisations. A name is not an organisation: its key is. Anybody may make a key and
+  /// call it `bluefin`.
   pure val Orgs: Set[Org] = Set("bluefin", "harbor")
+  pure val Keys: Set[Key] = Set("keyBluefin", "keyHarbor", "keyNew", "keyEve")
   pure val Providers: Set[Provider] = Set("idpBluefin", "idpHarbor", "idpEve")
   pure val Groups: Set[Group] = Set("staff", "support", "operators")
   pure val Tools: Set[Tool] = Set("monitoring", "orders", "notes")
   pure val Projects: Set[Project] = Set("caldora", "shop", "harborsite", "clientsite")
   pure val Sessions: Set[Session] = Set("s1", "s2", "s3", "s4", "s5", "s6", "s7")
 
-  /// How long a sign-in is good for. The only clock a removal has to wait for.
+  /// How long a sign-in is good for. The only clock the removal of a person has to wait for.
   pure val L = 3
   /// The longest a rule for one session (a grant) may last.
   pure val MaxGrant = 2
   pure val MaxTime = 7
   pure val Forever = 1000
 
-  /// The provider that really stands behind a name. The hub's directory may say otherwise.
-  pure val realProvider: Org -> Provider = Map("bluefin" -> "idpBluefin", "harbor" -> "idpHarbor")
+  /// The key people mean when they say a name.
+  pure val realKey: Org -> Key = Map("bluefin" -> "keyBluefin", "harbor" -> "keyHarbor")
 
   /// The accounts each provider has. idpEve is run by an attacker: it confirms anybody.
   pure val accounts0: Provider -> Set[Person] = Map(
@@ -72,6 +76,9 @@ module aven {
     "idpHarbor" -> Set("owen", "eve"),
     "idpEve" -> People
   )
+
+  /// No provider (""), no accounts.
+  pure def accountsOf(pr: Provider): Set[Person] = if (Providers.contains(pr)) accounts0.get(pr) else Set()
 
   /// The groups a provider puts a person in. The attacker's provider says what suits her.
   pure def groupsAt(pr: Provider, p: Person): Set[Group] =
@@ -122,7 +129,7 @@ module aven {
   /// WHO a rule names: people, or sessions.
   type Who =
     | Local(Person)            // a person the node knows from its own machine or its own chat
-    | Member((Org, Person))    // a person, confirmed by the organisation's provider
+    | Member((Org, Person))    // a person, confirmed by the organisation's provider, if it has one
     | InGroup((Org, Group))    // anybody the organisation's provider puts in the group
     | From(Thing)              // the sessions that run in that thing: one session, a project's, a node's
     | NodesOf(Org)             // whatever another node of the organisation asks, for whomever it says
@@ -197,19 +204,30 @@ module aven {
 
   // ================================================================ the state
 
+  /// What an organisation says it is now: ONE document, signed with its key. Every change is the
+  /// next number. It may name a provider ("" for none) and it names the nodes that were removed.
+  type Entry = { name: Org, key: Key, number: int, provider: Provider, removed: Set[Node] }
+  /// The organisation's word that a node is in. It names the node, has no end, and is no secret.
+  type Admission = { key: Key, node: Node }
+  /// What was signed with the organisations' keys, and the node each key is kept on. A signature
+  /// cannot be taken back: an old entry stays a signed one. Every node sees every admission at
+  /// once; an entry counts on a node only from the moment the node hears it.
+  type Signed = { keptOn: Key -> Node, entries: Set[Entry], admissions: Set[Admission] }
+
   /// What a provider signs when a person signs in on a node: who, in which groups, on which node's key, until when.
   type SignIn = { provider: Provider, person: Person, groups: Set[Group], node: Node, until: int }
   type Via = Here | Chat | Link
   /// What a node did, and what it wrote down about it.
   type Done = {
     n: int, ask: Ask, via: Via, at: int, shown: Set[Project], before: Set[Tool], seq: int, wrote: Set[Rule],
-    pins: Org -> Provider, hostPins: Org -> Provider   // what the deciding and the asking node had pinned then
+    pins: Org -> Entry, hostPins: Org -> Entry   // what the deciding and the asking node held then
   }
 
   type Idp = { enabled: Provider -> Set[Person], disabledAt: Provider -> (Person -> int) }
-  type Hub = { directory: Org -> Provider, sent: Set[Ask], forged: Set[Ask] }
+  type Hub = { sent: Set[Ask], forged: Set[Ask] }
   type Cfg = {
-    pins: Node -> (Org -> Provider),   // a node's organisation contexts: name -> the provider it pinned
+    pins: Node -> (Org -> Entry),      // a node's organisation contexts: name -> the newest entry it heard;
+                                       // the entry's key is the pin and stays, the rest follows the newest
     rules: Set[Rule],                  // every node's rules (a rule is kept by the node of its thing)
     plugged: Project -> Set[Tool],     // the tools plugged into a project: what its sessions can reach at all
     version: Node -> int
@@ -217,14 +235,18 @@ module aven {
   type Live = { signIns: Set[SignIn], seen: Node -> Set[int], nextId: int }
   /// What really happened. Only the invariants read it.
   type Hist = {
-    done: Set[Done], rulesEver: Set[Rule], everPlugged: Project -> Set[Tool], honestJoins: Set[(Node, Org)],
+    done: Set[Done], rulesEver: Set[Rule], everPlugged: Project -> Set[Tool],
+    joined: (Node, Org) -> Key,        // the key a node pinned when it joined
     pinnedAt: (Node, Org) -> int,      // when a node made the pin it holds now
-    left: Set[(Node, Org)]             // the organisations a node has left
+    left: Set[(Node, Org)],            // the organisations a node has left
+    madeOn: Key -> Node,               // the node an organisation's key was made on
+    signers: Set[(Key, Node, Person)]  // who signed with a key, and where
   }
 
   var now: int
   var idp: Idp
   var hub: Hub
+  var signed: Signed
   var cfg: Cfg
   var live: Live
   var hist: Hist
@@ -232,16 +254,26 @@ module aven {
   // ================================================================ who is who [block 2]
 
   def hasCtx(b: Node, o: Org): bool = Nodes.contains(b) and cfg.pins.get(b).keys().contains(o)
-  def pinOf(b: Node, o: Org): Provider = cfg.pins.get(b).get(o)
+  def entryOf(b: Node, o: Org): Entry = cfg.pins.get(b).get(o)
+  def pinOf(b: Node, o: Org): Key = entryOf(b, o).key
+  def providerOf(b: Node, o: Org): Provider = entryOf(b, o).provider
 
-  /// The sign-ins node `b` accepts for node `n` in organisation `o`: signed by the provider `b`
-  /// itself pinned for `o`, bound to `n`'s key, not expired.
+  /// `n` is a member node of `b`'s organisation `o`: the key `b` pinned admitted it, and the newest
+  /// entry `b` heard does not name it as removed. No provider, no hub and no clock take part.
+  def accepts(b: Node, o: Org, n: Node): bool = hasCtx(b, o) and and {
+    signed.admissions.contains({ key: pinOf(b, o), node: n }),
+    not(entryOf(b, o).removed.contains(n)),
+  }
+
+  /// `n` keeps the key of the organisation it holds as `o`. The entry it holds is then the newest there is.
+  def keeps(n: Node, o: Org): bool =
+    hasCtx(n, o) and signed.keptOn.keys().contains(pinOf(n, o)) and signed.keptOn.get(pinOf(n, o)) == n
+
+  /// The sign-ins node `b` accepts for node `n` in organisation `o`: signed by the provider that the
+  /// entry `b` holds names, bound to `n`'s key, not expired. They prove people, never the node.
   def validSignIns(b: Node, o: Org, n: Node): Set[SignIn] =
-    if (hasCtx(b, o)) live.signIns.filter(s => s.provider == pinOf(b, o) and s.node == n and now < s.until)
+    if (hasCtx(b, o)) live.signIns.filter(s => s.provider == providerOf(b, o) and s.node == n and now < s.until)
     else Set()
-
-  /// `n` is a member node of `b`'s organisation `o`: somebody is signed in on it.
-  def accepts(b: Node, o: Org, n: Node): bool = validSignIns(b, o, n).size() > 0
 
   /// `b` can prove that person `p` is signed in on node `n`, in organisation `o`.
   def proves(b: Node, o: Org, n: Node, p: Person): bool = validSignIns(b, o, n).exists(s => s.person == p)
@@ -385,14 +417,24 @@ module aven {
     ruleBy(InGroup(("bluefin", "operators")), Change, AContext(("server", "bluefin")), "mira")
   )
 
+  pure val bluefin1: Entry = { name: "bluefin", key: "keyBluefin", number: 1, provider: "idpBluefin", removed: Set() }
+  pure val harbor1: Entry = { name: "harbor", key: "keyHarbor", number: 1, provider: "idpHarbor", removed: Set() }
+
+  /// The server keeps Bluefin's key and admitted the laptop; the laptop keeps Harbor's.
   action init = all {
     now' = 0,
     idp' = { enabled: accounts0, disabledAt: Providers.mapBy(pr => People.mapBy(p => -1)) },
-    hub' = { directory: realProvider, sent: Set(), forged: Set() },
+    hub' = { sent: Set(), forged: Set() },
+    signed' = {
+      keptOn: Map("keyBluefin" -> "server", "keyHarbor" -> "laptop"),
+      entries: Set(bluefin1, harbor1),
+      admissions: Set({ key: "keyBluefin", node: "server" }, { key: "keyBluefin", node: "laptop" },
+                      { key: "keyHarbor", node: "laptop" }),
+    },
     cfg' = {
       pins: Map(
-        "laptop" -> Map("bluefin" -> "idpBluefin", "harbor" -> "idpHarbor"),
-        "server" -> Map("bluefin" -> "idpBluefin"),
+        "laptop" -> Map("bluefin" -> bluefin1, "harbor" -> harbor1),
+        "server" -> Map("bluefin" -> bluefin1),
         "vm" -> Map(),
         "stray" -> Map()
       ),
@@ -410,8 +452,10 @@ module aven {
     },
     hist' = {
       done: Set(), rulesEver: rules0, everPlugged: plugged0,
-      honestJoins: Set(("laptop", "bluefin"), ("laptop", "harbor"), ("server", "bluefin")),
+      joined: tuples(Nodes, Orgs).mapBy(c => realKey.get(c._2)),
       pinnedAt: tuples(Nodes, Orgs).mapBy(c => 0), left: Set(),
+      madeOn: Map("keyBluefin" -> "server", "keyHarbor" -> "laptop"),
+      signers: Set(("keyBluefin", "server", "mira"), ("keyHarbor", "laptop", "owen")),
     },
   }
 
@@ -420,7 +464,7 @@ module aven {
   action tick = all {
     now < MaxTime,
     now' = now + 1,
-    idp' = idp, hub' = hub, cfg' = cfg, live' = live, hist' = hist,
+    idp' = idp, hub' = hub, signed' = signed, cfg' = cfg, live' = live, hist' = hist,
   }
 
   /// The organisation disables an account at its provider. Nobody else is told.
@@ -431,73 +475,159 @@ module aven {
       enabled: idp.enabled.setBy(pr, s => s.exclude(Set(p))),
       disabledAt: idp.disabledAt.setBy(pr, m => m.set(p, now)),
     },
-    now' = now, hub' = hub, cfg' = cfg, live' = live, hist' = hist,
+    now' = now, hub' = hub, signed' = signed, cfg' = cfg, live' = live, hist' = hist,
   }
 
   // ================================================================ the hub, as an adversary [block 4]
-
-  /// The directory answers with another provider: a lying hub, a hijacked entry, a look-alike name.
-  action hubRedirect(o: Org, pr: Provider): bool = all {
-    hub' = { ...hub, directory: hub.directory.set(o, pr) },
-    now' = now, idp' = idp, cfg' = cfg, live' = live, hist' = hist,
-  }
 
   /// The hub makes an ask up. It cannot sign for a node, so the ask is not among `sent`.
   action hubForge(a: Ask): bool = all {
     not(hub.sent.contains(a)),
     hub' = { ...hub, forged: hub.forged.union(Set(a)) },
-    now' = now, idp' = idp, cfg' = cfg, live' = live, hist' = hist,
+    now' = now, idp' = idp, signed' = signed, cfg' = cfg, live' = live, hist' = hist,
   }
 
-  // ================================================================ joining and signing in [blocks 2, 4]
+  // ================================================================ an organisation and its nodes [blocks 2, 4]
 
-  /// `aven login`: a node's own operator signs it in to an organisation, found through the hub's
-  /// directory or given directly by its provider's address. The first sign-in pins the provider:
-  /// the directory is never asked again for that organisation. While the node holds the
-  /// organisation, its operators may see its context there: one rule, in the table from the join
-  /// to the leave. (The specification reads it from the pin; the model does not tell a rule that
-  /// is read from one that was written.)
-  action join(n: Node, p: Person, o: Org, direct: bool, given: Provider): bool = {
-    val pr = if (direct) given else hub.directory.get(o)
-    val seeRule = { who: InGroup((o, "operators")), may: See, on: AContext((n, o)), since: now, until: Forever, by: p }
+  /// While a node holds an organisation, the organisation's operators may see its context there: one
+  /// rule, in the table from the join to the leave. (The specification reads it from the pin; the
+  /// model does not tell a rule that is read from one that was written.)
+  def seeRule(n: Node, p: Person, o: Org): Rule =
+    { who: InGroup((o, "operators")), may: See, on: AContext((n, o)), since: now, until: Forever, by: p }
+
+  /// The node holds organisation `e.name` from now on, as entry `e` says.
+  action pin(n: Node, p: Person, e: Entry, signers: Set[(Key, Node, Person)], madeOn: Key -> Node): bool = all {
+    cfg' = { ...cfg, pins: cfg.pins.setBy(n, m => m.put(e.name, e)), rules: cfg.rules.union(Set(seeRule(n, p, e.name))) },
+    hist' = {
+      ...hist,
+      rulesEver: hist.rulesEver.union(Set(seeRule(n, p, e.name))),
+      joined: hist.joined.set((n, e.name), e.key),
+      pinnedAt: hist.pinnedAt.set((n, e.name), now),
+      signers: hist.signers.union(signers), madeOn: madeOn,
+    },
+  }
+
+  /// `aven org create`: the node makes a key. That is the organisation: it has one node, the one that
+  /// made it, and no provider. Anybody can do this, under any name.
+  action create(n: Node, p: Person, o: Org, k: Key): bool = {
+    val e: Entry = { name: o, key: k, number: 1, provider: "", removed: Set() }
     all {
       localOps.get(n).contains(p),
       not(hasCtx(n, o)),
-      // an honest person who types the address types the right one
-      (direct and not(Rogue.contains(n))) implies given == realProvider.get(o),
-      // a rogue node pins what it likes; anybody else has to pass the provider's sign-in
-      Rogue.contains(n) or idp.enabled.get(pr).contains(p),
-      cfg' = { ...cfg, pins: cfg.pins.setBy(n, m => m.put(o, pr)), rules: cfg.rules.union(Set(seeRule)) },
-      live' = if (idp.enabled.get(pr).contains(p))
-        { ...live, signIns: live.signIns.union(Set({ provider: pr, person: p, groups: groupsAt(pr, p), node: n, until: now + L })) }
-        else live,
-      hist' = {
-        ...hist,
-        rulesEver: hist.rulesEver.union(Set(seeRule)),
-        honestJoins: if (pr == realProvider.get(o) and not(Rogue.contains(n))) hist.honestJoins.union(Set((n, o)))
-          else hist.honestJoins,
-        pinnedAt: hist.pinnedAt.set((n, o), now),
+      not(hist.madeOn.keys().contains(k)),             // a new key is nobody else's
+      signed' = {
+        keptOn: signed.keptOn.put(k, n), entries: signed.entries.union(Set(e)),
+        admissions: signed.admissions.union(Set({ key: k, node: n })),
       },
-      now' = now, idp' = idp, hub' = hub,
+      pin(n, p, e, Set((k, n, p)), hist.madeOn.put(k, n)),
+      now' = now, idp' = idp, hub' = hub, live' = live,
     }
   }
 
-  /// The node's own operator takes it out of an organisation. A rule about an organisation lasts
-  /// one stay in it: the rules on this node that name the organisation count no more, the sign-ins
-  /// made on it are dropped, and then the pin. Whatever the node joins under that name later
-  /// starts with the one rule of holding it.
+  /// The node takes a newer entry. The sign-ins made on it under another provider go.
+  def withEntry(n: Node, e: Entry): { cfg: Cfg, live: Live } = {
+    cfg: { ...cfg, pins: cfg.pins.setBy(n, m => m.put(e.name, e)) },
+    live: if (providerOf(n, e.name) == e.provider) live
+      else { ...live, signIns: live.signIns.filter(s => not(s.node == n and s.provider == providerOf(n, e.name))) },
+  }
+
+  /// The operator of the node that keeps the key signs: the next entry, where `e` is not the one held
+  /// now, and an admission, where there is one. Nothing is signed anywhere else.
+  action sign(n: Node, p: Person, o: Org, e: Entry, admitted: Set[Node]): bool = all {
+    localOps.get(n).contains(p),
+    keeps(n, o),
+    signed' = {
+      ...signed, entries: signed.entries.union(Set(e)),
+      admissions: signed.admissions.union(admitted.map(m => { key: e.key, node: m })),
+    },
+    cfg' = withEntry(n, e).cfg,
+    live' = withEntry(n, e).live,
+    hist' = { ...hist, signers: hist.signers.union(Set((e.key, n, p))) },
+    now' = now, idp' = idp, hub' = hub,
+  }
+
+  /// `aven org admit`: a node is in, from now until it is removed. Admitting a removed node again is
+  /// the next entry, which no longer names it.
+  action admit(n: Node, p: Person, o: Org, m: Node): bool = all {
+    hasCtx(n, o),
+    sign(n, p, o,
+      if (entryOf(n, o).removed.contains(m))
+        { ...entryOf(n, o), number: entryOf(n, o).number + 1, removed: entryOf(n, o).removed.exclude(Set(m)) }
+      else entryOf(n, o),
+      Set(m)),
+  }
+
+  /// `aven org remove`: the next entry names the node as removed. The node that keeps the key is the
+  /// last to go: it leaves.
+  action remove(n: Node, p: Person, o: Org, m: Node): bool = all {
+    hasCtx(n, o),
+    m != n,
+    signed.admissions.contains({ key: pinOf(n, o), node: m }),
+    not(entryOf(n, o).removed.contains(m)),
+    sign(n, p, o, { ...entryOf(n, o), number: entryOf(n, o).number + 1, removed: entryOf(n, o).removed.union(Set(m)) }, Set()),
+  }
+
+  /// `aven org provider`: the next entry names another provider, or none. Nodes and rules stay.
+  action setProvider(n: Node, p: Person, o: Org, pr: Provider): bool = all {
+    hasCtx(n, o),
+    providerOf(n, o) != pr,
+    sign(n, p, o, { ...entryOf(n, o), number: entryOf(n, o).number + 1, provider: pr }, Set()),
+  }
+
+  /// A node hears an entry: at an introduction, in a refusal, or from anybody who wants it to
+  /// believe one. It takes the entry if its own organisation signed it and it is newer.
+  action hear(b: Node, e: Entry): bool = {
+    val takes = and {
+      hasCtx(b, e.name),
+      signed.entries.contains(e),                      // the signature holds
+      e.key == pinOf(b, e.name),
+      e.number > entryOf(b, e.name).number,
+    }
+    all {
+      cfg' = if (takes) withEntry(b, e).cfg else cfg,
+      live' = if (takes) withEntry(b, e).live else live,
+      now' = now, idp' = idp, hub' = hub, signed' = signed, hist' = hist,
+    }
+  }
+
+  /// `aven org join`: a node's own operator takes it into an organisation with the admission another
+  /// operator gave for it, and the entry that came with it. The first time pins the key. Nobody is
+  /// asked: not the hub, and no provider. WHOSE admission it is, the node cannot tell: an
+  /// organisation of the same name looks the same but for its id, which the two operators compare (R1).
+  action join(n: Node, p: Person, a: Admission, e: Entry): bool = all {
+    localOps.get(n).contains(p),
+    not(hasCtx(n, e.name)),
+    // a rogue node holds what it likes
+    Rogue.contains(n) or and {
+      signed.entries.contains(e),                      // both signatures hold, and are of one key
+      signed.admissions.contains(a),
+      a.key == e.key,
+      a.node == n,                                     // the admission is for this node
+    },
+    pin(n, p, e, Set(), hist.madeOn),
+    now' = now, idp' = idp, hub' = hub, signed' = signed, live' = live,
+  }
+
+  /// `aven org leave`: the node's own operator takes it out of an organisation. A rule about an
+  /// organisation lasts one stay in it: the rules on this node that name the organisation count no
+  /// more, the sign-ins made on it are dropped, and then the pin. Whatever the node joins under that
+  /// name later starts with the one rule of holding it. The node that keeps the key leaves last, and
+  /// the key goes with it: the organisation ends.
   action leave(n: Node, p: Person, o: Org): bool = all {
     localOps.get(n).contains(p),
     hasCtx(n, o),
+    keeps(n, o) implies Nodes.forall(m => m == n or not(accepts(n, o, m))),
+    signed' = if (keeps(n, o))
+        { ...signed, keptOn: signed.keptOn.keys().exclude(Set(pinOf(n, o))).mapBy(k => signed.keptOn.get(k)) }
+      else signed,
     cfg' = {
       ...cfg,
       pins: cfg.pins.setBy(n, m => m.keys().exclude(Set(o)).mapBy(k => m.get(k))),
       rules: cfg.rules.filter(r => not(nodeOf(r.on) == n and orgsNamed(r).contains(o))),
     },
-    live' = { ...live, signIns: live.signIns.filter(s => not(s.node == n and s.provider == pinOf(n, o))) },
+    live' = { ...live, signIns: live.signIns.filter(s => not(s.node == n and s.provider == providerOf(n, o))) },
     hist' = {
       ...hist,
-      honestJoins: hist.honestJoins.exclude(Set((n, o))),
       left: hist.left.union(Set((n, o))),
       rulesEver: hist.rulesEver.map(x =>
         if (nodeOf(x.on) == n and orgsNamed(x).contains(o) and x.until > now + 1) { ...x, until: now + 1 } else x),
@@ -505,15 +635,19 @@ module aven {
     now' = now, idp' = idp, hub' = hub,
   }
 
-  /// A person signs in on a node that holds the organisation: the node's operator again (renewal),
-  /// a colleague signing in from the chat of a shared node, or somebody talked into signing in on a
-  /// machine that is not theirs. The provider cannot tell these apart.
+  // ================================================================ a person signs in [block 2]
+
+  /// A person signs in on a node that holds the organisation, at the provider its entry names:
+  /// `aven login` at the machine, a colleague in the chat of a shared node, or somebody talked into
+  /// signing in on a machine that is not theirs. The provider cannot tell these apart. It says who
+  /// the person is, for rules that name people; it makes no node a member and keeps none one.
   action signIn(n: Node, p: Person, o: Org): bool = all {
     hasCtx(n, o),
-    idp.enabled.get(pinOf(n, o)).contains(p),
+    Providers.contains(providerOf(n, o)),
+    idp.enabled.get(providerOf(n, o)).contains(p),
     live' = { ...live, signIns: live.signIns.union(Set({
-      provider: pinOf(n, o), person: p, groups: groupsAt(pinOf(n, o), p), node: n, until: now + L })) },
-    now' = now, idp' = idp, hub' = hub, cfg' = cfg, hist' = hist,
+      provider: providerOf(n, o), person: p, groups: groupsAt(providerOf(n, o), p), node: n, until: now + L })) },
+    now' = now, idp' = idp, hub' = hub, signed' = signed, cfg' = cfg, hist' = hist,
   }
 
   // ================================================================ doing what was asked
@@ -586,7 +720,7 @@ module aven {
 
   /// A SESSION asks: to call a tool, or to open a session with another project's agent. The ask names the
   /// session and its owner, never whoever spoke. On its own node it is decided at once; to another
-  /// node it goes through the hub. [blocks 4, 5]
+  /// node it goes through the hub, and a node that heard that it was removed sends none. [blocks 4, 5]
   action sessionAsks(s: Session, act: Action, x: Thing, speaker: Person, approver: Person): bool = {
     val a = mkAsk(live.nextId, hostOf(s), orgOf(s), ownerOf(s), s, act, x, NoEdit,
                   speaker, if (Risky.contains(toolOf(x))) approver else "")
@@ -595,9 +729,9 @@ module aven {
       (act == Call and toolOf(x) != "") or (act == Open and theProject(x) != "" and theProject(x) != projectOf(s)),
       hostAllows(s, x, speaker, approver),
       if (a.from == a.to) all { allowed(a), perform(a, Here), hub' = hub }
-      else all { hasCtx(a.from, a.org), hub' = { ...hub, sent: hub.sent.union(Set(a)) }, cfg' = cfg, hist' = hist },
+      else all { accepts(a.from, a.org, a.from), hub' = { ...hub, sent: hub.sent.union(Set(a)) }, cfg' = cfg, hist' = hist },
       live' = { ...live, nextId: live.nextId + 1 },
-      now' = now, idp' = idp,
+      now' = now, idp' = idp, signed' = signed,
     }
   }
   /// A session calls a tool.
@@ -616,9 +750,9 @@ module aven {
       not(Rogue.contains(f)),
       act != Call,
       if (a.from == a.to) all { allowed(a), fits(a), perform(a, Here), hub' = hub }
-      else all { proves(f, o, f, p), hub' = { ...hub, sent: hub.sent.union(Set(a)) }, cfg' = cfg, hist' = hist },
+      else all { accepts(f, o, f), proves(f, o, f, p), hub' = { ...hub, sent: hub.sent.union(Set(a)) }, cfg' = cfg, hist' = hist },
       live' = { ...live, nextId: live.nextId + 1 },
-      now' = now, idp' = idp,
+      now' = now, idp' = idp, signed' = signed,
     }
   }
 
@@ -632,7 +766,7 @@ module aven {
       allowed(a), fits(a),
       perform(a, Chat),
       live' = { ...live, nextId: live.nextId + 1 },
-      now' = now, idp' = idp, hub' = hub,
+      now' = now, idp' = idp, hub' = hub, signed' = signed,
     }
   }
 
@@ -642,7 +776,7 @@ module aven {
     a.id == live.nextId,
     hub' = { ...hub, sent: hub.sent.union(Set(a)) },
     live' = { ...live, nextId: live.nextId + 1 },
-    now' = now, idp' = idp, cfg' = cfg, hist' = hist,
+    now' = now, idp' = idp, signed' = signed, cfg' = cfg, hist' = hist,
   }
 
   /// The hub hands a node an ask: any ask it holds, real or made up, in any order, as often as it
@@ -661,7 +795,7 @@ module aven {
       hub.sent.union(hub.forged).contains(a),
       if (ok) all { perform(a, Link), live' = { ...live, seen: live.seen.setBy(a.to, s => s.union(Set(a.id))) } }
       else all { cfg' = cfg, hist' = hist, live' = live },
-      now' = now, idp' = idp, hub' = hub,
+      now' = now, idp' = idp, hub' = hub, signed' = signed,
     }
   }
 
@@ -686,6 +820,10 @@ module aven {
     nondet o = Orgs.oneOf()
     nondet g = Groups.oneOf()
     nondet pr = Providers.oneOf()
+    nondet k = Keys.oneOf()
+    nondet e = signed.entries.oneOf()
+    nondet adm = signed.admissions.oneOf()
+    nondet up = Set(0, 1, 5).oneOf()
     nondet t = Tools.oneOf()
     nondet s = Sessions.oneOf()
     nondet pj = Projects.oneOf()
@@ -719,11 +857,20 @@ module aven {
     any {
       tick,
       disable(pr, p),
-      hubRedirect(o, pr),
       hubForge(made),
       rogueSend({ ...made, id: live.nextId, from: "stray" }),
-      join(n, p, o, flag, pr),
-      join("stray", "eve", o, true, pr),
+      create(n, p, o, k),
+      create("stray", "eve", o, "keyEve"),
+      admit(n, p, o, n2),
+      admit("stray", "eve", o, n2),
+      remove(n, p, o, n2),
+      setProvider(n, p, o, if (flag) pr else ""),
+      setProvider("stray", "eve", o, "idpEve"),
+      join(n, p, adm, e),
+      join("stray", "eve", adm, e),
+      // any signed entry, old or new, of any organisation, or one nobody signed
+      hear(n, e),
+      hear(n, { ...e, number: e.number + up, provider: pr, removed: if (flag) Set(n2) else Set() }),
       leave(n, p, o),
       signIn(n, p, o),
       signIn("stray", p, o),
@@ -739,14 +886,14 @@ module aven {
   // ================================================================ what must always hold
 
   /// Ground truth, asked of the provider rather than of a token: was the asker who the rule names,
-  /// by the provider the deciding node had pinned at that hour?
+  /// by the provider that the entry of the deciding node named at that hour?
   pure def truly(w: Who, d: Done): bool = match w {
     | Local(p) => d.ask.from == d.ask.to and p == d.ask.person
     | Member(m) => m._2 == d.ask.person and reaches(m._1, d.ask) and d.pins.keys().contains(m._1) and
-        accounts0.get(d.pins.get(m._1)).contains(d.ask.person)
+        accountsOf(d.pins.get(m._1).provider).contains(d.ask.person)
     | InGroup(g) => reaches(g._1, d.ask) and d.pins.keys().contains(g._1) and
-        accounts0.get(d.pins.get(g._1)).contains(d.ask.person) and
-        groupsAt(d.pins.get(g._1), d.ask.person).contains(g._2)
+        accountsOf(d.pins.get(g._1).provider).contains(d.ask.person) and
+        groupsAt(d.pins.get(g._1).provider, d.ask.person).contains(g._2)
     | From(x) => d.ask.session != "" and hostOf(d.ask.session) == d.ask.from and within(ASession(d.ask.session), x)
         and reaches(orgOf(d.ask.session), d.ask)
     | NodesOf(o) => d.ask.from != d.ask.to and reaches(o, d.ask)
@@ -755,7 +902,7 @@ module aven {
   /// 1. NOTHING WITHOUT THE OWNER'S WORD. Whatever a node did, it did to a thing it has; and the
   ///    thing's owner asked for it on the node itself (or one of the node's operators changed it
   ///    there), or a rule of that node allowed it at that hour and the asker was who the rule
-  ///    names, by the provider that node had pinned.
+  ///    names, by the provider that node's entry named.
   invariant nothingWithoutARule = hist.done.forall(d => and {
     nodeOf(d.ask.on) == d.ask.to,
     or {
@@ -777,15 +924,19 @@ module aven {
     },
   })
 
-  /// 3. THE HUB ADMITS NOBODY. A node that pinned the real provider accepts only what that provider
-  ///    signed for one of its accounts; and once pinned, a node stays pinned whatever the directory
-  ///    says later.
-  invariant hubAdmitsNobody = and {
-    Nodes.forall(b => Orgs.forall(o =>
-      (not(Rogue.contains(b)) and hasCtx(b, o) and pinOf(b, o) == realProvider.get(o)) implies
-        Nodes.forall(n => validSignIns(b, o, n).forall(s =>
-          s.provider == realProvider.get(o) and accounts0.get(realProvider.get(o)).contains(s.person))))),
-    hist.honestJoins.forall(j => hasCtx(j._1, j._2) and pinOf(j._1, j._2) == realProvider.get(j._2)),
+  /// 3. ONLY THE KEY ADMITS. Everything signed with an organisation's key was signed on the node the
+  ///    key was made on, by one of its operators. What a node that is not rogue holds of an
+  ///    organisation was signed with the key it pinned when it joined, and it did nothing for another
+  ///    node but one that this key had admitted and that its entry did not name as removed.
+  invariant onlyTheKeyAdmits = and {
+    hist.signers.forall(w => hist.madeOn.get(w._1) == w._2 and localOps.get(w._2).contains(w._3)),
+    Nodes.forall(b => Orgs.forall(o => (not(Rogue.contains(b)) and hasCtx(b, o)) implies
+      (signed.entries.contains(entryOf(b, o)) and pinOf(b, o) == hist.joined.get((b, o))))),
+    hist.done.forall(d => d.via != Link or and {
+      d.pins.keys().contains(d.ask.org),
+      signed.admissions.contains({ key: d.pins.get(d.ask.org).key, node: d.ask.from }),
+      not(d.pins.get(d.ask.org).removed.contains(d.ask.from)),
+    }),
   }
 
   /// 4. ONCE, AND REALLY SENT. What a node did for another node was sent by the node it names, and
@@ -795,7 +946,8 @@ module aven {
     hist.done.forall(d1 => hist.done.forall(d2 => d1.ask.id == d2.ask.id implies d1 == d2)),
   }
 
-  /// 5. REMOVAL IS BOUNDED. No sign-in of a disabled account outlives the disabling by more than L.
+  /// 5. A PERSON'S REMOVAL IS BOUNDED. No sign-in of a disabled account outlives the disabling by
+  ///    more than L. (A node's removal waits for the entry to be heard, and for no clock.)
   invariant removalIsBounded = live.signIns.forall(s =>
     (s.provider != "idpEve" and idp.disabledAt.get(s.provider).get(s.person) >= 0 and now < s.until)
       implies now < idp.disabledAt.get(s.provider).get(s.person) + L)
@@ -819,7 +971,8 @@ module aven {
   pure def named(w: Who, d: Done, p: Person): bool = match w {
     | Local(x) => x == p
     | Member(m) => m._2 == p
-    | InGroup(g) => d.hostPins.keys().contains(g._1) and groupsAt(d.hostPins.get(g._1), p).contains(g._2)
+    | InGroup(g) => d.hostPins.keys().contains(g._1) and accountsOf(d.hostPins.get(g._1).provider).contains(p) and
+        groupsAt(d.hostPins.get(g._1).provider, p).contains(g._2)
     | NodesOf(o) => true
     | From(x) => false
   }
@@ -853,7 +1006,7 @@ module aven {
   }))
 
   val safe = and {
-    nothingWithoutARule, rulesComeFromOwners, hubAdmitsNobody, onceAndReallySent, removalIsBounded,
+    nothingWithoutARule, rulesComeFromOwners, onlyTheKeyAdmits, onceAndReallySent, removalIsBounded,
     organisationsDoNotMix, sessionActsAsOwner, onlyWhatIsPlugged, riskyWasApproved, onlySpeakersCause,
     changesAreRecorded, rulesKeepToTheirPin,
   }
@@ -870,7 +1023,14 @@ module aven {
   observation aSessionWasEnteredFromAfar = hist.done.exists(d => d.via == Link and (d.ask.act == Write or d.ask.act == Watch))
   observation anAgentAskedAnAgent = hist.done.exists(d => d.ask.session != "" and d.ask.act == Open and d.via == Link)
   observation aNodeWasCaptured =
-    Nodes.exists(n => not(Rogue.contains(n)) and hasCtx(n, "bluefin") and pinOf(n, "bluefin") != "idpBluefin")
+    Nodes.exists(n => not(Rogue.contains(n)) and hasCtx(n, "bluefin") and pinOf(n, "bluefin") == "keyEve")
+  observation aNodeJoined = Nodes.exists(n => not(Rogue.contains(n)) and Orgs.exists(o =>
+    hasCtx(n, o) and pinOf(n, o) == realKey.get(o) and signed.keptOn.keys().contains(pinOf(n, o)) and
+    not(keeps(n, o)) and hist.pinnedAt.get((n, o)) > 0))
+  observation aRemovalWasHeardElsewhere = Nodes.exists(n => Orgs.exists(o =>
+    hasCtx(n, o) and not(keeps(n, o)) and entryOf(n, o).removed.size() > 0))
+  observation aNodeServedAnotherWithNobodySignedInThere = hist.done.exists(d => d.via == Link and
+    live.signIns.forall(s => s.node != d.ask.from))
   observation aRogueNodeWasServed = hist.done.exists(d => Rogue.contains(d.ask.from))
   observation aNodeCameBack = hist.left.exists(j => hasCtx(j._1, j._2))
   observation aRoutineActed = hist.done.exists(d => d.ask.session != "" and ownerOf(d.ask.session) == "" and d.ask.speaker == "")
@@ -894,7 +1054,19 @@ module aven {
       allowed(a),
       perform(a, Here),
       live' = { ...live, nextId: live.nextId + 1 },
-      now' = now, idp' = idp, hub' = hub,
+      now' = now, idp' = idp, hub' = hub, signed' = signed,
     }
+  }
+
+  /// Not part of `step`. Somebody copies an organisation's key file to another machine, or the file
+  /// is lost (`n` is ""): one node keeps the key, and the design does not protect it from whoever
+  /// can read that node's files (R6).
+  action moveKey(k: Key, n: Node): bool = all {
+    signed' = {
+      ...signed,
+      keptOn: if (Nodes.contains(n)) signed.keptOn.set(k, n)
+        else signed.keptOn.keys().exclude(Set(k)).mapBy(x => signed.keptOn.get(x)),
+    },
+    now' = now, idp' = idp, hub' = hub, cfg' = cfg, live' = live, hist' = hist,
   }
 }

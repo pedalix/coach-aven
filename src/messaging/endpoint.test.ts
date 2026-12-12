@@ -15,7 +15,8 @@ import type { JsonRpc, SentCall } from '../hosttools.js';
 import { log } from '../log.js';
 import type { McpTool } from '../mcpprobe.js';
 import { createNodeToolTokens, REDACTED, type NodeTool } from '../nodetools.js';
-import { proofFor, signInDigest, signinsDir, signInsOf, type Context } from '../org/node.js';
+import { proofFor, signInDigest, signInsOf } from '../org/node.js';
+import { signinsDir, type Context } from '../org/orgs.js';
 import type { Proven } from '../org/proof.js';
 import type { RecordLine } from '../record.js';
 import { createRemoteCalls, notSignedIn, type RemoteCalls } from '../remotecall.js';
@@ -270,7 +271,7 @@ function installation(name: string, projects: ProjectConfig[], tools: NodeTool[]
   const reg = { current: { projects, ...(tools.length ? { tools } : {}) } as ProjectsRegistry };
   const clock = { now: T0 };
   const loopback = { on: true };
-  const bluefin = { name: 'bluefin', id: BLUEFIN_ID, entry: {}, from: 'file', at: '2026-12-01T10:00:00.000Z', by: 'owen@bluefin.example' } as Context;
+  const bluefin = { name: 'bluefin', id: BLUEFIN_ID, key: BLUEFIN_ID, entry: {}, admission: {}, at: '2026-12-01T10:00:00.000Z' } as unknown as Context;
   const kept = () => signInsOf('bluefin', { dir });
   const own = (): SignIn[] => kept().filter((s) => s.until > clock.now).map((s) => ({ person: s.for === 'cli' ? s.person : s.for, groups: GROUPS[s.person] ?? [] }));
   const authority = createAuthority({
@@ -278,6 +279,7 @@ function installation(name: string, projects: ProjectConfig[], tools: NodeTool[]
     link: { nodes: () => ['laptop', 'server'], peer: () => false }, // both proved themselves: a rule may name the other's project
     organisations: {
       holds: (o) => o === 'bluefin',
+      member: () => false, // another node is a member only for the one ask whose admission the link checked (`proving`)
       projectOrg: (p) => (p.node === undefined || p.node === name ? (reg.current.projects.find((x) => x.slug === p.name)?.organisation ?? '') : ''),
       validSignIns: (b, o, n) => (b === name && n === name && o === 'bluefin' ? withEndpointPerson(own(), kept(), loopback.on, clock.now) : []),
     },
@@ -735,7 +737,7 @@ test('nothing of a tool\'s address, headers or credential reaches an answer, the
 
 /**
  * A stand-in for the link (`NodeLink.send`), here only to show what the endpoint's ask decides: the envelope carries the
- * proof `proofFor` picks for the ask's person and names their proven e-mail where that proof is theirs, else the person
+ * proof `proofFor` picks for the ask's person, if any, and names their proven e-mail where that proof is theirs, else the person
  * as sent (nodelink.ts `SendOptions.person`); the holder hears the ask as its receiver's order builds it (link.ts
  * `kernelAsk`), decides it with that proof's person and groups (`authority.proving`) and writes its one line.
  */
@@ -743,11 +745,11 @@ function linkTo(from: Installation, holder: () => Installation): Pick<NodeLink, 
   return {
     async send(_to, w, o = {}) {
       const carried = proofFor(from.bluefin, o.person, { dir: from.dir, now: () => from.clock.now });
-      if (!carried) return { ended: 'not a member' };
-      const prover = carried.proof.first.slice('id-token-of-'.length);
-      const proven: Proven = { org: 'bluefin', memberUntil: from.clock.now + HOUR, signIn: { person: prover, groups: GROUPS[prover] ?? [] } };
+      // The node is a member node whatever the ask carries; a proof only names the person, and without one the ask names nobody proved.
+      const prover = carried?.proof.first.slice('id-token-of-'.length);
+      const proven: Proven = { org: 'bluefin', ...(prover === undefined ? {} : { signIn: { person: prover, groups: GROUPS[prover] ?? [] } }) };
       const on = parseNodeThing(w.on)!;
-      const person = carried.person ?? o.person;
+      const person = carried?.person ?? o.person;
       const ask: Ask = {
         id: randomUUID(), from: from.name, org: 'bluefin', act: w.act, on: { kind: on.kind, name: on.name, node: on.node },
         ...(person ? { person } : {}), ...(w.session ? { session: w.session } : {}), ...(w.speaker ? { speaker: w.speaker } : {}), ...(w.approver ? { approver: w.approver } : {}),
@@ -830,8 +832,7 @@ test('Scenario: A chat sign-in stays with the chat (the link stood in for) — M
     assert.match(r.text, /^not allowed/);
     const sent = other.asked.at(-1)!.sent!;
     assert.equal(sent.ask.person, 'mcp:mira@bluefin.example');
-    const carried = proofFor(server.bluefin, sent.ask.person, { dir: server.dir, now: () => T0 })!;
-    assert.deepEqual([carried.person, carried.proof.first], [undefined, 'id-token-of-mira@bluefin.example'], 'her chat sign-in\'s proof, naming nobody');
+    assert.equal(proofFor(server.bluefin, sent.ask.person, { dir: server.dir, now: () => T0 }), undefined, 'her chat sign-in is no proof of `mcp:mira@bluefin.example`: the ask carries none');
     assert.deepEqual(await mira.call('status_check'), { text: "not allowed: no rule lets this session call `tool:status`. One of this node's operators can allow it: `allow project:shop call tool:status` lets every session of `shop` call it", isError: true });
   }
   assert.deepEqual(laptopNode.lines().map((l) => [l.person, l.answer]), [['mcp:mira@bluefin.example', 'refused'], ['mcp:mira@bluefin.example', 'refused']]);
@@ -866,14 +867,13 @@ test('another node\'s tool with nothing to carry it: the call reads `not reachab
   assert.deepEqual(n.lines().map((l) => [l.session, l.person, l.speaker, l.on, l.answer, l.why ?? null]), [['mcp:owen@bluefin.example:caldora', 'mcp:owen@bluefin.example', 'mcp:owen@bluefin.example', 'tool:server/monitoring', 'refused', 'not reachable yet']]);
 });
 
-test('Scenario: An owner with no sign-in (the link stood in for) — no sign-in on laptop proves Nora: the ask names her as a person of laptop, `mcp:nora@bluefin.example`, so on server a rule for Bluefin\'s nodes or for caldora\'s sessions covers her call, and a rule for a group does not', async () => {
+test('Scenario: An owner with no sign-in (the link stood in for) — nobody signed in on laptop proves Nora: the ask names her as a person of laptop, `mcp:nora@bluefin.example`, so on server a rule for Bluefin\'s nodes or for caldora\'s sessions covers her call, and a rule for a group does not', async () => {
   const { n, server, other, d } = twoNodes();
-  n.signIn('cli', 'owen@bluefin.example', T0 + 8 * HOUR); // laptop is a member node by Owen's sign-in
   const nora = client(d, 'caldora', as('nora@bluefin.example', 'staff'));
   server.allow('bluefin:group:staff call tool:monitoring');
-  assert.deepEqual(await nora.call(ERROR_RATE), { text: 'not allowed', isError: true });
+  assert.deepEqual(await nora.call(ERROR_RATE), { text: notSignedIn('mcp:nora@bluefin.example', 'bluefin', 'command line'), isError: true }, 'refused, and told why: nobody is signed in on laptop');
   assert.equal(other.asked[0]!.sent!.ask.person, 'mcp:nora@bluefin.example');
-  assert.equal(proofFor(n.bluefin, 'mcp:nora@bluefin.example', { dir: n.dir, now: () => T0 })!.person, undefined, 'the proof it carries names nobody');
+  assert.equal(proofFor(n.bluefin, 'mcp:nora@bluefin.example', { dir: n.dir, now: () => T0 }), undefined, 'no proof of her is carried: laptop is a member node all the same');
   server.allow('nodes:bluefin call tool:monitoring');
   assert.equal((await nora.call(ERROR_RATE)).isError, false);
   server.revoke('nodes:bluefin call tool:monitoring');
@@ -886,7 +886,7 @@ test('Scenario: An owner with no sign-in (the link stood in for) — no sign-in 
   ]);
 });
 
-test('Scenario: An owner who never signed in (the link stood in for) — server opens `monitoring` to Bluefin\'s staff only, laptop\'s endpoint on 127.0.0.1, the command-line sign-in that joined laptop has ended while Sam\'s chat sign-in is in force: Owen\'s client reads `not allowed`, and that he is not signed in to Bluefin on laptop: `aven login bluefin` at its command line, in remotecall.ts\' words; no hint behind a gateway', async () => {
+test('Scenario: An owner who never signed in (the link stood in for) — server opens `monitoring` to Bluefin\'s staff only, laptop\'s endpoint on 127.0.0.1, Owen\'s command-line sign-in has ended while Sam\'s chat sign-in is in force: Owen\'s client reads `not allowed`, and that he is not signed in to Bluefin on laptop: `aven login bluefin` at its command line, in remotecall.ts\' words; no hint behind a gateway', async () => {
   const { n, server, d } = twoNodes();
   n.signIn('cli', 'owen@bluefin.example', T0 - HOUR);
   n.signIn('slack:U0SAM', 'sam@bluefin.example', T0 + 8 * HOUR);

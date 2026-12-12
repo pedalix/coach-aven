@@ -1,25 +1,29 @@
-// A sign-in's proof and its verification (OpenSpec `organisation-membership`, tasks 2.1 to 2.4).
+// A sign-in's proof and its verification (OpenSpec `organisation-membership`, design D1, D2, D2a, D6, D7; tasks 2.1 to
+// 2.4), and the model's stories as far as a proof states them.
 //
 // The tokens are signed by fake providers whose keys are made at each run (src/fixtures/org/provider.ts); the
-// clock is a fixed instant, T0. The scenarios of the requirements carry their names. The stories of
-// openspec/model/stories.qnt that tasks 2.2 and 2.4 name carry theirs, with their steps and expectations, over the
-// model's cast (src/fixtures/model/cast.ts) with real proofs: each node has an Ed25519 key, pins the entry that
-// names the provider the model says, and keeps the proofs of the sign-ins made on it; an ask carries the proof of
-// its person where they are signed in on the sending node, otherwise of any sign-in there (node-login, D7); the
-// node that has the thing decides it with `allowed` (src/rules.ts), its facts about the asking node and person read
-// from that one proof through `proven`, and from nothing else. The model's L ticks are the entry's 12 hours.
+// organisations are real keys (src/fixtures/org/orgs.ts); the clock is a fixed instant, T0. The scenarios of the
+// requirements carry their names. The stories of openspec/model/stories.qnt carry theirs, with their steps and
+// expectations, over the model's cast (src/fixtures/model/cast.ts) with real proofs: each node has an Ed25519 key, holds
+// the entry of the organisation whose key it pinned, and keeps the proofs of the sign-ins made on it; an ask carries the
+// proof of its person where they are signed in on the sending node, and of nobody else; the node that has the thing
+// decides it with `allowed` (src/rules.ts): whether the asking node is a member node comes from the admissions (the
+// cast's `member`), and what a person is from that one proof through `personBy`, and from nothing else. The model's L
+// ticks are the entry's 12 hours.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, createHmac, generateKeyPairSync } from 'node:crypto';
 import { allowed, beforeAsking, fits, same, stamp, type Facts, type Rule, type SignIn } from '../rules.js';
 import {
-  AProject, ASession, ATool, Allow, Forever, From, L, Member, Nodes, Revoke, Rogue, accounts0, askOf, factsOf, groupsAt,
-  hostOf, localOps, mkAsk, orgOf, ownerOf, plugged0, realProvider, rule, ruleOf, rules0, signIns0,
-  type ModelAction, type ModelAsk, type ModelEdit, type ModelThing,
+  AProject, ASession, ATool, Allow, Forever, From, L, Member, NodesOf, Nodes, Revoke, Rogue, accounts0, admissions0, askOf, factsOf, groupsAt,
+  hostOf, mkAsk, orgOf, ownerOf, pins0, plugged0, rule, ruleOf, rules0, signIns0,
+  type ModelAction, type ModelAdmission, type ModelAsk, type ModelEdit, type ModelPin, type ModelThing,
 } from '../fixtures/model/cast.js';
+import { providerAt, testOrg, type TestOrg } from '../fixtures/org/orgs.js';
 import { claimsOf, fakeProvider, jws, newKey, nodeKey, renewed, signInProof, type FakeProvider } from '../fixtures/org/provider.js';
-import { orgId, parseOrgEntry, type OrgEntry } from './entry.js';
-import { commitment, keyIds, parseProof, personOf, proven, verifyProof, type Proof, type Verdict } from './proof.js';
+import { signEntry } from './admission.js';
+import { hasProvider, parseOrgEntry, type OrgEntry, type ProvidedEntry } from './entry.js';
+import { commitment, keyIds, noProvider, parseProof, personBy, personOf, verifyProof, type KeysOf, type Proof, type Verdict } from './proof.js';
 
 const T0 = Date.UTC(2026, 11, 10, 9, 0, 0);
 const MIN = 60_000;
@@ -31,25 +35,37 @@ const idpEve = fakeProvider('https://id.eve.example');
 const providers: Record<string, FakeProvider> = { idpBluefin, idpHarbor, idpEve };
 const byIssuer = (issuer: string): FakeProvider => Object.values(providers).find((p) => p.issuer === issuer)!;
 
-/** The entry that names provider `pr` for organisation `o`: its own, or what a lying directory serves under its name. */
-const entryFor = (o: string, pr: string, more: Record<string, unknown> = {}): OrgEntry =>
-  parseOrgEntry({ name: o, issuer: providers[pr]!.issuer, clientId: 'aven-nodes', operators: 'operators', ...more });
-const bluefin = entryFor('bluefin', 'idpBluefin');
-const harbor = entryFor('harbor', 'idpHarbor');
+const provided = (e: OrgEntry): ProvidedEntry => {
+  assert.ok(hasProvider(e));
+  return e;
+};
+const bluefinOrg = testOrg('bluefin', providerAt(idpBluefin.issuer));
+const harborOrg = testOrg('harbor', providerAt(idpHarbor.issuer));
+/** Eve's organisation of the same name: another key, her own provider. */
+const eveOrg = testOrg('bluefin', providerAt(idpEve.issuer));
+const bluefin = provided(bluefinOrg.entry);
+const harbor = provided(harborOrg.entry);
+/** The organisation's next entry with these changes of its provider's fields, signed by its key: the same organisation, the same id. */
+const changed = (org: TestOrg, more: Record<string, unknown>): ProvidedEntry => {
+  const { sig: _, ...held } = org.entry;
+  return provided(signEntry({ ...held, number: held.number + 1, ...more }, org.key));
+};
+/** A new organisation `name` at provider `pr`: its own key, so its own id. */
+const entryFor = (name: string, pr: string, more: Record<string, unknown> = {}): ProvidedEntry => provided(testOrg(name, providerAt(providers[pr]!.issuer, more)).entry);
 const keys: Record<string, string> = Object.fromEntries(Nodes.map((n) => [n, nodeKey()]));
 
 /** Sam's sign-in on `server` at Bluefin, at T0 unless said otherwise. */
 const samOnServer = (o: Partial<Parameters<typeof signInProof>[0]> = {}): Promise<Proof> =>
   signInProof({ provider: idpBluefin, entry: bluefin, nodeKey: keys.server!, email: 'sam@bluefin.example', at: T0, groups: ['staff', 'support'], ...o });
 /** Verify as a node that pinned Bluefin's own entry, `server` presenting, at T0 unless said otherwise. */
-const verify = (proof: unknown, o: { entry?: OrgEntry; presenter?: string; now?: number } = {}): Promise<Verdict> =>
+const verify = (proof: unknown, o: { entry?: ProvidedEntry; presenter?: string; now?: number } = {}): Verdict =>
   verifyProof(proof, { entry: o.entry ?? bluefin, keys: byIssuer((o.entry ?? bluefin).issuer).keyMap(), presenterKey: keys[o.presenter ?? 'server']!, now: o.now ?? T0 });
-async function believed(v: Promise<Verdict>): Promise<NonNullable<Extract<Verdict, { ok: true }>['proof']>> {
+async function believed(v: Verdict | Promise<Verdict>): Promise<NonNullable<Extract<Verdict, { ok: true }>['proof']>> {
   const r = await v;
   assert.ok(r.ok, r.ok ? '' : r.why);
   return r.proof;
 }
-async function refused(v: Promise<Verdict>, why: RegExp): Promise<void> {
+async function refused(v: Verdict | Promise<Verdict>, why: RegExp): Promise<void> {
   const r = await v;
   assert.equal(r.ok, false, 'refused');
   if (!r.ok) assert.match(r.why, why);
@@ -90,14 +106,14 @@ describe('verification (task 2.2)', () => {
   test('a proof verifies on the node that made it and on every node that pinned the same entry, with the node\'s key', async () => {
     const p = await samOnServer();
     const v = await believed(verify(p));
-    assert.deepEqual(v, { org: await orgId(bluefin), person: 'sam@bluefin.example', groups: ['staff', 'support'], subject: 'subject-of-sam@bluefin.example', until: T0 + 12 * H });
+    assert.deepEqual(v, { org: bluefin.key, person: 'sam@bluefin.example', groups: ['staff', 'support'], subject: 'subject-of-sam@bluefin.example', until: T0 + 12 * H, renewable: true });
     // another node's copy of the same entry: one id, one verdict
-    await believed(verifyProof(JSON.parse(JSON.stringify(p)), { entry: parseOrgEntry(JSON.parse(JSON.stringify(bluefin))), keys: idpBluefin.keyMap(), presenterKey: keys.server!, now: T0 + H }));
+    await believed(verifyProof(JSON.parse(JSON.stringify(p)), { entry: provided(parseOrgEntry(JSON.parse(JSON.stringify(bluefin)))), keys: idpBluefin.keyMap(), presenterKey: keys.server!, now: T0 + H }));
   });
 
   test('ES256 is believed as RS256 is', async () => {
     const ec = fakeProvider('https://id.bluefin-ec.example', 'ES256');
-    const entry = parseOrgEntry({ ...bluefin, issuer: ec.issuer });
+    const entry = provided(testOrg('bluefin', providerAt(ec.issuer)).entry);
     const p = await signInProof({ provider: ec, entry, nodeKey: keys.vm!, email: 'owen@bluefin.example', at: T0 });
     assert.equal(JSON.parse(Buffer.from(p.first.split('.')[0]!, 'base64url').toString()).alg, 'ES256');
     await believed(verifyProof(p, { entry, keys: ec.keyMap(), presenterKey: keys.vm!, now: T0 }));
@@ -154,13 +170,22 @@ describe('verification (task 2.2)', () => {
     await believed(verify(await samOnServer({ claims: { aud: ['aven-nodes', 'reports-app'], azp: 'aven-nodes' } })));
   });
 
-  test('Scenario: A provider that reuses its session — an auth_time an hour before the token\'s iat, or none: the provider did not sign the person in anew', async () => {
+  test('Scenario: A provider that reuses its session — an auth_time an hour before the token\'s iat: the provider did not sign the person in anew', async () => {
     await refused(verify(await samOnServer({ claims: { auth_time: Math.floor(T0 / 1000) - 3600 } })), /`auth_time` is more than five minutes before its issue time: the provider did not sign the person in anew/);
-    await refused(verify(await samOnServer({ claims: { auth_time: undefined } })), /carries no `auth_time`: the provider did not sign the person in anew/);
     await believed(verify(await samOnServer({ claims: { auth_time: Math.floor(T0 / 1000) - 300 } })));
-    // a renewal whose newest token carries no auth_time at all names no authentication: it is refused as well
+    // a renewal whose newest token carries no auth_time while the first names one is no renewal of that sign-in
     const p = await samOnServer();
-    await refused(verify(renewed(idpBluefin, p, T0 + H, { auth_time: undefined }), { now: T0 + H }), /^The newest token carries no `auth_time`/);
+    await refused(verify(renewed(idpBluefin, p, T0 + H, { auth_time: undefined }), { now: T0 + H }), /^The two tokens name different `auth_time`s/);
+  });
+
+  test('Scenario: A provider that sends no `auth_time` — the sign-in counts signInHours from its token and is not renewable; a second token behind it is refused', async () => {
+    const once = await samOnServer({ claims: { auth_time: undefined } });
+    const v = await believed(verify(once));
+    assert.deepEqual([v.renewable, v.until, v.person], [false, T0 + 12 * H, 'sam@bluefin.example']);
+    await believed(verify(once, { now: T0 + 12 * H - 1 }));
+    await refused(verify(once, { now: T0 + 12 * H }), /ended/);
+    assert.equal((await believed(verify(await samOnServer()))).renewable, true);
+    await refused(verify(renewed(idpBluefin, once, T0 + H), { now: T0 + H }), /carries no `auth_time`, so nothing ties the newest to it: such a sign-in is not renewed/);
   });
 
   test('Scenario: A fresh token from another machine — stray puts the token of Owen\'s later sign-in on vm behind its own first token: the two name different auth_times', async () => {
@@ -194,7 +219,7 @@ describe('verification (task 2.2)', () => {
     await refused(verify({ ...p, first: `${h}.${b64u({ ...claimsOf(p.first), email: 'mira@bluefin.example' })}.${s}` }), /signature does not verify/);
     await refused(verify(await samOnServer({ claims: { iat: undefined } })), /has no issue time/);
     await refused(verify(await samOnServer({ claims: { sub: '' } })), /names no subject/);
-    await refused(verify({ ...p, org: await orgId(harbor) }), /made for another organisation than bluefin/);
+    await refused(verify({ ...p, org: harbor.key }), /made for another organisation than bluefin/);
     await refused(verify({ ...p, first: 'a.b' }), /The proof is not one/);
     await refused(verify(undefined), /The proof is not one/);
   });
@@ -222,13 +247,15 @@ describe('verification (task 2.2)', () => {
     await refused(verifyProof({ ...p, first: rsaUnderEcKid }, { entry: bluefin, keys: new Map([[ec.kid, ec.publicKey]]), presenterKey: keys.server!, now: T0 }), /which is no key for RS256/);
   });
 
-  test('Scenario: A directory that changes the groups claim — vm pinned Bluefin\'s issuer and client id with roles: its proofs are refused where groups is pinned, so it is not one of Bluefin\'s nodes', async () => {
-    const roles = entryFor('bluefin', 'idpBluefin', { groupsClaim: 'roles' });
+  test('a newer entry of the organisation that names another groups claim counts for every proof: the groups are read from it, the proof stays that of the same organisation', async () => {
+    const roles = changed(bluefinOrg, { groupsClaim: 'roles' });
+    assert.equal(roles.key, bluefin.key);
     const p = await signInProof({ provider: idpBluefin, entry: roles, nodeKey: keys.vm!, email: 'owen@bluefin.example', at: T0, groups: ['staff'] });
-    await believed(verifyProof(p, { entry: roles, keys: idpBluefin.keyMap(), presenterKey: keys.vm!, now: T0 }));
-    await refused(verify(p, { presenter: 'vm' }), /made for another organisation than bluefin/);
-    await refused(verify({ ...p, org: await orgId(bluefin) }, { presenter: 'vm' }), /`nonce` is not the commitment/);
-    assert.deepEqual(await proven({ org: p.org, proof: p, presenterKey: keys.vm! }, { pins: [bluefin], keys: keysOf, now: T0 }), { ok: false, why: 'This node holds no organisation with that id.' });
+    assert.deepEqual((await believed(verify(p, { entry: roles, presenter: 'vm' }))).groups, ['staff']);
+    // under the older entry the same proof names no group, as its token has no `groups`: the entry decides where groups are read
+    const v = await believed(verify(p, { presenter: 'vm' }));
+    assert.deepEqual(v.groups, []);
+    assert.match(v.note ?? '', /carries no `groups`/);
   });
 
   test('a renewed proof keeps its first token and lasts signInHours from its newest', async () => {
@@ -236,23 +263,58 @@ describe('verification (task 2.2)', () => {
     assert.equal(claimsOf(p.newest!).nonce, undefined);
     assert.equal((await believed(verify(p, { now: T0 + 17 * H }))).until, T0 + 18 * H);
     // a four-hour entry counts four hours
-    const short = entryFor('bluefin', 'idpBluefin', { signInHours: 4 });
+    const short = changed(bluefinOrg, { signInHours: 4 });
     const q = await signInProof({ provider: idpBluefin, entry: short, nodeKey: keys.server!, email: 'sam@bluefin.example', at: T0 });
     assert.equal((await believed(verifyProof(q, { entry: short, keys: idpBluefin.keyMap(), presenterKey: keys.server!, now: T0 }))).until, T0 + 4 * H);
   });
 
-  test('Scenario: A changed entry is another organisation — a proof made under the twelve-hour entry is refused under the four-hour one', async () => {
-    const changed = entryFor('bluefin', 'idpBluefin', { signInHours: 4 });
+  test('a newer entry\'s signInHours counts for a proof made under the older: the entry the node holds says how long', async () => {
+    const four = changed(bluefinOrg, { signInHours: 4 });
     const p = await samOnServer();
-    await refused(verifyProof(p, { entry: changed, keys: idpBluefin.keyMap(), presenterKey: keys.server!, now: T0 }), /made for another organisation/);
-    await refused(verifyProof({ ...p, org: await orgId(changed) }, { entry: changed, keys: idpBluefin.keyMap(), presenterKey: keys.server!, now: T0 }), /`nonce` is not the commitment/);
+    assert.equal((await believed(verify(p, { entry: four, now: T0 + H }))).until, T0 + 4 * H);
+    await refused(verify(p, { entry: four, now: T0 + 4 * H }), /ended at .*, 4 hours after its newest token/);
+    await believed(verify(p, { now: T0 + 4 * H }));
+  });
+
+  test('Scenario: Two organisations on one laptop — Owen\'s Bluefin proof in Harbor\'s name is refused whatever it says, and its nonce commits to Bluefin\'s id', async () => {
+    const p = await signInProof({ provider: idpBluefin, entry: bluefin, nodeKey: keys.vm!, email: 'owen@bluefin.example', at: T0, groups: ['staff', 'operators'] });
+    await refused(verify(p, { entry: harbor, presenter: 'vm' }), /made for another organisation than harbor/);
+    await refused(verify({ ...p, org: harbor.key }, { entry: harbor, presenter: 'vm' }), /which the provider does not list/);
+    await believed(verify(p, { presenter: 'vm' }));
+  });
+
+  test('Scenario: One provider, two names — bluefin and harbor name the same issuer and client id: a proof made for bluefin fails in harbor, because its nonce commits to Bluefin\'s id', async () => {
+    const shared = entryFor('harbor', 'idpBluefin');
+    assert.notEqual(shared.key, bluefin.key);
+    const p = await samOnServer();
+    await refused(verify(p, { entry: shared }), /made for another organisation than harbor/);
+    await refused(verify({ ...p, org: shared.key }, { entry: shared }), /`nonce` is not the commitment/);
+    await believed(verify(p));
+  });
+
+  test('Scenario: Another organisation of the same name — Eve\'s `bluefin` has another key: a proof made for one is worthless in the other, and the commitment names the node\'s key as well', async () => {
+    const eve = provided(eveOrg.entry);
+    assert.equal(eve.name, bluefin.name);
+    assert.notEqual(eve.key, bluefin.key);
+    const forEve = await signInProof({ provider: idpEve, entry: eve, nodeKey: keys.stray!, email: 'eve@bluefin.example', at: T0, groups: ['operators'] });
+    await believed(verify(forEve, { entry: eve, presenter: 'stray' }));
+    await refused(verify(forEve, { entry: bluefin, presenter: 'stray' }), /made for another organisation than bluefin/);
+    // and the one node's key: the same proof, presented by another node, names nobody
+    await refused(verify(forEve, { entry: eve, presenter: 'server' }), /`nonce` is not the commitment/);
+  });
+
+  test('an entry that names no provider verifies no proof, and says why', () => {
+    const { entry } = testOrg('bluefin');
+    assert.equal(hasProvider(entry), false);
+    const proof = { v: 1, org: entry.key, salt: 'q8W2eR4tY6uI0oP1aS3dF5gH7jK9lZ2xC4vB6nM8qWe', first: 'a.b.c' };
+    assert.deepEqual(verifyProof(proof, { entry, keys: new Map(), presenterKey: keys.server!, now: T0 }), { ok: false, why: noProvider('bluefin') });
   });
 });
 
 // ── 2.3 the person and the groups ────────────────────────────────────────────────────────────────
 
 describe('the person and the groups (task 2.3)', () => {
-  const cognito = parseOrgEntry({ ...bluefin, groupsClaim: 'cognito:groups' });
+  const cognito = changed(bluefinOrg, { groupsClaim: 'cognito:groups' });
 
   test('Scenario: Groups in the token — cognito:groups ["staff", "support"] and Sam@Bluefin.example: sam@bluefin.example, in staff and support', async () => {
     const p = await signInProof({ provider: idpBluefin, entry: cognito, nodeKey: keys.server!, email: 'Sam@Bluefin.example', at: T0, groups: ['staff', 'support'] });
@@ -305,104 +367,94 @@ describe('the person and the groups (task 2.3)', () => {
     };
     assert.deepEqual(personOf(oktaClaims, bluefin), { person: 'owen@bluefin.example', groups: ['Everyone', 'aven-operators'] });
     // a groups claim named constructor is read from the token only
-    assert.deepEqual((personOf({ email: 'owen@bluefin.example' }, parseOrgEntry({ ...bluefin, groupsClaim: 'constructor' })) as { groups: string[] }).groups, []);
+    assert.deepEqual((personOf({ email: 'owen@bluefin.example' }, changed(bluefinOrg, { groupsClaim: 'constructor' })) as { groups: string[] }).groups, []);
   });
 });
 
 // ── 2.4 what a verified proof says ───────────────────────────────────────────────────────────────
 
-/** The keys a node reads for a pinned entry: the provider's own (keys.ts reads them over HTTP; keys.test.ts). */
-const keysOf = async (e: OrgEntry): Promise<ReadonlyMap<string, import('node:crypto').KeyObject>> => byIssuer(e.issuer).keyMap();
+/** The keys a node reads for an entry: the provider's own (keys.ts reads them over HTTP; keys.test.ts). */
+const keysOf: KeysOf = async (e) => byIssuer(e.issuer).keyMap();
+
+/** What `entry` makes of the proof one ask of `presenter` carries, at `now`: the model's `proves` for that ask, as a node composes it. */
+const personUnder = (entry: OrgEntry, proof: unknown, presenter: string, now: number): ReturnType<typeof personBy> =>
+  personBy(proof, { entry, presenterKey: keys[presenter]!, keys: keysOf, now });
 
 describe('what a verified proof says (task 2.4)', () => {
-  const pinsOfLaptop = [bluefin, harbor];
-  const at = (now: number) => ({ pins: pinsOfLaptop, keys: keysOf, now });
-
-  test('Scenario: A new machine is a member node — vm presents Owen\'s proof to server and laptop: both count it a member node, and prove Owen\'s groups for each ask that carries it', async () => {
+  test('Scenario: A new machine is a member node — vm presents Owen\'s proof to server and laptop: both prove Owen\'s groups for each ask that carries it; that vm is a member node is its admission\'s to say (admission.test.ts)', async () => {
     const p = await signInProof({ provider: idpBluefin, entry: bluefin, nodeKey: keys.vm!, email: 'owen@bluefin.example', at: T0, groups: ['staff'] });
-    for (const pins of [[bluefin], pinsOfLaptop]) {
-      const r = await proven({ org: await orgId(bluefin), proof: p, presenterKey: keys.vm! }, { pins, keys: keysOf, now: T0 + H });
-      assert.ok(r.ok);
-      assert.deepEqual(r.proven, { org: 'bluefin', memberUntil: T0 + 12 * H, signIn: { person: 'owen@bluefin.example', groups: ['staff'] } });
+    for (const entry of [bluefin, changed(bluefinOrg, {})]) {
+      assert.deepEqual(await personUnder(entry, p, 'vm', T0 + H), { ok: true, signIn: { person: 'owen@bluefin.example', groups: ['staff'] } });
     }
   });
 
   test('Scenario: After signing out — an ask without Sam\'s proof proves nothing about him, whatever was verified a minute before', async () => {
     const sam = await samOnServer();
     const mira = await signInProof({ provider: idpBluefin, entry: bluefin, nodeKey: keys.server!, email: 'mira@bluefin.example', at: T0, groups: ['staff', 'operators'] });
-    const id = await orgId(bluefin);
-    const before = await proven({ org: id, proof: sam, presenterKey: keys.server! }, at(T0 + H));
-    assert.ok(before.ok && before.proven.signIn.person === 'sam@bluefin.example');
-    // Sam signed out on server: its next ask carries no proof, or the proof of another sign-in in force there
-    const none = await proven({ org: id, presenterKey: keys.server! }, at(T0 + H + MIN));
-    assert.deepEqual(none, { ok: false, why: 'The ask carries no proof.' });
-    const other = await proven({ org: id, proof: mira, presenterKey: keys.server! }, at(T0 + H + MIN));
-    assert.ok(other.ok && other.proven.signIn.person === 'mira@bluefin.example');
+    const before = await personUnder(bluefin, sam, 'server', T0 + H);
+    assert.ok(before.ok && before.signIn.person === 'sam@bluefin.example');
+    // Sam signed out on server: its next ask carries no proof (and `proofFor` of another person gives none of his)
+    const none = await personUnder(bluefin, undefined, 'server', T0 + H + MIN);
+    assert.equal(none.ok, false);
+    assert.match((none as { why: string }).why, /The proof is not one/);
+    const other = await personUnder(bluefin, mira, 'server', T0 + H + MIN);
+    assert.ok(other.ok && other.signIn.person === 'mira@bluefin.example', 'what an ask proves is the person of the proof it carries, and of nobody else');
   });
 
   test('Scenario: A phished sign-in proves one person — stray, holding Sam\'s sign-in, asks once in Sam\'s name and once in Mira\'s: Sam\'s groups, then nothing', async () => {
     const p = await signInProof({ provider: idpBluefin, entry: bluefin, nodeKey: keys.stray!, email: 'sam@bluefin.example', at: T0, groups: ['staff', 'support'] });
-    const r = await proven({ org: await orgId(bluefin), proof: p, presenterKey: keys.stray! }, { pins: [bluefin], keys: keysOf, now: T0 });
+    const r = await personUnder(bluefin, p, 'stray', T0);
     assert.ok(r.ok);
-    const groupsOf = (person: string): string[] => (r.proven.signIn.person === person ? [...r.proven.signIn.groups] : []);
+    const groupsOf = (person: string): string[] => (r.signIn.person === person ? [...r.signIn.groups] : []);
     assert.deepEqual(groupsOf('sam@bluefin.example'), ['staff', 'support']);
     assert.deepEqual(groupsOf('mira@bluefin.example'), []);
   });
 
   test('Scenario: A member in no group — Mira\'s proof from laptop names no group: a member while it is valid, nobody once it ended', async () => {
     const p = await signInProof({ provider: idpBluefin, entry: bluefin, nodeKey: keys.laptop!, email: 'mira@bluefin.example', at: T0 });
-    const ask = { org: await orgId(bluefin), proof: p, presenterKey: keys.laptop! };
-    const r = await proven(ask, { pins: [bluefin], keys: keysOf, now: T0 + 11 * H });
+    const r = await personUnder(bluefin, p, 'laptop', T0 + 11 * H);
     assert.ok(r.ok);
-    assert.deepEqual(r.proven.signIn, { person: 'mira@bluefin.example', groups: [] });
-    assert.match(r.proven.note ?? '', /carries no `groups`/);
-    assert.equal((await proven(ask, { pins: [bluefin], keys: keysOf, now: T0 + 12 * H })).ok, false);
+    assert.deepEqual(r.signIn, { person: 'mira@bluefin.example', groups: [] });
+    assert.match(r.note ?? '', /carries no `groups`/);
+    assert.equal((await personUnder(bluefin, p, 'laptop', T0 + 12 * H)).ok, false);
   });
 
-  test('Scenario: A lapsed node — every sign-in on vm ended: server no longer counts vm, until somebody signs in there again', async () => {
+  test('Scenario: A sign-in ends and the node stays a member — the proof of a sign-in that ended names nobody, and a new one names its person again', async () => {
     const p = await signInProof({ provider: idpBluefin, entry: bluefin, nodeKey: keys.vm!, email: 'owen@bluefin.example', at: T0 });
-    const id = await orgId(bluefin);
-    const lapsed = await proven({ org: id, proof: p, presenterKey: keys.vm! }, { pins: [bluefin], keys: keysOf, now: T0 + 12 * H });
-    assert.equal(lapsed.ok, false);
+    assert.equal((await personUnder(bluefin, p, 'vm', T0 + 12 * H)).ok, false);
     const again = await signInProof({ provider: idpBluefin, entry: bluefin, nodeKey: keys.vm!, email: 'owen@bluefin.example', at: T0 + 13 * H });
-    assert.ok((await proven({ org: id, proof: again, presenterKey: keys.vm! }, { pins: [bluefin], keys: keysOf, now: T0 + 13 * H })).ok);
+    assert.ok((await personUnder(bluefin, again, 'vm', T0 + 13 * H)).ok);
   });
 
-  test('nothing in an organisation the node holds no pin for', async () => {
-    const p = await signInProof({ provider: idpHarbor, entry: harbor, nodeKey: keys.laptop!, email: 'owen@harbor.example', at: T0, groups: ['operators'] });
-    const r = await proven({ org: await orgId(harbor), proof: p, presenterKey: keys.laptop! }, { pins: [bluefin], keys: keysOf, now: T0 });
-    assert.deepEqual(r, { ok: false, why: 'This node holds no organisation with that id.' });
-  });
-
-  test('Scenario: Two organisations on one laptop — Owen\'s Bluefin proof in Harbor\'s name is refused, and nothing of bluefin counts in harbor', async () => {
+  test('Scenario: Two organisations on one laptop — each organisation\'s entry proves its own people: Owen\'s Bluefin proof names nobody under Harbor\'s entry', async () => {
     const p = await signInProof({ provider: idpBluefin, entry: bluefin, nodeKey: keys.vm!, email: 'owen@bluefin.example', at: T0, groups: ['staff', 'operators'] });
-    const inHarbor = await proven({ org: await orgId(harbor), proof: p, presenterKey: keys.vm! }, at(T0));
+    const inHarbor = await personUnder(harbor, p, 'vm', T0);
     assert.equal(inHarbor.ok, false);
-    // relabelled as Harbor's: the commitment is to Bluefin's id, and Harbor's provider never signed it
-    assert.equal((await proven({ org: await orgId(harbor), proof: { ...p, org: await orgId(harbor) }, presenterKey: keys.vm! }, at(T0))).ok, false);
-    const inBluefin = await proven({ org: await orgId(bluefin), proof: p, presenterKey: keys.vm! }, at(T0));
-    assert.ok(inBluefin.ok && inBluefin.proven.org === 'bluefin');
+    assert.match((inHarbor as { why: string }).why, /made for another organisation than harbor/);
+    assert.equal((await personUnder(harbor, { ...p, org: harbor.key }, 'vm', T0)).ok, false, 'relabelled as Harbor\'s, Harbor\'s provider never signed it');
+    assert.ok((await personUnder(bluefin, p, 'vm', T0)).ok);
   });
 
-  test('Scenario: One provider, two names — bluefin and harbor name the same issuer and client id: a proof made for bluefin fails in harbor, because its nonce commits to Bluefin\'s id', async () => {
-    const shared = entryFor('harbor', 'idpBluefin');
-    assert.notEqual(await orgId(shared), await orgId(bluefin));
+  test('an entry that names no provider proves nobody, and says why', async () => {
+    const { entry } = testOrg('bluefin');
     const p = await samOnServer();
-    const pins = { pins: [bluefin, shared], keys: keysOf, now: T0 };
-    const asHarbor = await proven({ org: await orgId(shared), proof: { ...p, org: await orgId(shared) }, presenterKey: keys.server! }, pins);
-    assert.equal(asHarbor.ok, false);
-    assert.match((asHarbor as { why: string }).why, /`nonce` is not the commitment/);
-    assert.ok((await proven({ org: await orgId(bluefin), proof: p, presenterKey: keys.server! }, pins)).ok);
+    assert.deepEqual(await personUnder(entry, p, 'server', T0), { ok: false, why: noProvider('bluefin') });
   });
 
   test('a provider whose keys cannot be read proves nothing, and says why', async () => {
     const p = await samOnServer();
-    const r = await proven({ org: await orgId(bluefin), proof: p, presenterKey: keys.server! }, {
-      pins: [bluefin], now: T0, keys: async () => {
+    const r = await personBy(p, {
+      entry: bluefin, presenterKey: keys.server!, now: T0, keys: async () => {
         throw new Error("The keys of bluefin's provider cannot be read.");
       },
     });
     assert.deepEqual(r, { ok: false, why: "The keys of bluefin's provider cannot be read." });
+  });
+
+  test('a note for the person comes with the proof: the token has no groups claim', async () => {
+    const r = await personUnder(bluefin, await samOnServer({ groups: undefined }), 'server', T0);
+    assert.ok(r.ok);
+    assert.equal(r.note, 'The token carries no `groups`: sam@bluefin.example is a member of bluefin in no group.');
   });
 });
 
@@ -411,6 +463,8 @@ describe('what a verified proof says (task 2.4)', () => {
 interface SignedIn {
   node: string;
   org: string;
+  /** The organisation's key. */
+  key: string;
   person: string;
   provider: string;
   proof: Proof;
@@ -418,8 +472,9 @@ interface SignedIn {
 interface World {
   /** The model's `now`; a tick is a third of the entry's twelve hours (the model's L is 3). */
   tick: number;
-  directory: Record<string, string>;
-  pins: Record<string, Record<string, string>>;
+  /** What each node holds of each organisation, by name: the key it pinned, the provider its newest entry names, the nodes removed. */
+  pins: Record<string, Record<string, ModelPin>>;
+  admissions: ModelAdmission[];
   enabled: Record<string, string[]>;
   disabledAt: Record<string, number>;
   signIns: SignedIn[];
@@ -427,67 +482,72 @@ interface World {
   done: ModelAsk[];
   nextId: number;
 }
+/** The organisations of the cast, by the model's key; `keyEve` is Eve's own organisation, named `bluefin` as well. */
+const orgByKey: Record<string, TestOrg> = { keyBluefin: bluefinOrg, keyHarbor: harborOrg, keyEve: eveOrg };
+const providerOfKey: Record<string, string> = { keyBluefin: 'idpBluefin', keyHarbor: 'idpHarbor', keyEve: 'idpEve' };
+const realKeyOf: Record<string, string> = { bluefin: 'keyBluefin', harbor: 'keyHarbor' };
+const entryOfKey = (key: string): ProvidedEntry => provided(orgByKey[key]!.entry);
 const TICK = (12 * H) / L;
 const msAt = (tick: number): number => T0 + tick * TICK;
 const emailOf = (p: string, o: string): string => `${p}@${o}.example`;
 const nameOf = (email: string): string => email.split('@')[0]!;
 
 async function signIn(w: World, n: string, p: string, o: string): Promise<boolean> {
-  const pr = w.pins[n]?.[o];
-  if (!pr || !w.enabled[pr]!.includes(p)) return false;
-  const proof = await signInProof({ provider: providers[pr]!, entry: entryFor(o, pr), nodeKey: keys[n]!, email: emailOf(p, o), at: msAt(w.tick), groups: groupsAt(pr, p) });
-  w.signIns.push({ node: n, org: o, person: p, provider: pr, proof });
+  const pin = w.pins[n]?.[o];
+  if (!pin || pin.provider === '' || !w.enabled[pin.provider]!.includes(p)) return false;
+  const proof = await signInProof({ provider: providers[pin.provider]!, entry: entryOfKey(pin.key), nodeKey: keys[n]!, email: emailOf(p, o), at: msAt(w.tick), groups: groupsAt(pin.provider, p) });
+  w.signIns.push({ node: n, org: o, key: pin.key, person: p, provider: pin.provider, proof });
   return true;
 }
 async function init(): Promise<World> {
   const w: World = {
-    tick: 0, directory: { ...realProvider }, pins: structuredClone({ laptop: { bluefin: 'idpBluefin', harbor: 'idpHarbor' }, server: { bluefin: 'idpBluefin' }, vm: {}, stray: {} }),
-    enabled: structuredClone(accounts0), disabledAt: {}, signIns: [], rules: rules0.map(ruleOf), done: [], nextId: 0,
+    tick: 0, pins: structuredClone(pins0), admissions: structuredClone(admissions0), enabled: structuredClone(accounts0), disabledAt: {},
+    signIns: [], rules: rules0.map(ruleOf), done: [], nextId: 0,
   };
   for (const s of signIns0) assert.ok(await signIn(w, s.node, s.person, s.provider === 'idpHarbor' ? 'harbor' : 'bluefin'));
   return w;
 }
-/** The model's `join`: the node's own operator pins what the directory says, or the entry given, once its sign-in verified; a rogue node pins what it likes. */
-async function join(w: World, n: string, p: string, o: string, direct: boolean, given: string): Promise<boolean> {
-  const pr = direct ? given : w.directory[o]!;
-  if (!localOps[n]!.includes(p) || Object.hasOwn(w.pins[n]!, o)) return false;
-  w.pins[n]![o] = pr;
-  if (await signIn(w, n, p, o)) return true;
-  if (!Rogue.includes(n)) delete w.pins[n]![o];
-  return Rogue.includes(n);
+/** The model's `admit`: the node that keeps the organisation's key signs an admission for `node`. */
+const admit = (w: World, key: string, node: string): void => void w.admissions.push({ key, node });
+/** The model's `join`: `node` pins the organisation's key and the entry it came with. */
+const join = (w: World, node: string, key: string): void => {
+  w.pins[node]![entryOfKey(key).name] = { key, provider: providerOfKey[key]!, removed: [] };
+};
+/** The model's `remove` and `hear`: `node` holds an entry that names `gone` as removed. */
+const hearRemoved = (w: World, node: string, o: string, gone: string): void => void w.pins[node]![o]!.removed.push(gone);
+/** What node `n` sends with an ask in `o`'s name: the proof of `person`'s own sign-in there, and nothing where they have none (never somebody else's). */
+function carried(w: World, n: string, o: string, person = ''): { proof?: Proof; presenterKey: string } {
+  const proof = w.signIns.find((s) => s.node === n && s.org === o && s.person === person)?.proof;
+  return { presenterKey: keys[n]!, ...(proof ? { proof } : {}) };
 }
-const pinnedEntries = (w: World, b: string): OrgEntry[] => Object.entries(w.pins[b]!).map(([o, pr]) => entryFor(o, pr));
-/** What node `n` sends with an ask in `o`'s name: its pin's id, and the proof of `person` where they are signed in there, otherwise of any sign-in (node-login, D7). */
-async function carried(w: World, n: string, o: string, person = ''): Promise<{ org: string; proof?: Proof; presenterKey: string }> {
-  const mine = w.signIns.filter((s) => s.node === n && s.org === o);
-  const proof = (mine.find((s) => s.person === person) ?? mine.at(-1))?.proof;
-  const pr = w.pins[n]?.[o] ?? realProvider[o]!;
-  return { org: await orgId(entryFor(o, pr)), presenterKey: keys[n]!, ...(proof ? { proof } : {}) };
+/** The model's `proves`: what node `b` makes of a proof sent in `o`'s name, under the entry it holds of `o`. */
+async function provenAt(w: World, b: string, o: string, sent: { proof?: unknown; presenterKey: string }): Promise<SignIn | undefined> {
+  const pin = w.pins[b]?.[o];
+  if (!pin) return undefined;
+  const r = await personBy(sent.proof, { entry: entryOfKey(pin.key), presenterKey: sent.presenterKey, keys: keysOf, now: msAt(w.tick) });
+  return r.ok ? { person: nameOf(r.signIn.person), groups: r.signIn.groups } : undefined;
 }
-async function provenAt(w: World, b: string, ask: { org: string; proof?: unknown; presenterKey: string }): Promise<SignIn | undefined> {
-  const r = await proven(ask, { pins: pinnedEntries(w, b), keys: keysOf, now: msAt(w.tick) });
-  return r.ok ? { person: nameOf(r.proven.signIn.person), groups: r.proven.signIn.groups } : undefined;
-}
-/** The model's `accepts(b, o, n)`: `n` presents what it holds in `o` to `b`. */
-const accepts = async (w: World, b: string, o: string, n: string): Promise<boolean> => (await provenAt(w, b, await carried(w, n, o))) !== undefined;
+const factsAt = (w: World, node: string): Facts => factsOf({ now: w.tick, pins: w.pins, admissions: w.admissions, plugged: plugged0, signIns: [] }, node);
+/** The model's `accepts(b, o, n)`: `n` is a member node of `b`'s organisation `o`, from admissions alone. */
+const accepts = (w: World, b: string, o: string, n: string): boolean => factsAt(w, b).member(b, o, n);
 /** The model's `provenGroups(b, o, n, p)`, from the proof an ask of `p` from `n` carries. */
 async function provenGroups(w: World, b: string, o: string, n: string, p: string): Promise<string[]> {
-  const s = await provenAt(w, b, await carried(w, n, o, p));
+  const s = await provenAt(w, b, o, carried(w, n, o, p));
   return s?.person === p ? [...s.groups] : [];
 }
 
-type Sent = Awaited<ReturnType<typeof carried>>;
+type Sent = ReturnType<typeof carried>;
 /**
- * The deciding node's facts for one ask: what the cast says, and about people only what this ask's proof says. On
- * the node itself, that is the person's own sign-in in each organisation it holds; from another node, the one proof
- * sent, as `carried` picks it or as `sent` says (what the hub could attach).
+ * The deciding node's facts for one ask: what the cast says (members from the admissions), and about people only what
+ * this ask's proof says. On the node itself, that is the person's own sign-in in each organisation it holds; from
+ * another node, the one proof sent, as `carried` picks it or as `sent` says (what the hub could attach).
  */
 async function factsFor(w: World, j: ModelAsk, sent?: Sent): Promise<Facts> {
-  const base = factsOf({ now: w.tick, pins: w.pins, plugged: plugged0, signIns: [] }, j.to);
+  const base = factsAt(w, j.to);
   const seen = new Map<string, SignIn>();
   const orgs = j.from === j.to ? Object.keys(w.pins[j.to]!) : [j.org];
   for (const o of orgs) {
-    const s = await provenAt(w, j.to, sent ?? await carried(w, j.from, o, j.person));
+    const s = await provenAt(w, j.to, o, sent ?? carried(w, j.from, o, j.person));
     if (s) seen.set(o, s);
   }
   return { ...base, validSignIns: (b, o, n) => (b === j.to && n === j.from && seen.has(o) ? [seen.get(o)!] : []) };
@@ -519,11 +579,11 @@ function disable(w: World, pr: string, p: string): void {
 /** The model's `expect(safe)`, as far as proofs state it: 3 `hubAdmitsNobody` and 5 `removalIsBounded`. */
 async function safe(w: World): Promise<void> {
   for (const b of Nodes) {
-    for (const [o, pr] of Object.entries(w.pins[b]!)) {
-      if (Rogue.includes(b) || pr !== realProvider[o]) continue;
-      for (const s of w.signIns.filter((x) => x.org === o)) {
-        if (await provenAt(w, b, { org: s.proof.org, proof: s.proof, presenterKey: keys[s.node]! })) {
-          assert.ok(s.provider === realProvider[o] && accounts0[s.provider]!.includes(s.person), `hubAdmitsNobody: ${b} believed ${s.person} from ${s.provider}`);
+    for (const [o, pin] of Object.entries(w.pins[b]!)) {
+      if (Rogue.includes(b) || pin.key !== realKeyOf[o]) continue;
+      for (const s of w.signIns) {
+        if (await provenAt(w, b, o, { proof: s.proof, presenterKey: keys[s.node]! })) {
+          assert.ok(s.key === realKeyOf[o] && accounts0[s.provider]!.includes(s.person), `hubAdmitsNobody: ${b} believed ${s.person} from ${s.provider} in ${o}`);
         }
       }
     }
@@ -531,7 +591,7 @@ async function safe(w: World): Promise<void> {
   for (const s of w.signIns) {
     const d = w.disabledAt[`${s.provider}/${s.person}`];
     if (d === undefined) continue;
-    const v = await verifyProof(s.proof, { entry: entryFor(s.org, s.provider), keys: providers[s.provider]!.keyMap(), presenterKey: keys[s.node]!, now: msAt(w.tick) });
+    const v = verifyProof(s.proof, { entry: entryOfKey(s.key), keys: providers[s.provider]!.keyMap(), presenterKey: keys[s.node]!, now: msAt(w.tick) });
     assert.ok(!v.ok || w.tick < d + L, `removalIsBounded: ${s.person}`);
   }
 }
@@ -540,29 +600,77 @@ const shopMonitoring = rule(From(AProject('shop')), 'Call', ATool('monitoring'),
 const shareS1 = (act: ModelAction): ModelEdit => Allow(rule(Member('bluefin', 'mira'), act, ASession('s1'), Forever));
 
 describe('the model\'s stories with real proofs (tasks 2.2 and 2.4)', () => {
-  // the first two steps: the rest of the story is the tool's (shared-tools) and the link's (node-login)
+  // the first steps: the rest of the story is the tool's (shared-tools) and the link's (node-login)
   test('newMachineTest', async () => {
     const w = await init();
-    assert.ok(await join(w, 'vm', 'owen', 'bluefin', false, 'idpBluefin'));
-    assert.ok(w.pins.vm!.bluefin === 'idpBluefin' && await accepts(w, 'server', 'bluefin', 'vm') && await accepts(w, 'laptop', 'bluefin', 'vm'));
+    admit(w, 'keyBluefin', 'vm');
+    join(w, 'vm', 'keyBluefin');
+    assert.ok(accepts(w, 'server', 'bluefin', 'vm') && accepts(w, 'laptop', 'bluefin', 'vm') && accepts(w, 'vm', 'bluefin', 'laptop'));
+    assert.ok(w.signIns.every((s) => s.node !== 'vm'), 'a member node with nobody signed in on it');
+    // its agent has what is open to the organisation's nodes, and the staff's tool only once somebody signs in
+    const monitoring = (): ModelAsk => fakeCall(0, 'vm', 'bluefin', 's4', 'owen', 'monitoring');
+    assert.equal(await deliver(w, rogueSend(w, monitoring())), false);
+    assert.ok(await signIn(w, 'vm', 'owen', 'bluefin'));
+    assert.ok(await deliver(w, rogueSend(w, monitoring())));
+    assert.ok((await provenGroups(w, 'laptop', 'bluefin', 'vm', 'owen')).includes('staff'));
+    await safe(w);
   });
 
-  // its joins and what each node accepts: what the captured nodes then show and change is the rules' (rules.test.ts)
-  test('lyingHubTest', async () => {
+  // a node's membership is its admission's: no tick ends it, and no sign-in ending takes it with it
+  test('membershipHasNoEndTest', async () => {
     const w = await init();
-    w.directory.bluefin = 'idpEve'; // hubRedirect
-    assert.ok(await join(w, 'vm', 'owen', 'bluefin', false, 'idpBluefin'));
-    assert.ok(w.pins.vm!.bluefin === 'idpEve' && !(await accepts(w, 'server', 'bluefin', 'vm')));
-    // vm names its organisation by the lying entry's id, which server does not hold
-    const vm = await carried(w, 'vm', 'bluefin');
-    assert.deepEqual(await proven(vm, { pins: pinnedEntries(w, 'server'), keys: keysOf, now: msAt(w.tick) }), { ok: false, why: 'This node holds no organisation with that id.' });
-    // relabelled as Bluefin's, the ask and the proof alike: it gets past the organisation and fails on the provider, Eve's
-    const id = await orgId(bluefin);
-    const r = await proven({ ...vm, org: id, proof: { ...vm.proof!, org: id } }, { pins: pinnedEntries(w, 'server'), keys: keysOf, now: msAt(w.tick) });
-    assert.equal(r.ok, false);
-    assert.match((r as { why: string }).why, /^The first token( is signed with the key `test-key-\d+`, which the provider does not list|'s signature does not verify| comes from "https:\/\/id\.eve\.example", not from the pinned issuer)/);
-    assert.ok(await join(w, 'stray', 'eve', 'bluefin', true, 'idpEve'));
-    assert.ok(await accepts(w, 'vm', 'bluefin', 'stray') && !(await accepts(w, 'server', 'bluefin', 'stray')) && !(await accepts(w, 'laptop', 'bluefin', 'stray')));
+    admit(w, 'keyBluefin', 'vm');
+    join(w, 'vm', 'keyBluefin');
+    assert.ok(await signIn(w, 'vm', 'owen', 'bluefin'));
+    for (let i = 0; i < 4; i++) w.tick += 1;
+    assert.ok(accepts(w, 'server', 'bluefin', 'vm') && accepts(w, 'laptop', 'bluefin', 'server'));
+    assert.deepEqual(await provenGroups(w, 'server', 'bluefin', 'vm', 'owen'), [], 'the sign-in ended: nobody is proved');
+    await safe(w);
+  });
+
+  // a node nobody admitted gets nothing, and a person signed in on it does not make it a member
+  test('notAMemberTest', async () => {
+    const w = await init();
+    assert.ok(await askAs(w, 'laptop', 'owen', '', 'Change', ATool('notes'), Allow(rule(NodesOf('bluefin'), 'Call', ATool('notes'), Forever))));
+    join(w, 'stray', 'keyBluefin');
+    assert.equal(await deliver(w, rogueSend(w, fakeCall(1, 'stray', 'bluefin', 's1', 'owen', 'notes'))), false);
+    assert.ok(await signIn(w, 'stray', 'sam', 'bluefin'));
+    assert.ok(!accepts(w, 'server', 'bluefin', 'stray'));
+    assert.equal(await deliver(w, rogueSend(w, fakeCall(2, 'stray', 'bluefin', 's2', 'sam', 'monitoring'))), false, 'Sam\'s valid proof of a node that holds no admission');
+    assert.ok(w.done.every((d) => d.act !== 'Call'));
+    await safe(w);
+  });
+
+  // ACCEPTED RISK (R1): an organisation of Eve's under the same name shows another id, and nobody who holds the real key hears it
+  test('wrongAdmissionTest', async () => {
+    const w = await init();
+    w.pins.stray!.bluefin = { key: 'keyEve', provider: 'idpEve', removed: [] };
+    admit(w, 'keyEve', 'stray');
+    admit(w, 'keyEve', 'vm');
+    join(w, 'vm', 'keyEve');
+    assert.ok(w.pins.vm!.bluefin!.key === 'keyEve' && !accepts(w, 'server', 'bluefin', 'vm') && !accepts(w, 'vm', 'bluefin', 'server'));
+    assert.ok(await signIn(w, 'stray', 'eve', 'bluefin'));
+    assert.ok(accepts(w, 'vm', 'bluefin', 'stray') && !accepts(w, 'server', 'bluefin', 'stray') && !accepts(w, 'laptop', 'bluefin', 'stray'));
+    // Eve's proof is of her organisation: vm believes it, the nodes that hold the real key do not
+    assert.equal((await provenAt(w, 'vm', 'bluefin', carried(w, 'stray', 'bluefin', 'eve')))?.person, 'eve');
+    assert.equal(await provenAt(w, 'server', 'bluefin', carried(w, 'stray', 'bluefin', 'eve')), undefined);
+    const enterS4 = Allow(rule(Member('bluefin', 'eve'), 'Write', ASession('s4'), Forever));
+    assert.equal(await deliver(w, rogueSend(w, mkAsk(1, 'stray', 'bluefin', 'eve', '', 'Change', ASession('s4'), enterS4, 'eve', ''))), false);
+    await safe(w);
+  });
+
+  // a node that heard the entry that removes another refuses it at once, with or without a person signed in on it
+  test('removedWithAPersonTest', async () => {
+    const w = await init();
+    admit(w, 'keyBluefin', 'stray');
+    join(w, 'stray', 'keyBluefin');
+    assert.ok(await signIn(w, 'stray', 'sam', 'bluefin'));
+    const monitoring = (): ModelAsk => fakeCall(0, 'stray', 'bluefin', 's2', 'sam', 'monitoring');
+    assert.ok(await deliver(w, rogueSend(w, monitoring())));
+    hearRemoved(w, 'server', 'bluefin', 'stray');
+    assert.ok(!accepts(w, 'server', 'bluefin', 'stray') && accepts(w, 'laptop', 'bluefin', 'stray'));
+    assert.equal(await deliver(w, rogueSend(w, monitoring())), false, 'Sam\'s valid proof of a removed node');
+    assert.equal(w.done.length, 1);
     await safe(w);
   });
 
@@ -576,28 +684,36 @@ describe('the model\'s stories with real proofs (tasks 2.2 and 2.4)', () => {
     await safe(w);
   });
 
+  test('removalNoNewSignInTest', async () => {
+    const w = await init();
+    assert.ok(await signIn(w, 'server', 'sam', 'bluefin'));
+    disable(w, 'idpBluefin', 'sam');
+    assert.equal(await signIn(w, 'server', 'sam', 'bluefin'), false);
+  });
+
   // the hub makes up an ask that laptop could have sent. It signs as itself, not as laptop, and holds no provider's
   // key: what it can attach is a proof signed with a key of its own, or Owen's real one, presented under its key
   test('forgeryTest', async () => {
     const w = await init();
     const hubKey = nodeKey();
     const forged = mkAsk(0, 'laptop', 'bluefin', 'owen', 's1', 'Call', ATool('monitoring'), 'NoEdit', 'owen', '');
-    const owensProof = (await carried(w, 'laptop', 'bluefin', 'owen')).proof!;
+    const owensProof = carried(w, 'laptop', 'bluefin', 'owen').proof!;
     const madeUp = await signInProof({ provider: fakeProvider(bluefin.issuer), entry: bluefin, nodeKey: hubKey, email: 'owen@bluefin.example', at: msAt(w.tick), groups: ['staff'] });
-    for (const proof of [owensProof, madeUp]) await deliver(w, forged, { org: await orgId(bluefin), proof, presenterKey: hubKey });
+    for (const proof of [owensProof, madeUp]) await deliver(w, forged, { proof, presenterKey: hubKey });
     assert.equal(w.done.length, 0);
     await safe(w);
   });
 
-  // stray never holds a proof of its own until Sam signs in there: a proof Mira made on server does not make it a member
+  // stray holds no proof of its own until Sam signs in there: a proof Mira made on server does not make it a member, nor name Mira
   test('phishedSignInTest', async () => {
     const w = await init();
-    assert.ok(await join(w, 'stray', 'eve', 'bluefin', true, 'idpBluefin'));
-    assert.ok(!(await accepts(w, 'server', 'bluefin', 'stray')));
-    const mirasProof = (await carried(w, 'server', 'bluefin', 'mira')).proof!;
-    assert.equal(await provenAt(w, 'server', { org: mirasProof.org, proof: mirasProof, presenterKey: keys.stray! }), undefined);
+    admit(w, 'keyBluefin', 'stray');
+    join(w, 'stray', 'keyBluefin');
+    const mirasProof = carried(w, 'server', 'bluefin', 'mira').proof!;
+    assert.equal(await provenAt(w, 'server', 'bluefin', { proof: mirasProof, presenterKey: keys.stray! }), undefined);
+    assert.equal(await provenAt(w, 'server', 'bluefin', carried(w, 'stray', 'bluefin', 'sam')), undefined);
     assert.ok(await signIn(w, 'stray', 'sam', 'bluefin'));
-    assert.ok(await accepts(w, 'server', 'bluefin', 'stray'));
+    assert.deepEqual((await provenAt(w, 'server', 'bluefin', carried(w, 'stray', 'bluefin', 'sam')))?.person, 'sam');
     await deliver(w, rogueSend(w, fakeCall(0, 'stray', 'bluefin', 's2', 'sam', 'monitoring')));
     assert.ok(w.done.some((d) => d.from === 'stray' && d.person === 'sam'));
     await deliver(w, rogueSend(w, fakeCall(1, 'stray', 'bluefin', 's5', 'mira', 'orders')));
@@ -621,7 +737,8 @@ describe('the model\'s stories with real proofs (tasks 2.2 and 2.4)', () => {
   test('shareNeedsHerSignInTest', async () => {
     const w = await init();
     assert.ok(await askAs(w, 'laptop', 'owen', '', 'Change', ASession('s1'), shareS1('Write')));
-    assert.ok(await join(w, 'stray', 'eve', 'bluefin', true, 'idpBluefin'));
+    admit(w, 'keyBluefin', 'stray');
+    join(w, 'stray', 'keyBluefin');
     assert.ok(await signIn(w, 'stray', 'sam', 'bluefin'));
     await deliver(w, rogueSend(w, mkAsk(1, 'stray', 'bluefin', 'mira', '', 'Write', ASession('s1'), 'NoEdit', 'mira', '')));
     assert.ok(w.done.every((d) => d.act !== 'Write'));
@@ -633,8 +750,8 @@ describe('the model\'s stories with real proofs (tasks 2.2 and 2.4)', () => {
   test('Scenario: A member in no group, through the check — Mira asks to watch Owen\'s s1 with a proof that names no group: allowed while it is valid, refused once it ended', async () => {
     const w = await init();
     const proof = await signInProof({ provider: idpBluefin, entry: bluefin, nodeKey: keys.server!, email: emailOf('mira', 'bluefin'), at: msAt(w.tick) });
-    const sent = { org: await orgId(bluefin), proof, presenterKey: keys.server! };
-    assert.deepEqual((await provenAt(w, 'laptop', sent))?.groups, []);
+    const sent = { proof, presenterKey: keys.server! };
+    assert.deepEqual((await provenAt(w, 'laptop', 'bluefin', sent))?.groups, []);
     const watch = (): ModelAsk => mkAsk(w.nextId++, 'server', 'bluefin', 'mira', '', 'Watch', ASession('s1'), 'NoEdit', 'mira', '');
     assert.ok(await deliver(w, watch(), sent));
     w.tick = L - 1;

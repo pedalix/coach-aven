@@ -22,7 +22,7 @@ const MIRA = 'mira@bluefin.example';
 
 type Providers = Pick<AuthorityDeps, 'organisations' | 'link' | 'remote'>;
 
-/** A node with RULES=1: its registry, its state.json, and the organisations it holds (no sign-in of another node known). */
+/** A node with RULES=1: its registry, its state.json, and the organisations it holds (no member node and no sign-in of another node known). */
 function nodeOf(name: string, registry: unknown, state: Record<string, unknown> = {}, providers: Providers = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'aven-authority-link-'));
   writeFileSync(join(dir, 'state.json'), JSON.stringify({ projects: {}, ...state }));
@@ -32,6 +32,7 @@ function nodeOf(name: string, registry: unknown, state: Record<string, unknown> 
   const rules = rulesAtBoot(true, store, settings, { AVEN_DIR: dir })!;
   const organisations: Organisations = {
     holds: (o) => o === 'bluefin',
+    member: () => false,
     validSignIns: () => [],
     projectOrg: (p) => (p.node === undefined || p.node === name ? (reg.projects.find((x) => x.slug === p.name)?.organisation ?? '') : ''),
   };
@@ -55,7 +56,7 @@ const SERVER = {
   projects: [{ slug: 'shop', repos: ['bluefin/shop'], organisation: 'bluefin', tools: ['monitoring'] }],
 };
 /** What a proof from `laptop` proved to `server`: Owen, in the operators' group, in Bluefin. */
-const proven = (person = OWEN, groups: string[] = ['staff']): Proven => ({ org: 'bluefin', memberUntil: T0 + 3_600_000, signIn: { person, groups } });
+const proven = (person = OWEN, groups: string[] = ['staff']): Proven => ({ org: 'bluefin', signIn: { person, groups } });
 /** Owen's session on `laptop` asks `server` to call a tool. */
 const call = (tool: string, over: Partial<Ask> = {}): Ask => ({
   id: `a-${tool}`, from: 'laptop', org: 'bluefin', person: OWEN, session: { id: 'web:thread:1', project: 'caldora' }, act: 'call', on: { kind: 'tool', name: tool }, speaker: OWEN, ...over,
@@ -110,7 +111,7 @@ describe('proving: the authority as one ask from another node sees it', () => {
     const server = nodeOf('server', SERVER);
     server.allow(`bluefin:${OWEN} call tool:monitoring`);
     server.allow('bluefin:group:operators call tool:orders');
-    // without a proof the node knows no sign-in of laptop's: not a member node, whatever the ask says
+    // without a proof the node knows no member node and no sign-in of laptop's, whatever the ask says
     assert.equal(server.authority.check(call('monitoring'), 'link').ok, false);
     const view = server.authority.proving(proven(OWEN, ['staff']), 'laptop');
     assert.equal(view.check(call('monitoring'), 'link').ok, true);
@@ -144,6 +145,29 @@ describe('proving: the authority as one ask from another node sees it', () => {
     const view = server.authority.proving(proven(), 'laptop');
     assert.equal(view.check(call('monitoring'), 'link').ok, true);
     assert.equal(view.check(call('monitoring', { on: { kind: 'tool', name: 'monitoring', node: 'vm' } }), 'link').ok, false, 'a thing of another node');
+  });
+});
+
+describe('a member node that names nobody', () => {
+  const unnamed = (): Proven => ({ org: 'bluefin' });
+  const { person: _, ...routine } = call('monitoring');
+
+  test('an ask with no proof of a person passes a rule for the organisation\'s nodes, and no rule for a person or a group', () => {
+    const server = nodeOf('server', SERVER);
+    server.allow('nodes:bluefin call tool:monitoring');
+    server.allow(`bluefin:${OWEN} call tool:orders`);
+    server.allow('bluefin:group:staff call tool:orders');
+    const view = server.authority.proving(unnamed(), 'laptop');
+    assert.equal(view.check(routine, 'link').ok, true, 'the node is a member node');
+    assert.equal(view.check(call('orders', { approver: OWEN }), 'link').ok, false, 'a rule for Owen or for a group needs that person\'s proof');
+  });
+
+  test('the authority between asks opens nothing to another node', () => {
+    const server = nodeOf('server', SERVER);
+    server.allow('nodes:bluefin call tool:monitoring');
+    assert.equal(server.authority.check(routine, 'link').ok, false);
+    server.authority.proving(unnamed(), 'laptop');
+    assert.equal(server.authority.check(routine, 'link').ok, false, 'a view of one ask changed nothing for the next');
   });
 });
 

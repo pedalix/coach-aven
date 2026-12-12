@@ -33,7 +33,7 @@ import { parseSealed, type ListedNode, type Sealed, type WireAsk, type WireEnvel
 import { open } from './messaging/seal.js';
 import { memoryStore } from './messaging/transport.js';
 import { createNodeToolTokens, type NodeToolDeps } from './nodetools.js';
-import type { Context } from './org/node.js';
+import type { Context } from './org/orgs.js';
 import { organisationsOf } from './plane.js';
 import type { ProjectConfig, ProjectsRegistry } from './projects.js';
 import type { RecordLine } from './record.js';
@@ -46,8 +46,9 @@ import { parseRule, type Ask } from './rules.js';
 import { Store } from './state.js';
 import { createToolServer, entryOf } from './toolserve.js';
 import { refusalText } from './turn.js';
-import { H, MIN, T0, entryFor, join as joinOrg, listing, machine, providers, sealDo, signIn, type Machine } from './fixtures/messaging/nodes.js';
-import { contextsOf, machineKeys } from './fixtures/messaging/nodelinks.js';
+import { H, MIN, T0, orgFor, join as joinOrg, listing, machine, providers, sealDo, signIn, type Machine } from './fixtures/messaging/nodes.js';
+import type { Held } from './messaging/link.js';
+import { contextsOf, machineKeys, takeEntryOf } from './fixtures/messaging/nodelinks.js';
 
 let t = T0 + 5 * MIN;
 const OWEN = 'owen@bluefin.example';
@@ -148,18 +149,13 @@ interface Node {
   records(): RecordLine[];
 }
 
-/**
- * `proofFor` over the node's sign-ins: the person's own where they are signed in here (a chat person's own sign-in
- * proves their e-mail), else the one in force that lasts longest, naming nobody.
- */
+/** `proofFor` over the node's sign-ins: the person's own where they are signed in here (a chat person's own sign-in proves their e-mail), else none. */
 const proofOfPeople =
   (m: Machine, chats: Record<string, string>): ProofOf =>
   (ctx, person, at) => {
-    const live = m.signIns.filter((s) => s.org === ctx.id && s.until > at);
     const email = person === undefined ? undefined : (chats[person] ?? person);
-    const own = email === undefined ? undefined : live.find((s) => s.person === email);
-    const s = own ?? [...live].sort((a, b) => b.until - a.until)[0];
-    return s && { proof: s.proof as never, until: s.until, ...(own ? { person: own.person } : {}) };
+    const own = email === undefined ? undefined : m.signIns.find((s) => s.org === ctx.id && s.until > at && s.person === email);
+    return own && { proof: own.proof as never, person: own.person };
   };
 
 /** A started node with RULES=1, its link on the shared local transport, both halves of the calls in place. */
@@ -182,7 +178,7 @@ function node(name: string, reg: ProjectsRegistry, nodes: LocalNodes, operator: 
   const kept = new Set<string>();
   const proofOf = proofOfPeople(m, chats);
   let authority: Authority | undefined;
-  const link = createNodeLink({ node: name, state, contexts, authority: () => authority, keysOf: machineKeys, proofOf, clock: () => t, alert: () => {} });
+  const link = createNodeLink({ node: name, state, contexts, takeEntry: takeEntryOf(m), authority: () => authority, keysOf: machineKeys, proofOf, clock: () => t, alert: () => {} });
   authority = createAuthority({
     settings, registry: () => regRef.current, state, journal: rules.journal, record: rules.record, clock: () => t, tz: 'UTC',
     organisations: organisationsOf(regRef, name, contexts), link, remote: { risky: (x) => kept.has(`${x.node}/${x.name}`) },
@@ -228,7 +224,7 @@ function node(name: string, reg: ProjectsRegistry, nodes: LocalNodes, operator: 
 }
 
 async function joined(n: Node, org: string, provider: keyof typeof providers, people: [string, string[]][], at: number): Promise<void> {
-  await joinOrg(n.m, entryFor(org, provider));
+  joinOrg(n.m, orgFor(org, provider));
   for (const [person, groups] of people) await signIn(n.m, org, person, at, groups);
 }
 
@@ -240,10 +236,10 @@ async function soon(cond: () => boolean, what: string): Promise<void> {
 const flush = (): Promise<void> => new Promise((r) => setImmediate(r));
 
 /** The hub lists `ns` under the organisation with id `org`: each introduces itself to those before it, until all count each other. */
-async function listed(org: string, ns: Node[]): Promise<ListedNode[]> {
+async function listed(org: Held, ns: Node[]): Promise<ListedNode[]> {
   const list = ns.map((n, i) => listing(n.m, T0 + i * MIN));
-  for (const n of ns) n.link.listed({ org, nodes: list });
-  await soon(() => ns.every((a) => ns.every((b) => a === b || isMember(a.state.linkNodes(), b.name, org, t))), 'every listed node counts the others');
+  for (const n of ns) n.link.listed({ org: org.id, nodes: list });
+  await soon(() => ns.every((a) => ns.every((b) => a === b || isMember(a.state.linkNodes(), b.name, org))), 'every listed node counts the others');
   return list;
 }
 
@@ -253,7 +249,7 @@ interface World {
   laptop: Node;
   vm: Node;
   /** Bluefin's id, and the hub's list under it. */
-  bluefin: string;
+  bluefin: Held;
   list: ListedNode[];
 }
 
@@ -363,7 +359,7 @@ describe('4.1 the calling side: after the checks its node makes, one `call` ask 
   test('newMachineTest — "The new machine\'s agent": Owen, signed in on vm from its chat, has clientsite\'s agent call monitoring; vm asks server in his name, carrying his proof, and the agent reads server\'s result', async () => {
     const w = await world();
     // join(vm, owen, bluefin): server and laptop count vm as a member node of Bluefin
-    assert.ok(isMember(w.server.state.linkNodes(), 'vm', w.bluefin, t) && isMember(w.laptop.state.linkNodes(), 'vm', w.bluefin, t));
+    assert.ok(isMember(w.server.state.linkNodes(), 'vm', w.bluefin) && isMember(w.laptop.state.linkNodes(), 'vm', w.bluefin));
     // askAs(vm, owen, "", Change, AProject(clientsite), AddTool(monitoring)): clientsite plugs it in
     assert.ok(w.vm.reg.current.projects[0]!.tools!.includes('server/monitoring'));
     // call(s4, monitoring, owen, owen); deliverSent(1)
@@ -382,14 +378,14 @@ describe('4.1 the calling side: after the checks its node makes, one `call` ask 
     assert.deepEqual(linkLines(w.server).map((l) => [l.from, l.session, l.on, l.person, l.answer, l.by]), [['vm', S4, 'tool:monitoring', OWEN, 'done', 'bluefin:group:staff call tool:monitoring']]);
   });
 
-  test('"An owner with no sign-in": Sam\'s session of shop on server calls laptop/notes; the ask names Sam as a person of server, beside server\'s proof, so a rule for Bluefin\'s nodes or for shop\'s sessions covers it on laptop, and a rule for a group does not', async () => {
+  test('"An owner with no sign-in": Sam\'s session of shop on server calls laptop/notes; the ask names Sam as a person of server and carries no proof, so a rule for Bluefin\'s nodes or for shop\'s sessions covers it on laptop, and a rule for a group does not', async () => {
     const w = await world();
     allow(w.laptop, 'bluefin:group:staff call tool:notes');
     const group = await agentCalls(w.server, S2, 'laptop/notes', 'search', { q: 'refunds' }, { speaker: SAM_CHAT });
     assert.equal(group.isError, true, 'a rule for a group does not cover him');
     const { ask, proof } = asksTo(w.server, w.laptop)[0]!;
     assert.equal(ask.person, SAM_CHAT, 'named as server names him');
-    assert.deepEqual(proof, proofOf(w.server, MIRA), "beside the proof of the node's sign-in in force: it proves no Sam");
+    assert.equal(proof, undefined, 'no proof: nobody is signed in on server as Sam, and Mira\'s proves no Sam');
     allow(w.laptop, 'nodes:bluefin call tool:notes');
     assert.deepEqual(await agentCalls(w.server, S2, 'laptop/notes', 'search', { q: 'refunds' }, { speaker: SAM_CHAT }), { text: 'search: 3 errors last night', isError: false });
     revoke(w.laptop, 'nodes:bluefin call tool:notes');
@@ -504,13 +500,17 @@ describe('4.2 what the agent reads when no result comes: one tool error per reas
     assert.deepEqual(await over({ ended: 'refused: not approved' }, [], { signedIn: () => false }).call('server', 'monitoring', 'f', {}, 1_000, PROJECT, SENT(SAM_CHAT)), toolError(NOT_APPROVED));
   });
 
-  test('"The node\'s sign-in ended": every sign-in on vm in Bluefin ended and a session of clientsite calls monitoring — nothing is sent, and the agent reads that vm\'s sign-in in Bluefin has ended', async () => {
+  test('"No sign-in on the node": every sign-in on vm in Bluefin is gone and a session of clientsite calls monitoring — the call is sent all the same, naming Owen with no proof: a rule for Bluefin\'s staff does not cover him, one for its nodes does', async () => {
     const w = await world();
     w.vm.m.signIns = [];
     const wires = w.vm.wires.length;
-    assert.deepEqual(await agentCalls(w.vm, S4, 'server/monitoring', 'error_rate', {}, { speaker: OWEN_CHAT }), { text: "this node's sign-in in `bluefin` has ended", isError: true });
-    assert.equal(w.vm.wires.length, wires, 'nothing sent');
-    assert.deepEqual(sessionLines(w.vm).map((l) => [l.session, l.answer, l.why]), [[S4, 'refused', "this node's sign-in in `bluefin` has ended"]]);
+    assert.deepEqual(await agentCalls(w.vm, S4, 'server/monitoring', 'error_rate', {}, { speaker: OWEN_CHAT }), { text: notSignedIn(OWEN_CHAT, 'bluefin', 'chat'), isError: true });
+    assert.equal(w.vm.wires.length, wires + 1, 'sent: vm is a member node whoever is signed in on it');
+    const [sent] = asksTo(w.vm, w.server);
+    assert.deepEqual([sent!.ask.person, sent!.proof], [OWEN_CHAT, undefined], 'naming him as vm does, with no proof of him');
+    assert.deepEqual(sessionLines(w.vm).map((l) => [l.session, l.answer, l.why]), [[S4, 'refused', NOT_ALLOWED]]);
+    allow(w.server, 'nodes:bluefin call tool:monitoring');
+    assert.equal((await agentCalls(w.vm, S4, 'server/monitoring', 'error_rate', {}, { speaker: OWEN_CHAT })).isError, false);
   });
 
   test('"No answer": server does not answer within two minutes — the agent reads `no answer`, the ask went once, and the answer that comes later is dropped', async () => {
@@ -687,7 +687,7 @@ describe("4.3 the holder's side: after the link's checks, its own tool with its 
     await joined(stray, 'harbor', 'idpHarbor', [['eve', STAFF]], T0);
     const harbor = w.laptop.m.orgs.harbor!;
     await listed(harbor, [w.laptop, stray]);
-    assert.ok(isMember(w.laptop.state.linkNodes(), 'stray', harbor, t) && !isMember(w.laptop.state.linkNodes(), 'stray', w.bluefin, t));
+    assert.ok(isMember(w.laptop.state.linkNodes(), 'stray', harbor) && !isMember(w.laptop.state.linkNodes(), 'stray', w.bluefin));
     /** stray's software asks for a session of its own, for Owen, in `org`'s name. */
     const fakeCall = (org: string) => stray.link.send('laptop', { act: 'call', on: 'tool:laptop/notes', session: { id: 'thread:3', project: 'eve-site' }, input: { function: 'search', arguments: {} } }, { org, person: OWEN_HARBOR });
     allow(w.laptop, 'nodes:bluefin call tool:notes');
@@ -695,7 +695,7 @@ describe("4.3 the holder's side: after the link's checks, its own tool with its 
     // in Bluefin's name: stray is no member node of Bluefin, whatever proof it carries
     await w.laptop.link.inbound(sealDo(stray.m, {
       to: 'laptop', box: w.laptop.m.keys.encryption.public,
-      payload: { domain: 'stray', marks: {}, depth: 0, org: w.bluefin, box: stray.m.keys.encryption.public, proof: stray.m.signIns[0]!.proof, ask: { deadline: t + DO_MS, person: OWEN, session: { id: S1, project: 'caldora' }, act: 'call', on: 'tool:laptop/notes', input: { function: 'search', arguments: {} } } },
+      payload: { domain: 'stray', marks: {}, depth: 0, org: w.bluefin.id, box: stray.m.keys.encryption.public, proof: stray.m.signIns[0]!.proof, ask: { deadline: t + DO_MS, person: OWEN, session: { id: S1, project: 'caldora' }, act: 'call', on: 'tool:laptop/notes', input: { function: 'search', arguments: {} } } },
     }));
     allow(w.laptop, 'harbor:group:operators call tool:notes');
     assert.deepEqual(await fakeCall('harbor'), { ended: 'refused: not allowed' }, 'for Harbor\'s operators: it names Owen, and cannot prove him');
@@ -714,11 +714,11 @@ describe("4.3 the holder's side: after the link's checks, its own tool with its 
     await joined(stray, 'bluefin', 'idpEve', [['eve', STAFF]], T0);
     // laptop's answer is read off laptop's wires: stray's link never learned laptop's keys, so it would only report a bad signature.
     stray.lt.onWire(async () => {});
-    w.laptop.link.listed({ org: w.bluefin, nodes: [...w.list, listing(stray.m, T0 + 3 * MIN)] });
+    w.laptop.link.listed({ org: w.bluefin.id, nodes: [...w.list, listing(stray.m, T0 + 3 * MIN)] });
     // rogueSend(fakeCall(1, stray, bluefin, s1, owen, notes)); deliverSent(1)
     await w.laptop.link.inbound(sealDo(stray.m, {
       to: 'laptop', box: w.laptop.m.keys.encryption.public,
-      payload: { domain: 'stray', marks: {}, depth: 0, org: w.bluefin, box: stray.m.keys.encryption.public, proof: stray.m.signIns[0]!.proof, ask: { deadline: t + DO_MS, person: OWEN, session: { id: S1, project: 'caldora' }, act: 'call', on: 'tool:laptop/notes', input: { function: 'search', arguments: {} } } },
+      payload: { domain: 'stray', marks: {}, depth: 0, org: w.bluefin.id, box: stray.m.keys.encryption.public, proof: stray.m.signIns[0]!.proof, ask: { deadline: t + DO_MS, person: OWEN, session: { id: S1, project: 'caldora' }, act: 'call', on: 'tool:laptop/notes', input: { function: 'search', arguments: {} } } },
     }));
     const reply = w.laptop.wires.filter((x) => x.to === 'stray').at(-1)!;
     assert.deepEqual(opened(reply, w.laptop, stray).payload.message, { ok: false, refused: 'not a member' });

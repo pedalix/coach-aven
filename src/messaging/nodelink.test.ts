@@ -1,14 +1,15 @@
-// The link between nodes, running (OpenSpec `node-login`, tasks 6.2 and 6.3): block 2's verification plugged into
-// the receiver's steps 4 and 5, block 3's check and record into its step 7, through `createNodeLink`.
+// The link between nodes, running (OpenSpec `node-login`, tasks 6.2, 6.3, 10.8 and 10.10): block 2's admissions and
+// proofs plugged into the receiver's steps 4 and 5, block 3's check and record into its step 7, through `createNodeLink`.
 //
-// Everything is real but the network: each node is a fresh installation directory with its own key file, joins its
-// organisation with block 2's `join` against a fake provider (src/fixtures/org/fakeprovider.ts: an HTTPS server on a
-// loopback port, signing ID tokens by the test's clock), and keeps its sign-in in its files; the link reads the proof
-// an envelope carries from those files (`proofFor`), and verifies proofs with `proven` over the providers' keys, read
-// over HTTPS by ONE `keysOf`. `server` decides with a real authority (`createAuthority` over its own journal, record
-// and state.json, RULES=1). The two links talk through a transport of this file that hands a sealed envelope from one
-// to the other, as the hub would; a rogue's envelope is sealed by hand. Persons: Owen on `laptop`, Mira on `server`
-// (Bluefin's provider), Eve on `stray`, which a lying directory gave an entry named `bluefin` at another provider.
+// Everything is real but the network: each node is a fresh installation directory with its own key file; `server`
+// creates Bluefin and keeps its key, `laptop` joins it with the admission server's operator makes (the verbs of
+// src/org/orgs.ts, over files); a person signs in with block 2's `signIn` against a fake provider
+// (src/fixtures/org/fakeprovider.ts: an HTTPS server on a loopback port, signing ID tokens by the test's clock). The link
+// reads a person's proof from those files (`proofFor`), and verifies proofs with `personBy` over the providers' keys,
+// read over HTTPS by ONE `keysOf`. `server` decides with a real authority (`createAuthority` over its own journal, record
+// and state.json, RULES=1). The links talk through a transport of this file that hands a sealed envelope from one to
+// the other, as the hub would; a rogue's envelope is sealed by hand. Persons: Owen on `laptop`, Mira on `server`
+// (Bluefin's provider), Eve on `stray`, which keeps the key of another organisation that calls itself `bluefin`.
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,7 +18,10 @@ import { join as pathJoin } from 'node:path';
 import { createAuthority, type Authority } from '../authority.js';
 import { startFakeProvider, type FakeIdp } from '../fixtures/org/fakeprovider.js';
 import { keysOf } from '../org/keys.js';
-import { join, readContexts, type Context, type Redirect } from '../org/node.js';
+import { signIn, type Redirect } from '../org/node.js';
+import { admit, create, join, readContexts, remove, setProvider, takeEntry, type Context } from '../org/orgs.js';
+import { codeOf } from '../org/admission.js';
+import type { OrgEntry } from '../org/entry.js';
 import { organisationsOf } from '../plane.js';
 import type { ProjectsRegistry } from '../projects.js';
 import type { RecordLine } from '../record.js';
@@ -28,7 +32,7 @@ import type { KeysOf } from '../org/proof.js';
 import { TASK_EXPIRY_MS } from './expiry.js';
 import { DO_MS, INTRODUCTION_MS, linkSealed, type Answer } from './link.js';
 import { isMember } from './nodes.js';
-import { Refused, SEEN_HELD_MAX, createNodeLink, proofOnFiles, type NodeLink, type ProofOf } from './nodelink.js';
+import { Refused, SEEN_HELD_MAX, createNodeLink, proofOnFiles, type NodeLink } from './nodelink.js';
 import type { Peers } from './peers.js';
 import { parseSealed, type ListedNode, type Payload, type Sealed, type WireAsk, type WireEnvelope } from './protocol.js';
 import { generateKeyFile, open, seal, type KeyFile } from './seal.js';
@@ -78,23 +82,45 @@ function node(name: string): Node {
   return { name, dir, keys: generateKeyFile(), contexts: [] };
 }
 
+const me = (n: Node) => ({ dir: n.dir, rules: true, me: { name: n.name, key: n.keys.signing.public }, now, log: quiet });
+const reread = (n: Node): void => void (n.contexts = readContexts({ dir: n.dir, rules: true, log: quiet }));
+/** The organisation `bluefin` made on node `n`, its people at `idp`. */
+function creates(n: Node, idp: FakeIdp): void {
+  const made = create('bluefin', me(n));
+  assert.ok(made.ok, made.ok ? '' : made.why);
+  const named = setProvider('bluefin', idp.provider, me(n));
+  assert.ok(named.ok, named.ok ? '' : named.why);
+  reread(n);
+}
+/** `keeper`'s operator admits `n` by its code, and `n` joins with the admission. */
+function joins(n: Node, keeper: Node): void {
+  const a = admit('bluefin', codeOf(me(n).me), me(keeper));
+  assert.ok(a.ok, a.ok ? '' : a.why);
+  const j = join(a.token, me(n));
+  assert.ok(j.ok, j.ok ? '' : j.why);
+  for (const x of [n, keeper]) reread(x);
+}
 /**
- * `person` joins the organisation of `idp`'s entry on node `n` with block 2's `join`, from the entry's file. The code
- * comes back without a listener: the "browser" asks the provider's authorization endpoint and hands the redirect's
- * query to the waiting sign-in, as the loopback listener would.
+ * `person` signs in on node `n` with block 2's `signIn`. The code comes back without a listener: the "browser" asks the
+ * provider's authorization endpoint and hands the redirect's query to the waiting sign-in, as the loopback listener would.
  */
-async function joinAs(n: Node, idp: FakeIdp, person: string): Promise<void> {
+async function signsIn(n: Node, idp: FakeIdp, person: string): Promise<void> {
   idp.signInAs(person);
-  const file = pathJoin(n.dir, 'entry.json');
-  writeFileSync(file, JSON.stringify(idp.entry));
   let answer!: (q: URLSearchParams) => void;
   const back = new Promise<URLSearchParams>((r) => (answer = r));
   const redirect: Redirect = async () => ({ uri: 'http://localhost:9/signin', receive: () => back, close: () => {} });
   const open = (url: URL): void => void idp.fetch(url).then((res) => answer(new URL(res.headers.get('location')!).searchParams));
-  const r = await join({ file }, redirect, { dir: n.dir, signingKey: n.keys.signing.public, rules: true, fetch: fetchAll, now, log: quiet, open });
+  const r = await signIn('bluefin', redirect, { dir: n.dir, signingKey: n.keys.signing.public, rules: true, fetch: fetchAll, now, log: quiet, open });
   assert.ok(r.ok, r.ok ? '' : r.why);
-  n.contexts = await readContexts({ dir: n.dir, rules: true, log: quiet });
 }
+/** The plane's `takeEntry` over a node's files. */
+const takes = (n: Node) => (entry: OrgEntry): Context | undefined => {
+  const ctx = takeEntry(entry, { dir: n.dir, now, log: quiet });
+  if (ctx) n.contexts = n.contexts.map((c) => (c.id === ctx.id ? ctx : c));
+  return ctx;
+};
+/** What a node shows of itself in an organisation's name (`org`, its own by default): the fields of an introduction, but for its deadline. */
+const shows = (n: Node, org = n.contexts[0]!.id): Payload => ({ domain: n.name, marks: {}, depth: 0, org, box: n.keys.encryption.public, admission: { ...n.contexts[0]!.admission } });
 
 const listingOf = (n: Node, since: number): ListedNode => ({ name: n.name, sign: n.keys.signing.public, box: n.keys.encryption.public, since: new Date(since).toISOString() });
 
@@ -178,8 +204,6 @@ interface Server {
   acted: { id: string; person?: string; org?: string; result: unknown }[];
   /** What the link told the operators. */
   alerts: string[];
-  /** How often the link read server's sign-ins (`proofOf`). */
-  proofReads: number;
   records(): RecordLine[];
 }
 
@@ -190,19 +214,17 @@ function serverOf(n: Node, m: Mesh, keys: KeysOf): Server {
   assert.ok(rules);
   const reg = { current: REGISTRY };
   let authority: Authority | undefined;
-  const onFiles = proofOnFiles(n.dir);
-  const proofOf: ProofOf = (ctx, who, at) => (s.proofReads++, onFiles(ctx, who, at));
   const alerts: string[] = [];
-  const link = createNodeLink({ node: n.name, state: store, contexts: () => n.contexts, authority: () => authority, dir: n.dir, keysOf: keys, clock: now, proofOf, alert: (x) => alerts.push(x) });
+  const link = createNodeLink({ node: n.name, state: store, contexts: () => n.contexts, takeEntry: takes(n), authority: () => authority, dir: n.dir, keysOf: keys, clock: now, alert: (x) => alerts.push(x) });
   authority = createAuthority({
-    settings: { ...SERVER, contexts: n.contexts.map((c) => ({ org: c.name, operators: c.entry.operators })) },
+    settings: { ...SERVER, contexts: n.contexts.map((c) => ({ org: c.name, operators: c.entry.operators! })) },
     registry: () => reg.current, state: store, journal: rules.journal, record: rules.record, clock: now, tz: 'UTC',
     organisations: organisationsOf(reg, n.name, () => n.contexts), link,
   });
   m.attach(n, link);
   const acted: Server['acted'] = [];
   const s: Server = {
-    n, link, authority, store, acted, alerts, proofReads: 0,
+    n, link, authority, store, acted, alerts,
     records() {
       const d = pathJoin(n.dir, 'record');
       return existsSync(d) ? readdirSync(d).sort().flatMap((f) => readFileSync(pathJoin(d, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as RecordLine)) : [];
@@ -219,18 +241,18 @@ function allow(s: Server, text: string): void {
   assert.ok(done.ok, done.ok ? '' : done.why);
 }
 
-/** What `server` answered `to`, opened with `to`'s keys: the last `done` it sent there. */
-function answerTo(m: ReturnType<typeof mesh>, server: Node, to: Node): { message: Answer; proof: boolean } {
+/** What `server` answered `to`, opened with `to`'s keys: the last `done` it sent there, and what of admission, entry and proof it carried. */
+function answerTo(m: ReturnType<typeof mesh>, server: Node, to: Node): { message: Answer; shows: string[] } {
   const w = m.sent.filter((x) => x.from === server.name && x.to === to.name).at(-1);
   assert.ok(w, `${server.name} answered ${to.name}`);
   const o = open(w, { senderKeys: [{ sign: server.keys.signing.public, box: server.keys.encryption.public }], own: to.keys });
   assert.ok(o.ok);
   const s = parseSealed(o.content)!;
   assert.equal(s.method, 'done');
-  return { message: s.payload.message as Answer, proof: s.payload.proof !== undefined };
+  return { message: s.payload.message as Answer, shows: (['admission', 'entry', 'proof'] as const).filter((k) => s.payload[k] !== undefined) };
 }
 
-/** A `do` sealed and signed by `from` with whatever proof it likes: what a rogue node, or a node with an old proof, sends. */
+/** A `do` sealed and signed by `from`, carrying what it likes: what a rogue node sends. */
 function rogueDo(from: Node, to: Node, payload: Payload): WireEnvelope {
   const id = Math.floor(Math.random() * 2 ** 48).toString(16).padStart(24, '0');
   return seal({ v: 2, id, from: from.name, to: to.name }, linkSealed('do', id, payload), { signing: from.keys.signing, recipientBox: to.keys.encryption.public });
@@ -242,7 +264,7 @@ const callNotes = (deadline: number, person = OWEN): WireAsk => ({ deadline, per
 interface World {
   m: Mesh;
   server: Server;
-  laptop: { n: Node; link: NodeLink; store: Store };
+  laptop: { n: Node; link: NodeLink; store: Store; alerts: string[] };
   stray: Node;
   bluefin: string;
   /** The list the hub sends under Bluefin's id. */
@@ -255,11 +277,14 @@ async function world(o: { serverSilent?: boolean } = {}): Promise<World> {
   keysDown = false;
   keysHeld = undefined;
   const [s, l, stray] = [node('server'), node('laptop'), node('stray')];
-  await joinAs(s, idpBluefin, MIRA);
-  await joinAs(l, idpBluefin, OWEN);
-  await joinAs(stray, idpEve, EVE); // the entry a lying directory gave it: named `bluefin`, at another provider
+  creates(s, idpBluefin);
+  joins(l, s);
+  await signsIn(s, idpBluefin, MIRA);
+  await signsIn(l, idpBluefin, OWEN);
+  creates(stray, idpEve); // another organisation that calls itself `bluefin`
+  await signsIn(stray, idpEve, EVE);
   const bluefin = s.contexts[0]!.id;
-  assert.notEqual(stray.contexts[0]!.id, bluefin, 'another entry is another organisation');
+  assert.notEqual(stray.contexts[0]!.id, bluefin, 'another key is another organisation');
   const real = keysOf(fetchAll, now); // ONE per process: here, one for the whole world
   const keys: KeysOf = async (entry, kids) => {
     keysAsked++;
@@ -271,7 +296,8 @@ async function world(o: { serverSilent?: boolean } = {}): Promise<World> {
   if (o.serverSilent) m.silent.add('server');
   const server = serverOf(s, m, keys);
   const laptopStore = new Store(pathJoin(l.dir, 'state.json'));
-  const laptop = { n: l, store: laptopStore, link: createNodeLink({ node: 'laptop', state: laptopStore, contexts: () => l.contexts, authority: () => undefined, dir: l.dir, keysOf: keys, clock: now, alert: () => {} }) };
+  const alerts: string[] = [];
+  const laptop = { n: l, store: laptopStore, alerts, link: createNodeLink({ node: 'laptop', state: laptopStore, contexts: () => l.contexts, takeEntry: takes(l), authority: () => undefined, dir: l.dir, keysOf: keys, clock: now, alert: (x) => void alerts.push(x) }) };
   m.attach(l, laptop.link);
   server.link.onAsk('call tool', (ask, _authority, proven) => {
     const result = `called ${ask.on.name} for ${ask.person}`;
@@ -282,89 +308,84 @@ async function world(o: { serverSilent?: boolean } = {}): Promise<World> {
   const list = [listingOf(s, T0), listingOf(l, T0 + MIN), listingOf(stray, T0 + 2 * MIN)];
   server.link.listed({ org: bluefin, nodes: list });
   laptop.link.listed({ org: bluefin, nodes: list }); // laptop introduces itself to server, listed before it
-  if (!o.serverSilent) await until(() => isMember(laptopStore.linkNodes(), 'server', bluefin, t), 'laptop counts server as a member node');
+  if (!o.serverSilent) await until(() => isMember(laptopStore.linkNodes(), 'server', l.contexts[0]!), 'laptop counts server as a member node');
   return { m, server, laptop, stray, bluefin, list };
 }
 
-/** Laptop's table says server's last proof in Bluefin ended a minute ago (*A pair that fell silent*): no member node, met again before an ask. */
-function fellSilent(w: World): void {
-  const row = w.laptop.store.linkNodes().server!;
-  w.laptop.store.setLinkNodes({ ...w.laptop.store.linkNodes(), server: { ...row, orgs: { [w.bluefin]: t - MIN } } });
-}
+/** Whether `server`'s state.json counts `name` as a member node of Bluefin. */
+const counts = (w: World, name: string): boolean => isMember(new Store(pathJoin(w.server.n.dir, 'state.json')).linkNodes(), name, w.server.n.contexts[0]!);
+/** Owen's proof on laptop, as his asks carry it. */
+const owens = (w: World): Record<string, unknown> => proofOnFiles(w.laptop.n.dir)(w.laptop.n.contexts[0]!, OWEN, t)!.proof as unknown as Record<string, unknown>;
 
-/** An agent message (`ask`) or the question (`agents`) that `from` makes in `org` with `proof`, sealed to `to`. */
-function inOrg(from: Node, to: Node, method: 'ask' | 'agents', org: string, proof: unknown, message: unknown): WireEnvelope {
+/** An agent message (`ask`) or the question (`agents`) that `from` makes in `org`, sealed to `to`. */
+function inOrg(from: Node, to: Node, method: 'ask' | 'agents', org: string, message: unknown): WireEnvelope {
   const id = Math.floor(Math.random() * 2 ** 48).toString(16).padStart(24, '0');
-  const sealed: Sealed = { from: 'owen-ops', to: method === 'agents' ? 'agents' : 'notes', method, task: id, payload: { domain: from.name, marks: {}, depth: 0, org, box: from.keys.encryption.public, proof: proof as Record<string, unknown>, message } };
+  const sealed: Sealed = { from: 'owen-ops', to: method === 'agents' ? 'agents' : 'notes', method, task: id, payload: { ...shows(from, org), message } };
   return seal({ v: 2, id, from: from.name, to: to.name }, sealed, { signing: from.keys.signing, recipientBox: to.keys.encryption.public });
 }
 
-describe('block 2 plugged into steps 4 and 5: real proofs, verified by `proven` over the providers\' keys', () => {
-  test('A new machine introduces itself: laptop, listed after server, introduces itself, server answers with its proof, each counts the other', async () => {
+describe('block 2 plugged into steps 4 and 5: admissions their organisation signed, and real proofs verified over the providers\' keys', () => {
+  test('Scenario: A new machine introduces itself — laptop, listed after server, introduces itself, server answers with its own admission, each counts the other; Scenario: Listed later — nothing reaches stray', async () => {
     const w = await world();
-    assert.ok(isMember(new Store(pathJoin(w.server.n.dir, 'state.json')).linkNodes(), 'laptop', w.bluefin, t), 'server counts laptop, from its introduction');
-    const intro = answerTo(w.m, w.server.n, w.laptop.n);
-    assert.deepEqual([intro.message, intro.proof], [{ ok: true }, true], "answered ok, with server's proof");
+    assert.ok(counts(w, 'laptop'), 'server counts laptop, from its introduction');
+    assert.deepEqual(answerTo(w.m, w.server.n, w.laptop.n), { message: { ok: true }, shows: ['admission', 'entry'] }, "answered ok, with server's admission and Bluefin's entry");
     assert.deepEqual(w.server.records(), [], 'an introduction is no ask: no record line');
-    // Listed later: stray, listed after both, is sent nobody's proof.
-    assert.deepEqual(w.m.sent.filter((x) => x.to === 'stray'), [], 'nothing reaches stray');
+    // laptop does not keep Bluefin's key, so it writes to nobody listed after it
+    assert.deepEqual(w.m.sent.filter((x) => x.from === 'laptop' && x.to === 'stray'), []);
   });
 
-  test('A proof under another entry: stray, listed under Bluefin\'s id, introduces itself with a proof from another provider — not a member, answered without server\'s proof', async () => {
+  test('an admission under another key: stray, listed under Bluefin\'s id, shows the one its own `bluefin` signed — not a member, answered with Bluefin\'s entry and without server\'s admission', async () => {
     const w = await world();
-    const proof = proofOnFiles(w.stray.dir)(w.stray.contexts[0]!, undefined, t)!.proof;
-    w.server.link.inbound(rogueDo(w.stray, w.server.n, { domain: 'stray', marks: {}, depth: 0, org: w.bluefin, box: w.stray.keys.encryption.public, proof: proof as unknown as Record<string, unknown>, message: { deadline: t + 10 * MIN } }));
-    await until(() => w.m.sent.some((x) => x.to === 'stray'), 'server answered stray');
-    assert.deepEqual(answerTo(w.m, w.server.n, w.stray), { message: { ok: false, refused: 'not a member' }, proof: false });
+    await w.server.link.inbound(rogueDo(w.stray, w.server.n, { ...shows(w.stray, w.bluefin), message: { deadline: t + 10 * MIN } }));
+    assert.deepEqual(answerTo(w.m, w.server.n, w.stray), { message: { ok: false, refused: 'not a member' }, shows: ['entry'] });
     assert.equal(Object.hasOwn(new Store(pathJoin(w.server.n.dir, 'state.json')).linkNodes(), 'stray'), false, 'server does not count stray');
   });
 
-  test('A proof copied from another node: stray\'s ask carries laptop\'s proof — not a member, nothing acted on, no record line', async () => {
+  test('an admission and a proof copied from another node: stray\'s ask carries laptop\'s — not a member, nothing acted on, no record line', async () => {
     const w = await world();
     allow(w.server, 'nodes:bluefin call tool:notes'); // whatever the rules open to Bluefin's nodes
-    const laptops = proofOnFiles(w.laptop.n.dir)(w.laptop.n.contexts[0]!, OWEN, t)!.proof;
-    await w.server.link.inbound(rogueDo(w.stray, w.server.n, { domain: 'stray', marks: {}, depth: 0, org: w.bluefin, box: w.stray.keys.encryption.public, proof: laptops as unknown as Record<string, unknown>, ask: callNotes(t + DO_MS) }));
-    await until(() => w.m.sent.some((x) => x.to === 'stray'), 'server answered stray');
-    assert.deepEqual(answerTo(w.m, w.server.n, w.stray), { message: { ok: false, refused: 'not a member' }, proof: false });
+    await w.server.link.inbound(rogueDo(w.stray, w.server.n, { ...shows(w.laptop.n), domain: 'stray', box: w.stray.keys.encryption.public, proof: owens(w), ask: callNotes(t + DO_MS) }));
+    assert.deepEqual(answerTo(w.m, w.server.n, w.stray), { message: { ok: false, refused: 'not a member' }, shows: ['entry'] });
     assert.equal(w.server.acted.length, 0, 'nothing acted on');
     assert.deepEqual(w.server.records().filter((r) => r.via === 'link'), [], 'an envelope refused `not a member` leaves no line');
   });
 
-  test('A proof that ended: laptop\'s own proof, past its sign-in\'s hours by server\'s clock — not a member', async () => {
+  test('membership has no end, a sign-in has one: past Owen\'s sign-in\'s hours laptop is a member node still, served by a rule for Bluefin\'s nodes and refused by one for its staff', async () => {
     const w = await world();
+    allow(w.server, 'bluefin:group:staff call tool:notes');
+    const proof = owens(w);
+    const ask = async (): Promise<Answer> => {
+      await w.server.link.inbound(rogueDo(w.laptop.n, w.server.n, { ...shows(w.laptop.n), proof, ask: callNotes(t + DO_MS) }));
+      return answerTo(w.m, w.server.n, w.laptop.n).message;
+    };
+    assert.equal((await ask()).ok, true);
+    t += 12 * H + 30 * MIN; // nobody renewed the sign-in
+    assert.deepEqual(await ask(), { ok: false, refused: 'not allowed' });
     allow(w.server, 'nodes:bluefin call tool:notes');
-    const old = proofOnFiles(w.laptop.n.dir)(w.laptop.n.contexts[0]!, OWEN, t)!;
-    t = old.until + 30 * MIN; // twelve hours and a half after the sign-in: nobody renewed it
-    await w.server.link.inbound(rogueDo(w.laptop.n, w.server.n, { domain: 'laptop', marks: {}, depth: 0, org: w.bluefin, box: w.laptop.n.keys.encryption.public, proof: old.proof as unknown as Record<string, unknown>, ask: callNotes(t + DO_MS) }));
-    await until(() => w.m.sent.filter((x) => x.to === 'laptop').length === 2, 'server answered laptop');
-    assert.deepEqual(answerTo(w.m, w.server.n, w.laptop.n), { message: { ok: false, refused: 'not a member' }, proof: false });
-    assert.equal(w.server.acted.length, 0, 'nothing acted on');
-    assert.equal(isMember(new Store(pathJoin(w.server.n.dir, 'state.json')).linkNodes(), 'laptop', w.bluefin, t), false, 'no member node once its last proof ended');
+    assert.equal((await ask()).ok, true);
+    assert.ok(counts(w, 'laptop'));
   });
 
-  test('A pinned peer that is no member node: stray, pinned on server, asks in Bluefin\'s name with its own entry\'s proof — not a member, nothing acted on', async () => {
+  test('A pinned peer that is no member node: stray, pinned on server, asks in Bluefin\'s name with its own admission — not a member, nothing acted on', async () => {
     const w = await world();
     allow(w.server, 'nodes:bluefin call tool:notes');
     w.m.pins.set('server', { stray: [{ sign: w.stray.keys.signing.public, box: w.stray.keys.encryption.public }] });
-    const own = proofOnFiles(w.stray.dir)(w.stray.contexts[0]!, undefined, t)!.proof;
-    await w.server.link.inbound(rogueDo(w.stray, w.server.n, { domain: 'stray', marks: {}, depth: 0, org: w.bluefin, box: w.stray.keys.encryption.public, proof: own as unknown as Record<string, unknown>, ask: callNotes(t + DO_MS, EVE) }));
-    assert.deepEqual(answerTo(w.m, w.server.n, w.stray), { message: { ok: false, refused: 'not a member' }, proof: false });
+    await w.server.link.inbound(rogueDo(w.stray, w.server.n, { ...shows(w.stray, w.bluefin), ask: callNotes(t + DO_MS, EVE) }));
+    assert.deepEqual(answerTo(w.m, w.server.n, w.stray), { message: { ok: false, refused: 'not a member' }, shows: ['entry'] });
     assert.equal(w.server.acted.length, 0, 'nothing acted on');
   });
 
-  test('Cheap checks first: an envelope dropped on arrival, or from a node that proves nothing, never reads server\'s sign-ins; a member node\'s ask does', async () => {
+  test('an organisation with a provider that cannot be reached is an organisation still: introductions, agent messages and asks that name nobody need no provider', async () => {
     const w = await world();
+    keysDown = true;
     allow(w.server, 'nodes:bluefin call tool:notes');
-    w.server.proofReads = 0;
-    const forged = seal({ v: 2, id: 'f'.repeat(24), from: 'stray', to: 'server' }, linkSealed('do', 'f'.repeat(24), { domain: 'stray', marks: {}, depth: 0, org: w.bluefin, ask: callNotes(t + DO_MS) }), { signing: generateKeyFile().signing, recipientBox: w.server.n.keys.encryption.public });
-    assert.deepEqual(await w.server.link.inbound(forged), { handled: true });
-    const own = proofOnFiles(w.stray.dir)(w.stray.contexts[0]!, undefined, t)!.proof;
-    await w.server.link.inbound(rogueDo(w.stray, w.server.n, { domain: 'stray', marks: {}, depth: 0, org: w.bluefin, box: w.stray.keys.encryption.public, proof: own as unknown as Record<string, unknown>, ask: callNotes(t + DO_MS, EVE) }));
-    assert.equal(w.server.proofReads, 0, 'a bad signature and a stranger\'s ask cost no read of the sign-in files');
-    const owens = proofOnFiles(w.laptop.n.dir)(w.laptop.n.contexts[0]!, OWEN, t)!.proof;
-    await w.server.link.inbound(rogueDo(w.laptop.n, w.server.n, { domain: 'laptop', marks: {}, depth: 0, org: w.bluefin, box: w.laptop.n.keys.encryption.public, proof: owens as unknown as Record<string, unknown>, ask: callNotes(t + DO_MS) }));
-    assert.equal(w.server.acted.length, 1);
-    assert.ok(w.server.proofReads > 0, "a member node's answer carries server's proof");
+    await w.server.link.inbound(rogueDo(w.laptop.n, w.server.n, { ...shows(w.laptop.n), message: { deadline: t + 10 * MIN } }));
+    assert.deepEqual(answerTo(w.m, w.server.n, w.laptop.n).message, { ok: true });
+    const taken = await w.server.link.inbound(inOrg(w.laptop.n, w.server.n, 'ask', w.bluefin, { role: 'user', parts: [{ kind: 'text', text: 'how is shop?' }] }));
+    assert.ok('delivery' in taken && taken.delivery.env.method === 'ask');
+    const { person: _, ...nobodys } = callNotes(t + DO_MS);
+    await w.server.link.inbound(rogueDo(w.laptop.n, w.server.n, { ...shows(w.laptop.n), ask: nobodys }));
+    assert.equal(answerTo(w.m, w.server.n, w.laptop.n).message.ok, true);
   });
 
   test('A flood from a listed stranger writes nothing: its `do`s are answered `not a member` and their ids stay out of state.json; a member node\'s id is written before its ask is acted on', async () => {
@@ -372,8 +393,7 @@ describe('block 2 plugged into steps 4 and 5: real proofs, verified by `proven` 
     allow(w.server, 'nodes:bluefin call tool:notes');
     const file = pathJoin(w.server.n.dir, 'state.json');
     const before = readFileSync(file, 'utf8');
-    const own = proofOnFiles(w.stray.dir)(w.stray.contexts[0]!, undefined, t)!.proof as unknown as Record<string, unknown>;
-    const flood = Array.from({ length: 30 }, () => rogueDo(w.stray, w.server.n, { domain: 'stray', marks: {}, depth: 0, org: w.bluefin, box: w.stray.keys.encryption.public, proof: own, ask: callNotes(t + TASK_EXPIRY_MS - MIN, EVE) }));
+    const flood = Array.from({ length: 30 }, () => rogueDo(w.stray, w.server.n, { ...shows(w.stray, w.bluefin), ask: callNotes(t + TASK_EXPIRY_MS - MIN, EVE) }));
     for (const x of flood) await w.server.link.inbound(x);
     const answered = () => w.m.sent.filter((x) => x.from === 'server' && x.to === 'stray').length;
     assert.equal(answered(), 30, 'each answered');
@@ -384,8 +404,7 @@ describe('block 2 plugged into steps 4 and 5: real proofs, verified by `proven` 
     // A member node's ask: its id is in state.json when the act runs.
     const atAct: string[][] = [];
     w.server.link.onAsk('call tool', () => void atAct.push(Object.keys(new Store(file).linkSeen())));
-    const owens = proofOnFiles(w.laptop.n.dir)(w.laptop.n.contexts[0]!, OWEN, t)!.proof;
-    const ask = rogueDo(w.laptop.n, w.server.n, { domain: 'laptop', marks: {}, depth: 0, org: w.bluefin, box: w.laptop.n.keys.encryption.public, proof: owens as unknown as Record<string, unknown>, ask: callNotes(t + DO_MS) });
+    const ask = rogueDo(w.laptop.n, w.server.n, { ...shows(w.laptop.n), proof: owens(w), ask: callNotes(t + DO_MS) });
     await w.server.link.inbound(ask);
     assert.equal(atAct.length, 1);
     assert.ok(atAct[0]!.includes(`laptop/${ask.id}`), 'written before the act');
@@ -396,14 +415,13 @@ describe('block 2 plugged into steps 4 and 5: real proofs, verified by `proven` 
     const w = await world();
     allow(w.server, 'nodes:bluefin call tool:notes');
     const answers = (to: string) => w.m.sent.filter((x) => x.from === 'server' && x.to === to).length;
-    const stranger = (): WireEnvelope => rogueDo(w.stray, w.server.n, { domain: 'stray', marks: {}, depth: 0, org: w.bluefin, box: w.stray.keys.encryption.public, ask: callNotes(t + DO_MS, EVE) });
+    const stranger = (): WireEnvelope => rogueDo(w.stray, w.server.n, { ...shows(w.stray, w.bluefin), ask: callNotes(t + DO_MS, EVE) });
     // A stranger's ask, decided before the rest: answered `not a member`, its id held in memory only.
     const x = stranger();
     await w.server.link.inbound(x);
     assert.equal(answers('stray'), 1);
     // Owen's ask E: admitted, its proof's verification waits on a read of the provider's keys.
-    const owens = proofOnFiles(w.laptop.n.dir)(w.laptop.n.contexts[0]!, OWEN, t)!.proof as unknown as Record<string, unknown>;
-    const e = rogueDo(w.laptop.n, w.server.n, { domain: 'laptop', marks: {}, depth: 0, org: w.bluefin, box: w.laptop.n.keys.encryption.public, proof: owens, ask: callNotes(t + DO_MS) });
+    const e = rogueDo(w.laptop.n, w.server.n, { ...shows(w.laptop.n), proof: owens(w), ask: callNotes(t + DO_MS) });
     const toLaptop = answers('laptop');
     let release!: () => void;
     keysHeld = new Promise((r) => (release = r));
@@ -412,7 +430,7 @@ describe('block 2 plugged into steps 4 and 5: real proofs, verified by `proven` 
     let again: ReturnType<typeof w.server.link.inbound>;
     try {
       await until(() => keysAsked > asked, "E's verification reads the keys");
-      // Meanwhile SEEN_HELD_MAX + 1 proofless asks, admitted and decided: the oldest ids held in memory, x's and E's, go.
+      // Meanwhile SEEN_HELD_MAX + 1 strangers' asks, admitted and decided: the oldest ids held in memory, x's and E's, go.
       await Promise.all(Array.from({ length: SEEN_HELD_MAX + 1 }, () => w.server.link.inbound(stranger())));
       assert.equal(answers('stray'), SEEN_HELD_MAX + 2);
       // The hub delivers E again while it is still decided.
@@ -431,25 +449,19 @@ describe('block 2 plugged into steps 4 and 5: real proofs, verified by `proven` 
     // x, pushed out after its decision ended: decided again, `not a member`, nothing acted on.
     await w.server.link.inbound(x);
     assert.equal(answers('stray'), SEEN_HELD_MAX + 3);
-    assert.deepEqual(answerTo(w.m, w.server.n, w.stray), { message: { ok: false, refused: 'not a member' }, proof: false });
+    assert.deepEqual(answerTo(w.m, w.server.n, w.stray), { message: { ok: false, refused: 'not a member' }, shows: ['entry'] });
     assert.equal(w.server.acted.length, 1);
   });
 
-  test('The providers\' keys cannot be read: nothing is refused for it — an agent message from a member node is not taken (the hub delivers it again), a `do` is left without an answer and without a record line', async () => {
+  test('The providers\' keys cannot be read: nothing is refused for it — an ask that carries a proof is left without an answer and without a record line, and its id is seen', async () => {
     const w = await world();
     allow(w.server, 'nodes:bluefin call tool:notes');
-    const owens = proofOnFiles(w.laptop.n.dir)(w.laptop.n.contexts[0]!, OWEN, t)!.proof;
-    const message = inOrg(w.laptop.n, w.server.n, 'ask', w.bluefin, owens, { role: 'user', parts: [{ kind: 'text', text: 'how is shop?' }] });
     const answers = () => w.m.sent.filter((x) => x.from === 'server' && x.to === 'laptop').length;
     const answered = answers();
     keysDown = true;
-    await assert.rejects(w.server.link.inbound(message), /cannot be verified now: The keys of bluefin's provider cannot be read/);
-    await w.server.link.inbound(rogueDo(w.laptop.n, w.server.n, { domain: 'laptop', marks: {}, depth: 0, org: w.bluefin, box: w.laptop.n.keys.encryption.public, proof: owens as unknown as Record<string, unknown>, ask: callNotes(t + DO_MS) }));
-    assert.equal(answers(), answered, 'no `not a member` for want of keys');
+    await w.server.link.inbound(rogueDo(w.laptop.n, w.server.n, { ...shows(w.laptop.n), proof: owens(w), ask: callNotes(t + DO_MS) }));
+    assert.equal(answers(), answered, 'no refusal for want of keys');
     assert.deepEqual([w.server.acted.length, w.server.records().filter((r) => r.via === 'link').length], [0, 0]);
-    keysDown = false;
-    const again = await w.server.link.inbound(message);
-    assert.ok('delivery' in again && again.delivery.env.method === 'ask', 'delivered again, it reaches the service');
   });
 });
 
@@ -521,14 +533,13 @@ describe("block 3 plugged into step 7: the authority's check, the act, the one r
     const w = await world();
     assert.deepEqual(await w.laptop.link.send('server', { act: 'call', on: 'tool:server/notes' }, { person: 'slack:U0SAM' }), { unsent: 'signed out', why: 'run `aven login bluefin`' });
     assert.deepEqual(await w.laptop.link.send('laptop', { act: 'call', on: 'tool:laptop/notes' }, { person: OWEN }), { here: true });
-    assert.equal(w.m.sent.filter((x) => x.from === 'laptop').length, 1, 'only the introduction ever left laptop');
+    assert.deepEqual(w.m.sent.filter((x) => x.from === 'laptop' && opened(x, w.laptop.n, w.server.n).payload.ask), [], 'introductions left laptop, and no ask');
   });
 
   test("A proof that holds, for another person than the ask names: a rule for that person does not cover it", async () => {
     const w = await world();
     allow(w.server, `bluefin:${MIRA} call tool:notes`);
-    const owens = proofOnFiles(w.laptop.n.dir)(w.laptop.n.contexts[0]!, OWEN, t)!.proof as unknown as Record<string, unknown>;
-    const asking = (person: string) => rogueDo(w.laptop.n, w.server.n, { domain: 'laptop', marks: {}, depth: 0, org: w.bluefin, box: w.laptop.n.keys.encryption.public, proof: owens, ask: callNotes(t + DO_MS, person) });
+    const asking = (person: string) => rogueDo(w.laptop.n, w.server.n, { ...shows(w.laptop.n), proof: owens(w), ask: callNotes(t + DO_MS, person) });
     await w.server.link.inbound(asking(MIRA));
     assert.deepEqual(answerTo(w.m, w.server.n, w.laptop.n).message, { ok: false, refused: 'not allowed' }, "Mira named, Owen's proof");
     assert.equal(w.server.acted.length, 0, 'nothing acted on');
@@ -536,39 +547,94 @@ describe("block 3 plugged into step 7: the authority's check, the act, the one r
 });
 
 describe('the running link: introductions, deadlines, answers, the operators told', () => {
-  test('A pair that fell silent: laptop introduces itself first, server answers, then the ask goes — four envelopes, in that order, the ask never twice', async () => {
+  test('Scenario: Told it was removed — server removes laptop while it is online: laptop takes the entry from server\'s introduction, tells its operators once, withdraws its listing there, and Owen\'s next ask is not sent; Scenario: The context stays', async () => {
     const w = await world();
     allow(w.server, 'nodes:bluefin call tool:notes');
-    fellSilent(w);
-    const from = w.m.sent.length;
-    assert.deepEqual(await w.laptop.link.send('server', { act: 'call', on: 'tool:server/notes' }, { person: OWEN }), { ok: true, result: `called notes for ${OWEN}` });
-    const wires = w.m.sent.slice(from);
-    assert.deepEqual(wires.map((x) => `${x.from}->${x.to}`), ['laptop->server', 'server->laptop', 'laptop->server', 'server->laptop']);
-    const intro = opened(wires[0]!, w.laptop.n, w.server.n);
-    const ask = opened(wires[2]!, w.laptop.n, w.server.n);
-    assert.deepEqual([intro.method, intro.payload.ask, ask.method, ask.payload.ask?.on], ['do', undefined, 'do', 'tool:server/notes'], 'an introduction (a `do` without an ask), then the ask');
-    assert.equal(w.server.acted.length, 1);
+    assert.deepEqual(w.laptop.link.listing(), [w.bluefin]);
+    const gone = remove('bluefin', 'laptop', me(w.server.n));
+    assert.ok(gone.ok);
+    reread(w.server.n);
+    w.server.link.orgsChanged();
+    await until(() => w.laptop.alerts.length > 0, 'laptop read that it was removed');
+    assert.match(w.laptop.alerts[0]!, /^This node \(`laptop`\) was removed from the organisation bluefin/);
+    assert.deepEqual(w.laptop.link.listing(), []);
+    assert.deepEqual(await w.laptop.link.send('server', { act: 'call', on: 'tool:server/notes' }, { person: OWEN }), { unsent: 'not a member', why: 'this node was removed from bluefin' });
+    assert.equal(counts(w, 'laptop'), false);
+    // told once, and whoever asks: the context stays until its own operator leaves
+    await w.laptop.link.inbound(rogueDo(w.server.n, w.laptop.n, { ...shows(w.server.n), entry: { ...w.server.n.contexts[0]!.entry }, message: { deadline: t + MIN } }));
+    assert.equal(w.laptop.alerts.length, 1);
+    assert.equal(readContexts({ dir: w.laptop.n.dir, rules: true, log: quiet }).length, 1);
+    // admitted again, with the next entry: server introduces itself, and laptop's next ask is heard
+    const again = admit('bluefin', codeOf(me(w.laptop.n).me), me(w.server.n));
+    assert.ok(again.ok && again.changed);
+    reread(w.server.n);
+    w.server.link.orgsChanged();
+    await until(() => w.laptop.link.listing().length === 1, 'laptop read that it is in again');
+    assert.equal((await w.laptop.link.send('server', { act: 'call', on: 'tool:server/notes' }, { person: OWEN }) as { ok?: boolean }).ok, true);
   });
 
-  test('A pair that fell silent, the other node hanging: the ask ends `no answer` at ITS deadline, not the introduction\'s; only the introduction left', async () => {
+  test('Scenario: A removed node that was not told — server offline to laptop when it removed it: laptop\'s next ask is answered `refused: not a member` with the entry, and laptop learns of it from there', async () => {
     const w = await world();
-    fellSilent(w);
-    w.m.silent.add('server');
-    const from = w.m.sent.length;
-    const began = performance.now();
-    assert.deepEqual(await w.laptop.link.send('server', { act: 'call', on: 'tool:server/notes', deadline: t + 300 }, { person: OWEN }), { ended: 'no answer' });
-    assert.ok(performance.now() - began < 5_000, 'at the ask\'s 300 ms');
-    assert.deepEqual(w.m.sent.slice(from).map((x) => opened(x, w.laptop.n, w.server.n).payload.ask), [undefined], 'the introduction, and no ask');
+    allow(w.server, 'nodes:bluefin call tool:notes');
+    assert.ok(remove('bluefin', 'laptop', me(w.server.n)).ok);
+    reread(w.server.n); // read, and no introduction gone out yet
+    assert.deepEqual(await w.laptop.link.send('server', { act: 'call', on: 'tool:server/notes' }, { person: OWEN }), { ended: 'refused: not a member' });
+    assert.equal(w.server.acted.length, 0);
+    assert.match(w.laptop.alerts[0]!, /was removed from the organisation bluefin/);
+    assert.equal((await w.laptop.link.send('server', { act: 'call', on: 'tool:server/notes' }, { person: OWEN }) as { unsent?: string }).unsent, 'not a member');
+  });
+
+  test('a new entry goes out to every listed node until it answered, and once more after a restart; a node that does not keep the key sends nothing for it', async () => {
+    const w = await world();
+    const news = () => w.m.sent.filter((x) => x.from === 'server' && x.to === 'laptop' && opened(x, w.server.n, w.laptop.n).method === 'do').length;
+    await until(() => news() === 1, 'entry 2, which names the provider');
+    w.server.link.presence();
+    assert.equal(news(), 1, 'answered: not again');
+    assert.ok(setProvider('bluefin', { ...idpBluefin.provider, signInHours: 8 }, me(w.server.n)).ok);
+    reread(w.server.n);
+    w.m.offline.add('laptop');
+    w.server.link.orgsChanged();
+    assert.equal(news(), 1, 'offline: later');
+    w.m.offline.delete('laptop');
+    w.server.link.presence();
+    await until(() => w.laptop.n.contexts[0]!.entry.number === 3, 'laptop holds entry 3');
+    assert.equal(news(), 2);
+    assert.equal(w.laptop.n.contexts[0]!.entry.signInHours, 8);
+    // server's bot starts again, its lists anew from the hub
+    const again = createNodeLink({ node: 'server', state: w.server.store, contexts: () => w.server.n.contexts, takeEntry: takes(w.server.n), authority: () => undefined, dir: w.server.n.dir, keysOf: async () => new Map(), clock: now, alert: () => {} });
+    w.m.attach(w.server.n, again);
+    again.listed({ org: w.bluefin, nodes: w.list });
+    assert.equal(news(), 3);
+    w.laptop.link.orgsChanged();
+    assert.equal(w.m.sent.filter((x) => x.from === 'laptop' && x.to === 'server' && opened(x, w.laptop.n, w.server.n).method === 'do').length, 1, "laptop's introduction of the beginning, and nothing since");
+  });
+
+  test('an entry nobody signed, an older one, and one of another key change nothing', async () => {
+    const w = await world();
+    const held = w.laptop.n.contexts[0]!.entry;
+    const forged = [{ ...held, number: 9 }, { ...w.stray.contexts[0]!.entry, number: 9 }, { ...w.stray.contexts[0]!.entry }, { ...held, number: 9, removed: [w.laptop.n.keys.signing.public] }];
+    for (const entry of forged) await w.laptop.link.inbound(rogueDo(w.server.n, w.laptop.n, { ...shows(w.server.n), entry: { ...entry }, message: { deadline: t + MIN } }));
+    assert.deepEqual(w.laptop.n.contexts[0]!.entry, held);
+    assert.deepEqual(w.laptop.alerts, []);
+  });
+
+  test('a member node that lost its table: server\'s state.json starts empty, laptop\'s ask is answered `not a member`, laptop introduces itself again, and the next ask is heard', async () => {
+    const w = await world();
+    allow(w.server, 'nodes:bluefin call tool:notes');
+    w.server.store.setLinkNodes({});
+    assert.deepEqual(await w.laptop.link.send('server', { act: 'call', on: 'tool:server/notes' }, { person: OWEN }), { ended: 'refused: not a member' });
+    await until(() => Object.hasOwn(w.server.store.linkNodes(), 'laptop'), 'server counts laptop again');
+    assert.equal((await w.laptop.link.send('server', { act: 'call', on: 'tool:server/notes' }, { person: OWEN }) as { ok?: boolean }).ok, true);
   });
 
   test('An introduction on its way is not sent again on presence; one that ran out unanswered is (D8)', async () => {
     const w = await world({ serverSilent: true });
     const intros = () => w.m.sent.filter((x) => x.from === 'laptop' && x.to === 'server').length;
     assert.equal(intros(), 1, 'introduced on the list');
-    w.laptop.link.presence(['server', 'laptop']);
+    w.laptop.link.presence();
     assert.equal(intros(), 1, 'on its way: not again');
     t += INTRODUCTION_MS + 1;
-    w.laptop.link.presence(['server', 'laptop']);
+    w.laptop.link.presence();
     assert.equal(intros(), 2, 'ran out at the hub: again');
   });
 
@@ -578,13 +644,11 @@ describe('the running link: introductions, deadlines, answers, the operators tol
     const asked = w.laptop.link.send('server', { act: 'call', on: 'tool:server/notes' }, { person: OWEN });
     await until(() => w.m.sent.at(-1)!.from === 'laptop', 'the ask left');
     const id = w.m.sent.at(-1)!.id;
-    const done = (from: Node, task: string, proof: unknown, result: string) =>
-      seal({ v: 2, id: 'e'.repeat(24), from: from.name, to: 'laptop' }, linkSealed('done', task, { domain: from.name, marks: {}, depth: 0, org: w.bluefin, box: from.keys.encryption.public, proof: proof as Record<string, unknown>, message: { ok: true, result } }), { signing: from.keys.signing, recipientBox: w.laptop.n.keys.encryption.public });
-    const strays = proofOnFiles(w.stray.dir)(w.stray.contexts[0]!, undefined, t)!.proof;
-    const miras = proofOnFiles(w.server.n.dir)(w.server.n.contexts[0]!, undefined, t)!.proof;
-    await w.laptop.link.inbound(done(w.stray, id, strays, 'from stray'));
-    await w.laptop.link.inbound(done(w.server.n, 'd'.repeat(24), miras, 'for another ask'));
-    await w.laptop.link.inbound(done(w.server.n, id, miras, 'from server'));
+    const done = (from: Node, task: string, result: string) =>
+      seal({ v: 2, id: 'e'.repeat(24), from: from.name, to: 'laptop' }, linkSealed('done', task, { ...shows(from, w.bluefin), message: { ok: true, result } }), { signing: from.keys.signing, recipientBox: w.laptop.n.keys.encryption.public });
+    await w.laptop.link.inbound(done(w.stray, id, 'from stray'));
+    await w.laptop.link.inbound(done(w.server.n, 'd'.repeat(24), 'for another ask'));
+    await w.laptop.link.inbound(done(w.server.n, id, 'from server'));
     assert.deepEqual(await asked, { ok: true, result: 'from server' }, 'the first answer it took is the right one');
   });
 
@@ -606,29 +670,27 @@ describe('the running link: introductions, deadlines, answers, the operators tol
     assert.equal(w.server.alerts.length, 1, 'told once');
     assert.match(w.server.alerts[0]!, /lists `laptop` with another key/);
     // A restart: a new link over the same state.json.
-    const again = createNodeLink({ node: 'server', state: w.server.store, contexts: () => w.server.n.contexts, authority: () => undefined, dir: w.server.n.dir, keysOf: async () => new Map(), clock: now, alert: (x) => w.server.alerts.push(x) });
+    const again = createNodeLink({ node: 'server', state: w.server.store, contexts: () => w.server.n.contexts, takeEntry: takes(w.server.n), authority: () => undefined, dir: w.server.n.dir, keysOf: async () => new Map(), clock: now, alert: (x) => w.server.alerts.push(x) });
     again.attach({ keys: w.server.n.keys, peers: () => ({}), transport: { sendWire: async () => ({ routed: true }), presence: () => ({ online: [] }) } });
     again.listed({ org: w.bluefin, nodes: lying(generateKeyFile()) });
     assert.equal(w.server.alerts.length, 1, 'not told again');
     assert.equal(w.server.store.linkNodes().laptop!.sign, w.laptop.n.keys.signing.public, 'the first proved key stays');
   });
 
-  test('The question `agents` (D14): a member node\'s is answered with the cards, sealed back with Bluefin\'s id, server\'s box and proof; a stranger\'s `refused: not a member`; one without a deadline is dropped', async () => {
+  test('The question `agents` (D14): a member node\'s is answered with the cards, sealed back with Bluefin\'s id and server\'s box, for nobody in particular; a stranger\'s `refused: not a member`; one without a deadline is dropped', async () => {
     const w = await world();
     const cards = [{ node: 'server', projects: ['shop'] }];
-    const asked: { from: string; org: string; person: string }[] = [];
-    w.server.link.onAsk('agents', (q, _authority, proven) => (asked.push({ from: q.from, org: q.org, person: proven.signIn.person }), { cards }));
-    const owens = proofOnFiles(w.laptop.n.dir)(w.laptop.n.contexts[0]!, OWEN, t)!.proof;
-    const q = inOrg(w.laptop.n, w.server.n, 'agents', w.bluefin, owens, { deadline: t + 30_000 });
+    const asked: { from: string; org: string; person?: string }[] = [];
+    w.server.link.onAsk('agents', (q, _authority, proven) => (asked.push({ from: q.from, org: q.org, person: proven.signIn?.person }), { cards }));
+    const q = inOrg(w.laptop.n, w.server.n, 'agents', w.bluefin, { deadline: t + 30_000 });
     assert.deepEqual(await w.server.link.inbound(q), { handled: true });
     const back = opened(w.m.sent.at(-1)!, w.server.n, w.laptop.n);
-    assert.deepEqual([back.method, back.task, back.to, back.payload.org, back.payload.box, back.payload.proof !== undefined, back.payload.message], ['cards', opened(q, w.laptop.n, w.server.n).task, 'owen-ops', w.bluefin, w.server.n.keys.encryption.public, true, { cards }]);
-    assert.deepEqual(asked, [{ from: 'laptop', org: 'bluefin', person: OWEN }]);
-    const strays = proofOnFiles(w.stray.dir)(w.stray.contexts[0]!, undefined, t)!.proof;
-    await w.server.link.inbound(inOrg(w.stray, w.server.n, 'agents', w.bluefin, strays, { deadline: t + 30_000 }));
-    assert.deepEqual(answerTo(w.m, w.server.n, w.stray), { message: { ok: false, refused: 'not a member' }, proof: false });
+    assert.deepEqual([back.method, back.task, back.to, back.payload.org, back.payload.box, back.payload.proof, back.payload.message], ['cards', opened(q, w.laptop.n, w.server.n).task, 'owen-ops', w.bluefin, w.server.n.keys.encryption.public, undefined, { cards }]);
+    assert.deepEqual(asked, [{ from: 'laptop', org: 'bluefin', person: undefined }]);
+    await w.server.link.inbound(inOrg(w.stray, w.server.n, 'agents', w.bluefin, { deadline: t + 30_000 }));
+    assert.deepEqual(answerTo(w.m, w.server.n, w.stray), { message: { ok: false, refused: 'not a member' }, shows: ['entry'] });
     const sent = w.m.sent.length;
-    await w.server.link.inbound(inOrg(w.laptop.n, w.server.n, 'agents', w.bluefin, owens, {}));
+    await w.server.link.inbound(inOrg(w.laptop.n, w.server.n, 'agents', w.bluefin, {}));
     assert.equal(w.m.sent.length, sent, 'no deadline: malformed, dropped');
     assert.equal(asked.length, 1);
   });

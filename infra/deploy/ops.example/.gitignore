@@ -15,12 +15,13 @@ drafts/
 usage/
 feedback/
 # the node's own control-plane state, never here: the written rules and the record of decided asks, requests to
-# the running bot, the organisations it joined and its sign-ins, what other nodes open to it, the calls of their
+# the running bot, the organisations it joined, the keys of those made on it, its sign-ins, what other nodes open to it, the calls of their
 # tools still on their way, and the tools' credentials, which never leave the machine
 rules.jsonl
 record/
 control/
 orgs.json
+org-keys/
 signins/
 catalogue.json
 calls.json

@@ -1,4 +1,4 @@
-// The fresh-machine step of `aven login` (OpenSpec `node-login`, task 1.4) over a fake hub that admits as the hub does
+// The fresh-machine step of `aven org create` and `aven org join` (OpenSpec `node-login`, tasks 1.4 and 10.1; design D4) over a fake hub that admits as the hub does
 // (hub/src/hub.ts `admit`: a reserved name for its keys, a name bound to its key, `key holds a name`, `closed`, `name
 // taken`, else claimed) and checks the real challenge signature (seal.ts). Every machine is a fresh installation
 // directory; no test opens a network connection.
@@ -195,20 +195,63 @@ test('the same command again after its claim (its sign-in abandoned): `--name` i
   assert.match((p as { why: string }).why, /--name is the name this node claims at the hub --hub names, and this node is on wss:\/\/hub\.example already/);
 });
 
-test('No --hub skips the step: no connection, no hub setting; a machine without a key gets its key file and HUB_KEY_PATH for its sign-ins', async () => {
+test('Scenario: No hub at all — no connection and no hub setting; the node gets its key file, HUB_KEY_PATH and, having no name of its own, the host name as INSTALLATION_ID, so that an admission can name it', async () => {
   const hub = fakeHub();
   const vm = machine();
   const node = prepared(vm.opts({ socket: hub.socket }));
   assert.equal(node.claim, undefined);
+  assert.equal(node.name, 'vm', 'the host name, where the installation has no name of its own');
+  assert.equal(node.fresh, true, 'a key made by this run, written nowhere yet');
+  assert.equal(vm.keyFile(), undefined, 'nothing is written before put()');
+  assert.equal(existsSync(join(vm.dir, '.env')), false);
   assert.deepEqual(await node.put(), { ok: true });
   assert.deepEqual(hub.dialled, []);
   assert.deepEqual(vm.keyFile(), node.keys);
-  assert.deepEqual(vm.dotenv(), { HUB_KEY_PATH: KEY_FILE });
-  // a second run reads that key and writes nothing more
-  const again = prepared(vm.opts({ env: { AVEN_DIR: vm.dir, ...vm.dotenv() }, socket: hub.socket }));
+  assert.equal(statSync(join(vm.dir, KEY_FILE)).mode & 0o777, 0o600);
+  assert.deepEqual(vm.dotenv(), { HUB_KEY_PATH: KEY_FILE, INSTALLATION_ID: 'vm' }, 'no HUB_URL: it is listed on no hub');
+  assert.equal(statSync(join(vm.dir, '.env')).mode & 0o777, 0o600);
+  // a second run reads that key and that name, and writes nothing more
+  const again = prepared(vm.opts({ env: { AVEN_DIR: vm.dir, ...vm.dotenv() }, hostname: () => 'another-host', socket: hub.socket }));
   assert.deepEqual(again.keys, node.keys);
+  assert.deepEqual([again.name, again.fresh], ['vm', false], 'its name is the one it wrote down, whatever the host is called now');
+  const dotenv = readFileSync(join(vm.dir, '.env'), 'utf8');
   assert.deepEqual(await again.put(), { ok: true });
+  assert.equal(readFileSync(join(vm.dir, '.env'), 'utf8'), dotenv);
   assert.deepEqual(hub.dialled, []);
+});
+
+test('a node with its own name keeps it with no hub: INSTALLATION_ID stays, and a later `--hub` claims that name with that same key', async () => {
+  const hub = fakeHub();
+  const laptop = machine({ INSTALLATION_ID: 'laptop' });
+  const node = prepared(laptop.opts({ socket: hub.socket }));
+  assert.deepEqual([node.name, node.fresh], ['laptop', true], 'not the host name `vm`');
+  assert.deepEqual(await node.put(), { ok: true });
+  assert.deepEqual(laptop.dotenv(), { HUB_KEY_PATH: KEY_FILE }, 'its name is in the environment already');
+  // later, on a hub: the key it has
+  const later = prepared(laptop.opts({ env: { AVEN_DIR: laptop.dir, INSTALLATION_ID: 'laptop', ...laptop.dotenv() }, hub: 'wss://hub.example', socket: hub.socket }));
+  assert.deepEqual([later.name, later.fresh, later.keys], ['laptop', false, node.keys]);
+  assert.deepEqual(later.claim, { hub: 'wss://hub.example', name: 'laptop' });
+  assert.deepEqual(await later.put(), { ok: true });
+  assert.equal(hub.names.get('laptop'), node.keys.signing.public);
+  assert.deepEqual(laptop.dotenv(), { HUB_KEY_PATH: KEY_FILE, INSTALLATION_ID: 'laptop', HUB_URL: 'wss://hub.example' });
+});
+
+test('a host name that is no hub name is refused with a sentence that says where to name the node, before anything is written', () => {
+  const why = (o: JoinOptions): string => {
+    const p = prepareNode(o);
+    assert.equal(p.ok, false);
+    return (p as { why: string }).why;
+  };
+  for (const host of ['local', 'hub', 'My_Laptop', '']) {
+    const vm = machine();
+    assert.equal(why(vm.opts({ hostname: () => host })), `${JSON.stringify(host.toLowerCase())} is no hub name ([a-z0-9-]{1,32}, not "local" or "hub"): give this node's name with INSTALLATION_ID. Nothing was claimed or written.`, host);
+    assert.deepEqual(readdirSync(vm.dir), []);
+  }
+  // the host name's first label is what counts, and with a hub the sentence names the flag instead
+  assert.equal(prepared(machine().opts({ hostname: () => 'Build-Box.lan.example' })).name, 'build-box');
+  assert.match(why(machine().opts({ hub: 'wss://hub.example', hostname: () => 'local' })), /give this node's name with --name\./);
+  // an INSTALLATION_ID that is no hub name is refused the same way
+  assert.match(why(machine({ INSTALLATION_ID: 'Laptop 2' }).opts({})), /"Laptop 2" is no hub name .*give this node's name with INSTALLATION_ID\./);
 });
 
 test('Scenario: A bot already running on the hub — a node with hub settings claims nothing and connects to nothing: the bot keeps its connection', async () => {

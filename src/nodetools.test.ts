@@ -213,6 +213,7 @@ const T14 = Date.UTC(2026, 11, 10, 14, 0);
 const factsAt = (node: string, now: number): Facts => ({
   node, nodes: [node], now, maxGrant: 4 * 3_600_000,
   operator: () => false, sessionProject: () => '', owner: () => '', projectOrg: () => '', holds: () => true,
+  member: () => true, // the holder answers a member node only: whoever asks here is one
   validSignIns: () => [], plugged: () => new Set(), risky: () => false, lastToolEdit: () => false, peer: () => false, localGroups: () => new Set(),
 });
 const written = (...texts: string[]): Rule[] =>

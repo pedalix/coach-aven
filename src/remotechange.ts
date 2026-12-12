@@ -209,7 +209,7 @@ export function receiveChanges(link: Pick<NodeLink, 'onAsk'>, deps: ReceiveChang
   };
   const handle: AskHandler<'change project' | 'change node'> = async (ask, authority, proven, input) => {
     // The person's own ask, as its proof proves them: never a session's, never a person named beside another's proof.
-    if (ask.session || ask.person !== proven.signIn.person) throw new Refused('not allowed');
+    if (ask.session || !proven.signIn || ask.person !== proven.signIn.person) throw new Refused('not allowed');
     // A project this node does not have, refused as one of another organisation is: by the rules, with nothing said.
     if (ask.on.kind === 'project' && !deps.registry().projects.some((p) => p.slug === ask.on.name)) throw new Refused('not allowed');
     const edit = editOf(ask, input);

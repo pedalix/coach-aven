@@ -398,7 +398,7 @@ test('nodesRuleIsForOtherNodesTest (Scenario: A rule for the other nodes) — `s
     settings: { installation: 'server', surfaces: [{ name: 'slack', home: 'T0BLUEFIN' }], operatorControls: true, contexts: [{ org: 'bluefin', operators: 'operators' }] },
     registry: { projects: [shop], tools: parseNodeTools([ORDERS]) },
     state: { operators: [{ user: 'U0MIRA', by: 'U0MIRA', at }], chats: { [SAM_S2]: chatOf(SAM_S2, 'shop', 'slack:U0SAM') } },
-    organisations: { holds: (o) => o === 'bluefin', projectOrg: (p) => (p.name === 'shop' ? 'bluefin' : ''), validSignIns: () => [] },
+    organisations: { holds: (o) => o === 'bluefin', projectOrg: (p) => (p.name === 'shop' ? 'bluefin' : ''), member: () => false, validSignIns: () => [] },
     router: (reg) => toolRouter(reg, w.fetchFn),
   });
   node.allow('slack:U0MIRA', 'nodes:bluefin call tool:orders');

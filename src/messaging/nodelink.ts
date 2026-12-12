@@ -1,7 +1,7 @@
 // The link between nodes, running (OpenSpec `node-login`, tasks 4.3, 4.4, 5.3 and 6.1 to 6.3; design D5 to D11): the
 // pure link (`link.ts`: the receiver's order, the sending side) and the table of nodes (`nodes.ts`) composed with what
-// a running node has — its organisations and sign-ins (block 2, `src/org/node.ts`), the verification of a proof
-// (`proven`, over the providers' keys read through ONE `keysOf` per process), block 3's check and record (the
+// a running node has — its organisations (block 2, `src/org/orgs.ts`) and sign-ins (`src/org/node.ts`), the verification
+// of a person's proof (`personBy`, over the providers' keys read through ONE `keysOf` per process), block 3's check and record (the
 // authority, `src/authority.ts`), state.json (the table of nodes, the seen ids, the last listing), and a transport that
 // carries sealed envelopes: the hub client, or the local transport between nodes in one process.
 //
@@ -12,40 +12,47 @@
 //
 // What it adds to the pure half:
 // - receiving (`inbound`): every envelope from another node goes through `admit`; the seen id it adds is held at once
-//   and written to state.json as soon as the sender's proof verifies, BEFORE anything is acted on, so a `do` delivered
-//   again after a restart is dropped as seen — and a stranger who proves nothing never costs a disk write (D9: cheap
-//   checks first). A `do` is decided (`decide`), the table it leaves kept, its answer sealed under a fresh envelope id; a
-//   `done` goes to the ask it answers (`answered`), never to `admit`; an agent message or the question (`agents`) made
-//   in an organisation passes steps 4 and 5 (`member`) before the service sees it; a pinned peer's envelope made in no
-//   organisation goes on to the service as today. A proof that cannot be verified for want of the providers' keys
-//   refuses nothing: the ask is left without an answer, an agent message unacked for the hub to deliver again.
+//   and written to state.json once the sender is found a member node, BEFORE anything is acted on, so a `do` delivered
+//   again after a restart is dropped as seen — and a stranger never costs a disk write (D9: cheap checks first). A `do`
+//   is decided (`decide`), the table it leaves kept, its answer sealed under a fresh envelope id; a `done` goes to the
+//   ask it answers (`answered`), never to `admit`; an agent message or the question (`agents`) made in an organisation
+//   passes steps 4 and 5 (`member`) before the service sees it; a pinned peer's envelope made in no organisation goes
+//   on to the service as today. A proof that cannot be verified for want of the providers' keys refuses nothing: the
+//   ask is left without an answer, an agent message unacked for the hub to deliver again.
+// - entries (D16): an organisation's entry that an envelope carries is kept first, where it is newer than the one held
+//   (`takeEntry`), and everything after reads it. A node that finds its own key removed tells its operators once,
+//   withdraws its listing there and sends no ask there; its context stays.
 // - listings (`listed`): the hub's list of each organisation the node holds, in memory (the hub sends it again at each
 //   connection); a name the table keeps under another key is told to the operators once (`otherKeys`).
-// - introductions (on presence, and after a list): to each node listed before this one that the hub shows online and
-//   that never proved itself here; one at a time per node, again once its deadline passed unanswered (D8).
-// - asking (`send`): one ask, one outcome; an introduction first where `prepare` says one is due, waited for no longer
-//   than the ask's own deadline; `no answer` at that deadline by this node's own timer, also when the connection
-//   dropped after the ask left (it may have been routed and acted on); never sent twice (D10).
+// - introductions (on presence, after a list, and when the node's organisations were read again): to each node listed
+//   before this one that the hub shows online and that this node has not counted there; on the node that keeps an
+//   organisation's key, after it wrote a new entry, to every listed node until it answered; and to a member node that
+//   answers as if it did not know this one (it lost its table). One at a time per node, again once its deadline passed
+//   unanswered (D8).
+// - asking (`send`): one ask, one outcome; `no answer` at the deadline by this node's own timer, also when the
+//   connection dropped after the ask left (it may have been routed and acted on); never sent twice (D10).
 // - acting (`onAsk`): what an accepted ask does belongs to the piece that owns it (a tool's call, a change of the
 //   configuration, the picture), registered here; until one is, an accepted ask is answered `refused: not allowed`,
 //   and recorded so.
 // - agent messages to a member node that is no pinned peer (`outbound`): in the organisation where the table keeps it,
-//   sealed to the box the table keeps, with the organisation, this node's box key and one proof (`toMember`); the
-//   question carries its deadline; to a node whose proof there ended, an introduction first (D8).
+//   sealed to the box the table keeps, with the organisation and this node's box key (`toMember`); the question carries
+//   its deadline.
 import { randomBytes } from 'node:crypto';
 import type { Authority, Link } from '../authority.js';
 import { log } from '../log.js';
 import type { Ask, Kind, Verb } from '../rules.js';
 import type { Store } from '../state.js';
-import { fingerprintOf, proofFor as proofOnDisk, signInsOf, type Carried, type Context } from '../org/node.js';
-import { proven, type KeysOf, type Proven } from '../org/proof.js';
+import type { OrgEntry } from '../org/entry.js';
+import { proofFor as proofOnDisk, type Carried } from '../org/node.js';
+import type { Context } from '../org/orgs.js';
+import { personBy, type KeysOf, type Proven } from '../org/proof.js';
 import { emit, type EventSink } from './events.js';
 import { TASK_EXPIRY_MS } from './expiry.js';
 import {
-  DO_MS, SKEW_MS, admit, answered, decide, introduction, linkSealed, member, opening, prepare, remember, toMember,
+  DO_MS, SKEW_MS, admit, answered, decide, entryIn, introduction, linkSealed, member, opening, prepare, proven, remember, removedHere, toMember,
   type Answer, type Decided, type LinkNode, type Opened, type Outbound, type Outcome, type OwnSignIn, type Pending, type Refusal, type Seams, type Unsent, type Verify,
 } from './link.js';
-import { introduceTo, kept, otherKeys, type NodeTable } from './nodes.js';
+import { introduceTo, isMember, letGo, otherKeys, type NodeTable } from './nodes.js';
 import { heardListed, heldListings, isPinned, type Known, type Listings, type Peers } from './peers.js';
 import { joinEnvelope, parseAddress, parseNodeThing, PROTOCOL_VERSION, type Envelope, type ListedNode, type Payload, type Sealed, type WireAsk, type WireEnvelope } from './protocol.js';
 import { seal, type KeyFile } from './seal.js';
@@ -61,8 +68,8 @@ export interface Question {
 }
 /**
  * What acts on an accepted ask (or answers the question): given the ask, the authority as an ask from that node sees it
- * (`authority.proving(proven, ask.from)`: the proof's person and groups count for this ask alone), what the proof
- * proved, what the ask carried beyond its thing (`input`: a call's function and arguments, a project to add), and
+ * (`authority.proving(proven, ask.from)`: its node is a member node, and its proof's person and groups count for this ask
+ * alone), what the ask showed, what it carried beyond its thing (`input`: a call's function and arguments, a project to add), and
  * the ask's own deadline (ms), which a handler that waits for something else (a tool's server) stops before.
  * The link has checked who may before it and writes the ask's one record line after it: a handler never calls the
  * authority's `decide` or `record`. What it returns is the answer's result (`ok`; the question's: the message of its `cards` answer, `{ cards, tools }`). To
@@ -93,8 +100,8 @@ export interface SendOptions {
   /**
    * For whom, as this node names them: the person asking, or the asking session's owner (a chat identity, or an e-mail
    * signed in at the command line). The envelope carries their own sign-in's proof and names their proven e-mail where
-   * they are signed in here (`proofFor`); otherwise a session's ask names them as given beside any proof in force, and a
-   * person's ask is not sent (`signed out`).
+   * they are signed in here (`proofFor`); otherwise a session's ask names them as given, with no proof, and a person's
+   * ask is not sent (`signed out`).
    */
   person?: string;
 }
@@ -107,6 +114,8 @@ export interface LinkTransport {
   sendWire(wire: WireEnvelope): Promise<SendOutcome>;
   /** Who the hub shows online. */
   presence(): { online: string[] };
+  /** What the node lists itself under may have changed (`LinkPort.listing`), or who is on its allow list: the hub client's. */
+  refreshListing?(): void;
 }
 
 /** An envelope from another node, after the receiver's order: handled by the link, or an agent message for the service. */
@@ -120,10 +129,12 @@ export interface LinkPort {
   inbound(wire: WireEnvelope): Promise<Inbound>;
   /** A `listed` frame. */
   listed(frame: { org: string; nodes: readonly ListedNode[] }): void;
-  /** Who the hub shows online now: introductions that are due. */
-  presence(online: readonly string[]): void;
+  /** Who the hub shows online changed: introductions that are due. */
+  presence(): void;
   /** An agent message to a node that is no pinned peer: the box to seal to and the payload with what it carries to a member node, or why not. */
   outbound(env: Envelope, payload: Payload): { box: string; payload: Payload } | { rejected: string };
+  /** The organisation ids to list the node under: those it holds, but for one that removed it. */
+  listing(): string[];
   /** The organisation ids the node last listed itself under, kept across restarts (state.json); and after a listing went. */
   lastListing(): string[];
   listedAs(orgs: readonly string[]): void;
@@ -134,17 +145,19 @@ export interface NodeLink extends Link, LinkPort {
   onAsk<K extends AskKind>(kind: K, handler: AskHandler<K>): void;
   /**
    * Ask node `to` (the node of the ask's thing): sealed to a member node with the organisation, this node's box key and
-   * one proof; its answer awaited until the deadline; never sent twice. An introduction goes first where one is due.
+   * its person's proof, where they are signed in here; its answer awaited until the deadline; never sent twice.
    */
   send(to: string, ask: AskOut, o?: SendOptions): Promise<Sent>;
   /** The runtime's half, when it starts: the node's key file, its pinned peers, the transport. */
   attach(o: { keys: KeyFile; peers: () => Peers; transport: LinkTransport }): void;
+  /** The node's organisations were read again: the listing follows, and a new entry goes to the nodes listed with this one. */
+  orgsChanged(): void;
 }
 
 /** What the link keeps in state.json (`Store` has it). */
 export type LinkStore = Pick<Store, 'linkNodes' | 'setLinkNodes' | 'linkSeen' | 'setLinkSeen' | 'linkListed' | 'setLinkListed'>;
-/** The proof an envelope carries in a context (`src/org/node.ts` `proofFor`), with when its sign-in ends. */
-export type ProofOf = (ctx: Context, person: string | undefined, now: number) => (Carried & { until: number }) | undefined;
+/** The proof an envelope for `person` carries in a context (`src/org/node.ts` `proofFor`): theirs, or none. */
+export type ProofOf = (ctx: Context, person: string | undefined, now: number) => Carried | undefined;
 
 export interface NodeLinkDeps {
   /** This node's name on the hub: INSTALLATION_ID. */
@@ -152,6 +165,8 @@ export interface NodeLinkDeps {
   state: LinkStore;
   /** The organisations the node holds, as last read (the plane's `contexts()`). */
   contexts: () => readonly Context[];
+  /** Keep an entry another node handed over, where it is the organisation's own and newer: the context as it is now, which `contexts()` then answers too. */
+  takeEntry: (entry: OrgEntry) => Context | undefined;
   /** Block 3's authority, once built: it is built with this link as its provider, so it is read late. */
   authority: () => Authority | undefined;
   /** The installation directory, where the node's sign-ins are (AVEN_DIR's by default). */
@@ -181,16 +196,8 @@ export const SEEN_HELD_MAX = 5_000;
 /** The hub client's word for a connection that dropped before the hub answered (`hubclient.ts` `lost`): the envelope may have been routed. */
 const CONNECTION_LOST = 'connection lost';
 
-/** `proofFor` over the sign-in files, with the end of the sign-in it chose (matched by its first token's fingerprint). */
-export function proofOnFiles(dir?: string): ProofOf {
-  return (ctx, person, now) => {
-    const at = dir === undefined ? {} : { dir };
-    const c = proofOnDisk(ctx, person, { ...at, now: () => now });
-    if (!c) return undefined;
-    const s = signInsOf(ctx.name, at).find((x) => x.fingerprint === fingerprintOf(c.proof));
-    return s ? { ...c, until: s.until } : undefined;
-  };
-}
+/** `proofFor` over the sign-in files. */
+export const proofOnFiles = (dir?: string): ProofOf => (ctx, person, now) => proofOnDisk(ctx, person, { ...(dir === undefined ? {} : { dir }), now: () => now });
 
 /** The table after `after` was computed from `before`: only the rows that changed, written over what is there now (another envelope may have changed another row meanwhile). */
 function keepRows(state: LinkStore, before: NodeTable, after: NodeTable): void {
@@ -205,13 +212,19 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
   const handlers = new Map<AskKind, AskHandler>();
   /** Asks of this node's that wait for their answer, by envelope id. */
   const waiting = new Map<string, { pending: Pending; settle: (x: Outcome | { rejected: string }) => void }>();
-  /** Introductions on their way: `<org id> <node>` → their deadline. */
+  /** Introductions on their way: `<org id> <entry's number> <node>` → their deadline. */
   const introducing = new Map<string, number>();
+  /**
+   * The number of the entry a node last answered this node's introduction about: `<org id> <node>`. In memory only: a
+   * restart of the node that keeps an organisation's key introduces it once more to every listed node, which is how an
+   * entry written while the bot was down reaches them.
+   */
+  const told = new Map<string, number>();
   /** Why an act refused or threw, for its record line, by ask id. */
   const why = new Map<string, string>();
   /**
    * Seen ids of envelopes whose sender has proved nothing yet (`inbound`): held here, and written to state.json only
-   * once its proof verifies, which is before anything is acted on. A listed stranger's flood of `do`s thus costs a
+   * once it is found a member node, which is before anything is acted on. A listed stranger's flood of `do`s thus costs a
    * signature check each, and neither a disk write nor a place in state.json for days (D9: cheap checks first).
    */
   const unproven = new Map<string, number>();
@@ -222,12 +235,14 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
 
   const peers = (): Peers => att?.peers() ?? {};
   const held = (): string[] => deps.contexts().map((c) => c.id);
+  /** The table of nodes as it counts now: without the rows every organisation that brought them has let go. */
+  const table = (): NodeTable => letGo(deps.state.linkNodes(), deps.contexts());
   /**
-   * Block 2's verification, over the process's one `keysOf`. A key read that fails (the provider down at boot, the
-   * last keys older than a day) is no verdict on the sender, and `proven` would say `not a member` for it: it throws
-   * instead, so that nothing is refused, dropped or acked for want of keys (see `inbound`).
+   * Block 2's verification, over the process's one `keysOf`. A key read that fails (the provider down at boot, the last
+   * keys older than a day) is no verdict on the person: it throws, so that nothing is refused, dropped or acked for want
+   * of keys (see `inbound`). A proof that does not verify names nobody, and the log says why.
    */
-  const verify: Verify = async (ask, now) => {
+  const verify: Verify = async (proof, o, now) => {
     let unreadable: unknown;
     const read: KeysOf = async (entry, kids) => {
       try {
@@ -237,41 +252,44 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
         throw e;
       }
     };
-    const r = await proven(ask, { pins: deps.contexts().map((c) => c.entry), keys: read, now });
-    if (!r.ok && unreadable !== undefined) throw new Error(`a proof cannot be verified now: ${firstLine(unreadable)}`);
-    return r;
+    const r = await personBy(proof, { ...o, keys: read, now });
+    if (r.ok) return r.signIn;
+    if (unreadable !== undefined) throw new Error(`a proof cannot be verified now: ${firstLine(unreadable)}`);
+    log.info(`node link: the proof of an ask in ${o.entry.name} names nobody: ${r.why}`);
+    return undefined;
   };
 
   /**
-   * The node as the pure link reads it, at `now`. Its sign-ins: per organisation, the one whose proof an envelope for
-   * `who` carries (theirs where they are signed in here, else the one in force that lasts longest), named `who` only
-   * when it is theirs, so that `prepare` finds a person's ask signed in exactly where `proofFor` proves them. They are
-   * read from the sign-in files on first use only: an envelope dropped by the cheap checks, or from a node that proves
-   * nothing, never reads them (D9).
+   * The node as the pure link reads it, at `now`. Its sign-ins: per organisation, `who`'s, where they are signed in
+   * here. They are read from the sign-in files on first use only: an envelope dropped by the cheap checks never reads
+   * them (D9), and one for nobody has none.
    */
-  function linkNode(now: number, who?: string): { node: LinkNode; carried: Map<string, Carried> } {
+  function linkNode(now: number, who?: string): LinkNode {
     const ctxs = deps.contexts();
-    const carried = new Map<string, Carried>();
     let signIns: OwnSignIn[] | undefined;
-    const read = (): OwnSignIn[] => {
-      const out: OwnSignIn[] = [];
-      for (const ctx of ctxs) {
+    const read = (): OwnSignIn[] =>
+      who === undefined ? [] : ctxs.flatMap((ctx) => {
         const c = proofOf(ctx, who, now);
-        if (!c) continue;
-        carried.set(ctx.id, c);
-        out.push({ org: ctx.id, person: c.person !== undefined && who ? who : '', until: c.until, proof: c.proof as unknown as Record<string, unknown> });
-      }
-      return out;
-    };
-    const ids = ctxs.map((c) => c.id);
-    const node: LinkNode = {
-      name: deps.node, keys: att!.keys, orgs: Object.fromEntries(ctxs.map((c) => [c.name, c.id])),
+        return c ? [{ org: ctx.id, person: c.person, proof: c.proof as unknown as Record<string, unknown> }] : [];
+      });
+    return {
+      name: deps.node, keys: att!.keys, orgs: Object.fromEntries(ctxs.map((c) => [c.name, { id: c.id, entry: c.entry, admission: c.admission }])),
       get signIns() {
         return (signIns ??= read());
       },
-      peers: peers(), listings: heldListings(listings, ids), nodes: deps.state.linkNodes(),
+      peers: peers(), listings: heldListings(listings, ctxs.map((c) => c.id)), nodes: table(),
     };
-    return { node, carried };
+  }
+  /** An organisation's entry, from whichever node handed it over: kept where it is newer (D16), and then whether this node is still in it. */
+  function heard(entry: OrgEntry | undefined): void {
+    const before = entry && deps.contexts().find((c) => c.id === entry.key);
+    const ctx = before && entry.number > before.entry.number ? deps.takeEntry(entry) : undefined;
+    if (!ctx || !att) return;
+    const own = { keys: att.keys };
+    if (removedHere(own, ctx) && !removedHere(own, before!)) {
+      deps.alert(`This node (\`${deps.node}\`) was removed from the organisation ${ctx.name}: its other nodes answer it no more, and this node asks them nothing. It still holds ${ctx.name}, with the rules that name it, until \`aven org leave ${ctx.name}\`; if it is admitted again, \`aven org join\` takes the new admission.`);
+    }
+    att.transport.refreshListing?.();
   }
 
   const sealFor = (to: string, box: string, sealed: Sealed, id = newId()): WireEnvelope =>
@@ -302,23 +320,30 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
     });
   }
 
-  /** D8: introduce this node to each node listed before it in an organisation it holds, that the hub shows online and that never proved itself here. */
-  function introduce(online: readonly string[]): void {
+  /** Introduce this node to `to` in the organisation it holds as `ctx`, unless it was removed there or one is on its way. */
+  function introduceMyself(to: string, ctx: Context, node: LinkNode, now: number): void {
+    const key = `${ctx.id} ${ctx.entry.number} ${to}`;
+    if (removedHere(node, ctx) || (introducing.get(key) ?? -Infinity) > now) return;
+    const out = introduction(to, ctx.name, node, now);
+    if (!out) return;
+    const deadline = (out.payload.message as { deadline: number }).deadline;
+    introducing.set(key, deadline);
+    void exchange(out, deadline).then((r) => {
+      // Answered, also by a node that does not count this one: it has read the entry. Only an `ok` lets another
+      // introduction about the same entry go before this one's deadline.
+      if (!('rejected' in r) && !('ended' in r && r.ended === 'no answer')) told.set(`${ctx.id} ${to}`, ctx.entry.number);
+      if ('ok' in r) introducing.delete(key);
+    });
+  }
+  /** D8: whom this node introduces itself to now, in each organisation it holds. */
+  function introduce(): void {
     if (!att || !held().length) return;
     const now = clock();
-    const { node } = linkNode(now);
-    for (const org of Object.values(node.orgs)) {
-      for (const to of introduceTo({ own: deps.node, org, listed: node.listings[org] ?? [], nodes: node.nodes, online })) {
-        const key = `${org} ${to}`;
-        if ((introducing.get(key) ?? -Infinity) > now) continue; // one on its way
-        const out = introduction(to, org, node, now);
-        if (!out) continue; // no sign-in in force there: nothing to introduce itself with
-        const deadline = (out.payload.message as { deadline: number }).deadline;
-        introducing.set(key, deadline);
-        void exchange(out, deadline).then((r) => {
-          if ('ok' in r) introducing.delete(key); // answered: the table has it now
-        });
-      }
+    const node = linkNode(now);
+    const { online } = att.transport.presence();
+    for (const ctx of deps.contexts()) {
+      const news = (name: string): boolean => !!ctx.keeps && ctx.entry.number > 1 && told.get(`${ctx.id} ${name}`) !== ctx.entry.number;
+      for (const to of introduceTo({ own: deps.node, org: ctx, listed: node.listings[ctx.id] ?? [], nodes: node.nodes, online, news })) introduceMyself(to, ctx, node, now);
     }
   }
 
@@ -359,15 +384,25 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
     void att!.transport.sendWire(sealFor(d.reply.to, d.reply.box, d.reply.sealed)).catch(() => {});
   }
 
-  /** A `done`: the answer of the ask it names, from the node that ask went to (`answered`); anything else is nobody's. */
-  async function answer(wire: WireEnvelope, node: LinkNode, now: number): Promise<void> {
-    const o = opening(wire, node, now);
-    const w = o.ok ? waiting.get(o.sealed.task) : undefined;
-    if (!w) return;
-    const r = await answered(wire, w.pending, node, verify, now);
-    if (!r) return;
-    keepRows(deps.state, node.nodes, r.nodes);
-    w.settle(r.outcome);
+  /**
+   * A `done`: the answer of the ask it names, from the node that ask went to (`answered`); anything else is nobody's.
+   * What it says of the organisation is heard first: a newer entry, and a member node that answers as if it did not know
+   * this one (it lost its table of nodes), to which this node introduces itself again, so that the next ask is heard.
+   */
+  function answer(wire: WireEnvelope, now: number): void {
+    const o = opening(wire, linkNode(now), now);
+    if (!o.ok) return;
+    const w = waiting.get(o.sealed.task);
+    if (w && w.pending.to === o.from) heard(entryIn(o));
+    const node = linkNode(now);
+    const r = w && answered(wire, w.pending, node, now);
+    if (w && r) {
+      keepRows(deps.state, node.nodes, r.nodes);
+      w.settle(r.outcome);
+    }
+    const said = o.sealed.payload.message;
+    const ctx = deps.contexts().find((c) => c.id === o.sealed.payload.org);
+    if (ctx && obj(said) && said.refused === 'not a member' && isMember(node.nodes, o.from, ctx)) introduceMyself(o.from, ctx, node, now);
   }
 
   /** The question of D14 from a member node, where a handler answers it: its answer (`{ cards, tools }`), sealed back to the asker as the message of `cards`. */
@@ -389,7 +424,7 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
   };
 
   return {
-    nodes: () => [...new Set([...Object.keys(deps.state.linkNodes()), ...Object.keys(peers())])],
+    nodes: () => [...new Set([...Object.keys(table()), ...Object.keys(peers())])],
     peer: (n) => isPinned(peers(), n),
 
     onAsk(kind, handler) {
@@ -400,24 +435,32 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
       att = o;
     },
 
-    known: () => ({ peers: peers(), listings: heldListings(listings, held()), nodes: deps.state.linkNodes(), held: held() }),
+    orgsChanged() {
+      att?.transport.refreshListing?.();
+      introduce();
+    },
+
+    known: () => ({ peers: peers(), listings: heldListings(listings, held()), nodes: table(), held: held() }),
+    listing: () => deps.contexts().filter((c) => !att || !removedHere(att, c)).map((c) => c.id),
 
     async inbound(wire) {
       if (!att) return { handled: true };
       const now = clock();
-      const { node } = linkNode(now);
       const durable = deps.state.linkSeen();
-      const a = admit(wire, node, durable, now);
+      const a = admit(wire, linkNode(now), durable, now);
       if (!a.ok) {
-        if (a.drop === 'an answer') await answer(wire, node, now);
+        if (a.drop === 'an answer') answer(wire, now);
         else dropped(wire, a.drop);
         return { handled: true };
       }
+      // An introduction may bring a newer entry: kept before anything is decided by it (D9, step 5).
+      heard(entryIn(a));
+      const node = linkNode(now);
       // A `do`'s or a question's id (steps 2 and 3): held at once, and in `deciding` until its decision ended, so a
-      // second delivery while this one is decided is dropped as seen; written to state.json when its proof verifies
-      // (steps 4 and 5), before anything is acted on, so that one delivered again after a restart is dropped as seen
-      // too. A sender that proves nothing never reaches state.json: it is answered `not a member` (a `do`), and nothing
-      // is acted on for it. The ids held in memory are looked up by key, past `admit`'s look at state.json's: a copy of
+      // second delivery while this one is decided is dropped as seen; written to state.json once its sender is found a
+      // member node (steps 4 and 5), before anything is acted on, so that one delivered again after a restart is dropped
+      // as seen too. A stranger never reaches state.json: it is answered `not a member` (a `do`), and nothing is acted
+      // on for it. The ids held in memory are looked up by key, past `admit`'s look at state.json's: a copy of
       // all of them for each envelope would make a flood cost its square.
       const key = `${a.from}/${a.id}`;
       const until = a.seen !== durable ? a.seen[key] : undefined;
@@ -434,19 +477,16 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
         }
       }
       try {
-        const v: Verify = async (ask, at) => {
-          const r = await verify(ask, at);
-          if (r.ok && until !== undefined) {
-            unproven.delete(key);
-            deps.state.setLinkSeen(remember(deps.state.linkSeen(), key, until, clock()));
-          }
-          return r;
-        };
+        const m = member(a, node, now);
+        if (m.ok && until !== undefined) {
+          unproven.delete(key);
+          deps.state.setLinkSeen(remember(deps.state.linkSeen(), key, until, clock()));
+        }
         const { method, payload } = a.sealed;
         if (method === 'do') {
           let d: Decided;
           try {
-            d = await decide(a, node, { ...seams(), verify: v }, now);
+            d = await decide(a, node, seams(), now);
           } catch (e) {
             log.warn(`node link: an ask from ${a.from} (${a.id}) failed and is left without an answer: ${firstLine(e)}`);
             return { handled: true };
@@ -457,29 +497,18 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
         }
         const delivery = { delivery: { env: joinEnvelope(wire, a.sealed), payload } };
         if (payload.org === undefined) return delivery; // a pinned peer in no organisation: as today
-        let m: Awaited<ReturnType<typeof member>>;
-        try {
-          m = await member(a, node, v, now);
-        } catch (e) {
-          // Nothing can tell now whether the sender is a member node (`verify`). The question is left without an
-          // answer, as a `do` is; an agent message is not acked, and the hub delivers it again on the next connection.
-          log.warn(`node link: ${method === 'agents' ? 'a question' : 'a message'} from ${a.from} (${a.id}) waits: ${firstLine(e)}`);
-          if (method === 'agents') return { handled: true };
-          throw e;
-        }
         if (!m.ok) {
           // The question of a node that is no member node is answered so (D14); an agent message of one is dropped.
-          if (method === 'agents') reply(await decide(a, node, { ...seams(), verify: v }, now));
+          if (method === 'agents') reply(await decide(a, node, seams(), now));
           else dropped(wire, 'not a member');
           return { handled: true };
         }
         keepRows(deps.state, node.nodes, m.nodes);
         const h = method === 'agents' ? (handlers.get('agents') as AskHandler<'agents'> | undefined) : undefined;
-        if (h) {
-          await question(a, { ...node, nodes: m.nodes }, m.proven, h, now);
-          return { handled: true };
-        }
-        return delivery;
+        if (!h) return delivery;
+        // The question asks for nobody, so it is answered for the node alone (`proven` with no proof).
+        await question(a, { ...node, nodes: m.nodes }, await proven(a, m, verify, now), h, now);
+        return { handled: true };
       } finally {
         if (until !== undefined) deciding.delete(key);
       }
@@ -489,39 +518,34 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
       const ids = held();
       listings = heldListings(heardListed(listings, frame, ids), ids);
       if (!ids.includes(frame.org)) return;
-      const before = deps.state.linkNodes();
+      const before = table();
       const { nodes, report } = otherKeys(before, frame.nodes);
       keepRows(deps.state, before, nodes);
       for (const name of report) {
-        deps.alert(`The hub lists \`${name}\` with another key than the one it proved itself with here: this node does not hear that key. If the name really changed hands, pin the new keys in hub.peers.json.`);
+        deps.alert(`The hub lists \`${name}\` with another key than the one its admission named here: this node does not hear that key. If the name really changed hands, pin the new keys in hub.peers.json.`);
       }
-      introduce(att?.transport.presence().online ?? []);
+      introduce();
     },
 
-    presence(online) {
-      introduce(online);
+    presence() {
+      introduce();
     },
 
     outbound(env, payload) {
       const to = parseAddress(env.to)?.installation ?? '';
       if (!att) return { rejected: 'unknown installation' };
       const now = clock();
-      const { node } = linkNode(now);
+      const node = linkNode(now);
       const byId = Object.entries(node.orgs);
-      // Named by the message, or where the table keeps the node — a member node, or one whose proof ended, which
-      // `toMember` introduces this node to first (D8, *A pair that fell silent*) — or, kept nowhere, where it is listed.
-      const row = kept(node.nodes, to);
-      const where = (id: string): boolean => (row ? Object.hasOwn(row.orgs, id) : (node.listings[id] ?? []).some((n) => n.name === to));
-      const names = byId.filter(([, id]) => (payload.org !== undefined ? id === payload.org : where(id))).map(([name]) => name);
+      // Named by the message, or where this node counts the other one, or, counted nowhere, where it is listed (`toMember`
+      // then says that it is no member node there).
+      const of = (f: (org: LinkNode['orgs'][string]) => boolean): string[] => byId.filter(([, org]) => f(org)).map(([name]) => name);
+      const there = of((org) => isMember(node.nodes, to, org));
+      const names = payload.org !== undefined ? of((org) => org.id === payload.org) : there.length ? there : of((org) => (node.listings[org.id] ?? []).some((n) => n.name === to));
       if (!names.length) return { rejected: `${to} is no member node of an organisation this node holds` };
       if (names.length > 1) return { rejected: `${to} is a member node of ${names.join(' and ')} here: the message names none` };
       const m = toMember(to, names[0]!, node, now);
       if ('unsent' in m) return { rejected: m.why };
-      if ('introduce' in m) {
-        introducing.set(`${m.introduce.payload.org} ${to}`, (m.introduce.payload.message as { deadline: number }).deadline);
-        void exchange(m.introduce, (m.introduce.payload.message as { deadline: number }).deadline);
-        return { rejected: `${to} is no member node of ${names[0]} until it answers this node's introduction: ask again` };
-      }
       // The question carries its deadline, or the receiver drops it as malformed (`admit`); its asker waits less.
       const message = env.method === 'agents' ? { ...(obj(payload.message) ? payload.message : {}), deadline: now + DO_MS } : payload.message;
       return { box: m.box, payload: { ...payload, ...m.carry, ...(message !== undefined ? { message } : {}) } };
@@ -538,38 +562,10 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
       if (thing && thing.node !== deps.node && thing.node !== to) return { unsent: 'not a member', why: `\`${ask.on}\` is a thing of ${thing.node}, not of ${to}` };
       const who = o.person || undefined;
       const { deadline: asked, ...rest } = ask;
-      // The ask's deadline, fixed once: an introduction that goes first waits no longer than the ask would (D10: each
-      // line of the picture 30 s), and the ask after it keeps the same end. `no answer` at it, whatever was sent.
-      const start = clock();
-      const deadline = Math.min(asked ?? start + DO_MS, start + TASK_EXPIRY_MS - SKEW_MS);
-      for (let introduced = false; ; introduced = true) {
-        const now = clock();
-        const { node, carried } = linkNode(now, who);
-        const p = prepare({ ask: { ...rest, ...(who ? { person: who } : {}) }, ...(o.org !== undefined ? { org: o.org } : {}), deadline }, node, { online: att.transport.presence().online, now });
-        if ('here' in p || 'unsent' in p) return p;
-        if ('introduce' in p) {
-          if (introduced) return { ended: 'not a member' };
-          // The introduction keeps its own ten minutes (a late answer still puts the node back in the table); the asker
-          // waits for it until the ask's deadline only.
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const r = await Promise.race([
-            exchange(p.introduce, (p.introduce.payload.message as { deadline: number }).deadline),
-            new Promise<Outcome>((resolve) => {
-              timer = setTimeout(() => resolve({ ended: 'no answer' }), Math.max(0, deadline - clock()));
-              timer.unref?.();
-            }),
-          ]);
-          clearTimeout(timer);
-          if (!('ok' in r)) return r;
-          continue;
-        }
-        // On the wire the person is their proven e-mail where their own sign-in is carried; else a session's owner as named here.
-        const out = p.send;
-        const w = out.payload.ask!;
-        const { person: _, ...bare } = w;
-        const person = carried.get(out.payload.org!)?.person ?? (ask.session ? who : undefined);
-        return exchange({ ...out, payload: { ...out.payload, ask: { ...bare, ...(person ? { person } : {}) } } }, w.deadline);
-      }
+      const now = clock();
+      const deadline = Math.min(asked ?? now + DO_MS, now + TASK_EXPIRY_MS - SKEW_MS);
+      const p = prepare({ ask: { ...rest, ...(who ? { person: who } : {}) }, ...(o.org !== undefined ? { org: o.org } : {}), deadline }, linkNode(now, who), { online: att.transport.presence().online, now });
+      return 'send' in p ? exchange(p.send, p.send.payload.ask!.deadline) : p;
     },
   };
 }

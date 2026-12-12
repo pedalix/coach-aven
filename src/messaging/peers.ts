@@ -154,7 +154,7 @@ export const heardIn = (name: string, org: string | undefined, o: Known): boolea
   isPinned(o.peers, name) ||
   (org !== undefined && (kept(o.nodes, name) !== undefined || (o.held.includes(org) && Object.hasOwn(o.listings, org) && o.listings[org]!.some((n) => n.name === name))));
 
-/** The box key an envelope to `name` is sealed to: its pin's (today), else the one it proved (the table's), else its listing's. */
+/** The box key an envelope to `name` is sealed to: its pin's (today), else the one it showed (the table's), else its listing's. */
 export function sealBox(name: string, o: Known, now: Date): string | undefined {
   const pins = pinnedKeys(o.peers, name);
   if (pins || !o.held.length) return validKeys(pins, now)[0]?.box;
@@ -167,19 +167,19 @@ export const ALLOW_MAX = 1000;
 /**
  * The allow list (D6, and agent-messaging's "the pins and the listed nodes, and nothing else"): the pins, sorted and
  * every one of them, as today; then the nodes of the table counted in an organisation this node holds that its list
- * there still names, in the order they were first proved; then the other listed nodes, in the order they were listed;
+ * there still names, in the order they were first counted; then the other listed nodes, in the order they were listed;
  * each name once, this node's own never, and the whole no longer than `ALLOW_MAX` unless the pins are. So a flood of
  * new listings crowds out only the newest, never a pin or a member node — the hub, which sorts a list before it keeps
  * its first `allowMax` names, never sees more. A row that no list names any more (a node that logged out, a name
  * released) is on no allow list; until an organisation's list has come at all (a new connection), its rows stand in for
- * it. No clock: a proof that ends changes nothing here, so nothing is sent on a timer for it — the row stays while its
- * node is listed, and steps 4 and 5 of the receiver's order refuse its asks. A node in no organisation sends its pins.
+ * it. A node the organisation removed stays on it while it is listed, so that it hears why its asks are refused (steps
+ * 4 and 5 of the receiver's order). A node in no organisation sends its pins.
  */
 export function allowList(own: string, o: Known): string[] {
   const out = Object.keys(o.peers).sort();
   const listedThere = (name: string, org: string): boolean => !Object.hasOwn(o.listings, org) || o.listings[org]!.some((n) => n.name === name);
   const members = Object.entries(o.nodes)
-    .filter(([name, row]) => Object.keys(row.orgs).some((org) => o.held.includes(org) && listedThere(name, org)))
+    .filter(([name, row]) => row.orgs.some((org) => o.held.includes(org) && listedThere(name, org)))
     .sort(([a, r], [b, s]) => r.since - s.since || (a < b ? -1 : 1))
     .map(([name]) => name);
   const listed = Object.entries(o.listings)

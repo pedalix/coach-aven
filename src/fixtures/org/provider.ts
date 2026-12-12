@@ -5,7 +5,7 @@
 // key set through a `fetch` that counts what it was asked and can be taken down.
 import { generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import { generateKeyFile } from '../../messaging/seal.js';
-import { orgId, type OrgEntry } from '../../org/entry.js';
+import { hasProvider, type OrgEntry } from '../../org/entry.js';
 import { commitment, type Proof } from '../../org/proof.js';
 
 export type Alg = 'RS256' | 'ES256';
@@ -90,6 +90,7 @@ export const nodeKey = (): string => generateKeyFile().signing.public;
 
 /** The claims a provider puts in a first ID token for a person who just signed in at `at` (ms), for an entry's client. */
 function idClaims(o: { provider: FakeProvider; entry: OrgEntry; email: string; at: number; nonce: string; groups?: string[] }): Record<string, unknown> {
+  if (!hasProvider(o.entry)) throw new Error(`${o.entry.name} names no provider: nobody signs in there.`);
   const t = Math.floor(o.at / 1000);
   return {
     iss: o.provider.issuer, aud: o.entry.clientId, sub: `subject-of-${o.email.toLowerCase()}`, email: o.email, email_verified: true,
@@ -106,7 +107,7 @@ export async function signInProof(o: {
   provider: FakeProvider; entry: OrgEntry; nodeKey: string; email: string; at: number; groups?: string[];
   claims?: Record<string, unknown>; salt?: string;
 }): Promise<Proof> {
-  const org = await orgId(o.entry);
+  const org = o.entry.key;
   const salt = o.salt ?? randomBytes(32).toString('base64url');
   const claims = { ...idClaims({ ...o, nonce: commitment(org, o.nodeKey, salt) }), ...o.claims };
   return { v: 1, org, salt, first: o.provider.token(JSON.parse(JSON.stringify(claims)) as Record<string, unknown>) };

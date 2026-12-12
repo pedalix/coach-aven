@@ -21,6 +21,7 @@ const facts: Facts = {
   owner: (s) => (s.name === SAM_THREAD ? 'slack:U0SAM' : ''),
   projectOrg: () => '',
   holds: () => false,
+  member: () => false,
   validSignIns: () => [],
   plugged: () => new Set(['sources']),
   risky: () => false,
