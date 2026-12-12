@@ -12,8 +12,8 @@ import { REMOVED_MAX, type OrgEntry } from './entry.js';
 /** The fixed vectors' signatures, made once with the example key of RFC 8037 (appendix A). */
 const VECTORS = [
   'Ae4rZD6-l69ivIU8itfvsQc6-WZLdQBI7_qvcQ_HoTCv4mm7lrDQzECjOl1YXJzSW2I7u5KOYSaWK7PhENrfDw',
-  'ZaxwfBf3fiQWTcAKsvROcEAHQ6-ZmxXdyzzc4z2lre68-UuWOfu_6cQ2X5Asx9jXfOjh_Wakhnlguyl20QpHBg',
-  'bWk9JRTddJsC1-hUOwc9x8wMIWTv6Fbma5Ca5T5SNDdizx3msq9QGZeK53Sb-mtF3cXUUBkIX5uhhBto9r5CDQ',
+  'o9DxbaGEnYOu0bVcDGkT8_ujLrWXvhqe-lBuKoLniMjRX3QSo7mw_mNnqzoa_FgeWO0TctraCYwtlNVAVgfDBw',
+  'BrvmfUsy5GQ-yyeUJ5hgK5cPx0DZ5UWfG1Za-tB-Dg0v-39GZA73Ds1IvbvDShk4VeiI1kmBmoMFDtPAIo1pDg',
 ];
 const AT = '2026-12-12T09:00:00.000Z';
 const LATER = '2026-12-12T10:00:00.000Z';
@@ -30,7 +30,7 @@ const after = (e: OrgEntry, more: Partial<Unsigned>, k: OrgKey = bluefin): OrgEn
 
 test('fixed vectors: what an entry and an admission sign is these bytes, for good', () => {
   const key: OrgKey = { public: '11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo', private: 'nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A' };
-  const node = { name: 'vm', key: 'PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw' };
+  const node = { name: 'vm', key: `${'q1r8'.repeat(10)}abc` };
   const plain = signEntry({ name: 'bluefin', key: key.public, number: 1, at: AT, removed: [] }, key);
   const full = signEntry({ name: 'bluefin', key: key.public, number: 2, at: LATER, ...provider, removed: [node.key] }, key);
   assert.deepEqual([plain.sig, full.sig, admission(node, AT, key).sig], VECTORS);

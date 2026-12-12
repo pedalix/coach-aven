@@ -972,12 +972,13 @@ On a machine without a key file `aven org` first writes one, `hub-key.json` or t
 into `.env`. No running bot is needed; a running one reads the organisations again. `aven status` shows this node's
 code and each organisation with its id, who is signed in, and, where its key is kept, every node admitted or removed.
 
-**The entry** is everything the organisation says about itself, signed with its key:
+**The entry** is everything the organisation says about itself, signed with its key (here with a made-up key and
+signature, of the length of real ones):
 
 ```json
 {
   "name": "bluefin",
-  "key": "KGc9fPstWaWsQJ-u1FqPfYOWRUF0sqd8gxwTT2q1CEc",
+  "key": "bluefin-bluefin-bluefin-bluefin-bluefin-org",
   "number": 2,
   "at": "2026-12-01T09:01:00.000Z",
   "issuer": "https://id.bluefin.example",
@@ -986,7 +987,7 @@ code and each organisation with its id, who is signed in, and, where its key is 
   "groupsClaim": "groups",
   "signInHours": 12,
   "removed": [],
-  "sig": "-7F4aggP4xC-RWBBpTfHKdslZ6nwe6tTRg5X-kfBjD5VEwsajuqAcyAqEkZSJyLj3lYq29ayILVRSKiOLZVNAQ"
+  "sig": "signature-signature-signature-signature-signature-signature-signature-signature-signed"
 }
 ```
 

@@ -72,9 +72,9 @@ const KEY = 'q1r8'.repeat(10) + 'abc';
 const orgDialogs: Record<string, OrgDialog> = {
   add: { kind: 'add', node: 'server', code: `server.${KEY}` },
   addWhy: { kind: 'add', node: 'server', code: `server.${KEY}`, why: 'Nothing created: `node` is a word of the rules <b>.' },
-  confirm: { kind: 'confirm', node: 'server', org: 'bluefin', admission: 'eyJlbnRyeSI6e319', rows: [['organisation', 'bluefin'], ['people sign in at', 'https://id.bluefin.example'], ['id', KEY]] },
+  confirm: { kind: 'confirm', node: 'server', org: 'bluefin', admission: 'an-admission', rows: [['organisation', 'bluefin'], ['people sign in at', 'https://id.bluefin.example'], ['id', KEY]] },
   nodes: { kind: 'nodes', node: 'laptop', org: 'bluefin', id: KEY, nodes: [{ name: 'laptop', key: KEY, own: true }, { name: 'vm', key: KEY, own: false }], why: 'stray is removed.' },
-  admitted: { kind: 'admitted', org: 'bluefin', id: KEY, node: { name: 'vm', key: KEY }, token: 'eyJlbnRyeSI6e319', again: false },
+  admitted: { kind: 'admitted', org: 'bluefin', id: KEY, node: { name: 'vm', key: KEY }, token: 'an-admission', again: false },
   signIn: { kind: 'signIn', org: 'bluefin', node: 'server', hub: 'hub.example', url: 'https://id.bluefin.example/authorize?client_id=aven-nodes&state=server.x"y' },
   said: { kind: 'said', title: 'harbor exists', text: '`server` is the first node of `harbor`.\n\n*Nodes* beside its name admits the next one.', changed: true },
 };

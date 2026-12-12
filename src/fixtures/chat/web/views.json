@@ -176,7 +176,7 @@
     },
     "confirm": {
       "title": "Join bluefin?",
-      "html": "<p>The admission of <strong>server</strong> to an organisation:</p><table class=\"rows\"><tr><th>organisation</th><td><code>bluefin</code></td></tr><tr><th>people sign in at</th><td><code>https://id.bluefin.example</code></td></tr><tr><th>id</th><td><code>q1r8q1r8q1r8q1r8q1r8q1r8q1r8q1r8q1r8q1r8abc</code></td></tr></table><p>Compare the id with the one the admitting node shows for bluefin: another id is another organisation of that name.</p><form class=\"org-form\" data-org=\"confirm\"><input type=\"hidden\" name=\"admission\" value=\"eyJlbnRyeSI6e319\"><div class=\"actions\"><button type=\"submit\" class=\"btn primary\">The id is the same: join bluefin</button></div></form>"
+      "html": "<p>The admission of <strong>server</strong> to an organisation:</p><table class=\"rows\"><tr><th>organisation</th><td><code>bluefin</code></td></tr><tr><th>people sign in at</th><td><code>https://id.bluefin.example</code></td></tr><tr><th>id</th><td><code>q1r8q1r8q1r8q1r8q1r8q1r8q1r8q1r8q1r8q1r8abc</code></td></tr></table><p>Compare the id with the one the admitting node shows for bluefin: another id is another organisation of that name.</p><form class=\"org-form\" data-org=\"confirm\"><input type=\"hidden\" name=\"admission\" value=\"an-admission\"><div class=\"actions\"><button type=\"submit\" class=\"btn primary\">The id is the same: join bluefin</button></div></form>"
     },
     "nodes": {
       "title": "Nodes of bluefin",
@@ -184,7 +184,7 @@
     },
     "admitted": {
       "title": "vm is admitted to bluefin",
-      "html": "<p>Give this admission to its operator, who pastes it there.</p><div class=\"copy\"><textarea readonly rows=\"3\" aria-label=\"The admission of vm\">eyJlbnRyeSI6e319</textarea><button type=\"button\" class=\"btn small\" data-copy>Copy</button></div><table class=\"rows\"><tr><th>its key</th><td><code>q1r8q1r8q1r8q1r8q1r8q1r8q1r8q1r8q1r8q1r8abc</code></td></tr><tr><th>the id of bluefin</th><td><code>q1r8q1r8q1r8q1r8q1r8q1r8q1r8q1r8q1r8q1r8abc</code></td></tr></table><p>Its operator compares the id with what that node shows before it joins; compare the key with the one in the code it shows.</p><form class=\"org-form\" data-org=\"nodes\"><input type=\"hidden\" name=\"org\" value=\"bluefin\"><div class=\"actions\"><button type=\"submit\" class=\"btn primary\">Back to the nodes</button></div></form>"
+      "html": "<p>Give this admission to its operator, who pastes it there.</p><div class=\"copy\"><textarea readonly rows=\"3\" aria-label=\"The admission of vm\">an-admission</textarea><button type=\"button\" class=\"btn small\" data-copy>Copy</button></div><table class=\"rows\"><tr><th>its key</th><td><code>q1r8q1r8q1r8q1r8q1r8q1r8q1r8q1r8q1r8q1r8abc</code></td></tr><tr><th>the id of bluefin</th><td><code>q1r8q1r8q1r8q1r8q1r8q1r8q1r8q1r8q1r8q1r8abc</code></td></tr></table><p>Its operator compares the id with what that node shows before it joins; compare the key with the one in the code it shows.</p><form class=\"org-form\" data-org=\"nodes\"><input type=\"hidden\" name=\"org\" value=\"bluefin\"><div class=\"actions\"><button type=\"submit\" class=\"btn primary\">Back to the nodes</button></div></form>"
     },
     "signIn": {
       "title": "Sign in to bluefin",
