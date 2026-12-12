@@ -73,7 +73,7 @@ On a node that holds an organisation, the navigation SHALL list each organisatio
 - **THEN** its navigation lists rooms and private conversations exactly as before
 
 ### Requirement: The navigation offers joining to operators and signing in to the viewer
-The navigation SHALL offer "Add organisation" to the node's named operators on a node whose rules are on, and to nobody else. Beside an organisation in which the viewer holds no sign-in in force, it SHALL offer that viewer "Sign in".
+The navigation SHALL offer "Add organisation" to the node's named operators on a node whose rules are on, and to nobody else. Beside an organisation whose entry names an identity provider and in which the viewer holds no sign-in in force, it SHALL offer that viewer "Sign in".
 
 #### Scenario: An operator
 - **WHEN** Owen, an operator of `server`, opens its web chat
@@ -86,6 +86,10 @@ The navigation SHALL offer "Add organisation" to the node's named operators on a
 #### Scenario: Not signed in there
 - **WHEN** Sam holds no sign-in in `bluefin`, or his ended, and Owen is signed in there
 - **THEN** `bluefin`'s heading offers Sam "Sign in", and offers Owen nothing
+
+#### Scenario: An organisation without a provider
+- **WHEN** `server` holds `harbor`, whose entry names no identity provider
+- **THEN** `harbor`'s heading offers nobody "Sign in"
 
 #### Scenario: Rules are off
 - **WHEN** `RULES` is unset on `laptop`

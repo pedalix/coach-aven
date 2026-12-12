@@ -28,7 +28,7 @@ const BLOCKS = [
   ]],
   ["organisation-membership", [
     ["who.entry", "an organisation's entry, its validation and its id"],
-    ["who.directory", "the hub's directory of entries"],
+    ["who.admission", "an organisation's key, its signed entry and an admission, with their verifiers"],
     ["who.context", "a node's contexts, and a project's organisation"],
     ["who.sign-in", "a sign-in on the node, from the command line or the chat, and its renewal"],
     ["who.verify", "the verifier of a proof, with the pinned provider's keys"],

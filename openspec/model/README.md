@@ -16,6 +16,12 @@ contradiction shows up here, in minutes, instead of in the code.
 | `check-guards.mjs` | Takes one guard out of the machine at a time and checks that a story fails. |
 | `check-tasks.mjs` | Reads the seven changes' task lists and checks what each task waits for in another block. |
 
+**Behind the specs in one place** (2026-12-12). The machine still makes a node a member by a person's
+sign-in and has the hub's directory of organisations. The specs now say that an organisation is a key
+that admits nodes, and that a sign-in is about a person only. Bringing the machine there is
+`organisation-membership` 10.1, before any code of that section; what it changes is in the `## Model`
+sections of that change and of `node-login`.
+
 ## The kernel
 
 Three nouns and one verb. Everything else in the target is said with them.
@@ -253,17 +259,17 @@ node openspec/model/check-tasks.mjs --write   # after renumbering tasks: rewrite
 It prints two tables. The first, per block, is in
 [`docs/architecture.md`](../../docs/architecture.md#building-them-in-parallel). The second is this
 one: the task in the third column completes the interface, and the tasks in the fourth wait for
-it. On 2026-12-10: 223 tasks; 166 need no other block, and the other 57 carry 80 needs between them.
+it. On 2026-12-12: 256 tasks; 190 need no other block, and the other 66 carry 90 needs between them.
 
 | Interface | What it is | Completed by | Needed by |
 |---|---|---|---|
 | `inventory.document` | the inventory of a node as a document, version 1 | `agent-inventory` 1.6 | `session-authority` 8.3; `node-login` 7.2; `shared-tools` 5.1; `chat-write-path` 5.4 |
 | `inventory.loaded-config` | the fingerprint of the configuration in force, and who loaded it | `agent-inventory` 3.3 | `chat-write-path` 2.2, 2.3 |
-| `who.entry` | an organisation's entry, its validation and its id | `organisation-membership` 1.2 | `node-login` 6.4 |
-| `who.directory` | the hub's directory of entries | `organisation-membership` 4.2 | `node-login` 6.4 |
-| `who.context` | a node's contexts, and a project's organisation | `organisation-membership` 6.4 | `session-authority` 8.2; `node-login` 6.1, 6.4; `shared-tools` 3.3; `chat-write-path` 1.5, 1.6, 6.2, 6.4 |
+| `who.entry` | an organisation's entry, its validation and its id | `organisation-membership` 1.2 | `node-login` 6.4, 10.6 |
+| `who.admission` | an organisation's key, its signed entry and an admission, with their verifiers | `organisation-membership` 10.3 | `node-login` 10.2, 10.3, 10.4, 10.7, 10.9, 10.10, 10.11 |
+| `who.context` | a node's contexts, and a project's organisation | `organisation-membership` 6.4 | `session-authority` 8.2; `node-login` 6.1, 6.4, 10.4; `shared-tools` 3.3; `chat-write-path` 1.5, 1.6, 6.2, 6.4 |
 | `who.sign-in` | a sign-in on the node, from the command line or the chat, and its renewal | `organisation-membership` 5.5 | `node-login` 6.4; `shared-tools` 6.4 |
-| `who.verify` | the verifier of a proof, with the pinned provider's keys | `organisation-membership` 2.5 | `session-authority` 8.1; `node-login` 6.2; `shared-sessions` 2.4 |
+| `who.verify` | the verifier of a proof, with the pinned provider's keys | `organisation-membership` 2.5 | `session-authority` 8.1; `node-login` 6.2, 10.9; `shared-sessions` 2.4 |
 | `rules.check` | the check, a pure function | `session-authority` 1.2 | `node-login` 6.3, 8.1; `shared-tools` 4.3; `chat-write-path` 3.2, 3.3; `shared-sessions` 2.3 |
 | `rules.session` | a session's owner and a turn's speaker, kept | `session-authority` 3.2 | `node-login` 8.1; `shared-tools` 6.2; `chat-write-path` 4.5, 4.6, 4.9; `shared-sessions` 2.2 |
 | `rules.table` | the table: the derived rules and the journal of the written ones | `session-authority` 4.2 | `node-login` 8.1, 8.2; `shared-tools` 1.2, 3.1, 6.1; `shared-sessions` 2.3 |
@@ -271,7 +277,7 @@ it. On 2026-12-10: 223 tasks; 166 need no other block, and the other 57 carry 80
 | `rules.calls` | the check of each call the bot serves, and the approval of a risky one | `session-authority` 5.3 | `shared-tools` 2.4, 4.1, 6.4; `shared-sessions` 2.4, 3.4 |
 | `rules.record` | the record of every ask | `session-authority` 6.1 | `node-login` 6.3; `shared-tools` 4.4, 6.2, 7.3; `chat-write-path` 3.2; `shared-sessions` 3.2 |
 | `ask.cli` | `aven login`, `logout`, `start`, `status` | `node-login` 1.5 | `organisation-membership` 8.3 |
-| `ask.peers` | listings, the table of nodes, introductions | `node-login` 4.4 | `organisation-membership` 8.3; `shared-tools` 3.3; `chat-write-path` 4.9 |
+| `ask.peers` | listings, the table of nodes, introductions | `node-login` 4.4 | `organisation-membership` 8.3, 10.11; `shared-tools` 3.3; `chat-write-path` 4.9 |
 | `ask.link` | one envelope per ask, and the receiver's order of checks | `node-login` 5.3 | `shared-tools` 3.3, 4.1, 6.4, 7.3; `chat-write-path` 6.1, 6.2, 6.4; `shared-sessions` 3.1, 3.2 |
 | `ask.remote` | a command about a thing of another node, and the picture across an organisation | `node-login` 7.2 | `shared-tools` 5.2; `chat-write-path` 6.3, 6.5; `shared-sessions` 5.1 |
 | `ask.question` | what a node opens to a member node, answered from the rules | `node-login` 8.2 | `shared-tools` 3.2 |

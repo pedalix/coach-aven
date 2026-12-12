@@ -159,7 +159,7 @@ it: a reader could not tell which thread the answer landed in (feedback from the
 ## Organisations in the navigation (2026-12-11)
 
 Asked for when the first nodes were about to join organisations: where an organisation shows in the chat, and where
-its operator adds one. The join itself is `organisation-membership` D14; this is the chat's side of it.
+its operator adds one. The join itself is `organisation-membership` D14 and D16; this is the chat's side of it.
 
 - **Groups, not a switcher.** The sidebar lists one group per organisation the node holds, by name, then the node's
   own projects under the node's name. A group is the organisation's name and, under it, the room and the private
@@ -174,8 +174,9 @@ its operator adds one. The join itself is `organisation-membership` D14; this is
 - **No organisation, no change.** A node that holds none renders today's two lists byte for byte, and so does
   every node with `RULES` unset; the recorded pages pin it.
 - **The two buttons** open `organisation-membership`'s dialogs: "Add organisation" under the last group, for the
-  node's operators where rules are on; "Sign in" beside an organisation in which the viewer holds no sign-in in
-  force, for that viewer. A sign-in returns through the hub's page, so the chat gains no route.
+  node's operators where rules are on; "Sign in" beside an organisation that names a provider and in which the viewer
+  holds no sign-in in force, for that viewer. A join is two pastes and a sign-in returns through the hub's page, so
+  the chat gains no route a provider would have to know.
 - **An organisation with no project** shows one line that names the registry field which puts a project there.
 - **Nothing crosses.** The groups are a way to find a room. What a session of one organisation may reach in
   another is the rules' answer (`session-authority`), and a project stays in one organisation.

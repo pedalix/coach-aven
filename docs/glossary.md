@@ -38,8 +38,9 @@ The words these docs use, each in a sentence or two.
   they run. *What*: a thing on a node: a tool, a session, a project, an organisation's context, the node. *Rule*: who may do
   what to a thing, until when, kept by the node that has the thing. *Ask*: every action is an ask to that node, which checks
   its rules and answers.
-- **Organisation, node, context** (the target; not built). An organisation is the people its identity provider
-  confirms and the machines they signed in on. A node is one such machine: an installation. It may hold several
+- **Organisation, node, context** (the target; being built). An organisation is a key: the machines that key admitted
+  and, where the organisation names an identity provider, the people that provider confirms. A node is one such
+  machine: an installation. It may hold several
   organisations side by side, each as a *context*: that organisation's part of the node, with the projects that name
   it.
 - **Owner, speaker, operators, maintainer** (the target; not built). A session's *owner* is the person who opened it;
@@ -55,10 +56,12 @@ The words these docs use, each in a sentence or two.
   definition names it, and *allowed* when a rule covers whoever asks. Its *holder* is the node that has its definition,
   its credential and the rules on it. A *risky* tool waits, at each call, for a person who may approve for the
   session. A *secret* is a credential's value, kept for one tool on its holder and put there by a person.
-- **Words the target keeps apart** (the target; not built). An organisation's *entry* is its name with its provider and what
-  a node needs to check a sign-in there; the hub's *directory* holds entries, and the hub's *list* holds the *listings* by
-  which the nodes of one organisation find each other. A *sign-in* stays on its node; what travels with an ask is its
-  *proof*. A person is a *member*, a machine a *member node*. The *link* is the sealed connection between two nodes, through
+- **Words the target keeps apart** (the target; being built). An organisation's *entry* is what it says about itself,
+  signed with its key and numbered: its name, its provider where it has one, the nodes it *removed*. A node's *code* is its
+  name and public key; its *admission* is the organisation's signature over the two. The hub's *list* holds the
+  *listings* by which the nodes of one organisation find each other. A node *joins* and is *admitted*; a person *signs
+  in*. A *sign-in* stays on its node; what travels with an ask is its *proof*. A person is a *member*, a machine a
+  *member node*. The *link* is the sealed connection between two nodes, through
   the hub, and nothing else. Before it asks, a node may put one *question* to a member node: what do you open to me; what it
   keeps of the answers is its *catalogue*. A node's *journal* holds the rules people wrote, its *record* every ask and its
   answer, and its configuration's *history* the changes the bot made to it. A change asked in the chat by somebody who may
@@ -66,5 +69,5 @@ The words these docs use, each in a sentence or two.
 - **CoachAven and `aven`.** The product is CoachAven everywhere people read it, the agent's own voice included. Two
   names keep the short form on purpose, because renaming them would break what installations already have: the
   `/aven` command (an installed Slack slash command) and the `aven-` channel prefix (`SLACK_CHANNEL_PREFIX`). The
-  target adds a third: `aven`, the command line that is `orch` today, so that a person types `aven login` and
+  target adds a third: `aven`, the command line that is `orch` today, so that a person types `aven org join` and
   `aven start`.

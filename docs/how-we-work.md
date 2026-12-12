@@ -61,9 +61,9 @@ worked around in the meantime.
   that somebody entitled to make the change made or applied, and lives in the node's own store,
   with the history and the backup a repository gives today.
 - **Installations trust each other pair by pair.** Each pins the other's keys by hand
-  ([`hub.md`](hub.md#joining-a-hub)). *Replaced by the organisation (blocks 2 and 4):* a person
-  signs in on a machine with their own account at the organisation's identity provider, and that
-  makes it a node of the organisation.
+  ([`hub.md`](hub.md#joining-a-hub)). *Replaced by the organisation (blocks 2 and 4):* the
+  organisation's key admits a machine once, and every node of the organisation knows it from then
+  on. A person's sign-in at the organisation's identity provider is a separate thing.
 
 ## Specs first
 
@@ -198,12 +198,12 @@ The directions say why. What is built for them next — seven blocks and the dec
 [`vision.md`](vision.md#how-we-get-there).
 
 - **Reach.** An organisation's agents, reachable from where its people already work and from any
-  machine one of them signs in on. Our own surfaces are Slack and the web chat (Teams where a
+  machine that joined it. Our own surfaces are Slack and the web chat (Teams where a
   tenant lives there); another one only when a consumer cannot be served otherwise. MCP and A2A
   make the same operations answer from Claude, another MCP client or another installation's
-  agent. A machine becomes a node by a sign-in and a start, and its agents use the tools the
+  agent. A machine becomes a node by an admission and a start, and its agents use the tools the
   organisation's other nodes open to them. Done when a client installation is stood up without anyone
-  having to rediscover a step, a second machine joins an organisation by signing in, and one of
+  having to rediscover a step, a second machine joins an organisation with an admission, and one of
   its agents answers a question asked from a client this project did not build.
 - **Context.** The agent reads what the team reads, with exact readouts instead of guesses,
   wherever the data is allowed to live. Done when a tenant's store runs on the tenant's own

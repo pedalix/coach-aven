@@ -49,7 +49,7 @@
       before; a bad entry fails `/health`
 - [x] 4.2 `hub/src/index.ts`: `GET /orgs/<name>` answered by the Worker from the configuration without waking the
       object, 404 with one body otherwise and for `/orgs/` → tests for a known name, an unknown one, and an
-      installation that holds the same name [provides: who.directory]
+      installation that holds the same name
 - [ ] 4.3 `/signin`: the question, answered by the Worker alone (the installation the state names, escaped, and one
       form with the page's own confirmation field); a confirmed request passed to the object: `{t: "signin", state,
       code | error}` on that installation's live connection, no code stored or logged, one page with
@@ -126,8 +126,9 @@
 - [ ] 7.2 `src/org/chat.ts` (pure: the grammar of `login <org>` and `logout <org>` and their answers) wired in
       `src/chat/core/commands.ts`, only on a node that holds an organisation: the address to the person alone, the
       sentence that tells them who they are once the code came back, the sentence for a node that has not joined
-      (one of its operators joins, at its command line or in its web chat) and for a node on no hub (a sign-in from
-      a chat needs one), `logout` deleting only the person's own sign-in → `src/org/chat.test.ts`, story tests
+      (one of its operators joins, at its command line or in its web chat), for a node on no hub (a sign-in from
+      a chat needs one) and for an organisation whose entry names no provider (nobody signs in there), `logout`
+      deleting only the person's own sign-in → `src/org/chat.test.ts`, story tests
       `joinNeedsTheOperatorTest` (Slack and Teams join nothing) and `leaveNeedsTheOperatorTest` (nor does any chat
       leave); on a node that holds none both verbs are unknown, as today
 - [x] 7.3 The machine's own chat: where the driver says its chat has one local person, that person's asks carry the
@@ -149,43 +150,117 @@
 - [ ] 8.2 A test that a start and a reload without `orgs.json` read no new file and leave every recorded snapshot as
       it was; `npm run typecheck`, `npm test`, `cd hub && npm test` and `openspec validate organisation-membership
       --strict` pass
-- [ ] 8.3 Canary on one node with a test organisation on a test provider: a join, a chat sign-in, a
-      second node verifying both, a renewal (the refreshed token carries the first's `auth_time`), a disabled
-      account lapsing within `signInHours`, `aven logout` → findings fixed before the next stage
+- [ ] 8.3 Canary of design.md (Migration Plan, step 3) with a test organisation: `aven org create`; a second node, in
+      a container, joining from its web chat on a phone; then a test provider named with `aven org provider`, the
+      id, the admissions and the rules staying as they were; a sign-in at each, a chat sign-in, and a person who
+      follows another's address meeting the hub page's question; each node verifying the other's admission and
+      proofs; a renewal (the refreshed token carries the first's `auth_time`); a disabled account lapsing within
+      `signInHours` while its node stays a member; a node removed, refused by an online member at once and by an
+      offline one from its next introduction, then admitted and joining again; `aven org leave` refused where the
+      key is kept; `aven status` and the navigation agreeing → findings fixed before the next stage
       [needs: ask.cli (node-login 1.5), ask.peers (node-login 4.4)]
 
-## 9. The web chat joins (2026-12-11, D14)
+## 9. Signing in from the web chat (2026-12-11, D13, D14)
 
-- [ ] 9.1 `src/org/node.ts`: a `Source` form for an entry already shown (`{ entry, from }`); a sign-in made in a
-      chat with one local person kept where the command line's is, and `where('cli')` reading "on this machine" →
-      `src/org/node.test.ts`: a join from a shown entry pins exactly that entry when the directory serves another
-      one meanwhile; *Signing in from the local chat*; `join` and `signIn` over `loopback()` unchanged
-- [ ] 9.2 `src/org/webjoin.ts`, with no HTTP in it: the offers one web chat waits for (who asked, which entry, until
-      when), `offer(person, name)` → the entry to show, `confirm(person)` → the provider's address, the sign-in
-      returning through the hub's page (4.4), and what happened, in one sentence → `src/org/webjoin.test.ts` with
-      the fake provider (`src/fixtures/org/`), by the scenarios' names: *A server without a browser*, *The entry
-      confirmed is the entry pinned*, *The operator's address in the organisation is another one*, *A node on no
-      hub*, *Too late* (the clock; a new instance, as after a restart)
-- [ ] 9.3 `src/chat/web/server.ts` and `src/chat/web/app.ts`: the two starts as dialog submissions (`/dialog`), "Add
-      organisation" for operators only and "Sign in" for the viewer; the node's part (the installation directory,
-      the hub's address, the signing key, `isOperator`, the notice that makes the bot read its contexts again)
-      handed to the server only under `RULES=1` → `src/chat/web/server.test.ts`: *Nobody but an operator* (no
-      button, the hand-made request refused with its sentence); *Rules are off* (every recorded page is
-      byte-identical)
-- [ ] 9.4 `src/chat/views.ts` and `src/chat/web/webviews.ts`: the dialog "Add organisation", the confirmation
-      (fields, id, source) and the result line → golden entries in `src/fixtures/chat/web/views.json`;
-      `src/chat/web/webhome.ts` names the button for operators
-- [ ] 9.5 After a join or a sign-in made in the chat the bot reads its contexts again and lists itself at its next
-      frame, as after the command line's notice (`src/plane.ts`) → `src/plane.test.ts`: the listing follows a
-      join from the chat without a restart
-- [ ] 9.6 `/aven login <org>` asked in Slack or Teams by an operator of a node that has not joined answers with
+- [ ] 9.1 `src/org/node.ts`: a sign-in made in a chat with one local person kept where the command line's is, and
+      `where('cli')` reading "on this machine" → `src/org/node.test.ts`: *Signing in from the local chat*; `signIn`
+      over `loopback()` unchanged
+- [ ] 9.2 `src/chat/web/server.ts` and `src/chat/web/app.ts`: "Sign in" for the viewer, as a dialog submission
+      (`/dialog`), only where the entry names a provider and the viewer holds no sign-in in force there →
+      `src/chat/web/server.test.ts`: *Rules are off* (every recorded page is byte-identical); no "Sign in" in an
+      organisation without a provider
+- [ ] 9.3 `/aven login <org>` asked in Slack or Teams by an operator of a node that has not joined answers with
       the two places (7.2's sentence) → `src/org/chat.test.ts`, story test `joinNeedsTheOperatorTest`
-- [ ] 9.7 `docs/hub.md` and `docs/runtime-config.md` (*The provider's side*: the two addresses, registered once),
-      `docs/web.md` (the two buttons and who sees them), `docs/quickstart.md` ("Going on: join an organisation":
-      in the chat, on a node that is on a hub) → `src/doclinks.test.ts`
-- [ ] 9.8 Canary on a container node with a test organisation: a join from its web chat on a phone; a second
-      person who follows the address meets the hub page's question; a sign-in under another address than the
-      chat's; `aven status` and the navigation agree
+
+## 10. The organisation's key (replaces joining by a sign-in)
+
+Decided on 2026-12-11 and 2026-12-12 (D12, D15 to D17). It replaces the results of 1.1 and 1.2 (the entry's six
+fields and its hashed id), 4.1, 4.2 and 4.5 (the hub's directory), 5.6 (a proof of any sign-in for an ask that names
+nobody), and 6.1, 6.2, 6.3 and 6.5 (joining by a sign-in, the entry file, the pin's `from` and `by`, leaving by `aven
+logout`).
+
+- [ ] 10.1 The model first, `openspec/model/aven.qnt` and `stories.qnt`: `join` takes an admission made with the
+      organisation's key, pins that key and loses `direct`, `hub.directory` and `hubRedirect`; the provider read
+      from the newest entry a node holds; `accepts` counts a node from its admission until the entry the counting
+      node holds names its key as removed; `create`, `admit`, `remove` and `provider` by the operator of the node
+      that keeps the key; `leave` refused there while another node is admitted → the stories and the random runs of
+      `openspec/model/README.md` pass; `directLoginTest` and `lyingHubTest`'s directory step removed;
+      `newMachineTest` makes `vm` a member node with nobody signed in; stories for a new entry reaching an online
+      member at once and an offline one at its next introduction, and for a provider named after the joins
+- [ ] 10.2 `src/org/entry.ts`: the fields `key`, `number`, `at`, `removed` (at most 256) and `sig`, the provider's all
+      or none, one sentence naming the field, control characters refused as today; `orgId` and its hash removed, the
+      id being `key` → `src/org/entry.test.ts`: *A complete entry*, *An entry without a provider*, *Half a provider*,
+      *A misspelt field*, *An issuer without TLS*
+- [ ] 10.3 `src/org/admission.ts`, pure: the organisation's key; the entry's signed bytes, signature and verifier, and
+      the choice of the newer of two entries; the node's code (print and parse); the admission's signed bytes, its
+      token `{entry, name, key, at, sig}` and its verifier, for a sender's name and key under a pinned key and the
+      entry held; Ed25519 through `node:crypto` → `src/org/admission.test.ts` with keys made in the test: fixed
+      vectors; changing any one field of an entry breaks its signature (*A field changed after the signing*); *An
+      older entry after a newer one*, *An entry the organisation did not sign*, an entry under another name; *Another
+      node's admission*, *Another node's name*, *A signature made with another key*, *An admission of another
+      organisation of the same name*, a key the entry names as removed [provides: who.admission]
+- [ ] 10.4 Node state: `orgs.json` per organisation `{key, entry, at, admission}`, without `from` and `by`;
+      `org-keys/<name>.json`, file 0600, only on the node that created the organisation (the private key and the
+      admissions made with it); every write a temporary file and a rename, the bot reading `orgs.json` again just
+      before it keeps a newer entry → tests in `src/org/node.test.ts`: the modes; a stop before the pin leaves no
+      context; `deploy.sh runtime-files` names neither `org-keys/` nor `orgs.json`, and
+      `infra/deploy/ops.example/.gitignore` names `org-keys/`
+- [ ] 10.5 `src/org/node.ts`: `create(name)`, `admit(org, code)`, `join(admission)`, `remove(org, node)`,
+      `setProvider(org, provider | none)`, `codeOf()`, and `leave(org)`, refused where the key is kept while another
+      node is admitted and not removed, else the key file deleted with the pin; `join(source, redirect)` and joining
+      through a sign-in removed → tests by the scenarios' names: *A new machine*, *A name already admitted with
+      another key*, *Re-admitting a removed node*, *An admission changed on its way*, *Another key under a held name*,
+      *Joining again after a removal*, *One removal too many*, *The node that keeps the key, while others are
+      admitted*, *The last node leaves*, *The key file is lost*, and story tests `pinnedOnceTest` and `rejoinTest`
+- [ ] 10.6 `takeEntry(org, entry)`, for the entry an introduction or a refusal carries: kept when it is valid and
+      newer; sign-ins made under another issuer or client deleted; sign-ins, renewals and `verifyProof` reading the
+      entry held → tests in `src/org/node.test.ts`: *The provider changes*; a new `operators` or `signInHours` alone
+      deletes no sign-in
+- [ ] 10.7 `proofFor(org, person)`: the proof of the person an ask names, or none; the proof of any sign-in for an
+      ask that names nobody removed → tests in `src/org/node.test.ts`: a routine's ask carries no proof; Sam's ask
+      carries Sam's
+- [ ] 10.8 The command line's functions behind `aven org create|admit|join|leave|remove|provider`, `aven login` and
+      `aven logout`, whose verbs, sentences and tests in `src/aven.test.ts` are `node-login`'s: `signOut` of the
+      sign-ins made on the machine itself, every account of them, a chat person's kept → `src/org/node.test.ts`:
+      *Signing out is not leaving*, *Rules off* (`join` and `create` write nothing)
+- [ ] 10.9 The web chat's "Add organisation", for operators only, as dialog submissions (`/dialog`) in
+      `src/chat/web/server.ts` and `src/chat/web/app.ts`: this node's code and an admission to paste, the entry and
+      the organisation's id shown, `join` on confirmation; create by name; where a key is kept, admit (a code in,
+      the name and key shown, the admission to copy) and remove; the node's part (the installation directory, the
+      signing key, `isOperator`, the notice that makes the bot read its contexts again) handed to the server only
+      under `RULES=1`; the sentences in `src/org/webjoin.ts`, with no HTTP in it → `src/org/webjoin.test.ts` and
+      `src/chat/web/server.test.ts` by the scenarios' names: *A server without a browser*, *Creating an
+      organisation in the chat*, *Admitting and removing in the chat*, *Nobody but an operator* (no button, the
+      hand-made request refused with its sentence), *Rules are off*, *A node on no hub*
+- [ ] 10.10 `src/chat/views.ts` and `src/chat/web/webviews.ts`: the dialogs (paste an admission, create, admit,
+      remove), the confirmation (the entry's fields and the organisation's id) and the result line → golden entries
+      in `src/fixtures/chat/web/views.json`; `src/chat/web/webhome.ts` names "Add organisation" for operators
+- [ ] 10.11 After a join, a creation or a removal made in the web chat, the bot reads its contexts again without a
+      restart, as after the command line's notice (`src/plane.ts`) → `src/plane.test.ts`: the listing follows a join
+      from the chat; a removal in the chat makes the node introduce itself with the new entry
+      [needs: ask.peers (node-login 4.4)]
+- [ ] 10.12 The directory goes: `orgs` out of `hub/src/config.ts`, `GET /orgs/<name>` out of `hub/src/index.ts`,
+      the hub's import of `src/org/entry.ts` with them; on the node, the lookup by name, `--entry <file>` and the
+      pin's `from` and `by` → `hub/test/hub.test.ts`: every existing configuration in the tests parses as before;
+      `cd hub && npm test` and `npm test` pass
+- [ ] 10.13 What `aven status` reads from block 2's files, the bot running or not: per organisation its id, whether
+      this node keeps its key, when it was admitted, the people signed in here where the entry names a provider;
+      where the key is kept, every node admitted and every key removed; and this node's code → tests in
+      `src/org/node.test.ts`: a node that keeps the key, a member node, an organisation without a provider
+- [ ] 10.14 A first token without `auth_time` (D2a): `src/org/proof.ts` accepts it alone and refuses a renewed token
+      behind it; `src/org/node.ts` asks for no renewal and says so at the sign-in; `aven status` shows its end without
+      the notice that a renewal failed → `src/org/proof.test.ts` and `src/org/node.test.ts`: *A provider that sends no
+      `auth_time`*, a newest token with or without `auth_time` behind a first one without; the fake provider gains a
+      switch for it
+- [ ] 10.15 Docs: `docs/runtime-config.md` (`orgs.json` and `org-keys/`, the node's own state, not exported, the
+      key's backup the operator's matter; naming a provider with `aven org provider`, and the provider's side),
+      `docs/hub.md` (no directory; the hub believed about nothing concerning an organisation), `docs/security.md`
+      (*Retention*: `org-keys/`; among the accepted risks, the code and the admission compared by the two operators,
+      a new entry that reaches an offline member late, one node keeping the key, disabling a person removing no
+      node), `docs/web.md` and `docs/quickstart.md` ("Going on: join an organisation" with an admission), and the
+      Home-tab lists (`homeBlocks`, `src/chat/teams/teamshome.ts`, `src/chat/web/webhome.ts`: where they name
+      joining, the command line's `aven org join` and the web chat's "Add organisation") → `src/doclinks.test.ts`;
+      the documented entries parse in `src/org/entry.test.ts`
 
 ## Workflow follow-up
 

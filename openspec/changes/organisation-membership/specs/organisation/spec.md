@@ -1,22 +1,35 @@
 ## Purpose
 
-Who a person is to a node: the entry that names an organisation's identity provider, how a node joins an
-organisation and pins that provider, how a person signs in on a node with a proof bound to the node's key, and how
-any node verifies such a proof. The hub's directory helps a newcomer find a provider and decides nothing else.
+Who a node and a person are to an organisation. An organisation is its key: the node that creates it keeps the key,
+admits nodes, and signs the organisation's entry, which names the removed nodes and, where there is one, the identity
+provider. A node joins by its admission and is a member node until the entry names its key as removed. Where the entry
+names a provider, a person signs in on a node with a proof bound to the node's key, and any node verifies that proof.
+The hub decides nothing about an organisation.
 
 ## ADDED Requirements
 
-### Requirement: An organisation's entry names its provider
+### Requirement: An organisation's entry is one document signed with its key
 
-An organisation's entry SHALL have the fields `name` (`[a-z0-9-]{1,32}`), `issuer` (an `https://` URL without user, query or
-fragment), `clientId`, `operators` (one group value), and optionally `groupsClaim` (default `groups`) and
-`signInHours` (a whole number from 1 to 24, default 12), and no other. An entry with a missing field, an unknown
-field or a bad value SHALL be refused with one sentence that names the field.
+An organisation's entry SHALL hold its `name` (`[a-z0-9-]{1,32}`), `key`, `number` (a whole number from 1), `at`, the
+`removed` node keys and, all or none, the provider's fields: `issuer` (an `https://` URL without user, query or
+fragment), `clientId`, `operators` (one group), and optionally `groupsClaim` (default `groups`) and `signInHours` (1 to
+24, default 12). `sig` SHALL be that key's signature over them all. A missing, unknown or bad field SHALL be refused,
+in one sentence that names it.
 
 #### Scenario: A complete entry
 
-- **WHEN** `{"name": "bluefin", "issuer": "https://id.bluefin.example", "clientId": "aven-nodes", "operators": "aven-operators"}` is read
+- **WHEN** `{"name": "bluefin", "key": "<Bluefin's public key>", "number": 2, "at": "<time>", "issuer": "https://id.bluefin.example", "clientId": "aven-nodes", "operators": "aven-operators", "removed": [], "sig": "<signature>"}` is read
 - **THEN** it is accepted, with `groupsClaim` `groups` and `signInHours` 12
+
+#### Scenario: An entry without a provider
+
+- **WHEN** Harbor's entry holds none of the provider's fields
+- **THEN** it is accepted, and names no provider
+
+#### Scenario: Half a provider
+
+- **WHEN** an entry carries `issuer` and `operators` without `clientId`, or `groupsClaim` without `issuer`
+- **THEN** it is refused, and the sentence names `clientId`, or `issuer`
 
 #### Scenario: A misspelt field
 
@@ -28,6 +41,11 @@ field or a bad value SHALL be refused with one sentence that names the field.
 - **WHEN** an entry's issuer is `http://id.bluefin.example`
 - **THEN** it is refused, and the sentence names `issuer`
 
+#### Scenario: A field changed after the signing
+
+- **WHEN** somebody changes the `groupsClaim` of Bluefin's entry from `groups` to `roles`, or takes `stray`'s key out of its removed keys
+- **THEN** the signature does not verify, and no node takes the entry
+
 ### Requirement: An organisation's name is not a word of the rules
 
 Entry validation SHALL refuse the names `slack`, `teams`, `web`, `mcp`, `nodes`, `tool`, `session`, `project`,
@@ -38,75 +56,92 @@ Entry validation SHALL refuse the names `slack`, `teams`, `web`, `mcp`, `nodes`,
 - **WHEN** an entry is named `session`
 - **THEN** it is refused, and the sentence says that `session` begins a rule's text form, where `session:<id>` names a session
 
-### Requirement: An organisation's id comes from its entry
+### Requirement: An organisation's id is its key
 
-An organisation's id SHALL be the unpadded base64url SHA-256 of its whole entry: the line `coach-aven-org/1`, then
-its six values, defaults filled in, one per line, in the order name, issuer, clientId, operators, groupsClaim,
-signInHours. Every node SHALL compute it from its pinned entry. Where nodes name an organisation to each other or
-in the hub's lists, they SHALL use its id in place of its name.
+An organisation's id SHALL be its public key, in unpadded base64url. It SHALL stay the same whatever the organisation's
+entry says later. Where nodes name an organisation to each other or in the hub's lists, they SHALL use its id in place
+of its name.
 
-#### Scenario: One name, two providers
+#### Scenario: One name, two keys
 
-- **WHEN** `hub.example` holds `bluefin` with the issuer `https://id.bluefin.example`, another hub holds `bluefin` with `https://id.eve.example`, and both name the client id `aven-nodes`
-- **THEN** the two entries have different ids
+- **WHEN** Eve creates an organisation named `bluefin` on `stray`
+- **THEN** it has another id than Bluefin, and a node that joins it meets none of Bluefin's nodes
 
-#### Scenario: The directory and the file agree
+#### Scenario: A provider named later
 
-- **WHEN** `laptop` pinned `bluefin` from `hub.example`, and `vm` pinned it from Bluefin's own entry file with the same six values
-- **THEN** both compute the same id
+- **WHEN** `server` and `vm` were admitted to `bluefin` while its entry named no provider, and Owen then names one on `laptop`
+- **THEN** Bluefin's id, every admission and every rule about Bluefin stay as they were; the nodes take the new entry, and people sign in from then on
 
-#### Scenario: A directory that changes the groups claim
+### Requirement: An organisation's key is made on the node that creates it and stays there
 
-- **WHEN** a directory gives `vm` Bluefin's issuer and client id with the `groupsClaim` `roles`, where Bluefin's own entry says `groups`
-- **THEN** `vm` computes another id than Bluefin's nodes, and is not one of them
+`aven org create <name>` SHALL make the organisation's Ed25519 key pair, sign its first entry, which names no provider,
+admit the node itself and pin the key, with or without a running bot. The private half SHALL stay in that node's
+installation directory, in an owner-only file that is never exported, logged or sent, and no other node SHALL hold it.
 
-#### Scenario: A changed entry is another organisation
+#### Scenario: Creating an organisation
 
-- **WHEN** Bluefin changes its entry's `signInHours` from 12 to 4
-- **THEN** the nodes that pin the new entry are an organisation of their own; a node moves there by leaving and joining, and its rules about Bluefin are written again
+- **WHEN** Owen runs `aven org create bluefin` on `laptop`
+- **THEN** `laptop` keeps Bluefin's key in `org-keys/bluefin.json` and holds `bluefin` with its own admission, as its first member node
 
-### Requirement: The hub's directory serves the entries its operator wrote
+#### Scenario: The key file is lost
 
-The hub SHALL answer `GET /orgs/<name>`, without authentication, with the entry its configuration holds under that
-name, and with 404 for any other name. It SHALL NOT list names, and no request SHALL add or change an entry. An entry
-in the configuration that is not a valid entry SHALL make the whole configuration invalid.
+- **WHEN** `laptop`'s `org-keys/bluefin.json` is lost
+- **THEN** `laptop`, `server` and `vm` go on as member nodes of `bluefin`, and nobody can admit a node, remove one or change the entry any more; backing the file up was its operator's matter
 
-#### Scenario: A known organisation
+#### Scenario: Not in the export
 
-- **WHEN** `HUB_CONFIG` holds `orgs.bluefin` and a node asks `GET https://hub.example/orgs/bluefin`
-- **THEN** the hub answers that entry as JSON
+- **WHEN** `laptop`'s operator exports the installation's configuration
+- **THEN** `org-keys/` is not in the export, and no log line or envelope carries Bluefin's private key
 
-#### Scenario: Nothing to list
+### Requirement: An admission names one node and its key, and does not end
 
-- **WHEN** someone asks `GET /orgs/harbor`, which the configuration does not hold, or `GET /orgs/`
-- **THEN** the hub answers 404 to both, with the same body
+An admission SHALL be the organisation's signature over its own key, one node's name, that node's signing key and the
+time. It SHALL be made from the node's code, `<node name>.<signing key>`, which is not a secret, and SHALL travel as one
+pasteable token that carries the organisation's signed entry too. It SHALL have no end date and need no renewal.
 
-#### Scenario: Organisations are not installations
+#### Scenario: Nothing secret travels
 
-- **WHEN** an installation holds the hub name `bluefin` and the configuration holds no organisation `bluefin`
-- **THEN** `GET /orgs/bluefin` answers 404, and the installation keeps connecting as before
+- **WHEN** Eve reads `vm`'s admission on its way from `laptop` to `vm`
+- **THEN** it gives her nothing: it names `vm`'s key, and no node counts it for an envelope signed with another key
 
-#### Scenario: A bad entry
+#### Scenario: No end
 
-- **WHEN** the configuration's `orgs.bluefin` has an `http` issuer
-- **THEN** the hub admits no connection, logs an error that names the entry, and its health check fails, as for any configuration that does not parse
+- **WHEN** `vm` was admitted to `bluefin` a year ago, and nobody has signed in on it since
+- **THEN** its admission counts as on its first day, for as long as Bluefin's entry does not name `vm`'s key as removed
 
-### Requirement: A node joins an organisation by its own operator's act
+### Requirement: Only the node that keeps the key admits a node
 
-A node SHALL join an organisation only by an act of its own operator: at its command line, with or without a
-running bot, or in its web chat. Before the sign-in it SHALL show every field of the entry, its id and where it
-came from. It SHALL pin the entry in `orgs.json`, with the time, only after the sign-in's proof verified against
-that entry; a sign-in that fails or is abandoned SHALL leave no pin. Joining SHALL write no rule.
+`aven org admit <organisation> <code>`, at the command line or in the web chat, SHALL work only on the node that keeps
+that organisation's key. It SHALL show the name and the key it admits, and give the admission. It SHALL refuse a name
+already admitted with another key, until that key is removed. Admitting a removed key SHALL sign the next entry, which
+no longer names that key as removed.
+
+#### Scenario: A name already admitted with another key
+
+- **WHEN** Owen runs `aven org admit bluefin` on `laptop` with a code that names `vm` and a key other than the one `vm` was admitted with
+- **THEN** it is refused, and the sentence says to remove `vm` first
+
+#### Scenario: A code changed on its way
+
+- **WHEN** Eve replaces `vm`'s code on its way to Owen by one that names `vm` and her own key, and he admits it without comparing the key shown with the one `vm` shows
+- **THEN** Eve's key is admitted as `vm`; the real `vm` refuses that admission, which names another key, and so shows the swap
+
+#### Scenario: Re-admitting a removed node
+
+- **WHEN** Owen removed `vm` from `bluefin`, and later admits `vm`'s code on `laptop` again
+- **THEN** `laptop` signs the next entry, without `vm`'s key among the removed, and a member node counts `vm` again once it holds that entry
+
+### Requirement: A node joins an organisation by its admission
+
+A node SHALL join an organisation only by its own operator's act, with an admission, at its command line or in its web
+chat. It SHALL verify the signatures of the entry and the admission under the entry's key, check that the admission
+names this node's name and signing key, show the entry and the organisation's id, and pin the key once the operator
+confirmed, with the entry, the time and the admission. Joining SHALL need no network and write no rule.
 
 #### Scenario: A new machine
 
-- **WHEN** Owen joins `vm` to `bluefin` at `vm`'s command line, using the directory of `hub.example`
-- **THEN** `vm` shows the entry's six fields, its id and "from hub.example" before the browser opens, and pins the entry once the proof of Owen's sign-in verified
-
-#### Scenario: Before the bot ever ran
-
-- **WHEN** Owen joins `vm` to `bluefin` before its bot was started for the first time
-- **THEN** the sign-in and the pin are written, and the bot reads them at its first start; a bot that runs is told to read them again
+- **WHEN** Owen runs `aven org join` on `vm` with the admission `laptop` gave for `vm`'s code
+- **THEN** `vm` shows the entry and Bluefin's id, and pins Bluefin's key once Owen confirms; no request leaves `vm`
 
 #### Scenario: Not by anybody else
 
@@ -118,32 +153,47 @@ that entry; a sign-in that fails or is abandoned SHALL leave no pin. Joining SHA
 - **WHEN** Owen, an operator of `server`, asks its bot in Slack to join `bluefin`
 - **THEN** nothing is joined, and the answer names the two places where he can: the node's command line and its web chat
 
-#### Scenario: A sign-in that does not verify
+#### Scenario: Another node's admission
 
-- **WHEN** the token that comes back names another issuer than the entry shown, or nobody completes the sign-in within ten minutes
-- **THEN** `orgs.json` is unchanged and no sign-in is kept
+- **WHEN** the admission `laptop` made for `vm` is pasted on `stray`
+- **THEN** `stray` refuses it, saying that it names another node and key, and pins nothing
 
-### Requirement: A node's operator joins an organisation in its web chat
+#### Scenario: A signature made with another key
 
-In the node's web chat, one of the node's named operators SHALL be able to join an organisation by its name in the
-directory of the node's hub. The chat SHALL show the entry's fields, its id and its source, and SHALL give the
-provider's address only after the operator confirmed that entry. The sign-in kept SHALL be that operator's own, so
-that joining signs them in.
+- **WHEN** an admission carries Bluefin's entry, and its own signature was made with Eve's key
+- **THEN** the node refuses it, and pins nothing
+
+#### Scenario: An admission changed on its way
+
+- **WHEN** Eve replaces `vm`'s admission on its way by one to an organisation of her own, also named `bluefin`
+- **THEN** `vm` shows that organisation's id before it asks, another than the one `laptop` shows for `bluefin`; if Owen confirms without comparing, `vm` is in Eve's organisation and meets none of Bluefin's nodes
+
+### Requirement: A node's operator adds an organisation in its web chat
+
+In the node's web chat, "Add organisation" SHALL offer the node's named operators, and nobody else, two things: to
+paste an admission, beside this node's code, and join as at the command line; or to create an organisation by name. On
+a node that keeps an organisation's key, the web chat SHALL also let them admit a node by its code, giving the
+admission to copy, and remove a node. Naming a provider SHALL be the command line's.
 
 #### Scenario: A server without a browser
 
-- **WHEN** Owen, an operator of `server`, presses "Add organisation" in its web chat on his phone, types `bluefin`, confirms the entry shown, signs in at Bluefin's provider and goes on at the hub's page
-- **THEN** `server` pins the entry once the proof of his sign-in verified, its navigation lists `bluefin`, and Owen is signed in there without a second sign-in
+- **WHEN** Owen, an operator of `server`, presses "Add organisation" in its web chat on his phone, runs `aven org admit bluefin` on `laptop` with the code shown there, and pastes the admission it prints
+- **THEN** `server` shows the entry and Bluefin's id, pins Bluefin's key once he confirms, its navigation lists `bluefin`, and nobody is signed in there yet
 
-#### Scenario: The entry confirmed is the entry pinned
+#### Scenario: Creating an organisation in the chat
 
-- **WHEN** the directory serves another entry for `bluefin` after Owen was shown one and before he confirmed it
-- **THEN** the sign-in is made against the entry he was shown, and no other entry is pinned
+- **WHEN** Owen creates `harbor` with "Add organisation" in `server`'s web chat
+- **THEN** `server` makes Harbor's key and holds `harbor` with its own admission, as at the command line
+
+#### Scenario: Admitting and removing in the chat
+
+- **WHEN** Owen pastes `vm`'s code into `laptop`'s web chat, and later removes `stray` there
+- **THEN** the chat gives him `vm`'s admission to copy, and `laptop` signs the next entry, which names `stray`'s key as removed
 
 #### Scenario: Nobody but an operator
 
 - **WHEN** Sam, who may use `server`'s web chat and is not one of its operators, opens it
-- **THEN** the chat offers him no way to join, and a request he sends by hand is refused in one sentence that says who can
+- **THEN** the chat offers him no "Add organisation", and a request he sends by hand is refused in one sentence that says who can
 
 #### Scenario: Rules are off
 
@@ -152,40 +202,29 @@ that joining signs them in.
 
 #### Scenario: A node on no hub
 
-- **WHEN** an operator presses "Add organisation" on a node that is connected to no hub
-- **THEN** the chat says that a name is read from a hub's directory, and that this node joins from the organisation's entry file at its command line
-
-#### Scenario: The operator's address in the organisation is another one
-
-- **WHEN** Owen is `owen@home.example` in `server`'s web chat and signs in at Bluefin's provider as `owen@bluefin.example`
-- **THEN** the join completes, the pin names `owen@bluefin.example` as the person who joined, and in Bluefin's context Owen acts as `owen@bluefin.example`
+- **WHEN** an operator pastes an admission in the web chat of a node that is connected to no hub
+- **THEN** the node joins, and meets the organisation's other nodes once it is on a hub
 
 ### Requirement: A pin is final
 
-A node that holds a context SHALL refuse to join that organisation again. Every later sign-in, renewal and
-verification in that organisation SHALL use the pinned entry, and the node SHALL NOT ask any directory about that
-name again. Only leaving SHALL remove a pin.
+What a node pins SHALL be an organisation's key under its name. A node SHALL refuse to create an organisation of a name
+it holds, and to join one of that name under another key. Joining again with an admission under the pinned key SHALL
+take its entry when that is newer, keep everything else, and say so. Only leaving SHALL remove a pin.
 
-#### Scenario: The directory changes later
+#### Scenario: Another key under a held name
 
-- **WHEN** `hub.example`'s entry for `bluefin` comes to name `https://id.eve.example` after `laptop` pinned `https://id.bluefin.example`, and Owen signs in on `laptop` again
-- **THEN** the sign-in goes to `https://id.bluefin.example`, and no request reaches the directory
+- **WHEN** `vm` holds `bluefin`, and Owen pastes there an admission for `vm` to Eve's organisation of that name
+- **THEN** it is refused with a sentence that names the id `vm` holds, and nothing changes
 
-#### Scenario: Joining again
+#### Scenario: Joining again after a removal
 
-- **WHEN** Owen asks `laptop`, which holds `bluefin`, to join `bluefin`
-- **THEN** it is refused with a sentence that names the pinned issuer, and nothing changes
+- **WHEN** `vm` learned that it was removed from `bluefin`, Owen admits its code again on `laptop`, and runs `aven org join` with that admission on `vm`
+- **THEN** `vm` takes the newer entry, which no longer names its key as removed, keeps its pin, its time and its rules, and lists itself again
 
-### Requirement: An organisation can be connected directly
+#### Scenario: Creating a name the node holds
 
-The node's operator SHALL be able to join with the entry itself, from a file, instead of a name to look up. The
-node SHALL validate, show and pin that entry exactly as one from a directory, and SHALL NOT contact any hub to
-join.
-
-#### Scenario: A lying directory is not asked
-
-- **WHEN** `hub.example`'s directory names `https://id.eve.example` for `bluefin`, and Owen joins `vm` with Bluefin's own entry file
-- **THEN** `vm` pins `https://id.bluefin.example`, its proofs verify on `server`, and the directory saw no request
+- **WHEN** Owen runs `aven org create bluefin` on `vm`, which holds `bluefin`
+- **THEN** it is refused, and nothing is written
 
 ### Requirement: Contexts on one node stay apart
 
@@ -226,25 +265,110 @@ organisation the node has not joined SHALL load, and the boot log SHALL say so o
 
 ### Requirement: Leaving ends the context
 
-Only the node's own operator SHALL take a node out of an organisation, at its command line, with or without a
-running bot; no chat verb and no ask from another node SHALL do it. The node SHALL delete its sign-ins there, then
-the pin. A project that names the organisation SHALL stay as it is and SHALL be reported as not joined. What becomes
-of the rules that named the organisation is the rules' own (`rules`).
+Only the node's own operator SHALL take a node out of an organisation, with `aven org leave` at its command line; no
+chat verb and no ask from another node SHALL do it. The node SHALL delete its sign-ins there, then the pin; a project
+that names the organisation SHALL stay, reported as not joined. The node that keeps the key SHALL refuse to leave while
+another node is admitted; alone, it SHALL ask once more, saying that the organisation ends, and delete the key file too.
 
 #### Scenario: Leaving and joining again
 
-- **WHEN** Owen runs `aven logout harbor` on `laptop`, and later joins `harbor` again
-- **THEN** the second join shows the entry afresh and pins it with a new time, so no rule written during the first stay counts
+- **WHEN** Owen runs `aven org leave harbor` on `laptop`, and later joins `harbor` again with its admission
+- **THEN** the second join shows the entry afresh and pins the key with a new time, so no rule written during the first stay counts
 
 #### Scenario: Only the node's operator
 
 - **WHEN** Sam types `/aven logout bluefin` in `server`'s chat, and Mira, of Bluefin's operators group, asks from `laptop` to take `server` out of `bluefin`
 - **THEN** Sam's own chat sign-in is deleted and nothing else, Mira's ask is refused, and `server` still holds `bluefin`
 
+#### Scenario: Signing out is not leaving
+
+- **WHEN** Mira signed in to `bluefin` at `server`'s command line and Sam from its chat, and Owen runs `aven logout bluefin` at that command line
+- **THEN** Mira's sign-in is deleted and Sam's stays, and `server` still holds `bluefin` and is a member node
+
 #### Scenario: An interrupted leave
 
 - **WHEN** the node stops after deleting the sign-ins and before deleting the pin
 - **THEN** the node still holds `harbor`, with nobody signed in, and leaving again completes
+
+#### Scenario: The node that keeps the key, while others are admitted
+
+- **WHEN** Owen runs `aven org leave bluefin` on `laptop`, which keeps Bluefin's key, while `server` and `vm` are admitted
+- **THEN** it is refused, and the sentence says that nobody could admit or remove a node of `bluefin` any more
+
+#### Scenario: The last node leaves
+
+- **WHEN** every other node admitted to `harbor` was removed, and Owen runs `aven org leave harbor` on `server`, which keeps Harbor's key
+- **THEN** `server` says that Harbor ends and asks once more; once he confirms, Harbor's key file and the pin are deleted
+
+### Requirement: The newest entry counts
+
+For each organisation it holds, a node SHALL keep the valid entry with the highest number, and ignore one with a lower
+or equal number, another key, another name or a signature that does not verify. Every sign-in, renewal and verification
+SHALL use the entry it keeps. When a newer entry names another issuer or client, or none, the node SHALL delete its
+sign-ins made under the old one.
+
+#### Scenario: An older entry after a newer one
+
+- **WHEN** `server` holds Bluefin's entry number 3, which names `stray`'s key as removed, and `stray` introduces itself with entry number 2, which does not
+- **THEN** `server` keeps number 3, and still refuses `stray`
+
+#### Scenario: An entry the organisation did not sign
+
+- **WHEN** `stray` carries an entry of `bluefin` numbered 9, signed with Eve's key
+- **THEN** every member node ignores it, and keeps the entry it holds
+
+#### Scenario: The provider changes
+
+- **WHEN** Bluefin's next entry names another issuer, and `vm`, where Owen is signed in, takes it
+- **THEN** `vm` deletes his sign-in and stays a member node, and Owen signs in again at the new provider
+
+#### Scenario: A member that was offline when a node was removed
+
+- **WHEN** `vm` was offline when `laptop` removed `stray`, and `stray` asks `vm` once `vm` is back
+- **THEN** `vm` counts `stray` as a member node until an introduction with a member node that holds the newer entry brings it, and refuses `stray` from then on
+
+### Requirement: Only the node that keeps the key changes the entry
+
+`aven org remove <organisation> <node>`, at the command line or in the web chat, and `aven org provider <organisation>`,
+at the command line, SHALL work only on the node that keeps the organisation's key. Each SHALL sign the next entry: the
+first names that node's key as removed, the second names the provider or, with `--none`, no provider. An entry SHALL
+name at most 256 removed keys, and one more removal SHALL be refused with one sentence.
+
+#### Scenario: Removing a node
+
+- **WHEN** Owen runs `aven org remove bluefin stray` on `laptop`
+- **THEN** `laptop` signs the next entry, which names `stray`'s key as removed, and every member node that holds it refuses `stray`
+
+#### Scenario: Naming a provider
+
+- **WHEN** Owen runs `aven org provider bluefin --issuer https://id.bluefin.example --client aven-nodes --operators aven-operators` on `laptop`
+- **THEN** `laptop` signs the next entry with those fields and the same removed keys, and people can sign in on every node that holds it
+
+#### Scenario: One removal too many
+
+- **WHEN** Bluefin's entry names 256 removed keys, and Owen removes one more node
+- **THEN** it is refused with one sentence that says so, and the entry stays as it is
+
+#### Scenario: Disabling a person removes no node
+
+- **WHEN** Bluefin disables Owen's account at its provider, and Owen was the only person signed in on `vm`
+- **THEN** Owen's sign-ins end, and `vm` stays a member node until an operator of `laptop` removes it
+
+### Requirement: An organisation without a provider has nodes and no people
+
+Where an organisation's entry names no provider, `aven login <organisation>` and `/aven login <organisation>` SHALL be
+refused in one sentence that says so, and no node SHALL prove a person of that organisation. Its member nodes SHALL
+count as in any organisation, and rules name them with `nodes:<org>`.
+
+#### Scenario: Nobody signs in
+
+- **WHEN** Sam types `/aven login harbor` in `server`'s chat, and Harbor's entry names no provider
+- **THEN** he is refused in one sentence that says that Harbor's entry names no identity provider, and nothing is written
+
+#### Scenario: Rules name its nodes
+
+- **WHEN** `laptop` holds `nodes:harbor open project:harborsite`, and `server`, a member node of `harbor`, asks about `harborsite`
+- **THEN** the rule counts for `server`'s ask, which names nobody; a rule that names a person or a group of `harbor` matches no ask, since nobody proves one
 
 ### Requirement: A sign-in is bound to the node's key
 
@@ -264,14 +388,20 @@ never leave the node. The node SHALL keep a sign-in only when its ID token verif
 
 ### Requirement: A sign-in is its own authentication
 
-A sign-in SHALL ask the provider to authenticate the person anew (`prompt=login` and `max_age=0`). A proof SHALL
-count, on the node that keeps it and on every node that verifies it, only when its first token's `auth_time` is at
-most five minutes before its `iat` and its newest token names the same `auth_time`.
+A sign-in SHALL ask the provider to authenticate the person anew (`prompt=login` and `max_age=0`). On the node that
+keeps it and on every node that verifies it, a proof SHALL count only when its first token's `auth_time`, where it
+names one, is at most five minutes before its `iat`, and a renewed token only when both tokens name the same
+`auth_time`. A sign-in whose first token names none SHALL NOT be renewed.
 
 #### Scenario: A provider that reuses its session
 
-- **WHEN** the token that comes back names an `auth_time` an hour before its `iat`, or none
+- **WHEN** the token that comes back names an `auth_time` an hour before its `iat`
 - **THEN** `vm` keeps nothing, and says that the provider did not sign the person in anew
+
+#### Scenario: A provider that sends no `auth_time`
+
+- **WHEN** Owen signs in on `vm` at a provider whose tokens carry no `auth_time`, and Bluefin's entry says 12 hours
+- **THEN** his sign-in counts for twelve hours from its token's issue time and then ends, whether or not the provider gave a refresh token; `vm` says at the sign-in that it will not be renewed, and it stays a member node when the sign-in ends
 
 #### Scenario: A fresh token from another machine
 
@@ -297,7 +427,7 @@ every confirmed request with the same page.
 
 #### Scenario: One provider set-up for every node
 
-- **WHEN** Bluefin registered `http://localhost:8735/signin` and `https://hub.example/signin` with its provider once, and a new node `vm2` on `hub.example` joins
+- **WHEN** Bluefin registered `http://localhost:8735/signin` and `https://hub.example/signin` with its provider once, and Owen signs in on `vm2`, a node on `hub.example` that joined later
 - **THEN** the sign-in completes, and nothing was added at the provider for `vm2`
 
 #### Scenario: Somebody who did not start it
@@ -356,7 +486,7 @@ provider proved with any address the chat knows the person by.
 #### Scenario: Too late
 
 - **WHEN** nobody completes the sign-in within ten minutes, or the bot restarted while it waited
-- **THEN** nothing is kept or pinned, and a code that arrives later is dropped; a chat that still waits says that the sign-in ended and how to start again
+- **THEN** nothing is kept, and a code that arrives later is dropped; a chat that still waits says that the sign-in ended and how to start again
 
 #### Scenario: The same answer twice
 
@@ -378,11 +508,6 @@ chat SHALL say why.
 #### Scenario: A new machine's chat
 
 - **WHEN** Owen ran `aven login bluefin` on `vm`, and asks its agent in the web chat that `aven start` opened
-- **THEN** his session's asks to other nodes name him and carry the proof of that sign-in
-
-#### Scenario: Joined in the local chat itself
-
-- **WHEN** Owen joined `vm` to `bluefin` with "Add organisation" in the web chat that `aven start` opened, and then asks its agent there
 - **THEN** his session's asks to other nodes name him and carry the proof of that sign-in
 
 #### Scenario: Signing in from the local chat
@@ -445,16 +570,16 @@ operators when an hour is left without a renewal, and when it lapsed.
 - **WHEN** `vm`, which runs only the web chat, has an hour of its sign-in left without a renewal
 - **THEN** its log says so once, and `aven status` shows the sign-in as ending
 
-### Requirement: A proof is believed only when bound, signed by the pinned provider and in time
+### Requirement: A proof is believed only when bound, signed by the entry's provider and in time
 
-A node SHALL accept a proof only when: each of its tokens carries the pinned entry's issuer exactly, an audience
-that includes the entry's client id, and one same subject; each signature verifies under the provider's key; the first
-token's `nonce` equals the commitment recomputed from the organisation's id, the presenting node's signing key and
-the proof's random value; and its newest token was issued less than `signInHours` ago.
+A node SHALL accept a proof only when: each of its tokens carries exactly the issuer of the entry the node holds, an
+audience that includes the entry's client id, and one same subject; each signature verifies under the provider's key;
+the first token's `nonce` equals the commitment recomputed from the organisation's id, the presenting node's signing
+key and the proof's random value; and its newest token was issued less than `signInHours` ago.
 
 #### Scenario: Another provider
 
-- **WHEN** a proof signed by `https://id.eve.example` is presented in Bluefin's name to `server`, which pinned `https://id.bluefin.example`
+- **WHEN** a proof signed by `https://id.eve.example` is presented in Bluefin's name to `server`, whose entry of `bluefin` names `https://id.bluefin.example`
 - **THEN** it is refused, whatever its claims say
 
 #### Scenario: Another node presents it
@@ -499,11 +624,12 @@ refused, with a sentence that says so.
 - **WHEN** the token carries a verified e-mail and no groups claim
 - **THEN** the person is a member in no group, and the sign-in tells the person that the token carries no `groups`
 
-### Requirement: The provider's keys come from the pinned issuer
+### Requirement: The provider's keys come from the entry's issuer
 
-A node SHALL read the provider's discovery document under the pinned entry's issuer and its signing keys only
-on that issuer's origin, following no redirect, and SHALL refuse a discovery document whose `issuer` is not exactly the entry's. It SHALL keep the keys by key id, read
-them again at least hourly, and on an unknown key id at most once per five minutes.
+A node SHALL read the provider's discovery document under the issuer of the entry it holds and its signing keys only
+on that issuer's origin, following no redirect, and SHALL refuse a discovery document whose `issuer` is not exactly
+the entry's. It SHALL keep the keys by key id, read them again at least hourly, and on an unknown key id at most once
+per five minutes.
 
 #### Scenario: The provider rotates its keys
 
@@ -518,13 +644,13 @@ them again at least hourly, and on an unknown key id at most once per five minut
 #### Scenario: A discovery document for another issuer
 
 - **WHEN** `https://id.bluefin.example/.well-known/openid-configuration` says its issuer is `https://id.bluefin.example/tenant`
-- **THEN** the node refuses the entry and names both values
+- **THEN** the node refuses the document and names both values
 
 ### Requirement: Off unless the node holds an organisation
 
 A node that holds no organisation, or whose rules (`rules`) are off, SHALL read no sign-in, count no organisation,
 offer no `login` or `logout` verb in the chat, show no organisation on its Home tab and send the hub the frames it
-sends today. Joining SHALL be refused, with nothing written, while the rules are off.
+sends today. Joining and creating SHALL be refused, with nothing written, while the rules are off.
 
 #### Scenario: No organisation
 
@@ -533,8 +659,8 @@ sends today. Joining SHALL be refused, with nothing written, while the rules are
 
 #### Scenario: Rules off
 
-- **WHEN** `RULES` is unset and Owen runs `aven login bluefin` on `vm`
-- **THEN** it refuses before a browser opens, naming `RULES=1`, and `vm` holds no organisation
+- **WHEN** `RULES` is unset and Owen runs `aven org join` on `vm` with its admission to `bluefin`
+- **THEN** it refuses, naming `RULES=1`, and `vm` holds no organisation
 
 #### Scenario: Rules on, no organisation yet
 
@@ -548,15 +674,41 @@ sends today. Joining SHALL be refused, with nothing written, while the rules are
 
 ### Requirement: Member nodes and proven groups
 
-For each organisation it holds, a node SHALL count another node as a member node from a valid proof that node
-presented, until that proof ends. It SHALL prove a person a member, in the proof's groups and whatever those are,
-only from a valid proof of that person that the ask at hand carries, and SHALL keep no fact about a person between
-asks. In an organisation it holds no pin for, a node SHALL prove nothing.
+A node SHALL count another as a member node of an organisation it holds from an admission that node presented which
+verifies under the pinned key and names both the name the envelope came from and the key that signed it, while the
+entry it holds does not name that key as removed. It SHALL refuse every ask there from any other node, and prove a
+person a member, in the proof's groups, only from a valid proof of that person on the ask at hand, keeping no fact
+about a person between asks.
 
 #### Scenario: A new machine is a member node
 
-- **WHEN** Owen joined `vm` to `bluefin` and `vm` presented his proof to `server` and `laptop`
-- **THEN** both count `vm` as a member node of `bluefin`, and prove Owen's groups for each ask from `vm` that carries his proof
+- **WHEN** Owen joined `vm` to `bluefin` with its admission, `vm` presented it to `server` and `laptop`, and Owen then signed in on `vm`
+- **THEN** both count `vm` as a member node of `bluefin` from its admission, and prove Owen's groups for each ask from `vm` that carries his proof
+
+#### Scenario: Another node's admission
+
+- **WHEN** `stray` presents `vm`'s admission in an envelope signed with `stray`'s own key
+- **THEN** `server` does not count `stray` as a member node: the admission names another key
+
+#### Scenario: Another node's name
+
+- **WHEN** the hub gives `stray`, a member node of `bluefin`, the name `server`, and `vm` gets an envelope from `server` with the admission and the signature of `stray`
+- **THEN** `vm` does not count it as `server`: the organisation admitted that key under the name `stray`
+
+#### Scenario: An admission of another organisation of the same name
+
+- **WHEN** `stray` presents to `server` an admission to Eve's organisation named `bluefin`
+- **THEN** it does not verify under the key `server` pinned for `bluefin`, and `server` does not count `stray` as a member node
+
+#### Scenario: A removed node keeps asking
+
+- **WHEN** `server` holds an entry that names `stray`'s key as removed, and `stray` asks it in Sam's name with a valid proof of Sam
+- **THEN** `server` refuses the ask, whatever proof it carries
+
+#### Scenario: A proof from a node that is no member node
+
+- **WHEN** `stray`, which holds no admission to `bluefin`, asks `server` in Sam's name with a valid proof of Sam
+- **THEN** `server` refuses the ask
 
 #### Scenario: After signing out
 
@@ -565,7 +717,7 @@ asks. In an organisation it holds no pin for, a node SHALL prove nothing.
 
 #### Scenario: A phished sign-in proves one person
 
-- **WHEN** Sam signed in on `stray`, and `stray` then asks `server` once in Sam's name and once in Mira's
+- **WHEN** Sam signed in on `stray`, a member node of `bluefin`, and `stray` then asks `server` once in Sam's name and once in Mira's
 - **THEN** `server` proves Sam's groups for the first ask and nothing for the second
 
 #### Scenario: A member in no group
@@ -573,7 +725,7 @@ asks. In an organisation it holds no pin for, a node SHALL prove nothing.
 - **WHEN** Owen's rule on `server` lets `bluefin:mira@bluefin.example` watch his session, and Mira asks from `laptop` with a proof that names no group
 - **THEN** `server` proves Mira a member and lets her watch while that proof is valid, and refuses her once it ended
 
-#### Scenario: A lapsed node
+#### Scenario: A sign-in ends and the node stays a member
 
 - **WHEN** every sign-in on `vm` in `bluefin` has ended
-- **THEN** `server` no longer counts `vm` as a member node, and refuses its asks in Bluefin's name until somebody signs in on `vm` again
+- **THEN** `server` still counts `vm` as a member node, and proves nobody of Bluefin on its asks until somebody signs in on `vm` again
