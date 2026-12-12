@@ -621,6 +621,10 @@ describe('the running link: introductions, deadlines, answers, the operators tol
   test('a member node that lost its table: server\'s state.json starts empty, laptop\'s ask is answered `not a member`, laptop introduces itself again, and the next ask is heard', async () => {
     const w = await world();
     allow(w.server, 'nodes:bluefin call tool:notes');
+    // server keeps the key and hands laptop its entry too: the answer to that would put laptop's row back by itself.
+    const of = (from: string, method: string) => w.m.sent.filter((x) => x.from === from && opened(x, from === 'server' ? w.server.n : w.laptop.n, from === 'server' ? w.laptop.n : w.server.n).method === method).length;
+    await until(() => of('server', 'do') > 0 && of('laptop', 'done') === of('server', 'do'), "laptop answered server's introductions");
+    await new Promise((r) => setTimeout(r, 20));
     w.server.store.setLinkNodes({});
     assert.deepEqual(await w.laptop.link.send('server', { act: 'call', on: 'tool:server/notes' }, { person: OWEN }), { ended: 'refused: not a member' });
     await until(() => Object.hasOwn(w.server.store.linkNodes(), 'laptop'), 'server counts laptop again');

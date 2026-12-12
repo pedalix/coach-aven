@@ -87,12 +87,14 @@ All sit in the installation directory, beside `state.json`. `orgs.json` is
 newest entry the node holds (D17), the start of the node's stay (`at`, which block 3 reads) and the node's own
 admission. The command line writes it at create, join and leave; the bot writes it when the web chat joins or
 creates, and when it keeps a newer entry, reading the file again just before; each write is a temporary file and a
-rename, as `src/state.ts` does. The bot reads it at start, at `/aven reload` and when the command line says it
-changed. `org-keys/<name>.json` (file 0600) exists only on the node that created the organisation: the private key
+rename, as `src/state.ts` does. The bot reads it at start, at `/aven reload`, when the command line says it
+changed, and once a minute, for the word that did not reach it: a removal must not wait for the next start. `org-keys/<name>.json` (file 0600) exists only on the node that created the organisation: the private key
 and the admissions made with it, which `admit` reads to give an admission again and to refuse a name admitted with
-another key, and `remove` reads to find a node's key. None of them is in the ops overlay and `deploy.sh export`
+another key or a key admitted under another name, and `remove` reads to find a node's key. None of them is in the ops overlay and `deploy.sh export`
 carries none: a pin holds an admission for this node's key, which is true of no other box, so a node rebuilt from its
-ops repository joins again; and backing up the organisation's key is its operator's matter (D15).
+ops repository joins again; and backing up the organisation's key is its operator's matter (D15). A sign-in's file
+keeps its end and the `signInHours` that end was counted with; whoever reads it counts the end by the entry in force, as
+the other nodes do.
 Each sign-in is one file, `signins/<org>/<digest>.json` (directory 0700, file 0600, written by temporary file and
 rename as `src/state.ts` does), the digest taken over where it was made and for whom: the command line and the
 proven e-mail, or a chat identity. One file per sign-in means the command line and the bot never write the same
@@ -182,7 +184,8 @@ the organisations again), or in its web chat (D14); `admit`, `remove` and `provi
 is kept (D15). Create: make the key, write the key file, sign the first entry, admit the node itself, and pin as join
 does. Join: verify the admission, show the entry and the organisation's id, and write the pin last, with the time and
 the admission; no network takes part (D16). The pin is the commit point: a stop before it leaves no context. Joining
-again under the pinned key takes the entry when it is newer and keeps the rest; under another key it is refused.
+again under the pinned key takes the entry when it is newer, and the admission when the one held names a name or key the
+node has no more, and keeps the rest; under another key it is refused.
 Leave, which only the node's own operator starts, with `aven org leave <organisation>`: delete the sign-ins, then the
 pin; a stop between the two leaves a context nobody is signed in to, and leaving again completes. Where the key is
 kept, leave is refused while another node is admitted and not removed, since nobody could then admit or remove; with
@@ -275,7 +278,15 @@ that key as removed. Comparing the name too means that the organisation, not the
 inside it. No provider, no hub and no clock take part. Signatures are Ed25519 through `node:crypto`, as the envelopes'
 are (`src/messaging/seal.ts`); the key, the entry's signature and the admission, with their verifiers, are one pure
 module, `src/org/admission.ts`. Losing the key file freezes the organisation: the members go on, and nobody can admit,
-remove or change the entry. Backing it up is the operator's matter, and the design does not copy the key between nodes.
+remove or change the entry. Backing it up, with `orgs.json`, is the operator's matter, and the design does not copy the
+key between nodes. Put back on a new machine, the two files are enough: that machine removes its old key, admits its new
+one and joins, as any node whose key changed. *Rejected:* the entry in the key file too, so that one file is the whole
+backup: two copies of the newest entry that could differ, and a verb to restore from one.
+
+A key keeps the name it was first admitted under. An admission does not end, so a key admitted under a second name stands
+under both: where the first name has gone to another machine since, one name would be two keys, and `remove` by name would
+take out either. A machine that takes another name takes a new key with it. That is also what lets the model call a node
+by one name.
 
 A person is separate and optional. The entry may name a provider; where it does, a person signs in on a node as D1,
 D2, D2a, D5, D9 and D13 say, and a rule that names a person or a group needs that proof on the ask, which counts only
@@ -438,8 +449,7 @@ sign-in is one value, where D2a tells a first token from a renewed one.
   rotates about every 14 days (OpenPubkey's FAQ), others more rarely. → The notice to the node's operators says why.
 - **A node key rotation** (`orch hub keygen --rotate`) ends every proof of that node, and changes its code, so its
   admission no longer names its key. → Documented beside the rotation: the old key removed, the new code admitted, and
-  the node leaving and joining again with the new admission, since a join under the pinned key changes the entry
-  alone; other nodes let the name's old key go once every organisation they counted it in has removed it (block 4).
+  the node joining with the new admission, which takes the place of the one it held; other nodes let the name's old key go once every organisation they counted it in has removed it (block 4).
 - **Another issuer or client signs everybody out** (D17). → The docs say so; the admissions and the rules stay.
 - **A rebuilt box joins again.** Pins, sign-ins, the node's key and the organisation's key are not in the export (D4).
   → As after a node key rotation: per organisation the old key removed and the new code admitted where the key is

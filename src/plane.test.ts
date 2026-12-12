@@ -9,14 +9,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from './control.js';
 import { configFingerprint } from './inventory.js';
+import { log } from './log.js';
 import { historyPath } from './paths.js';
 import { linkSealed } from './messaging/link.js';
 import type { ProofOf } from './messaging/nodelink.js';
 import { generateKeyFile, type KeyFile } from './messaging/seal.js';
 import { codeOf, tokenOf } from './org/admission.js';
-import type { Context } from './org/orgs.js';
+import { admit, create as createOrg, remove, type Context } from './org/orgs.js';
 import { createOrgWeb } from './org/webjoin.js';
-import { UNKNOWN_REQUEST, asTheMachinesUser, createPlane, organisationsOf, type PlaneSurface } from './plane.js';
+import { RENEW_EVERY_MS, UNKNOWN_REQUEST, asTheMachinesUser, createPlane, organisationsOf, type PlaneSurface } from './plane.js';
 import { parseRegistry, type RegistryRef } from './projects.js';
 import { formatRule, parseRule } from './rules.js';
 import { Store } from './state.js';
@@ -222,6 +223,54 @@ test('the listing follows a join from the chat, without a restart; a removal in 
     } finally {
       plane.stop();
     }
+  } finally {
+    n.done();
+  }
+});
+
+test('Scenario: A bot that missed the word — the command line changed orgs.json and nobody told the running bot: within a minute it holds what the file says and tells the hub; a file that does not read is said once and changes nothing', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const n = node({ rules: true, orgs: true });
+  try {
+    const plane = (await n.make())!;
+    try {
+      let listed = 0;
+      plane.link.attach({ keys: n.keys, peers: () => ({}), transport: { sendWire: async () => ({ routed: true }) as never, presence: () => ({ online: [] }) as never, refreshListing: () => void listed++ } });
+      t.mock.timers.tick(RENEW_EVERY_MS);
+      assert.deepEqual([plane.contexts().map((c) => c.name), listed], [['bluefin'], 0], 'nothing changed, nothing read into force');
+      const me = { name: 'server', key: n.keys.signing.public };
+      const there = { dir: n.dir, me, rules: true, log: { info: () => {}, warn: () => {} } };
+      assert.ok(createOrg('harbor', there).ok);
+      const vm = { name: 'vm', key: generateKeyFile().signing.public };
+      assert.ok(admit('harbor', codeOf(vm), there).ok);
+      assert.deepEqual(plane.contexts().map((c) => c.name), ['bluefin']);
+      t.mock.timers.tick(RENEW_EVERY_MS);
+      assert.deepEqual([plane.contexts().map((c) => c.name), listed], [['bluefin', 'harbor'], 1]);
+      assert.ok(remove('harbor', 'vm', there).ok);
+      t.mock.timers.tick(RENEW_EVERY_MS);
+      assert.deepEqual(plane.contexts().find((c) => c.name === 'harbor')!.entry.removed, [vm.key]);
+
+      writeFileSync(join(n.dir, 'orgs.json'), '{');
+      const errors = t.mock.method(log, 'error', () => {});
+      t.mock.timers.tick(RENEW_EVERY_MS);
+      t.mock.timers.tick(RENEW_EVERY_MS);
+      assert.deepEqual(errors.mock.calls.map((c) => /not a valid orgs\.json/.test(String(c.arguments[0]))), [true]);
+      assert.deepEqual(plane.contexts().map((c) => c.name), ['bluefin', 'harbor']);
+    } finally {
+      plane.stop();
+    }
+  } finally {
+    n.done();
+  }
+});
+
+test('Scenario: A node that does not know yet — its key changed since it was admitted: the log says at start that no other node counts it, and the way back', async (t) => {
+  const n = node({ rules: true, orgs: true });
+  try {
+    writeFileSync(join(n.dir, 'hub-key.json'), JSON.stringify(generateKeyFile()), { mode: 0o600 });
+    const warnings = t.mock.method(log, 'warn', () => {});
+    (await n.make())!.stop();
+    assert.match(warnings.mock.calls.map((c) => c.arguments[0]).join('\n'), /bluefin admitted this node as server with the key \S+, and it is server with the key \S+ now: no other node of bluefin counts it\. On the node that keeps the key of bluefin, `aven org remove bluefin server`/);
   } finally {
     n.done();
   }

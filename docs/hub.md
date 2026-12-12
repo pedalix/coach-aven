@@ -261,7 +261,8 @@ key a name has.
   and the organisations it was admitted to. Nothing about people: who asked is the ask's proof's, for that ask alone.
 - **A name keeps its first key.** A hub that later lists another key under that name is not heard, and the node's
   operators are told once (``The hub lists `server` with another key than the one it proved itself with here``). A machine
-  set up again has a new key: its organisation's operator removes the old key and admits the new one. Only a pin in
+  set up again has a new key: its organisation's operator removes the old key and admits the new one
+  ([A node of an organisation](#rotating-keys)). Only a pin in
   `hub.peers.json` replaces the key of a name that really changed hands.
 - **The allow list.** After its pins, a node in an organisation names the member nodes it counted, then the other
   nodes listed there: 1000 names at most, the newest listed left out first. A changed list goes at most once a minute.
@@ -435,11 +436,17 @@ organisation both hold.
      `notAfter`.
   3. Add the new pair to the peers' `hub.peers.json` next to the old one, again with a `notAfter`.
   4. Remove the old entries after the grace period.
+- **A node of an organisation**, after its key changed (a rotation, or the machine set up again) and the hub lets it in
+  under its name (see the other points): on the node that keeps
+  the organisation's key `aven org remove bluefin vm`, then `aven org admit bluefin <vm's new code>`; on `vm` `aven org
+  join <admission>`. Until then no other node counts it, which `aven status` and the bot's log say on `vm`. Its rules
+  stay; whoever was signed in there signs in again. The node that keeps the key does the same three steps on itself.
 - **A claimed name** is bound to one key. Rotating it needs key succession, which is not built yet. Until
   then the hub's operator can reserve the name for the new key, or the installation takes a new name and
   its peers re-pin it.
 - **Changing an installation's name** makes its old domain foreign: marks that name it stay, and its open
-  tasks fail. Change it only with no open tasks (`/aven asks`).
+  tasks fail. Change it only with no open tasks (`/aven asks`). In an organisation a key keeps the name it was admitted
+  under, so rotate the key with the name, and then admit the node as above.
 
 ## Moving to protocol version 2
 

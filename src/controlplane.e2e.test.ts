@@ -101,7 +101,7 @@ const quoted = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 type Told = { running: boolean };
 const BOT = /^The running bot read the organisations again: it holds /m;
-const NO_BOT = /^No bot runs here: it reads the organisations when it starts\.$/m;
+const NO_BOT = /^No running bot answered: one that runs reads the organisations within a minute, one that does not when it starts\.$/m;
 /** A command on the node's command line that must succeed, and, where it changed something, say what the node's bot did: read the organisations again, or that none runs yet. */
 async function ran(w: Pick<World, 'logs'>, n: Pick<Installed, 'env'>, args: string[], o: Told): Promise<Ran> {
   const r = await avenOrg(n, args, p, { running: o.running, log: (l) => void w.logs.push(l) });

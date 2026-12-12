@@ -224,7 +224,8 @@ Last run, on 2026-12-12, with Quint 0.35.0:
 - **Coarse.** What the specifications say and the model does not:
   - Cryptography is one fact per ask ("the node it names sent it"), and one per entry and admission
     ("this key signed it"). A node is one name: that a name keeps the key it was first proved with,
-    whatever the hub lists later, is block 4's; that an admission names a key beside the name, block 2's.
+    whatever the hub lists later, is block 4's; that an admission names a key beside the name, and a key
+    keeps the name it was admitted under, block 2's.
   - Time is whole hours: a rule taken back during an hour counts as usable for that hour.
   - A sign-in is one fact, not a token and a signature, and every node sees it at once: how its
     proof travels with an ask, that it is a fresh authentication, and that a renewal keeps the

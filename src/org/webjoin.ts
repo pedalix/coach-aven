@@ -15,7 +15,7 @@ import { codeOf, type NodeCode } from './admission.js';
 import { outcomeText, standsAgainst, whoText, type OrgChat } from './chat.js';
 import { hasProvider } from './entry.js';
 import type { Outcome } from './node.js';
-import { admit, create, entryRows, join, offered, orgKeyPath, orgStatus, remove, type NodeDeps } from './orgs.js';
+import { admit, create, entryRows, join, offered, orgKeyPath, orgsPath, orgStatus, remove, type NodeDeps } from './orgs.js';
 
 /** What the person sees next. `why`: what stood against the step just taken, or what came of it, over the same form. */
 export type OrgDialog =
@@ -70,6 +70,12 @@ export interface OrgWebDeps {
   log?: Pick<typeof defaultLog, 'info' | 'warn'>;
 }
 
+/** A sign-in begun here: its address, and its end once it came. In the map only with one of the two. */
+interface Begun {
+  url?: string;
+  outcome?: Outcome;
+}
+
 export const ONLY_OPERATORS = 'Only an operator of this node does that: one of the people its settings name (`WEB_OPERATORS`).';
 export const NO_CODE =
   "This node has no name and key of its own yet. `aven org join` at its command line makes them and prints its code; `--hub <url> --name <name>` beside it puts the node on a hub.";
@@ -80,7 +86,7 @@ export function createOrgWeb(d: OrgWebDeps): OrgWeb {
   const files = { dir: d.dir, now, log };
   const o = { tz: d.tz, cmd: d.cmd };
   // The sign-ins begun here that nobody read the end of yet, by whom and where: gone with a restart, as they are.
-  const begun = new Map<string, { url?: string; outcome?: Outcome }>();
+  const begun = new Map<string, Begun>();
 
   const said = (title: string, text: string, changed = false): OrgDialog => ({ kind: 'said', title, text, ...(changed ? { changed: true as const } : {}) });
   const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
@@ -90,7 +96,7 @@ export function createOrgWeb(d: OrgWebDeps): OrgWeb {
   function nodesDialog(org: string, why?: string): OrgDialog {
     const s = orgStatus(files).find((x) => x.name === org);
     if (!s?.nodes) return said(`Nodes of ${org}`, `This node does not keep the key of \`${org}\`: its nodes are admitted and removed on the node where it was created.`);
-    const nodes = s.nodes.filter((n) => !n.removed).map((n) => ({ name: n.name, key: n.key, own: n.key === s.admission.key }));
+    const nodes = s.nodes.filter((n) => !n.removed).map((n) => ({ name: n.name, key: n.key, own: n.key === d.me()?.key }));
     return { kind: 'nodes', node: d.chat.node, org, id: s.id, nodes, ...(why ? { why } : {}) };
   }
 
@@ -106,20 +112,20 @@ export function createOrgWeb(d: OrgWebDeps): OrgWeb {
       if (!r.ok) return addDialog(me, r.why);
       log.info(`organisations: ${by} created ${org} in the web chat`);
       await d.changed();
-      return said(`${org} exists`, `\`${me.name}\` is the first node of \`${org}\` and keeps its key, in \`${orgKeyPath(d.dir, org)}\` and nowhere else: back that file up. Without it nobody can admit or remove a node.\n\n*Nodes* beside its name admits the next one. \`aven org provider ${org}\` at this node's command line names where its people sign in.${meets()}`, true);
+      return said(`${org} exists`, `\`${me.name}\` is the first node of \`${org}\` and keeps its key, in \`${orgKeyPath(d.dir, org)}\` and nowhere else: back that file up, with \`${orgsPath(d.dir)}\`. Without it nobody can admit or remove a node.\n\n*Nodes* beside its name admits the next one. \`aven org provider ${org}\` at this node's command line names where its people sign in.${meets()}`, true);
     }
     if (step === 'join' || step === 'confirm') {
       const admission = str(v.admission);
       const offer = offered(admission, deps);
       if (!offer.ok) return addDialog(me, offer.why);
       const { name } = offer.entry;
-      if (offer.does === 'nothing') return said(name, `\`${me.name}\` is in \`${name}\` already, and its entry is as new as this one: nothing to do.`);
+      if (offer.does === 'nothing') return said(name, `\`${me.name}\` is in \`${name}\` already, with this admission and an entry as new as this one: nothing to do.`);
       if (step === 'join' && offer.does === 'join') return { kind: 'confirm', node: me.name, org: name, admission, rows: entryRows(offer.entry) };
       const r = join(admission, deps);
       if (!r.ok) return addDialog(me, r.why);
       log.info(`organisations: ${by} joined ${name} in the web chat`);
       await d.changed();
-      if (r.did !== 'join') return said(name, `\`${me.name}\` is in \`${name}\` already: it took the newer entry (number ${r.context.entry.number}).`, true);
+      if (r.did !== 'join') return said(name, `\`${me.name}\` is in \`${name}\` already: it took this admission (entry ${r.context.entry.number}) and kept its rules there.`, true);
       return said(`Joined ${name}`, `\`${me.name}\` is in \`${name}\` now. A project of this node belongs to it once its registry entry says \`"organisation": "${name}"\`.${hasProvider(r.context.entry) ? ' Nobody is signed in there yet: *Sign in* is beside its name.' : ''}${meets()}`, true);
     }
     if (step === 'admit') {
@@ -131,7 +137,7 @@ export function createOrgWeb(d: OrgWebDeps): OrgWeb {
       return { kind: 'admitted', org, id: orgStatus(files).find((x) => x.name === org)!.id, node: r.node, token: r.token, again: r.again };
     }
     const node = str(v.node);
-    const r = remove(org, node, files);
+    const r = remove(org, node, deps);
     if (!r.ok) return nodesDialog(org, r.why);
     log.info(`organisations: ${by} removed ${node} from ${org} in the web chat`);
     await d.changed();
@@ -144,8 +150,7 @@ export function createOrgWeb(d: OrgWebDeps): OrgWeb {
     const no = standsAgainst(org, forWho, d.chat);
     if (no) return said('Sign in', no);
     const key = `${forWho} ${org}`;
-    const mine: { url?: string; outcome?: Outcome } = {};
-    begun.set(key, mine);
+    const mine: Begun = {};
     await new Promise<void>((shown) => {
       void d.chat
         .signIn(org, forWho, (url) => {
@@ -154,10 +159,13 @@ export function createOrgWeb(d: OrgWebDeps): OrgWeb {
         })
         .catch((e): Outcome => ({ ok: false, why: `The sign-in to ${org} failed: ${e instanceof Error ? e.message : String(e)}.` }))
         .then((r) => {
+          // Pressed twice and ended by the first address: the one that waits now has ended with it.
+          if (r.ok) Object.assign(begun.get(key) ?? {}, { outcome: r });
           mine.outcome = r;
           shown();
         });
     });
+    begun.set(key, mine);
     return signedInStep(org, person, true);
   }
 

@@ -98,8 +98,8 @@ the key under the name (`organisation`). It SHALL refuse a name the node already
 
 `aven org admit <organisation> <code>` SHALL show the name and the key that the code names and print
 that node's admission (`organisation`), and SHALL work only on the node that keeps that organisation's
-key. It SHALL refuse a name already admitted with another key, and print the admission again for a code
-admitted before. Where the entry names the key as removed, it SHALL first write the next entry without
+key. It SHALL refuse a name already admitted with another key and a key already admitted under another
+name, and print the admission again for a code admitted before. Where the entry names the key as removed, it SHALL first write the next entry without
 it.
 
 #### Scenario: Admitting a new node
@@ -356,7 +356,7 @@ SHALL still hold the organisation, and its admission and its listing there SHALL
 
 Every `aven org` verb, `aven login` and `aven logout` SHALL work whether or not the node's bot runs. A bot that runs
 SHALL be told to read the node's organisations again, and SHALL then list itself or withdraw its listing without a
-restart. A bot that does not run SHALL read them when it starts.
+restart. One the word did not reach SHALL read them within a minute, and one that does not run when it starts.
 
 #### Scenario: Before the first start
 
@@ -364,6 +364,11 @@ restart. A bot that does not run SHALL read them when it starts.
   ran, then `aven org join` with the admission made for the code it printed, and then `aven start`
 - **THEN** the join is complete before the bot starts, and the bot lists `vm` under Bluefin's id at its first
   connection
+
+#### Scenario: A bot that missed the word
+
+- **WHEN** Mira runs `aven org remove bluefin vm` on `server` while its bot is busy with another request of the command line
+- **THEN** the command says that no running bot answered, and within a minute the bot holds the entry that names `vm`'s key as removed and refuses `vm`
 
 #### Scenario: A browser on another machine, the bot running
 

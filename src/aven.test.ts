@@ -24,7 +24,7 @@ import { NOT_RUNNING, request, serve, serveAsks, type Answered } from './control
 import { startFakeProvider, type FakeIdp } from './fixtures/org/fakeprovider.js';
 import type { HubSocket } from './messaging/hubclient.js';
 import { KEY_FILE } from './messaging/join.js';
-import { verifyChallenge, type KeyFile } from './messaging/seal.js';
+import { generateKeyFile, verifyChallenge, type KeyFile } from './messaging/seal.js';
 import { loopback, NOTICE_BEFORE_MS, signInDigest, SIGNIN_WAIT_MS, signInsOf } from './org/node.js';
 import { orgKeyPath, orgsPath, readContexts, signinsDir, takeEntry, type Context } from './org/orgs.js';
 import { registerRulesCommands } from './rulescli.js';
@@ -339,7 +339,7 @@ describe('`aven org create` makes an organisation (tasks 10.1, 10.2)', () => {
     assert.equal(c.id, c.entry.key);
     assert.ok(r.out.includes(`The organisation bluefin exists. This node, laptop, is its first node and keeps its key.\n`), r.out);
     for (const line of ['  organisation       bluefin', '  people             none: it names no identity provider, so its rules name its nodes', `  id                 ${c.id}`]) assert.ok(r.out.includes(`${line}\n`), line);
-    assert.ok(r.out.includes(`Its key is in ${pathJoin(laptop.dir, 'org-keys', 'bluefin.json')}, and nowhere else: back that file up. Without it nobody can admit or remove a node of bluefin.\n`), r.out);
+    assert.ok(r.out.includes(`Its key is in ${pathJoin(laptop.dir, 'org-keys', 'bluefin.json')}, and nowhere else: back that file up, with ${pathJoin(laptop.dir, 'orgs.json')}. Without it nobody can admit or remove a node of bluefin.\n`), r.out);
     assert.ok(r.out.includes('To add a node: `aven org join` there prints its code, and `aven org admit bluefin <code>` here its admission.\n'), r.out);
     assert.ok(!r.out.includes('listed on no hub') && !r.out.includes('on no hub'), 'it is on a hub');
     assert.equal(mode(orgKeyPath(laptop.dir, 'bluefin')), 0o600);
@@ -347,7 +347,7 @@ describe('`aven org create` makes an organisation (tasks 10.1, 10.2)', () => {
     assert.equal(mode(orgsPath(laptop.dir)), 0o600);
     assert.deepEqual(files(laptop.dir), ['.env', KEY_FILE, 'org-keys/bluefin.json', 'orgs.json']);
     assert.deepEqual(r.asked, [{ op: CONTEXTS_OP }], 'a running bot is told');
-    assert.ok(r.out.endsWith('No bot runs here: it reads the organisations when it starts.\n'));
+    assert.ok(r.out.endsWith('No running bot answered: one that runs reads the organisations within a minute, one that does not when it starts.\n'));
   });
 
   test('Scenario: No hub at all — without --hub and without hub settings the node keeps its key and its name, and says that no other node finds it', async () => {
@@ -456,7 +456,7 @@ describe('`aven org create` makes an organisation (tasks 10.1, 10.2)', () => {
     writeFileSync(orgKeyPath(laptop.dir, 'bluefin'), 'the only copy');
     const r = await laptop.aven(['org', 'create', 'bluefin', '--hub', HUB]);
     assert.equal(r.status, 1);
-    assert.match(r.err, /holds the key of an organisation bluefin that this node does not hold any more: move it away first, it may be the only copy\.\n$/);
+    assert.match(r.err, /holds the key of an organisation bluefin, and orgs\.json does not hold bluefin\. If the key came from a backup, put back the orgs\.json saved with it; otherwise move the key away first: it may be the only copy\.\n$/);
     assert.deepEqual(hub.dialled, []);
     assert.equal(readFileSync(orgKeyPath(laptop.dir, 'bluefin'), 'utf8'), 'the only copy');
     assert.deepEqual(files(laptop.dir), ['org-keys/bluefin.json']);
@@ -610,7 +610,7 @@ describe('`aven org join <admission>` joins with an admission (tasks 10.1, 10.2)
     const before = contents(vm.dir);
     const r = await vm.aven(['org', 'join', token]);
     assert.equal(r.status, 0, r.err);
-    assert.equal(r.out, 'This node holds bluefin already, and its entry is as new as this one: nothing to do.\n');
+    assert.equal(r.out, 'This node holds bluefin already, with this admission and an entry as new as this one: nothing to do.\n');
     assert.deepEqual([r.confirms, r.asked], [[], []]);
     assert.deepEqual(contents(vm.dir), before);
   });
@@ -682,7 +682,7 @@ describe('`aven org join <admission>` joins with an admission (tasks 10.1, 10.2)
     assert.deepEqual(r.confirms, []);
   });
 
-  test('Scenario: Back after a removal — the admission made again carries a newer entry: the node says it took it and kept its rules and sign-ins, asks nothing, and tells the bot', async () => {
+  test('Scenario: Back after a removal — the admission made again carries a newer entry: the node says it took it and kept its rules, asks nothing, and tells the bot', async () => {
     const laptop = await created();
     const { m: vm } = await enrolled(laptop, 'vm');
     const at = contextOf(vm.dir).at;
@@ -691,7 +691,7 @@ describe('`aven org join <admission>` joins with an admission (tasks 10.1, 10.2)
     const token = await tokenFor(laptop, vm); // vm's key is among the removed: the next entry lifts it
     const r = await vm.aven(['org', 'join', token]);
     assert.equal(r.status, 0, r.err);
-    assert.equal(r.out, 'This node holds bluefin already: it took the newer entry (number 4), and kept its rules and sign-ins there.\nNo bot runs here: it reads the organisations when it starts.\n');
+    assert.equal(r.out, 'This node holds bluefin already: it took this admission (entry 4) and kept its rules there.\nNo running bot answered: one that runs reads the organisations within a minute, one that does not when it starts.\n');
     assert.deepEqual(r.confirms, [], 'it is the organisation it holds: nothing to confirm');
     assert.deepEqual(r.asked, [{ op: CONTEXTS_OP }]);
     assert.equal(contextOf(vm.dir).at, at);
@@ -766,7 +766,7 @@ describe('`aven org admit` admits a node by its code (task 10.3)', () => {
     const r = await laptop.aven(['org', 'admit', 'bluefin', code]);
     assert.equal(r.status, 0, r.err);
     assert.match(r.out, /^[A-Za-z0-9_-]+\n$/);
-    assert.ok(r.err.endsWith('No bot runs here: it reads the organisations when it starts.\n'), r.err);
+    assert.ok(r.err.endsWith('No running bot answered: one that runs reads the organisations within a minute, one that does not when it starts.\n'), r.err);
     assert.deepEqual(r.asked, [{ op: CONTEXTS_OP }]);
     assert.deepEqual(contextOf(laptop.dir).entry.removed, []);
     assert.equal(contextOf(laptop.dir).entry.number, 3);
@@ -789,7 +789,7 @@ describe('`aven org remove` removes a node (task 10.3)', () => {
     await enrolled(laptop, 'vm');
     const r = await laptop.aven(['org', 'remove', 'bluefin', 'stray']);
     assert.equal(r.status, 0, r.err);
-    assert.equal(r.out, `stray is removed from bluefin (its key ${keyFileOf(stray).signing.public}): the nodes of bluefin that are online refuse it from now on, the others from when they next meet this node.\nNo bot runs here: it reads the organisations when it starts.\n`);
+    assert.equal(r.out, `stray is removed from bluefin (its key ${keyFileOf(stray).signing.public}): the nodes of bluefin that are online refuse it from now on, the others from when they next meet this node.\nNo running bot answered: one that runs reads the organisations within a minute, one that does not when it starts.\n`);
     assert.deepEqual(contextOf(laptop.dir).entry.removed, [keyFileOf(stray).signing.public]);
     assert.equal(contextOf(laptop.dir).entry.number, 2);
     assert.deepEqual(r.asked, [{ op: CONTEXTS_OP }]);
@@ -928,7 +928,7 @@ describe('`aven org leave` takes the node out of an organisation (task 10.4)', (
     writeFileSync(pathJoin(signinsDir(vm.dir, 'bluefin'), 'owen.json'), '{}');
     const r = await vm.aven(['org', 'leave', 'bluefin']);
     assert.equal(r.status, 0, r.err);
-    assert.equal(r.out, 'This node left bluefin: its sign-ins there are deleted, and its rules that name bluefin count no more. The other nodes still count it until it is removed there.\nNo bot runs here: it reads the organisations when it starts.\n');
+    assert.equal(r.out, 'This node left bluefin: its sign-ins there are deleted, and its rules that name bluefin count no more. The other nodes still count it until it is removed there.\nNo running bot answered: one that runs reads the organisations within a minute, one that does not when it starts.\n');
     assert.deepEqual([r.confirms, r.asked], [[], [{ op: CONTEXTS_OP }]]);
     assert.deepEqual(held(vm.dir), []);
     assert.deepEqual(files(vm.dir), ['.env', KEY_FILE], 'no pin, no sign-in; the node\'s own key and name stay');
@@ -1182,6 +1182,22 @@ describe('`aven status` shows the node\'s organisations (tasks 1.5, 10.6)', () =
     const r = await vm.aven(['status']);
     assert.match(r.out, /\n {2}this node was removed; admitted \S+; entry 2\n/);
     assert.deepEqual(held(vm.dir), ['bluefin']);
+  });
+
+  test('Scenario: A node that does not know yet — vm\'s key rotated since bluefin admitted it: the status says that no other node counts it and which commands bring it back; they do, the node that keeps the key rotated too', async () => {
+    const { laptop, vm } = await withPeople();
+    for (const [m, name] of [[vm, 'vm'], [laptop, 'laptop']] as const) {
+      const old = keyFileOf(m).signing.public;
+      writeFileSync(pathJoin(m.dir, KEY_FILE), JSON.stringify(generateKeyFile()), { mode: 0o600 });
+      const before = await m.aven(['status']);
+      assert.ok(before.out.includes(`\n  bluefin admitted this node as ${name} with the key ${old}, and it is ${name} with the key ${keyFileOf(m).signing.public} now: no other node of bluefin counts it. On the node that keeps the key of bluefin, \`aven org remove bluefin ${name}\` and`), before.out);
+      ok(await laptop.aven(['org', 'remove', 'bluefin', name]));
+      const code = (await m.aven(['org', 'join'])).out.trim();
+      const token = (await laptop.aven(['org', 'admit', 'bluefin', code])).out.trim();
+      ok(await m.aven(['org', 'join', token]));
+      assert.equal(contextOf(m.dir).admission.key, keyFileOf(m).signing.public);
+      assert.doesNotMatch((await m.aven(['status'])).out, /admitted this node as/);
+    }
   });
 
   test('a provider named: the people signed in, each with where and until when, and `nobody is signed in here` otherwise; an ending sign-in reads `ending`', async () => {

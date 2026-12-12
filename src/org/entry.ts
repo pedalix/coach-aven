@@ -72,8 +72,9 @@ export const RULE_WORDS: Readonly<Record<string, string>> = {
 };
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
-// eslint-disable-next-line no-control-regex
-const plain = (x: unknown): x is string => typeof x === 'string' && x !== '' && !/[\u0000-\u001f\u007f]/.test(x);
+// What an operator reads before they compare the id: no character that ends a line, moves the cursor or turns the
+// direction of the text around it.
+const plain = (x: unknown): x is string => typeof x === 'string' && x !== '' && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(x);
 const quoted = (x: unknown): string => '`' + (typeof x === 'string' ? x : JSON.stringify(x)) + '`';
 
 const SIG_RE = /^[A-Za-z0-9_-]{86}$/;

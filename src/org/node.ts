@@ -71,8 +71,9 @@ export interface SignInFile {
   person: string;
   proof: Proof;
   refreshToken?: string;
-  /** When the proof ends (ms): its newest token's issue time and the entry's `signInHours`. */
+  /** When the proof ends (ms): its newest token's issue time and the entry's `signInHours`, which `hours` was then. */
   until: number;
+  hours: number;
   /** Its first token names no `auth_time`, so nothing ties a renewed one to it: it lasts until `until`, and the person read so at the sign-in. */
   once?: true;
   /** Why renewing ended (the provider refused, or its renewed token was not this sign-in's): it lapses at `until`. */
@@ -98,7 +99,11 @@ export const signInDigest = (forWho: string, person: string): string =>
 /** What a log line may name of a sign-in: a fingerprint of its first token, never the token. */
 export const fingerprintOf = (proof: Proof): string => createHash('sha256').update(proof.first).digest('hex').slice(0, 8);
 
-function readSignIns(dir: string, org: string): { file: string; s: SignInFile }[] {
+/**
+ * The sign-ins kept for `org`. With `hours`, the `signInHours` of the entry in force, each one's end is what every
+ * other node counts by that entry, also where the hours changed since the file was written: no file is rewritten for it.
+ */
+function readSignIns(dir: string, org: string, hours?: number): { file: string; s: SignInFile }[] {
   const d = signinsDir(dir, org);
   let names: string[];
   try {
@@ -111,7 +116,9 @@ function readSignIns(dir: string, org: string): { file: string; s: SignInFile }[
     const file = joinPath(d, n);
     try {
       const s = JSON.parse(readFileSync(file, 'utf8')) as SignInFile;
-      return s.v === 1 && typeof s.person === 'string' && typeof s.until === 'number' && isObject(s.proof) ? [{ file, s }] : [];
+      if (s.v !== 1 || typeof s.person !== 'string' || typeof s.until !== 'number' || !isObject(s.proof)) return [];
+      const was = typeof s.hours === 'number' ? s.hours : hours;
+      return [{ file, s: hours === undefined || was === undefined || was === hours ? s : { ...s, until: s.until + (hours - was) * H, hours } }];
     } catch {
       return []; // a file that does not parse proves nothing; the next sign-in of its person replaces it
     }
@@ -362,8 +369,8 @@ export async function begin(entry: ProvidedEntry, callback: Pick<Callback, 'uri'
   return { entry, url, state, redirectUri: callback.uri, until: c.now() + SIGNIN_WAIT_MS, verifier, salt, nonce, client };
 }
 
-/** A sign-in completed: the proof that verified as this node's, what it says, and the refresh token where the provider gave one. */
-export type Completed = { ok: true; proof: Proof; verified: Verified; refreshToken?: string } | { ok: false; why: string };
+/** A sign-in completed: the proof that verified as this node's, what it says, the `signInHours` its end was counted with, and the refresh token where the provider gave one. */
+export type Completed = { ok: true; proof: Proof; verified: Verified; hours: number; refreshToken?: string } | { ok: false; why: string };
 
 /** The proof verified under the entry and the node's own key, as any other node verifies it; `unreachable` when the provider's keys could not be read. */
 async function verifyOwn(proof: Proof, entry: ProvidedEntry, signingKey: string, c: Required<Deps>): Promise<Verdict & { unreachable?: true }> {
@@ -397,7 +404,7 @@ export async function complete(p: Pending, response: URLSearchParams, deps: Deps
   const proof: Proof = { v: 1, org: p.entry.key, salt: p.salt, first: tokens.idToken };
   const v = await verifyOwn(proof, p.entry, deps.signingKey, c);
   if (!v.ok) return no(v.why);
-  return { ok: true, proof, verified: v.proof, ...(tokens.refreshToken && v.proof.renewable ? { refreshToken: tokens.refreshToken } : {}) };
+  return { ok: true, proof, verified: v.proof, hours: p.entry.signInHours, ...(tokens.refreshToken && v.proof.renewable ? { refreshToken: tokens.refreshToken } : {}) };
 }
 
 /** Whom a sign-in is kept for, in words: the machine's user's is made at its command line or in its own chat (D13). */
@@ -411,7 +418,7 @@ const where = (forWho: string): string => (forWho === MACHINE ? 'on this machine
 export function keep(org: string, forWho: string, done: Extract<Completed, { ok: true }>, deps: Deps = {}): SignInFile {
   const c = resolved(deps);
   const s: SignInFile = {
-    v: 1, for: forWho, person: done.verified.person, proof: done.proof, until: done.verified.until,
+    v: 1, for: forWho, person: done.verified.person, proof: done.proof, until: done.verified.until, hours: done.hours,
     ...(done.refreshToken ? { refreshToken: done.refreshToken } : {}),
     ...(done.verified.renewable ? {} : { once: true }),
   };
@@ -516,7 +523,7 @@ export interface Carried {
 export function proofFor(ctx: Context, person: string | undefined, deps: Deps = {}): Carried | undefined {
   if (person === undefined) return undefined;
   const c = resolved(deps);
-  const s = readSignIns(c.dir, ctx.name).map((x) => x.s)
+  const s = readSignIns(c.dir, ctx.name, ctx.entry.signInHours).map((x) => x.s)
     .find((x) => x.until > c.now() && x.proof.org === ctx.id && (x.for === person || (x.for === MACHINE && x.person === person.toLowerCase())));
   return s && { proof: s.proof, person: s.person };
 }
@@ -536,7 +543,7 @@ export function commandLineSigner(ctx: Context, deps: Deps = {}): string | undef
 export function accountsOf(ctx: Context, forWho: string, deps: Deps = {}): { person: string; until: number }[] {
   const c = resolved(deps);
   const now = c.now();
-  return readSignIns(c.dir, ctx.name)
+  return readSignIns(c.dir, ctx.name, ctx.entry.signInHours)
     .map((x) => x.s)
     .filter((s) => s.for === forWho && s.until > now && s.proof.org === ctx.id)
     .map((s) => ({ person: s.person, until: s.until }))
@@ -562,7 +569,7 @@ export interface SignInStatus {
 export function signInsOf(org: string, deps: Deps = {}): SignInStatus[] {
   const c = resolved(deps);
   if (orgNameError(org)) return [];
-  return readSignIns(c.dir, org)
+  return readSignIns(c.dir, org, pinsIn(c.dir).get(org)?.entry.signInHours)
     .map(({ s }) => ({ for: s.for, person: s.person, until: s.until, renewing: !s.ended && !!s.refreshToken, ...(s.once ? { once: true as const } : {}), ...(s.ended ? { ended: s.ended } : {}), fingerprint: fingerprintOf(s.proof) }))
     .sort((a, b) => a.until - b.until);
 }
@@ -585,7 +592,7 @@ export async function renewSignIns(contexts: readonly Context[], deps: Deps & { 
   const c = resolved(deps);
   for (const ctx of contexts) {
     if (!hasProvider(ctx.entry)) continue;
-    for (const { file, s } of readSignIns(c.dir, ctx.name)) {
+    for (const { file, s } of readSignIns(c.dir, ctx.name, ctx.entry.signInHours)) {
       if (s.proof.org !== ctx.id) continue;
       try {
         await renewOne(ctx.entry, file, s, deps.signingKey, c);
@@ -618,7 +625,7 @@ async function renewOne(entry: ProvidedEntry, file: string, s: SignInFile, signi
       const v = await verifyOwn(proof, entry, signingKey, c);
       if (v.ok && v.proof.person === s.person) {
         const { tries: _t, retryAt: _r, told: _told, ...rest } = s;
-        next = { ...rest, proof, until: v.proof.until, ...(r.tokens.refreshToken ? { refreshToken: r.tokens.refreshToken } : {}) };
+        next = { ...rest, proof, until: v.proof.until, hours: entry.signInHours, ...(r.tokens.refreshToken ? { refreshToken: r.tokens.refreshToken } : {}) };
         c.log.info(`${who} renewed, until ${new Date(next.until).toISOString()}`);
       } else if (!v.ok && v.unreachable) unreachable = v.why;
       else {

@@ -28,7 +28,7 @@ import { create, join as joinOrg, leave, orgsPath, readContexts, setProvider, si
 import { commitment, noProvider, personBy, type KeysOf } from './proof.js';
 import {
   ABANDONED, EXPIRED, MACHINE, RETRY_MAX_MS, SIGNIN_PORT, SIGNIN_WAIT_MS, begin, commandLineSigner, complete, hubPage, loopback, machineUsers,
-  proofFor, renewSignIns, retryDelay, signIn, signInDigest, signInsOf, signOut, type HubPage, type Outcome, type Redirect, type SignInDeps,
+  accountsOf, proofFor, renewSignIns, retryDelay, signIn, signInDigest, signInsOf, signOut, type HubPage, type Outcome, type Redirect, type SignInDeps,
 } from './node.js';
 import { SIGNIN_STATE_RE, parseSignInAnswer, signInNode, type SignInAnswer } from '../messaging/protocol.js';
 
@@ -948,6 +948,39 @@ describe('renewal (task 5.4)', () => {
     assert.equal(idpBluefin.requests.token.length, asked, 'the provider the entry no longer names is not asked');
     assert.deepEqual(fileOf(laptop, 'bluefin', OWEN), before);
     assert.equal(fileOf(laptop, 'harbor', 'owen@harbor.example').until, T0 + 18 * H);
+  });
+
+  test('Scenario: The organisation shortens its sign-ins — 12 hours become 4: the sign-in ends at +4h by the node\'s own word too, and is renewed from +2h, not from +10h; 4 become 24: it lasts 24 hours from its newest token', async () => {
+    const idp = await ownProvider('/bluefin-hours');
+    try {
+      const vm = node('vm');
+      await joined(vm, idp, MIRA);
+      const until = (): number => signInsOf('bluefin', { dir: vm.dir, now })[0]!.until;
+      const hours = (number: number, signInHours: number): void => {
+        const { sig: _, ...entry } = ctxOf(vm, 'bluefin').entry;
+        assert.ok(takeEntry(signEntry({ ...entry, number, signInHours }, idp.org.key), { dir: vm.dir, log, now }));
+      };
+      assert.equal(until(), T0 + 12 * H);
+      const refreshes = (): number => idp.requests.token.filter((q) => q.get('grant_type') === 'refresh_token').length;
+      hours(5, 4);
+      assert.equal(until(), T0 + 4 * H);
+      assert.deepEqual(accountsOf(ctxOf(vm, 'bluefin'), MACHINE, { dir: vm.dir, now }), [{ person: MIRA, until: T0 + 4 * H }]);
+      t = T0 + 2 * H - MIN;
+      await renewSignIns([ctxOf(vm, 'bluefin')], deps(vm));
+      assert.equal(refreshes(), 0);
+      t = T0 + 2 * H;
+      await renewSignIns([ctxOf(vm, 'bluefin')], deps(vm));
+      assert.deepEqual([refreshes(), until()], [1, T0 + 6 * H]);
+      assert.deepEqual([fileOf(vm, 'bluefin', MIRA).until, fileOf(vm, 'bluefin', MIRA).hours], [T0 + 6 * H, 4]);
+      // Not renewed in time: at its end by the new hours it proves nobody, as every other node counts it.
+      t = T0 + 6 * H;
+      assert.equal(proofFor(ctxOf(vm, 'bluefin'), MIRA, { dir: vm.dir, now }), undefined);
+      hours(6, 24);
+      assert.equal(until(), T0 + 26 * H);
+      assert.ok(proofFor(ctxOf(vm, 'bluefin'), MIRA, { dir: vm.dir, now }));
+    } finally {
+      await idp.close();
+    }
   });
 
   test('a one-hour entry: renewed at each half hour, it tells nobody while the provider answers; refused, it tells once that an hour is left, then at the lapse', async () => {

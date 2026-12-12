@@ -969,7 +969,7 @@ node's own name and key. Which node may do what is in [`hub.md`](hub.md#aven-org
 On a machine without a key file `aven org` first writes one, `hub-key.json` or the file `HUB_KEY_PATH` names, and where
 `.env` has no `HUB_KEY_PATH` yet it adds that line: every admission and sign-in is bound to that key. With
 `--hub <url>`, `create` and `join` also claim the node's name at that hub and write `INSTALLATION_ID` and `HUB_URL`
-into `.env`. No running bot is needed; a running one reads the organisations again. `aven status` shows this node's
+into `.env`. No running bot is needed; a running one reads the organisations again, at once or within a minute. `aven status` shows this node's
 code and each organisation with its id, who is signed in, and, where its key is kept, every node admitted or removed.
 
 **The entry** is everything the organisation says about itself, signed with its key (here with a made-up key and
@@ -1012,11 +1012,17 @@ naming a provider later changes nothing for the nodes.
 pinned, the newest entry seen and this node's admission. `org-keys/<organisation>.json` (directory 0700, file 0600) is
 the organisation's private key with the admissions made with it, on the one node that created it. `signins/<org>/` holds
 one file per sign-in (directory 0700, file 0600). None of them is in the ops repository, and `deploy.sh` `export` and
-`import` carry none: they are true of this machine and its key only. A rebuilt box has a new key and is admitted again.
+`import` carry none: they are true of this machine and its key only. A rebuilt box has a new key and is
+[admitted again](hub.md#rotating-keys).
 
-> **Back up `org-keys/`.** No other node has a copy. Without the file the nodes go on as they are, and nobody can
-> admit or remove one, or change the provider, ever again. Whoever reads the file can do all three, so keep the copy
-> where you keep other private keys.
+> **On the node that keeps a key, back up `org-keys/` and `orgs.json`,** again after each admission. No other node has the
+> key. Without it the nodes go on as they are, and nobody can admit or remove one, or change the provider, ever again.
+> Whoever reads `org-keys/` can do all three, so keep the copy where you keep other private keys.
+>
+> **To restore,** put both back in the installation directory of the new machine. Its own key is new, so it
+> [admits itself again](hub.md#rotating-keys): `aven org remove bluefin laptop`, `aven org admit bluefin <its code>`,
+> `aven org join <admission>`. `orgs.json` is missing? That of any member node serves. Let the machine meet the other
+> nodes before it removes anybody: it takes the newest entry back from them.
 
 **Signing in.** A person signs in on a node that holds the organisation, where its entry names a provider: from any chat
 with `/aven login bluefin` (in the web chat also the **Sign in** button), or at the node's command line with `aven login

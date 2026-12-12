@@ -86,14 +86,14 @@ test('Scenario: A server without a browser — server shows its code, laptop adm
   assert.equal(pinsIn(server.dir).get('bluefin')!.key, id);
   assert.deepEqual([names(server), server.reads], [['bluefin'], 1], 'the bot read them again without a restart');
   assert.deepEqual(signInsOf('bluefin', { dir: server.dir, now }), []);
-  assert.match(of(await server.step('join', { admission: a.token }), 'said').text, /already, and its entry is as new as this one/);
+  assert.match(of(await server.step('join', { admission: a.token }), 'said').text, /already, with this admission and an entry as new as this one/);
 });
 
 test('Scenario: Creating an organisation in the chat — server makes Harbor\'s key and holds harbor with its own admission; the answer says which file to back up', async () => {
   const server = await node();
   const done = of(await server.step('create', { org: 'harbor' }), 'said');
   const keyFile = pathJoin(server.dir, 'org-keys', 'harbor.json');
-  assert.ok(done.text.includes(`\`${keyFile}\``) && /back that file up/.test(done.text));
+  assert.ok(done.text.includes(`\`${keyFile}\``) && done.text.includes(`back that file up, with \`${pathJoin(server.dir, 'orgs.json')}\``));
   assert.ok(existsSync(keyFile));
   const s = orgStatus({ dir: server.dir })[0]!;
   assert.deepEqual([s.name, s.admission.name, s.nodes?.map((n) => n.name)], ['harbor', 'server', ['server']]);
@@ -187,6 +187,25 @@ test('"Sign in" for the viewer, who need not be an operator: the address, not ye
   assert.deepEqual([offer('sam'), offer('owen')], [false, true]);
   assert.deepEqual(signInsOf('bluefin', { dir: server.dir, now }).map((s) => [s.for, s.person]), [['web:sam', 'sam@bluefin.example']]);
   assert.match(of(await server.step('signedin', { org: 'bluefin' }, 'sam'), 'said').text, /^You are `sam@bluefin\.example`/, 'read again on another page');
+});
+
+test('"Sign in" pressed twice: while the second starts the first address stands, and whichever address is completed, "I have signed in" says so', async () => {
+  let held: Promise<void> | undefined;
+  const server = await node({ holds: [idp.org], fetch: async (u, i) => (await held, idp.fetch(u as string, i)) });
+  const first = of(await server.step('signin', { org: 'bluefin' }, 'sam'), 'signIn');
+  let go!: () => void;
+  held = new Promise((r) => (go = r));
+  const pressed = server.step('signin', { org: 'bluefin' }, 'sam');
+  const between = of(await server.step('signedin', { org: 'bluefin' }, 'sam'), 'signIn');
+  assert.equal(between.url, first.url);
+  go();
+  held = undefined;
+  const second = of(await pressed, 'signIn');
+  assert.notEqual(second.url, first.url);
+  server.plane.signInAnswer(await atHubPage(idp, new URL(first.url)));
+  for (let i = 0; server.web.nav('sam').held[0]!.signIn && i < 100; i++) await new Promise((r) => setTimeout(r, 20));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(of(await server.step('signedin', { org: 'bluefin' }, 'sam'), 'said').text, /You are `sam@bluefin\.example` in `bluefin`/);
 });
 
 test('a sign-in the bot no longer waits for, and one that cannot start: a sentence each', async () => {

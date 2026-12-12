@@ -40,7 +40,7 @@ import { isMember, letGo, type NodeTable } from './messaging/nodes.js';
 import { codeOf } from './org/admission.js';
 import { hasProvider, providerFields, providerProblems, type OrgProvider } from './org/entry.js';
 import { loopback, MACHINE, NOTICE_BEFORE_MS, signIn, signInsOf, signOut, SIGNIN_PORT, type Redirect } from './org/node.js';
-import { admit, create, entryRows, join, leave, offered, orgKeyPath, orgStatus, remove, RULES_OFF, setProvider, uncreatable, type NodeDeps, type OrgDeps } from './org/orgs.js';
+import { admit, admittedAsAnother, create, entryRows, join, leave, offered, orgKeyPath, orgsPath, orgStatus, remove, RULES_OFF, setProvider, uncreatable, type NodeDeps, type OrgDeps } from './org/orgs.js';
 import { installDir, statePath } from './paths.js';
 import type { Plane } from './plane.js';
 
@@ -140,7 +140,7 @@ async function tellBot(d: AvenDeps): Promise<void> {
     const a = r.answer as ContextsAnswer | undefined;
     if (a?.ok) d.out(`The running bot read the organisations again: ${a.text}.\n`);
     else d.err(`The running bot did not read the organisations again: ${a?.text ?? 'it gave no answer'}.\n`);
-  } else if (r.why === NOT_RUNNING) d.out('No bot runs here: it reads the organisations when it starts.\n');
+  } else if (r.why === NOT_RUNNING) d.out('No running bot answered: one that runs reads the organisations within a minute, one that does not when it starts.\n');
   else d.err(`The running bot could not be told (${r.why}): it reads the organisations at its next start or /aven reload.\n`);
 }
 
@@ -158,6 +158,11 @@ function asNode(o: HubFlags, d: AvenDeps): { ok: true; node: Prepared; deps: Nod
   const p = prepareNode({ env: d.env, ...o, ...(d.hostname ? { hostname: d.hostname } : {}), ...(d.socket ? { socket: d.socket } : {}), say: (t) => d.err(`${t}\n`) });
   return p.ok ? { ok: true, node: p.node, deps: { ...orgDeps(d), me: { name: p.node.name, key: p.node.keys.signing.public }, rules } } : p;
 }
+/** Who this node is now: what `remove`, `leave` and `status` ask, with RULES on or off. Nothing is claimed or written. */
+function itself(d: AvenDeps): { ok: true; deps: OrgDeps & { me: NodeDeps['me'] }; fresh: boolean } | { ok: false; why: string } {
+  const p = prepareNode({ env: d.env, ...(d.hostname ? { hostname: d.hostname } : {}) });
+  return p.ok ? { ok: true, deps: { ...orgDeps(d), me: { name: p.node.name, key: p.node.keys.signing.public } }, fresh: p.node.fresh } : p;
+}
 /** Where nodes find each other: said where this one cannot. */
 const unlisted = (d: AvenDeps, node: Prepared): string =>
   d.env.HUB_URL?.trim() || node.claim ? '' : 'This node is on no hub, so the other nodes do not find it: `aven org join --hub <url>` puts it on one.\n';
@@ -172,7 +177,7 @@ async function orgCreate(org: string, o: HubFlags, d: AvenDeps): Promise<number>
   const r = create(org, n.deps);
   if (!r.ok) return fail(d, r.why);
   d.out(`The organisation ${org} exists. This node, ${n.node.name}, is its first node and keeps its key.\n${rows(entryRows(r.context.entry))}`);
-  d.out(`Its key is in ${orgKeyPath(installDir(d.env), org)}, and nowhere else: back that file up. Without it nobody can admit or remove a node of ${org}.\n`);
+  d.out(`Its key is in ${orgKeyPath(installDir(d.env), org)}, and nowhere else: back that file up, with ${orgsPath(installDir(d.env))}. Without it nobody can admit or remove a node of ${org}.\n`);
   d.out(`To add a node: \`aven org join\` there prints its code, and \`aven org admit ${org} <code>\` here its admission.\nTo let people sign in: \`aven org provider ${org}\` names the identity provider they sign in at.\n${unlisted(d, n.node)}`);
   await tellBot(d);
   return 0;
@@ -193,7 +198,7 @@ async function orgJoin(token: string | undefined, o: HubFlags, d: AvenDeps): Pro
   if (!offer.ok) return fail(d, offer.why);
   const { name } = offer.entry;
   if (offer.does === 'nothing') {
-    d.out(`This node holds ${name} already, and its entry is as new as this one: nothing to do.\n`);
+    d.out(`This node holds ${name} already, with this admission and an entry as new as this one: nothing to do.\n`);
     return 0;
   }
   if (offer.does === 'join') {
@@ -204,7 +209,7 @@ async function orgJoin(token: string | undefined, o: HubFlags, d: AvenDeps): Pro
   if (!put.ok) return fail(d, put.why);
   const r = join(token, n.deps);
   if (!r.ok) return fail(d, r.why);
-  d.out(r.did === 'join' ? `This node is in ${name} now.${hasProvider(r.context.entry) ? ` A person signs in with \`aven login ${name}\`.` : ''}\n${unlisted(d, n.node)}` : `This node holds ${name} already: it took the newer entry (number ${r.context.entry.number}), and kept its rules and sign-ins there.\n`);
+  d.out(r.did === 'join' ? `This node is in ${name} now.${hasProvider(r.context.entry) ? ` A person signs in with \`aven login ${name}\`.` : ''}\n${unlisted(d, n.node)}` : `This node holds ${name} already: it took this admission (entry ${r.context.entry.number}) and kept its rules there.\n`);
   await tellBot(d);
   return 0;
 }
@@ -221,7 +226,9 @@ async function orgAdmit(org: string, code: string, d: AvenDeps): Promise<number>
 }
 
 async function orgRemove(org: string, node: string, d: AvenDeps): Promise<number> {
-  const r = remove(org, node, orgDeps(d));
+  const n = itself(d);
+  if (!n.ok) return fail(d, n.why);
+  const r = remove(org, node, n.deps);
   if (!r.ok) return fail(d, r.why);
   d.out(`${node} is removed from ${org} (its key ${r.key}): the nodes of ${org} that are online refuse it from now on, the others from when they next meet this node.\n`);
   await tellBot(d);
@@ -256,11 +263,14 @@ async function orgProvider(org: string, o: ProviderFlags, d: AvenDeps): Promise<
 }
 
 async function orgLeave(org: string, d: AvenDeps): Promise<number> {
-  let r = leave(org, orgDeps(d));
+  // A node leaves whatever state its own key and name are in.
+  const n = itself(d);
+  const deps = n.ok ? n.deps : orgDeps(d);
+  let r = leave(org, deps);
   if (!r.ok && r.asks === 'ends') {
     d.out(`${r.why}\n`);
     if (!(await d.confirm(`End the organisation ${org} for good?`))) return fail(d, `Not confirmed: nothing changed.`);
-    r = leave(org, { ...orgDeps(d), ends: true });
+    r = leave(org, { ...deps, ends: true });
   }
   if (!r.ok) return fail(d, r.why);
   d.out(r.ended ? `${org} ended: this node left it, and its key is deleted.\n` : `This node left ${org}: its sign-ins there are deleted, and its rules that name ${org} count no more. The other nodes still count it until it is removed there.\n`);
@@ -316,9 +326,9 @@ async function status(d: AvenDeps): Promise<number> {
     hub = `hub: none in use (${message(e)})`;
   }
   d.out(`${hub}\n`);
-  const me = prepareNode({ env, ...(d.hostname ? { hostname: d.hostname } : {}) });
+  const me = itself(d);
   // Only a key that is written down: a machine without one draws a new key each time, whose code would name nobody.
-  if (me.ok && !me.node.fresh) d.out(`code: ${codeOf({ name: me.node.name, key: me.node.keys.signing.public })}\n`);
+  if (me.ok && !me.fresh) d.out(`code: ${codeOf(me.deps.me)}\n`);
   const orgs = orgStatus({ dir, log: d.log });
   if (!orgs.length) {
     d.out('This node holds no organisation.\n');
@@ -327,8 +337,10 @@ async function status(d: AvenDeps): Promise<number> {
   const now = Date.now();
   const nodes = letGo(nodesOf(env), orgs);
   for (const c of orgs) {
-    const is = c.removed ? 'this node was removed' : c.nodes ? 'this node keeps its key' : 'another node keeps its key';
+    const is = c.nodes ? 'this node keeps its key' : c.removed ? 'this node was removed' : 'another node keeps its key';
     d.out(`${c.name}  ${c.id}\n  ${is}; admitted ${c.admission.at}; entry ${c.entry.number}\n`);
+    const another = me.ok && !me.fresh ? admittedAsAnother(c, me.deps.me) : undefined;
+    if (another) d.out(`  ${another}\n`);
     if (hasProvider(c.entry)) {
       const signIns = signInsOf(c.name, { dir });
       d.out(`  people sign in at ${c.entry.issuer}${signIns.length ? '' : '; nobody is signed in here'}\n`);

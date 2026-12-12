@@ -135,7 +135,7 @@ copy. A memory of an organisation's project is never opened in another organisat
 Back up `state.json` and the directories above together; delete a project's directories to forget it. `orgs.json`,
 `org-keys/`, `signins/`, the key file and `secrets/` are not in the ops repository and `deploy.sh` does not carry them: a
 node rebuilt from its ops repository has a new key, is admitted to its organisations again (`aven org join`) and gets its
-tools' values again (`aven secret set`). **`org-keys/` is the one of them nothing else can make again: back it up.**
+tools' values again (`aven secret set`). **`org-keys/` is the one of them nothing else can make again: back it up, with `orgs.json`** ([how to restore](runtime-config.md#organisations-orgsjson-signins)).
 
 ## Accepted risks
 
@@ -194,7 +194,7 @@ tools' values again (`aven secret set`). **`org-keys/` is the one of them nothin
 - **A removal reaches a node when it is next online** together with the node that keeps the organisation's key. Until
   then it still hears the removed one.
 - **One node keeps the organisation's key.** Lost, nobody admits or removes a node any more; taken, whoever has it does.
-  Choose the machine for it and back the file up (`org-keys/`).
+  Choose the machine for it and back its files up (`org-keys/` and `orgs.json`).
 
 ## Before you adopt it
 

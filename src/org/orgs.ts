@@ -10,9 +10,10 @@
 //   an organisation lasts one stay in it), `admission` the organisation's word for this node. Writing it is the
 //   commit point of a create and of a join.
 // - `org-keys/<name>.json` (0600, its directory 0700), only on the node that created the organisation: the private
-//   key, and every admission made with it. `admit` reads them to give an admission again and to refuse a name
-//   admitted with another key; `remove` to find a node's key. Nothing copies, sends or logs it: losing it freezes the
-//   organisation as it is, and backing it up is its operator's matter.
+//   key, and every admission made with it. `admit` reads them to give an admission again, and to refuse a name
+//   admitted with another key and a key admitted under another name; `remove` to find a node's key. Nothing copies,
+//   sends or logs it: losing it freezes the organisation as it is, and backing it up, with `orgs.json`, is its
+//   operator's matter.
 //
 // The command line and the bot both write `orgs.json` (the bot when the web chat joins, or when it takes a newer
 // entry). Each write replaces the file whole, after reading it again just before, with nothing awaited in between.
@@ -191,6 +192,9 @@ export function entryRows(entry: OrgEntry): [label: string, value: string][] {
 
 const heldAlready = (pin: Pin): string =>
   `This node holds an organisation ${pin.entry.name} already, with the id ${pin.key}, since ${pin.at}. A name stands for one organisation on a node: \`aven org leave ${pin.entry.name}\` first, if you mean another.`;
+/** A key file without its pin: a backup put back by halves, or what a stay that ended halfway left. */
+const keyAlone = (dir: string, org: string): string =>
+  `${orgKeyPath(dir, org)} holds the key of an organisation ${org}, and orgs.json does not hold ${org}. If the key came from a backup, put back the orgs.json saved with it; otherwise move the key away first: it may be the only copy.`;
 const notHeld = (org: string): string => `This node holds no organisation ${org}: \`aven org join\` says how it joins one.`;
 /** Why only one node admits, removes and names the provider. */
 const notKept = (org: string, what: string): string => `Only the node that keeps the key of ${org} ${what}, and this one does not: run it on the node where ${org} was created.`;
@@ -201,7 +205,7 @@ function keeping(dir: string, org: string, what: string): { pins: Map<string, Pi
   if (bad) return refused(`Nothing done: ${bad}.`);
   const pins = pinsIn(dir);
   const pin = pins.get(org);
-  if (!pin) return refused(notHeld(org));
+  if (!pin) return refused(existsSync(orgKeyPath(dir, org)) ? keyAlone(dir, org) : notHeld(org));
   const file = kept(dir, pin);
   return file ? { pins, pin, file } : refused(notKept(org, what));
 }
@@ -214,7 +218,7 @@ export function uncreatable(org: string, deps: OrgDeps & Pick<NodeDeps, 'rules'>
   if (bad) return refused(`Nothing created: ${bad}.`);
   const held = pinsIn(c.dir).get(org);
   if (held) return refused(heldAlready(held));
-  if (existsSync(orgKeyPath(c.dir, org))) return refused(`${orgKeyPath(c.dir, org)} holds the key of an organisation ${org} that this node does not hold any more: move it away first, it may be the only copy.`);
+  if (existsSync(orgKeyPath(c.dir, org))) return refused(`Nothing created: ${keyAlone(c.dir, org)}`);
   return undefined;
 }
 
@@ -248,17 +252,23 @@ function next(c: Required<OrgDeps>, k: { pins: Map<string, Pin>; pin: Pin; file:
   const e = k.pin.entry;
   const provider = change.provider === undefined ? providerOf(e) : (change.provider ?? undefined);
   const entry = signEntry({ name: e.name, key: e.key, number: e.number + 1, at: new Date(c.now()).toISOString(), ...provider, removed: change.removed ?? e.removed }, k.file.key);
-  hold(c, k.pins, k.pin, entry);
+  hold(c, k.pins, { ...k.pin, entry });
   return entry;
 }
 
-/** Hold a newer entry: the sign-ins made under another issuer or client first, as they count for nothing under it. */
-function hold(c: Required<OrgDeps>, pins: Map<string, Pin>, pin: Pin, entry: OrgEntry): void {
-  if (entry.issuer !== pin.entry.issuer || entry.clientId !== pin.entry.clientId) {
-    rmSync(signinsDir(c.dir, entry.name), { recursive: true, force: true });
-    if (pin.entry.issuer !== undefined) c.log.info(`organisation ${entry.name}: its provider changed, so the sign-ins made on this node under the old one are deleted`);
+/**
+ * Hold a pin whose entry or admission is another now. The sign-ins first, where they count for nothing under it: those
+ * made under another issuer or client, and those made with another key of this node, which they commit to.
+ */
+function hold(c: Required<OrgDeps>, pins: Map<string, Pin>, pin: Pin): void {
+  const { name } = pin.entry;
+  const was = pins.get(name)!;
+  const provider = pin.entry.issuer !== was.entry.issuer || pin.entry.clientId !== was.entry.clientId;
+  if (provider || pin.admission.key !== was.admission.key) {
+    rmSync(signinsDir(c.dir, name), { recursive: true, force: true });
+    if (was.entry.issuer !== undefined) c.log.info(`organisation ${name}: ${provider ? 'its provider changed' : 'this node has another key'}, so the sign-ins made on this node under the old one are deleted`);
   }
-  writePins(c.dir, new Map([...pins, [entry.name, { ...pin, entry }]]));
+  writePins(c.dir, new Map([...pins, [name, pin]]));
 }
 
 /** `aven org admit`'s answer: the admission's token, the node it admits, whether it had been admitted before, and whether the organisation's entry changed. */
@@ -271,9 +281,11 @@ export interface Admitted {
 }
 /**
  * Admit a node by its code. A node admitted already gets its admission again; a name admitted with another key is
- * refused until that key is removed; a removed key is admitted again by the next entry, which no longer names it. The
- * admission is written before the entry: a stop between the two leaves a node admitted and still removed, and
- * admitting it again completes.
+ * refused until that key is removed; a removed key is admitted again by the next entry, which no longer names it. A key
+ * keeps the name it was first admitted under, removed or not: an admission does not end, so a key admitted under a
+ * second name would stand under both, and lifting its removal would bring the first name back beside whichever machine
+ * has that name now. The admission is written before the entry: a stop between the two leaves a node admitted and still
+ * removed, and admitting it again completes.
  */
 export function admit(org: string, code: string, deps: OrgDeps = {}): Admitted | Refused {
   const c = resolved(deps);
@@ -285,7 +297,10 @@ export function admit(org: string, code: string, deps: OrgDeps = {}): Admitted |
   if (other) {
     return refused(`${org} admitted ${node.name} with another key (${other.key}, on ${other.at}). If that machine was set up again, \`aven org remove ${org} ${node.name}\` first, then admit this code.`);
   }
-  const before = k.file.admitted.find((a) => a.name === node.name && a.key === node.key);
+  const before = k.file.admitted.find((a) => a.key === node.key);
+  if (before && before.name !== node.name) {
+    return refused(`${org} admitted this key as ${before.name}, on ${before.at}, and a key keeps the name it was admitted under. A machine that takes another name takes a new key with it: \`orch hub keygen --rotate\` there, then admit the code it shows.`);
+  }
   const a = before ?? admission(node, new Date(c.now()).toISOString(), k.file.key);
   if (!before) writeKey(c.dir, org, { ...k.file, admitted: [...k.file.admitted, a] });
   const wasRemoved = k.pin.entry.removed.includes(node.key);
@@ -300,29 +315,31 @@ export interface Offer {
   entry: OrgEntry;
   /** The organisation's id: what the operator compares with what the admitting node shows. */
   id: string;
-  /** `join`: this node does not hold it yet. `update`: it does, and takes this newer entry. `nothing`: it holds this one, or a newer. */
+  /** `join`: this node does not hold it yet. `update`: it does, and takes the newer entry, or the admission of the name and key it has now. `nothing`: it holds both already. */
   does: 'join' | 'update' | 'nothing';
 }
 /** Read an admission for this node: whole, signed, for this very node, and not another organisation under a name it holds. */
+const same = (a: NodeCode, b: NodeCode): boolean => a.name === b.name && a.key === b.key;
 export function offered(token: string, deps: NodeDeps): (Offer & { admission: Admission }) | Refused {
   const c = resolved(deps);
   if (!deps.rules) return refused(RULES_OFF);
   const t = parseToken(token);
   if ('why' in t) return refused(t.why);
   const { entry, admission: a } = t;
-  if (a.name !== deps.me.name || a.key !== deps.me.key) {
+  if (!same(a, deps.me)) {
     return refused(`This admission is for the node ${a.name} with the key ${a.key}, and this is ${deps.me.name} with the key ${deps.me.key}. If it was made for this node, its code was changed on the way, or its name or key changed since: admit the code this node shows now.`);
   }
   const held = pinsIn(c.dir).get(entry.name);
   if (held && held.key !== entry.key) return refused(`${heldAlready(held)} This admission is to another organisation of that name, with the id ${entry.key}.`);
-  return { ok: true, entry, admission: a, id: entry.key, does: !held ? 'join' : takes(held.entry, entry) ? 'update' : 'nothing' };
+  return { ok: true, entry, admission: a, id: entry.key, does: !held ? 'join' : takes(held.entry, entry) || !same(held.admission, a) ? 'update' : 'nothing' };
 }
 
 /**
  * Join an organisation with the admission another operator gave for this node, once this node's operator confirmed
  * what `offered` showed. It reads everything again: between the two the node may have joined, left or been given a
- * newer entry. No rule is written, and nobody is signed in. Under the key the node holds already it takes a newer
- * entry and keeps everything else: that is how a node that was removed and admitted again comes back.
+ * newer entry. No rule is written, and nobody is signed in. Under the key the node holds already it takes what is new,
+ * the entry or the admission of the name and key this node has now, and keeps everything else: that is how a node that
+ * was removed and admitted again comes back, and one whose own key changed.
  */
 export function join(token: string, deps: NodeDeps): { ok: true; context: Context; did: Offer['does'] } | Refused {
   const c = resolved(deps);
@@ -332,11 +349,12 @@ export function join(token: string, deps: NodeDeps): { ok: true; context: Contex
   const { name } = o.entry;
   const held = pins.get(name);
   if (held) {
+    const pin: Pin = o.does === 'nothing' ? held : { ...held, entry: takes(held.entry, o.entry) ? o.entry : held.entry, admission: same(held.admission, o.admission) ? held.admission : o.admission };
     if (o.does === 'update') {
-      hold(c, pins, held, o.entry);
-      c.log.info(`organisation ${name} (${o.id}): entry ${o.entry.number} taken from an admission`);
+      hold(c, pins, pin);
+      c.log.info(`organisation ${name} (${o.id}): this node's admission of ${pin.admission.at} and entry ${pin.entry.number} held, from a token`);
     }
-    return { ok: true, context: { ...held, entry: o.does === 'update' ? o.entry : held.entry, name, id: o.id }, did: o.does };
+    return { ok: true, context: { ...pin, name, id: o.id }, did: o.does };
   }
   // Sign-ins left by a stay that ended halfway count for nothing: this one starts without them.
   rmSync(signinsDir(c.dir, name), { recursive: true, force: true });
@@ -348,14 +366,17 @@ export function join(token: string, deps: NodeDeps): { ok: true; context: Contex
 
 // ── remove, name a provider, leave ──────────────────────────────────────────────────────────────
 
-/** Remove a node: the next entry names its key. The node that keeps the key is never removed: it leaves, last. */
-export function remove(org: string, node: string, deps: OrgDeps = {}): { ok: true; key: string; entry: OrgEntry } | Refused {
+/**
+ * Remove a node: the next entry names its key. This node itself, which keeps the organisation's key, is never removed:
+ * it leaves, last. A key it had before is another matter: that one is removed, and its present one admitted.
+ */
+export function remove(org: string, node: string, deps: OrgDeps & Pick<NodeDeps, 'me'>): { ok: true; key: string; entry: OrgEntry } | Refused {
   const c = resolved(deps);
   const k = keeping(c.dir, org, 'removes a node');
   if ('why' in k) return k;
   const a = inForce(k.file, k.pin.entry).find((x) => x.name === node);
   if (!a) return refused(k.file.admitted.some((x) => x.name === node) ? `${node} was removed from ${org} already.` : `${node} was never admitted to ${org}.`);
-  if (a.key === k.pin.admission.key) return refused(`${node} is this node, which keeps the key of ${org}: it leaves with \`aven org leave ${org}\`, last.`);
+  if (a.key === deps.me.key) return refused(`${node} is this node, which keeps the key of ${org}: it leaves with \`aven org leave ${org}\`, last.`);
   if (k.pin.entry.removed.length >= REMOVED_MAX) return refused(`Nothing removed: an entry names at most ${REMOVED_MAX} removed keys, and that of ${org} names ${k.pin.entry.removed.length}.`);
   const entry = next(c, k, { removed: [...k.pin.entry.removed, a.key] });
   c.log.info(`organisation ${org}: ${node} (${a.key}) removed, entry ${entry.number}`);
@@ -385,7 +406,7 @@ export function setProvider(org: string, provider: OrgProvider | undefined, deps
  * alone, it ends the organisation, which `ends` confirms (`asks` in the refusal says that this is what is missing).
  * No rule is written or deleted here: the rules take back what named the organisation when they next read the contexts.
  */
-export function leave(org: string, deps: OrgDeps & { ends?: boolean } = {}): { ok: true; ended: boolean } | (Refused & { asks?: 'ends' }) {
+export function leave(org: string, deps: OrgDeps & Partial<Pick<NodeDeps, 'me'>> & { ends?: boolean } = {}): { ok: true; ended: boolean } | (Refused & { asks?: 'ends' }) {
   const c = resolved(deps);
   const bad = orgNameError(org);
   if (bad) return refused(`Nothing left: ${bad}.`);
@@ -394,7 +415,7 @@ export function leave(org: string, deps: OrgDeps & { ends?: boolean } = {}): { o
   if (!pin) return refused(`This node holds no organisation ${org}.`);
   const file = kept(c.dir, pin);
   if (file) {
-    const others = inForce(file, pin.entry).filter((a) => a.key !== pin.admission.key).map((a) => a.name);
+    const others = inForce(file, pin.entry).filter((a) => a.key !== pin.admission.key && a.key !== deps.me?.key).map((a) => a.name);
     if (others.length) {
       return refused(`This node keeps the key of ${org}: if it left, nobody could admit or remove a node of ${org} any more. Still admitted: ${others.join(', ')}. Remove them first (\`aven org remove ${org} <node>\`), then leave.`);
     }
@@ -420,7 +441,7 @@ export function takeEntry(entry: OrgEntry, deps: OrgDeps = {}): Context | undefi
   const pins = pinsIn(c.dir);
   const pin = pins.get(entry.name);
   if (!pin || !takes(pin.entry, entry)) return undefined;
-  hold(c, pins, pin, entry);
+  hold(c, pins, { ...pin, entry });
   c.log.info(`organisation ${entry.name} (${pin.key}): entry ${entry.number} taken, after ${pin.entry.number}`);
   return { ...pin, entry, name: entry.name, id: pin.key, ...(kept(c.dir, pin) ? { keeps: true as const } : {}) };
 }
@@ -438,6 +459,17 @@ export function readContexts(deps: OrgDeps & { rules: boolean }): Context[] {
     return [];
   }
   return [...pins].map(([name, pin]) => ({ ...pin, name, id: pin.key, ...(kept(c.dir, pin) ? { keeps: true as const } : {}) }));
+}
+
+/**
+ * An organisation that admitted this node under a name or key it has no more, so that no other node counts it: the
+ * sentence that says so, and how it comes back; undefined where the admission is this node's.
+ */
+export function admittedAsAnother(c: Pick<Context, 'name' | 'admission'>, me: NodeCode): string | undefined {
+  const a = c.admission;
+  if (same(a, me)) return undefined;
+  const rotate = a.key === me.key ? 'Give it its name back, or a new key (`orch hub keygen --rotate`), and then: on' : 'On';
+  return `${c.name} admitted this node as ${a.name} with the key ${a.key}, and it is ${me.name} with the key ${me.key} now: no other node of ${c.name} counts it. ${rotate} the node that keeps the key of ${c.name}, \`aven org remove ${c.name} ${a.name}\` and \`aven org admit ${c.name} <code>\` with the code \`aven org join\` prints here; then \`aven org join <admission>\` here.`;
 }
 
 /** An organisation this node holds, as `aven status` and the web chat show it. */

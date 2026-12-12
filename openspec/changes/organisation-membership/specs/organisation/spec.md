@@ -86,7 +86,12 @@ installation directory, in an owner-only file that is never exported, logged or 
 #### Scenario: The key file is lost
 
 - **WHEN** `laptop`'s `org-keys/bluefin.json` is lost
-- **THEN** `laptop`, `server` and `vm` go on as member nodes of `bluefin`, and nobody can admit a node, remove one or change the entry any more; backing the file up was its operator's matter
+- **THEN** `laptop`, `server` and `vm` go on as member nodes of `bluefin`, and nobody can admit a node, remove one or change the entry any more; backing the file up, with `orgs.json`, was its operator's matter
+
+#### Scenario: Restoring the key
+
+- **WHEN** `laptop` is set up again with a new key, its `org-keys/bluefin.json` and `orgs.json` put back from a backup, and Owen removes `laptop` there, admits its new code and joins with that admission
+- **THEN** `laptop` is a member node again and admits and removes as before; without `orgs.json` each of those verbs names the file that is missing, and a member node's `orgs.json` serves in its place
 
 #### Scenario: Not in the export
 
@@ -113,13 +118,18 @@ pasteable token that carries the organisation's signed entry too. It SHALL have 
 
 `aven org admit <organisation> <code>`, at the command line or in the web chat, SHALL work only on the node that keeps
 that organisation's key. It SHALL show the name and the key it admits, and give the admission. It SHALL refuse a name
-already admitted with another key, until that key is removed. Admitting a removed key SHALL sign the next entry, which
-no longer names that key as removed.
+already admitted with another key, until that key is removed, and a key admitted under another name, always. Admitting a
+removed key SHALL sign the next entry, which no longer names that key as removed.
 
 #### Scenario: A name already admitted with another key
 
 - **WHEN** Owen runs `aven org admit bluefin` on `laptop` with a code that names `vm` and a key other than the one `vm` was admitted with
 - **THEN** it is refused, and the sentence says to remove `vm` first
+
+#### Scenario: A key keeps its name
+
+- **WHEN** `server` was admitted to `bluefin`, removed or not, and Owen is given a code that names `attic` and `server`'s key
+- **THEN** it is refused, and the sentence says to give that machine a new key first: an admission has no end, so a key admitted under two names would stand under both, and a removal by name could take out the wrong machine
 
 #### Scenario: A code changed on its way
 
@@ -209,7 +219,8 @@ admission to copy, and remove a node. Naming a provider SHALL be the command lin
 
 What a node pins SHALL be an organisation's key under its name. A node SHALL refuse to create an organisation of a name
 it holds, and to join one of that name under another key. Joining again with an admission under the pinned key SHALL
-take its entry when that is newer, keep everything else, and say so. Only leaving SHALL remove a pin.
+take its entry when that is newer and the admission when the one held names another name or key, keep everything else,
+and say so. Only leaving SHALL remove a pin.
 
 #### Scenario: Another key under a held name
 
@@ -220,6 +231,16 @@ take its entry when that is newer, keep everything else, and say so. Only leavin
 
 - **WHEN** `vm` learned that it was removed from `bluefin`, Owen admits its code again on `laptop`, and runs `aven org join` with that admission on `vm`
 - **THEN** `vm` takes the newer entry, which no longer names its key as removed, keeps its pin, its time and its rules, and lists itself again
+
+#### Scenario: A node whose key changed comes back
+
+- **WHEN** `vm` holds `bluefin` and has a new key, and Owen removes `vm` on `laptop`, admits its new code, and runs `aven org join` with that admission on `vm`
+- **THEN** `vm` holds the new admission, which its other nodes count, and keeps its pin, its time and its rules; its sign-ins there, made with the old key, are deleted
+
+#### Scenario: A node that does not know yet
+
+- **WHEN** `vm`'s name or key is another than the one `bluefin` admitted
+- **THEN** its log at each start and `aven status` say that no other node of `bluefin` counts it, and which commands bring it back
 
 #### Scenario: Creating a name the node holds
 
@@ -331,8 +352,8 @@ sign-ins made under the old one.
 
 `aven org remove <organisation> <node>`, at the command line or in the web chat, and `aven org provider <organisation>`,
 at the command line, SHALL work only on the node that keeps the organisation's key. Each SHALL sign the next entry: the
-first names that node's key as removed, the second names the provider or, with `--none`, no provider. An entry SHALL
-name at most 256 removed keys, and one more removal SHALL be refused with one sentence.
+first names that node's key as removed, never the key this node has now; the second names the provider or, with
+`--none`, none. An entry SHALL name at most 256 removed keys; one more removal SHALL be refused with one sentence.
 
 #### Scenario: Removing a node
 
@@ -559,6 +580,11 @@ operators when an hour is left without a renewal, and when it lapsed.
 
 - **WHEN** Sam signed in on `stray`, and Bluefin's provider lets refresh tokens live 30 days
 - **THEN** `stray` keeps a proof of Sam that verifies for up to those 30 days: only the provider ends it sooner (Sam disabled, his tokens revoked), and no node keeps a clock of its own (R2)
+
+#### Scenario: The organisation shortens its sign-ins
+
+- **WHEN** Bluefin's next entry says 4 hours instead of 12, and `vm` holds a sign-in an hour old
+- **THEN** on `vm` too it ends at four hours, as every node that holds that entry counts it, and is renewed from two
 
 #### Scenario: The provider cannot be reached
 

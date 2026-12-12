@@ -9,11 +9,11 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as pathJoin } from 'node:path';
-import { admission, admissionHolds, codeOf, entryHolds, newOrgKey, parseToken, signEntry, tokenOf, TOKEN_MAX, type NodeCode } from './admission.js';
+import { admission, admissionHolds, codeOf, entryHolds, isMember, newOrgKey, parseToken, signEntry, tokenOf, TOKEN_MAX, type NodeCode } from './admission.js';
 import { providerAt } from '../fixtures/org/orgs.js';
 import { REMOVED_MAX, type OrgEntry } from './entry.js';
 import {
-  admit, create, entryRows, join, leave, offered, orgKeyPath, orgStatus, orgsPath, readContexts, remove, RULES_OFF, setProvider, signinsDir, takeEntry, uncreatable,
+  admit, admittedAsAnother, create, entryRows, join, leave, offered, orgKeyPath, orgStatus, orgsPath, readContexts, remove, RULES_OFF, setProvider, signinsDir, takeEntry, uncreatable,
   type Context, type Refused,
 } from './orgs.js';
 
@@ -147,7 +147,7 @@ test('Scenario: The key file is in the way — a key file without its pin is nev
   mkdirSync(pathJoin(laptop.dir, 'org-keys'));
   writeFileSync(orgKeyPath(laptop.dir, 'bluefin'), 'the only copy of a key');
   const no = why(create('bluefin', laptop));
-  assert.match(no, /org-keys\/bluefin\.json holds the key of an organisation bluefin that this node does not hold any more: move it away first, it may be the only copy\.$/);
+  assert.match(no, /^Nothing created: \S+org-keys\/bluefin\.json holds the key of an organisation bluefin, and orgs\.json does not hold bluefin\. If the key came from a backup, put back the orgs\.json saved with it; otherwise move the key away first: it may be the only copy\.$/);
   assert.equal(readFileSync(orgKeyPath(laptop.dir, 'bluefin'), 'utf8'), 'the only copy of a key');
   assert.equal(existsSync(orgsPath(laptop.dir)), false);
 });
@@ -301,7 +301,7 @@ test('Scenario: A second token of the same organisation — the entry is updated
   assert.deepEqual([r.context.at, r.context.admission], [c1.at, c1.admission], 'the stay began at the first join');
   const [c2] = readContexts(vm);
   assert.deepEqual([c2!.entry.number, c2!.at, c2!.admission, c2!.entry.issuer], [2, c1.at, c1.admission, 'https://id.bluefin.example']);
-  assert.ok(vm.logs.some((l) => l.includes('entry 2 taken from an admission')));
+  assert.ok(vm.logs.some((l) => l.includes('and entry 2 held, from a token')));
   // the first token again: it names an entry this node has passed
   assert.equal(ok(offered(first, vm)).does, 'nothing');
   assert.equal(ok(join(first, vm)).did, 'nothing');
@@ -370,6 +370,111 @@ test('Scenario: A name already admitted with another key — vm\'s name with a s
   // the old key's own code, admitted again while the new one is in force, is the other key under that name
   assert.match(why(admit('bluefin', codeOf(vm.me), laptop)), new RegExp(`bluefin admitted vm with another key \\(${again.key}`));
   assert.equal(c.id, readContexts(laptop)[0]!.id);
+});
+
+/** The same machine after `orch hub keygen --rotate`, or set up again: its directory and its name, another key. */
+const rekeyed = (n: Node): Node => ({ ...n, me: { name: n.me.name, key: newOrgKey().public } });
+/** Whether another node counts `n` by what it shows in an introduction: the admission it holds, under the newest entry. */
+const counted = (n: Node, entry: OrgEntry): boolean => isMember(readContexts(n)[0]!.admission, n.me, entry);
+
+test('Scenario: A node whose key changed comes back — removed and admitted by its new code, vm joins with that admission: it holds the new one, its time and its place, and no sign-in made with the old key', () => {
+  const laptop = node('laptop');
+  const vm = node('vm');
+  created(laptop);
+  ok(setProvider('bluefin', providerAt('https://id.bluefin.example'), laptop));
+  const c1 = joined(vm, tokenFor(laptop, vm));
+  mkdirSync(signinsDir(vm.dir, 'bluefin'), { recursive: true });
+  const now = rekeyed(vm);
+  assert.equal(counted(now, readContexts(laptop)[0]!.entry), false, 'its admission names the old key');
+  assert.match(admittedAsAnother(readContexts(now)[0]!, now.me)!, new RegExp(`^bluefin admitted this node as vm with the key ${vm.me.key}, and it is vm with the key ${now.me.key} now: no other node of bluefin counts it\\. On the node that keeps the key of bluefin, \`aven org remove bluefin vm\` and \`aven org admit bluefin <code>\``));
+
+  ok(remove('bluefin', 'vm', laptop));
+  const token = tokenFor(laptop, now);
+  // the entry reached it first, by an introduction: the admission is news all the same
+  assert.ok(takeEntry(readContexts(laptop)[0]!.entry, now));
+  assert.equal(ok(offered(token, now)).does, 'update');
+  const r = ok(join(token, now));
+  assert.equal(r.did, 'update');
+  assert.deepEqual([r.context.admission.key, r.context.at, r.context.id], [now.me.key, c1.at, c1.id]);
+  assert.ok(counted(now, readContexts(laptop)[0]!.entry));
+  assert.equal(admittedAsAnother(readContexts(now)[0]!, now.me), undefined);
+  assert.equal(orgStatus(now)[0]!.removed, false);
+  assert.equal(existsSync(signinsDir(vm.dir, 'bluefin')), false, 'a sign-in commits to the key it was made with');
+  assert.equal(ok(offered(token, now)).does, 'nothing');
+});
+
+test('Scenario: The key of the node that keeps the organisation changes — it removes its old key, admits its new one and joins, like any other node; its present key is still never removed', () => {
+  const laptop = node('laptop');
+  const vm = node('vm');
+  created(laptop);
+  joined(vm, tokenFor(laptop, vm));
+  const now = rekeyed(laptop);
+  assert.match(why(admit('bluefin', codeOf(now.me), now)), /`aven org remove bluefin laptop` first, then admit this code\.$/);
+  ok(remove('bluefin', 'laptop', now));
+  const token = ok(admit('bluefin', codeOf(now.me), now)).token;
+  assert.equal(ok(join(token, now)).did, 'update');
+  const { entry } = readContexts(now)[0]!;
+  assert.ok(counted(now, entry) && counted(vm, entry));
+  assert.equal(why(remove('bluefin', 'laptop', now)), 'laptop is this node, which keeps the key of bluefin: it leaves with `aven org leave bluefin`, last.');
+  assert.match(why(leave('bluefin', now)), /Still admitted: vm\. /);
+  ok(remove('bluefin', 'vm', now));
+  assert.deepEqual(leave('bluefin', { ...now, ends: true }), { ok: true, ended: true });
+});
+
+test('Scenario: Restoring the key — orgs.json and org-keys/ put back on a new machine: it admits, removes and, admitted by its new code, is a member node; the key file alone does nothing, and each verb says what is missing', () => {
+  const laptop = node('laptop');
+  const vm = node('vm');
+  created(laptop);
+  joined(vm, tokenFor(laptop, vm));
+  const files = tree(laptop.dir);
+  const anew = node('laptop');
+  mkdirSync(pathJoin(anew.dir, 'org-keys'));
+  writeFileSync(orgKeyPath(anew.dir, 'bluefin'), files['org-keys/bluefin.json']!);
+  for (const r of [admit('bluefin', codeOf(anew.me), anew), remove('bluefin', 'vm', anew), setProvider('bluefin', providerAt('https://id.bluefin.example'), anew), create('bluefin', anew)]) {
+    assert.match(why(r), /org-keys\/bluefin\.json holds the key of an organisation bluefin, and orgs\.json does not hold bluefin\. If the key came from a backup, put back the orgs\.json saved with it;/);
+  }
+  writeFileSync(orgsPath(anew.dir), files['orgs.json']!);
+  ok(remove('bluefin', 'laptop', anew));
+  ok(join(ok(admit('bluefin', codeOf(anew.me), anew)).token, anew));
+  const { entry } = readContexts(anew)[0]!;
+  assert.ok(counted(anew, entry) && counted(vm, entry));
+  assert.ok(takeEntry(entry, vm), 'vm takes what the new machine signs');
+});
+
+test('Scenario: Restored without its own orgs.json — that of a member node serves: the entry is the organisation\'s, and the admission becomes the new machine\'s', () => {
+  const laptop = node('laptop');
+  const vm = node('vm');
+  created(laptop);
+  joined(vm, tokenFor(laptop, vm));
+  const anew = node('laptop');
+  mkdirSync(pathJoin(anew.dir, 'org-keys'));
+  writeFileSync(orgKeyPath(anew.dir, 'bluefin'), readFileSync(orgKeyPath(laptop.dir, 'bluefin')));
+  writeFileSync(orgsPath(anew.dir), readFileSync(orgsPath(vm.dir)));
+  ok(remove('bluefin', 'laptop', anew));
+  ok(join(ok(admit('bluefin', codeOf(anew.me), anew)).token, anew));
+  assert.ok(counted(anew, readContexts(anew)[0]!.entry));
+});
+
+test('Scenario: A key keeps its name — server\'s key is refused as `attic`, in force or removed, so one name never stands for two machines; with a new key the machine takes the new name', () => {
+  const laptop = node('laptop');
+  const server = node('server');
+  created(laptop);
+  ok(admit('bluefin', codeOf(server.me), laptop));
+  const attic = { name: 'attic', key: server.me.key };
+  const refused = new RegExp(`^bluefin admitted this key as server, on \\S+, and a key keeps the name it was admitted under\\. A machine that takes another name takes a new key with it: \`orch hub keygen --rotate\` there, then admit the code it shows\\.$`);
+  assert.match(why(admit('bluefin', codeOf(attic), laptop)), refused);
+  ok(remove('bluefin', 'server', laptop));
+  const second = { name: 'server', key: newOrgKey().public };
+  ok(admit('bluefin', codeOf(second), laptop));
+  const before = tree(laptop.dir);
+  assert.match(why(admit('bluefin', codeOf(attic), laptop)), refused);
+  assert.deepEqual(tree(laptop.dir), before);
+  ok(admit('bluefin', codeOf({ name: 'attic', key: newOrgKey().public }), laptop));
+  const inForce = orgStatus(laptop)[0]!.nodes!.filter((n) => !n.removed).map((n) => n.name);
+  assert.deepEqual(inForce, ['laptop', 'server', 'attic']);
+  assert.equal(ok(remove('bluefin', 'server', laptop)).key, second.key);
+  // a node that took another name and kept its key is told both ways back
+  assert.match(admittedAsAnother(readContexts(laptop)[0]!, { name: 'desk', key: laptop.me.key })!, /Give it its name back, or a new key \(`orch hub keygen --rotate`\), and then: on the node/);
 });
 function parseTokenEntry(token: string): OrgEntry {
   const t = parseToken(token);

@@ -261,6 +261,14 @@ logout`).
       Home-tab lists (`homeBlocks`, `src/chat/teams/teamshome.ts`, `src/chat/web/webhome.ts`: where they name
       joining, the command line's `aven org join` and the web chat's "Add organisation") → `src/doclinks.test.ts`;
       the documented entries parse in `src/org/entry.test.ts`
+- [x] 10.16 A node's own key or name changes, and the key is restored: `admit` refuses a key under a second name; `join`
+      takes a new admission as well as a newer entry; `remove` takes an old key of the node that keeps the
+      organisation's, never its present one; a key file without its pin is said so by every verb; `aven status` and the
+      log name an admission that is not this node's any more → `src/org/orgs.test.ts`: *A node whose key changed comes
+      back*, *Restoring the key*, *A key keeps its name*; `src/plane.test.ts`: *A node that does not know yet*
+- [x] 10.17 A sign-in's end is counted by the entry in force (`src/org/node.ts`), and the bot looks at `orgs.json` once a
+      minute (`src/plane.ts`) → `src/org/node.test.ts`: *The organisation shortens its sign-ins*; `src/plane.test.ts`:
+      *A bot that missed the word*
 
 ## Workflow follow-up
 

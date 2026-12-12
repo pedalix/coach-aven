@@ -67,6 +67,8 @@ test('every field of the organisation itself is needed, and each bad one is name
 
 test('no value holds a control character: a line break would let two entries sign the same text', () => {
   for (const k of ['clientId', 'operators', 'groupsClaim']) assert.match(why({ ...bare, ...provider, [k]: 'a\nb' }), new RegExp(`\`${k}\``));
+  // nor one that turns the text around it, or moves the cursor, where the operator reads it above the id
+  for (const c of ['\u202e', '\u2066', '\u009b', '\u200b', '\u2028']) assert.match(why({ ...bare, ...provider, operators: `staff${c}x` }), /`operators`/);
   for (const h of [0, 25, 1.5, '12']) assert.match(why({ ...bare, ...provider, signInHours: h }), /`signInHours` must be a whole number from 1 to 24/);
 });
 
