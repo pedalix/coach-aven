@@ -57,9 +57,11 @@ Shown with `RULES=1` ([`rules.md`](rules.md)):
 
 ## On a node of an organisation
 
-Shown on a node that holds an organisation ([`runtime-config.md`](runtime-config.md)); on any other both words are a question to the agent:
+Shown on a node that holds an organisation, with its names — here Bluefin ([`runtime-config.md`](runtime-config.md)). `/aven login bluefin`
+answers you alone with the address of its identity provider, good once and for ten minutes, and then says who you are there and until
+when; `/aven logout bluefin` ends it. On any other node both words are a question to the agent:
 
-- **Organisations** — the names of those the node is in. `/aven login bluefin` signs you in to Bluefin on this node: you get the address of its identity provider, alone, good once and for ten minutes, and the answer says who you are there and until when. Other nodes of the organisation then know it is you who asks. `/aven logout bluefin` signs you out, and `/aven login` alone says who you are in each. Joining, creating and leaving an organisation are the node's operators', at its command line (`aven org …`) or in its web chat (**Add organisation**).
+- **Organisations** — this node is in `bluefin`. `/aven login <organisation>` signs you in there, so that other nodes know it is you who asks; `/aven logout <organisation>` signs you out, and `/aven login` alone says who you are in each. Only you see the answers. Joining another one is an operator's, at the node's command line (`aven org join`) or in its web chat (“Add organisation”).
 
 ## Where the bot changes its configuration
 

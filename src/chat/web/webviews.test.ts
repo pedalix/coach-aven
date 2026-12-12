@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import type { DialogView, HomeView, MessageView, PrivateView } from '../views.js';
-import { renderDialogView, renderHomeView, renderMessageView, renderPrivateView } from './webviews.js';
+import { renderDialogView, renderHomeView, renderMessageView, renderOrgDialog, renderPrivateView } from './webviews.js';
+import type { OrgDialog } from '../../org/webjoin.js';
 import { CARDS } from '../../fixtures/chat/proposal/cases.js';
 
 const SNAP = new URL('../../fixtures/chat/web/views.json', import.meta.url).pathname;
@@ -66,12 +67,25 @@ const homes: Record<string, HomeView> = {
   onboardingEmpty: { kind: 'onboarding', empty: true },
 };
 
+// The organisations' dialogs (organisation-membership 10.10). The keys and tokens are made up, of the shape of real ones.
+const KEY = 'q1r8'.repeat(10) + 'abc';
+const orgDialogs: Record<string, OrgDialog> = {
+  add: { kind: 'add', node: 'server', code: `server.${KEY}` },
+  addWhy: { kind: 'add', node: 'server', code: `server.${KEY}`, why: 'Nothing created: `node` is a word of the rules <b>.' },
+  confirm: { kind: 'confirm', node: 'server', org: 'bluefin', admission: 'eyJlbnRyeSI6e319', rows: [['organisation', 'bluefin'], ['people sign in at', 'https://id.bluefin.example'], ['id', KEY]] },
+  nodes: { kind: 'nodes', node: 'laptop', org: 'bluefin', id: KEY, nodes: [{ name: 'laptop', key: KEY, own: true }, { name: 'vm', key: KEY, own: false }], why: 'stray is removed.' },
+  admitted: { kind: 'admitted', org: 'bluefin', id: KEY, node: { name: 'vm', key: KEY }, token: 'eyJlbnRyeSI6e319', again: false },
+  signIn: { kind: 'signIn', org: 'bluefin', node: 'server', hub: 'hub.example', url: 'https://id.bluefin.example/authorize?client_id=aven-nodes&state=server.x"y' },
+  said: { kind: 'said', title: 'harbor exists', text: '`server` is the first node of `harbor`.\n\n*Nodes* beside its name admits the next one.', changed: true },
+};
+
 test('every view kind renders to its golden fragment', () => {
   const nameOf = (id: string) => (id === 'u1' ? 'Ann Lee' : undefined);
   const got = {
     messages: Object.fromEntries(Object.entries(messages).map(([k, v]) => [k, (({ html, text }) => ({ html: html.html, text }))(renderMessageView(v, { nameOf, tally: k === 'answer' ? { good: 2, bad: 1 } : undefined }))])),
     privates: Object.fromEntries(Object.entries(privates).map(([k, v]) => [k, (({ html, text }) => ({ html: html.html, text }))(renderPrivateView(v, { nameOf }))])),
     dialogs: Object.fromEntries(Object.entries(dialogs).map(([k, v]) => [k, (({ title, html }) => ({ title, html: html.html }))(renderDialogView(v))])),
+    orgDialogs: Object.fromEntries(Object.entries(orgDialogs).map(([k, v]) => [k, (({ title, html }) => ({ title, html: html.html }))(renderOrgDialog(v))])),
     homes: Object.fromEntries(Object.entries(homes).map(([k, v]) => [k, renderHomeView(v, (slug) => (slug === 'alpha' ? '/r/alpha' : undefined)).html])),
   };
   if (UPDATE || !existsSync(SNAP)) writeFileSync(SNAP, JSON.stringify(got, null, 2) + '\n');

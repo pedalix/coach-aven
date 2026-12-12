@@ -17,6 +17,7 @@ export function commandsDoc(): string {
   const messagingOnly = homeBullets({ messaging: true }).filter((b) => !homeBullets().includes(b)).map(bulletToMarkdown);
   const operatorOnly = homeBullets({ operatorControls: true }).filter((b) => !homeBullets().includes(b)).map(bulletToMarkdown);
   const rulesOnly = homeBullets({ rules: true }).filter((b) => !homeBullets().includes(b)).map(bulletToMarkdown);
+  const organisationsOnly = homeBullets({ organisations: ['bluefin'] }).filter((b) => !homeBullets().includes(b)).map(bulletToMarkdown);
   const writesOnly = homeBullets({ writes: true }).filter((b) => !homeBullets().includes(b)).map(bulletToMarkdown);
   return [
     '# Commands and buttons',
@@ -48,6 +49,14 @@ export function commandsDoc(): string {
     'Shown with `RULES=1` ([`rules.md`](rules.md)):',
     '',
     ...rulesOnly,
+    '',
+    '## On a node of an organisation',
+    '',
+    'Shown on a node that holds an organisation, with its names — here Bluefin ([`runtime-config.md`](runtime-config.md)). `/aven login bluefin`',
+    'answers you alone with the address of its identity provider, good once and for ten minutes, and then says who you are there and until',
+    'when; `/aven logout bluefin` ends it. On any other node both words are a question to the agent:',
+    '',
+    ...organisationsOnly,
     '',
     '## Where the bot changes its configuration',
     '',

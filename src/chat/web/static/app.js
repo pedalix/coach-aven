@@ -77,7 +77,25 @@
       card.classList.toggle('unread', n > 0);
       if (title) setBadge(title, n ? (n === news.length && n >= CARD_NEWS ? CARD_NEWS + '+' : n) + ' new' : '');
     });
+    // An organisation's heading carries the sum of its links' unread; app.css shows it while the group is collapsed.
+    document.querySelectorAll('nav.side details.org').forEach(function (g) {
+      var n = g.querySelectorAll('a[data-last].unread').length;
+      g.querySelectorAll('a[data-threads] > .badge').forEach(function (b) { n += Number(b.textContent) || 0; });
+      setBadge(g.querySelector('summary'), n ? String(n) : '');
+    });
   }
+  // Which organisations' groups are collapsed: this browser's own, kept across pages and reloads.
+  var FOLDED_KEY = 'aven.folded';
+  function folded() { try { var f = JSON.parse(localStorage.getItem(FOLDED_KEY) || '[]'); return Array.isArray(f) ? f : []; } catch (e) { return []; } }
+  document.querySelectorAll('nav.side details.org').forEach(function (g) {
+    var id = g.getAttribute('data-group');
+    if (folded().indexOf(id) >= 0) g.open = false;
+    g.addEventListener('toggle', function () {
+      var f = folded().filter(function (x) { return x !== id; });
+      if (!g.open) f.push(id);
+      try { localStorage.setItem(FOLDED_KEY, JSON.stringify(f)); } catch (e) {}
+    });
+  });
   paintUnread();
   markSeen(seenKey, latestAt);
 
@@ -131,7 +149,13 @@
   // ── the stream ──
   var unread = 0;
   var baseTitle = document.title;
-  function onVisible() { if (!document.hidden) { unread = 0; document.title = baseTitle; markSeen(seenKey, latestAt); } }
+  function onVisible() {
+    if (document.hidden) return;
+    unread = 0; document.title = baseTitle; markSeen(seenKey, latestAt);
+    // Back from the identity provider's page: the open sign-in dialog asks how it stands.
+    var waiting = dlg && dlg.open && dlg.querySelector('form.org-form[data-again]');
+    if (waiting) orgStep('signedin', formValues(waiting));
+  }
   document.addEventListener('visibilitychange', onVisible);
   function noteActivity() { if (document.hidden) { unread++; document.title = '(' + unread + ') ' + baseTitle; } }
 
@@ -192,9 +216,18 @@
     if (!dlg.open) dlg.showModal();
   }
   function closeDialog() { if (dlg && dlg.open) dlg.close(); openDialogId = null; }
+  // The organisations' dialogs ("Add organisation", "Nodes", "Sign in"): a step goes to /dialog and its answer is the
+  // next dialog, so they work on a page without a stream. One that changed the organisations redraws the page when read.
+  var redraw = false;
+  function formValues(form) { var v = {}; new FormData(form).forEach(function (x, k) { if (typeof x === 'string') v[k] = x; }); return v; }
+  function orgStep(step, values) {
+    return post('/dialog', { org: step, values: values })
+      .then(function (r) { openDialogId = 'org'; redraw = redraw || !!r.dialog.changed; showDialog({ id: 'org', title: r.dialog.title, html: r.dialog.html }); })
+      .catch(function (err) { toast(err.message, 6000); });
+  }
   var closeBtn = document.getElementById('dlg-close');
   if (closeBtn) closeBtn.addEventListener('click', closeDialog);
-  if (dlg) dlg.addEventListener('close', function () { openDialogId = null; });
+  if (dlg) dlg.addEventListener('close', function () { openDialogId = null; if (redraw) location.reload(); });
 
   document.addEventListener('submit', function (e) {
     var form = e.target;
@@ -215,6 +248,13 @@
       post('/dialog', { dialog: openDialogId, values: values, conv: conv, thread: thread })
         .then(function () { closeDialog(); toast('Sent'); })
         .catch(function (err) { toast(err.message); });
+      return;
+    }
+    if (form.classList.contains('org-form')) {
+      e.preventDefault();
+      var ask = form.getAttribute('data-ask');
+      if (ask && !window.confirm(ask)) return;
+      orgStep(form.getAttribute('data-org'), formValues(form));
       return;
     }
     if (form.id === 'composer') {
@@ -315,6 +355,15 @@
 
   // ── actions ──
   document.addEventListener('click', function (e) {
+    var org = e.target instanceof Element ? e.target.closest('button[data-org]') : null;
+    if (org) return void orgStep(org.getAttribute('data-org'), org.hasAttribute('data-name') ? { org: org.getAttribute('data-name') } : {});
+    var copy = e.target instanceof Element ? e.target.closest('button[data-copy]') : null;
+    if (copy) {
+      var field = copy.parentElement.querySelector('textarea');
+      field.select();
+      if (navigator.clipboard) navigator.clipboard.writeText(field.value).then(function () { toast('Copied'); }, function () {});
+      return;
+    }
     var btn = e.target instanceof Element ? e.target.closest('button[data-action]') : null;
     if (!btn) return;
     e.preventDefault();

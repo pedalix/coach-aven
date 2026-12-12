@@ -107,21 +107,27 @@ export function outcomeText(r: Outcome, org: string, people: readonly { person: 
   return [`:white_check_mark: ${who}`, ...(r.note ? [r.note] : []), `\`${o.cmd} logout ${org}\` ends it.`].join(' ');
 }
 
+/** Why nobody signs in to `org` from a chat here, in one sentence; undefined where somebody can. */
+export function standsAgainst(org: string, forWho: string, d: OrgChat): string | undefined {
+  const ctx = d.contexts().find((c) => c.name === org);
+  if (!ctx) return notHeld(d.node, org);
+  if (!hasProvider(ctx.entry)) return noProvider(org);
+  return d.hub ? undefined : noHub(d.node, org, forWho === MACHINE);
+}
+
 /** Signing in, in order: what stands against it, else the address, then how it ended (`replace`: the address is dead by then). */
 async function login(org: string, forWho: string, d: OrgChat, say: (text: string, replace?: boolean) => Promise<void>, o: { tz: string; cmd: string }): Promise<void> {
-  const ctx = d.contexts().find((c) => c.name === org);
-  if (!ctx) return say(notHeld(d.node, org));
-  if (!hasProvider(ctx.entry)) return say(noProvider(org));
-  if (!d.hub) return say(noHub(d.node, org, forWho === MACHINE));
+  const no = standsAgainst(org, forWho, d);
+  if (no) return say(no);
   let shown: Promise<void> | undefined;
   const r = await d.signIn(org, forWho, (url) => {
     shown = say(addressText(org, url, d));
     shown.catch(() => {}); // its failure is told below, where it is awaited
   });
   await shown;
-  // The newest context: ten minutes may have passed, and the entry may be another one now.
-  const now = d.contexts().find((c) => c.name === org) ?? ctx;
-  await say(outcomeText(r, org, d.signedIn(now, forWho), o), shown !== undefined);
+  // The newest context: ten minutes may have passed, and the node may have left the organisation.
+  const ctx = d.contexts().find((c) => c.name === org);
+  await say(outcomeText(r, org, ctx ? d.signedIn(ctx, forWho) : [], o), shown !== undefined);
 }
 
 function logout(org: string, forWho: string, d: OrgChat): string {

@@ -55,6 +55,8 @@ export interface SharedDeps {
   plane?: Plane;
   /** The chat's changes of the configuration on this surface (core/changecommands.ts): present only where the bot may write its file (`CONFIG_WRITES`). */
   changes?: ChangesChat;
+  /** Read the node's organisations again, after the chat changed them: the hub's listing and the other nodes follow. With `RULES=1` only. */
+  orgsRead?: () => Promise<void>;
 }
 
 /** A surface after its handlers are wired: how to open and close it. */
@@ -252,7 +254,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
 
   const wired = new Map<ChatDriverName, WiredSurface>();
   for (const [name, s] of surfaces) {
-    wired.set(name, await s.wire({ cfg, store, reg, engine, channels: channelsOf.get(name)!, pollers, messaging, driverFor, ...(name === defaultName ? {} : { surface: name }), ...(plane ? { plane } : {}), ...(changesFor(name) ? { changes: changesFor(name)! } : {}) }));
+    wired.set(name, await s.wire({ cfg, store, reg, engine, channels: channelsOf.get(name)!, pollers, messaging, driverFor, ...(name === defaultName ? {} : { surface: name }), ...(plane ? { plane, orgsRead } : {}), ...(changesFor(name) ? { changes: changesFor(name)! } : {}) }));
   }
 
   // Recovery order matters: reattach the turns that were RUNNING first, then replay the journaled

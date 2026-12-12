@@ -4,20 +4,16 @@
 // hub hands it (a `signin` frame's answer). The scenarios carry the spec's names.
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as pathJoin } from 'node:path';
 import { startFakeProvider, type FakeIdp } from '../fixtures/org/fakeprovider.js';
 import { testOrg } from '../fixtures/org/orgs.js';
-import { parseSignInAnswer, signInNode, type SignInAnswer } from '../messaging/protocol.js';
-import { generateKeyFile } from '../messaging/seal.js';
-import { createPlane, type Plane } from '../plane.js';
-import { loadProjects } from '../projects.js';
-import { Store } from '../state.js';
-import { tokenOf } from './admission.js';
+import { atHubPage as hubPageOf, planeWorld } from '../fixtures/org/planes.js';
+import type { SignInAnswer } from '../messaging/protocol.js';
+import type { Plane } from '../plane.js';
 import { addressText, orgCommand, orgVerb } from './chat.js';
 import { loopback, MACHINE, signIn, signInsOf, SIGNIN_WAIT_MS } from './node.js';
-import { join as joinOrg } from './orgs.js';
 
 const T0 = Date.UTC(2026, 11, 12, 9, 0, 0);
 let t = T0;
@@ -42,7 +38,6 @@ after(async () => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-let serial = 0;
 interface World {
   plane: Plane;
   dir: string;
@@ -54,27 +49,7 @@ interface World {
 }
 /** `server`, which holds Bluefin (and Harbor, which names no provider), with Slack and, where said, its own local web chat. */
 async function server(o: { hub?: string | undefined; holds?: boolean; own?: boolean } = {}): Promise<World> {
-  const dir = pathJoin(scratch, `server-${++serial}`);
-  mkdirSync(dir);
-  const keys = generateKeyFile();
-  writeFileSync(pathJoin(dir, 'hub-key.json'), JSON.stringify(keys), { mode: 0o600 });
-  const path = pathJoin(dir, 'projects.config.json');
-  writeFileSync(path, JSON.stringify({ projects: [{ slug: 'shop', repos: ['Bluefin/shop'] }] }));
-  writeFileSync(pathJoin(dir, 'state.json'), JSON.stringify({ projects: {}, operators: [{ user: 'U0OWEN', by: 'U0OWEN', at: '2026-12-01T10:00:00.000Z' }] }));
-  const me = { name: 'server', key: keys.signing.public };
-  if (o.holds !== false) {
-    const harbor = testOrg('harbor');
-    for (const org of [idp.org, harbor]) {
-      const r = joinOrg(tokenOf(org.entry, org.admit(me)), { dir, me, rules: true, now });
-      assert.ok(r.ok, r.ok ? '' : r.why);
-    }
-  }
-  const hub = 'hub' in o ? o.hub : 'wss://hub.example';
-  const plane = (await createPlane({
-    cfg: { rules: true, operatorControls: true, messaging: { installation: 'server', ...(hub ? { hub: { url: hub, keyPath: pathJoin(dir, 'hub-key.json') } } : {}) } as never },
-    store: new Store(pathJoin(dir, 'state.json')), reg: { current: loadProjects(path, {}) }, tz: 'UTC', env: { AVEN_DIR: dir }, clock: now, fetch: idp.fetch,
-    surfaces: [{ name: 'slack', home: () => 'T0BLUEFIN' }, ...(o.own ? [{ name: 'web' as const, home: () => 'local', isOperator: () => true, onePerson: 'local' }] : [])],
-  }))!;
+  const { plane, dir, me } = await planeWorld({ scratch, now, fetch: idp.fetch, holds: o.holds === false ? [] : [idp.org, testOrg('harbor')], ...('hub' in o ? { hub: o.hub } : {}), ...(o.own ? { own: true } : {}) });
   planes.push(plane);
   const type: World['type'] = async (person, text) => {
     const said: string[] = [];
@@ -82,7 +57,7 @@ async function server(o: { hub?: string | undefined; holds?: boolean; own?: bool
     return { taken, said };
   };
   return {
-    plane, dir, key: keys.signing.public, type,
+    plane, dir, key: me.key, type,
     login: (person, org = 'bluefin') =>
       new Promise((resolve, reject) => {
         const said: string[] = [];
@@ -96,16 +71,7 @@ async function server(o: { hub?: string | undefined; holds?: boolean; own?: bool
   };
 }
 
-/** The browser follows the address and goes on at the hub's page: what the hub hands the node its state names. */
-async function atHubPage(url: URL): Promise<SignInAnswer> {
-  const res = await idp.fetch(url, { redirect: 'manual' });
-  const back = new URL(res.headers.get('location')!);
-  assert.equal(`${back.origin}${back.pathname}`, 'https://hub.example/signin');
-  const answer = parseSignInAnswer(Object.fromEntries(back.searchParams));
-  assert.ok(answer, 'an answer the page hands on');
-  assert.equal(signInNode(answer.state), 'server');
-  return answer;
-}
+const atHubPage = (url: URL): Promise<SignInAnswer> => hubPageOf(idp, url);
 const signedIn = (w: World, forWho: string, org = 'bluefin') => signInsOf(org, { dir: w.dir, now }).filter((s) => s.for === forWho).map((s) => s.person);
 
 test('the grammar: two verbs with one organisation, and the node\'s own acts; a longer text is a question', () => {

@@ -13,7 +13,9 @@ import { historyPath } from './paths.js';
 import { linkSealed } from './messaging/link.js';
 import type { ProofOf } from './messaging/nodelink.js';
 import { generateKeyFile, type KeyFile } from './messaging/seal.js';
+import { codeOf, tokenOf } from './org/admission.js';
 import type { Context } from './org/orgs.js';
+import { createOrgWeb } from './org/webjoin.js';
 import { UNKNOWN_REQUEST, asTheMachinesUser, createPlane, organisationsOf, type PlaneSurface } from './plane.js';
 import { parseRegistry, type RegistryRef } from './projects.js';
 import { formatRule, parseRule } from './rules.js';
@@ -34,6 +36,7 @@ function hold(dir: string, org: TestOrg, keys: KeyFile, at = '2031-03-01T09:00:0
   writeFileSync(join(dir, 'orgs.json'), JSON.stringify({ [org.name]: { key: org.id, entry: org.entry, at, admission } }));
 }
 
+const flushed = (): Promise<void> => new Promise((r) => setTimeout(r, 20));
 /** `orgs`: the node holds Bluefin, whose entry names a provider, or (`'bare'`) names none. */
 function node(o: { rules: boolean; orgs?: boolean | 'bare'; surfaces?: PlaneSurface[] }) {
   const dir = mkdtempSync(join(tmpdir(), 'aven-plane-'));
@@ -170,6 +173,52 @@ test('an entry another node hands over is kept in `orgs.json` where it is newer,
       assert.equal(plane.contexts()[0]!.entry.number, 2, 'in force at once');
       assert.equal(JSON.parse(readFileSync(join(n.dir, 'orgs.json'), 'utf8')).bluefin.entry.number, 2, 'and kept');
       assert.ok(plane.authority.table(0).some((r) => 'group' in r.who && r.who.group[0] === 'bluefin' && r.who.group[1] === 'operators' && r.on.kind === 'context'));
+    } finally {
+      plane.stop();
+    }
+  } finally {
+    n.done();
+  }
+});
+
+// organisation-membership 10.11: what `orgsRead` of src/chat/root.ts does after a step of the web chat that changed them.
+test('the listing follows a join from the chat, without a restart; a removal in the chat makes the node introduce itself with the new entry, to the node removed too', async () => {
+  const n = node({ rules: true });
+  try {
+    const plane = (await n.make())!;
+    try {
+      let listed = 0;
+      const sent: string[] = [];
+      plane.link.attach({ keys: n.keys, peers: () => ({}), transport: { sendWire: async (w: { to: string }) => (sent.push(w.to), { routed: true }) as never, presence: () => ({ online: ['laptop', 'vm'] }) as never, refreshListing: () => void listed++ } });
+      const web = createOrgWeb({
+        chat: plane.people, dir: plane.dir, me: () => ({ name: 'server', key: n.keys.signing.public }), isOperator: (u) => u === 'mira', person: (u) => `web:${u}`,
+        changed: async () => {
+          await plane.reload();
+          plane.link.orgsChanged();
+        },
+        tz: 'UTC', cmd: '/aven', now: () => Date.parse('2031-03-02T10:00:00Z'),
+      });
+      const step = async (s: string, v: Record<string, string>) => {
+        const r = await web.step(s, v, 'mira');
+        assert.ok('kind' in r && !('why' in r && s !== 'remove'), JSON.stringify(r));
+        return r;
+      };
+      assert.deepEqual(plane.link.listing(), []);
+      await step('confirm', { admission: tokenOf(n.org.entry, n.org.admit({ name: 'server', key: n.keys.signing.public })) });
+      assert.deepEqual([plane.link.listing(), listed], [[n.org.id], 1]);
+
+      await step('create', { org: 'harbor' });
+      const harbor = plane.contexts().find((c) => c.name === 'harbor')!;
+      assert.deepEqual([[...plane.link.listing()].sort(), listed], [[n.org.id, harbor.id].sort(), 2]);
+      const [laptop, vm] = [machine('laptop'), machine('vm')];
+      for (const m of [laptop, vm]) await step('admit', { org: 'harbor', code: codeOf({ name: m.name, key: m.keys.signing.public }) });
+      plane.link.listed({ org: harbor.id, nodes: [listing({ ...laptop, name: 'server', keys: n.keys }, T0), listing(laptop, T0 + 1), listing(vm, T0 + 2)] });
+      await flushed();
+      assert.deepEqual(sent, [], 'listed first, it waits for the newcomers');
+      await step('remove', { org: 'harbor', node: 'vm' });
+      await flushed();
+      assert.deepEqual(plane.contexts().find((c) => c.name === 'harbor')!.entry.removed, [vm.keys.signing.public], 'in force at once');
+      assert.deepEqual(sent, ['laptop', 'vm']);
     } finally {
       plane.stop();
     }

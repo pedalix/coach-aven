@@ -30,12 +30,13 @@ import { lastNews, roomNews, sideNews, sidebarThreads } from './unread.js';
 import { newId, parseConv, privateConv, roomConv, userIdOf } from './keys.js';
 import { attachmentDisposition, findUpload, mimeOf, storeUpload, toRef } from './files.js';
 import { MAX_FILES, isSupported } from '../../attachments.js';
-import { renderHomeView } from './webviews.js';
+import { renderHomeView, renderOrgDialog } from './webviews.js';
 import { Html, h } from './webformat.js';
 import { deniedPage, homePage, layout, linkLoginPage, loginPage, messageBody, messageHtml, privatePage, roomPage, signedOutPage, signingOutPage, threadCardHtml, threadPage, type Shell, type Viewer } from './pages.js';
 import { LOGIN_COOKIE, LOGIN_MAX_AGE_MS, SESSION_COOKIE, SESSION_MAX_AGE_MS, checkCsrf, cookieHeader, csrfToken, isAllowed, open, openSession, parseCookies, seal, sealSession, type Oidc, type Session } from './auth.js';
 import { pkce } from '../../oidc.js';
 import { signButtons, verifyButton } from './buttons.js';
+import type { OrgWeb } from '../../org/webjoin.js';
 import type { WebChatDriver, WebCtx } from './driver.js';
 
 export interface WebServerDeps {
@@ -54,6 +55,8 @@ export interface WebServerDeps {
   /** Fresh message ids (tests: sequential). */
   ids?: () => string;
   now?: () => number;
+  /** The organisations: their groups in the navigation and their dialogs (organisation-membership D14); with `RULES=1` only. */
+  orgs?: OrgWeb;
   /** Where uploads live (`<data dir>/web`, the history's root); files.ts lays them out per conversation. */
   filesRoot: string;
 }
@@ -305,7 +308,7 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     return { activity, threadNews };
   };
   const page = (req: Req, res: Response, shell: Omit<Shell, 'viewer' | 'projects'>, content: ReturnType<typeof homePage>, status = 200) =>
-    res.status(status).type('html').send(signButtons(cfg.sessionSecret, layout({ ...shell, viewer: viewerOf(req.session!), projects: rooms(), ...sidebarFor(req.session!.user), now: new Date(now()).toISOString(), verbs: VERBS, maxFileMb: cfg.maxFileMb }, content)));
+    res.status(status).type('html').send(signButtons(cfg.sessionSecret, layout({ ...shell, viewer: viewerOf(req.session!), projects: rooms(), ...(deps.orgs ? { orgs: deps.orgs.nav(req.session!.user) } : {}), ...sidebarFor(req.session!.user), now: new Date(now()).toISOString(), verbs: VERBS, maxFileMb: cfg.maxFileMb }, content)));
   const notFound = (req: Req, res: Response, what: string) => page(req, res, { title: 'Not found' }, homePage(h404(what)), 404);
 
   // Sign out: our cookie goes, and so does the identity provider's session when it offers an end-session
@@ -587,8 +590,26 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     res.status(202).json({ ok: true });
   });
 
-  app.post('/dialog', (req: Req, res) => {
+  app.post('/dialog', async (req: Req, res, next) => {
     const s = req.session!;
+    // An organisation's step (webjoin.ts): the answer is the next dialog, in the response, so it works on a page without a
+    // stream too (the Home of a node that has no room yet). Who may take it is asked there, at every step.
+    const step = (req.body as { org?: unknown } | undefined)?.org;
+    if (deps.orgs && typeof step === 'string') {
+      if (rateLimited(s.user)) return void res.status(429).json({ error: 'too many requests — wait a minute' });
+      const raw = (req.body as { values?: unknown }).values;
+      try {
+        const r = await deps.orgs.step(step, raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}, s.user);
+        if ('refused' in r) {
+          log.warn(`web: ${s.user} was refused the organisations' step ${JSON.stringify(step.slice(0, 20))}`);
+          return void res.status(403).json({ error: r.refused });
+        }
+        const { title, html } = renderOrgDialog(r, { nameOf });
+        return void res.json({ dialog: { title, html: html.html, ...(r.kind === 'said' && r.changed ? { changed: true } : {}) } });
+      } catch (e) {
+        return next(e);
+      }
+    }
     const b = (req.body ?? {}) as { dialog?: unknown; values?: unknown; conv?: unknown; thread?: unknown };
     // The dialog this driver opened for THIS person, and the form it holds: the handler and its metadata come from
     // the server, never from the browser (the security review of 2026-10-30).

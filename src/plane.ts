@@ -45,6 +45,7 @@ import type { KeyFile } from './messaging/seal.js';
 import { createNodeToolTokens, type NodeToolDeps } from './nodetools.js';
 import { keysOf } from './org/keys.js';
 import { hasProvider, type OrgEntry } from './org/entry.js';
+import type { NodeCode } from './org/admission.js';
 import type { OrgChat } from './org/chat.js';
 import { accountsOf, commandLineSigner, hubPage, MACHINE, machineUsers, renewSignIns, signIn, signInsOf, signOut, type HubPage } from './org/node.js';
 import { readContexts, takeEntry, type Context } from './org/orgs.js';
@@ -113,6 +114,10 @@ export interface Plane {
   opens(ask: Opens): void;
   /** The organisations the node holds, as last read. */
   contexts(): readonly Context[];
+  /** The installation directory, where the organisations' files are. */
+  dir: string;
+  /** This node as an admission names it: its name and signing key; none before it has both (`aven org join` makes them). */
+  me(): NodeCode | undefined;
   /** Signing in and out of them from a chat (src/org/chat.ts). */
   people: OrgChat;
   /** A sign-in's answer the hub handed over (`signin` frame): to the one that waits for its state, if any does. */
@@ -405,6 +410,11 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
       opens = ask;
     },
     contexts: () => contexts,
+    dir,
+    me() {
+      const key = signingKey();
+      return key && node !== 'local' ? { name: node, key } : undefined;
+    },
     people,
     signInAnswer(answer) {
       // One that nothing waits for is dropped: answered already, ten minutes old, or not this node's at all.
