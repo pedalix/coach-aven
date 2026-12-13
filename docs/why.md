@@ -219,7 +219,7 @@ page and the blocks it is built from: [`architecture.md`](architecture.md).
 Two installations run it for real users on Slack, one of them with client projects and a sources
 daemon; a staging installation runs the Teams driver, in canary. The attribution loop runs
 in shadow on the operator's own tenant. `main` is the canary and production runs the last tag;
-what is in flight is `openspec list` and the rollout ledger in [`rollout.md`](rollout.md). The
+what is in flight is `openspec list` and the flags in [`rollout.md`](rollout.md). The
 repository is public under Apache-2.0 with fictional names only; everything that names a host, a
 tenant or a person lives in an installation's private ops repo ([`how-we-work.md`](how-we-work.md)).
 

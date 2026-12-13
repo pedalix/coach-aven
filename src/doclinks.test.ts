@@ -26,9 +26,6 @@ test('brokenRefs — links resolve against the doc, paths against the root or th
     { doc: 'docs/a.md', kind: 'path', target: 'src/z.ts' },
   ]);
   assert.deepEqual(brokenRefs('hub/README.md', '`src/report.ts`', exists), [], "a package's README names its own files");
-  assert.deepEqual(brokenRefs('docs/rollout.md', '`src/removed.ts` [gone](b.md)', exists, { history: true }), [
-    { doc: 'docs/rollout.md', kind: 'link', target: 'b.md' },
-  ]);
 });
 
 // The public docs: the root pages, docs/, and the READMEs of the packages and the deploy tooling.
@@ -51,8 +48,6 @@ function publicDocs(): string[] {
 }
 
 test('the public docs: every relative link and every repository path they name exists', () => {
-  const broken = publicDocs().flatMap((doc) =>
-    brokenRefs(doc, readFileSync(ROOT + doc, 'utf8'), (p) => existsSync(ROOT + p), { history: doc === 'docs/rollout.md' }),
-  );
+  const broken = publicDocs().flatMap((doc) => brokenRefs(doc, readFileSync(ROOT + doc, 'utf8'), (p) => existsSync(ROOT + p)));
   assert.deepEqual(broken.map((b) => `${b.doc}: ${b.kind} ${b.target}`), []);
 });

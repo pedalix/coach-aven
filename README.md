@@ -42,8 +42,8 @@ need is thread-to-pull-request with zero operations, their path is the better ch
 | **Extensions** — sources (a scrubbed store of a project's mail, chat, calendar and tickets) | opt-in; production on one installation |
 | **Extensions** — attribution, the lab bench | opt-in, experimental, on the maintainer's own tenant |
 
-Every change reaches the maintainer's installation from `main` first and production with a tag; what is staged where
-is the flag ledger, [`docs/rollout.md`](docs/rollout.md).
+Every change reaches the maintainer's installations first and production right after, with a tag; how, and which flags
+are not on everywhere yet: [`docs/rollout.md`](docs/rollout.md).
 
 **Free and open:** everything here is Apache-2.0; there is no hosted tier. Rather not run it yourself? We run and
 support installations on a client's own infrastructure — [coachaven.com](https://coachaven.com) — and that is what
@@ -62,7 +62,7 @@ best-effort ([`SUPPORT.md`](SUPPORT.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [
 Start here:
 
 - [**Why CoachAven**](docs/why.md): who it is for, what it does differently, what it is not.
-- [**How it is built and run**](docs/how-we-work.md): invariants, specs first, canary then tag,
+- [**How it is built and run**](docs/how-we-work.md): invariants, specs first, one go for every installation,
   who does what — built with Claude Code, every change specified first (OpenSpec) and canaried.
 - [**All docs**](docs/README.md): running an installation, what the agent can do, under the hood.
 
@@ -140,6 +140,5 @@ Rule of thumb: a **secret or endpoint** → `.env`; a **description of a project
 ## Contributing
 
 The rules for a PR: [`CONTRIBUTING.md`](CONTRIBUTING.md). Commands, conventions and where things
-live in `src/`: the contributor guide [`CLAUDE.md`](CLAUDE.md). How a change ships (`main` is the
-canary, production runs the last tag): [`docs/how-we-work.md`](docs/how-we-work.md) and the flag
-ledger [`docs/rollout.md`](docs/rollout.md).
+live in `src/`: the contributor guide [`CLAUDE.md`](CLAUDE.md). How a change ships:
+[`docs/rollout.md`](docs/rollout.md), and why that way: [`docs/how-we-work.md`](docs/how-we-work.md).

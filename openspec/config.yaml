@@ -5,11 +5,11 @@ context: |
   All artifacts must be written in en.
   Keep OpenSpec structural headings and SHALL/MUST keywords in English.
   CoachAven: a Slack Socket-Mode bot driving one sandbox per project, each running Claude Code.
-  Two bots run this code: the home bot (canary, follows main, one tenant with `sources`) and prod
-  (Bluefin's six projects, runs the last tag). Read CLAUDE.md and docs/rollout.md first: nothing may
-  change for prod users as a side effect of a merge; every behaviour change is bucket 1 (bug fix),
-  2 (default-preserving with a test proving today's prod shape) or 3 (flag off by default, canary
-  first). The host runs deterministic code only — no model calls in the bot process; models run in
+  Several installations run this code: the operator's own, which get every change first, and production
+  ones (Bluefin's six projects), which get the same commit under a tag minutes later. Read CLAUDE.md and
+  docs/rollout.md first: one pull request carries the change, the code, the documents and the archived
+  specs, and one go ships it everywhere. A new thing is on when it ships; a flag, off by default, only
+  where it could get in the way of a client's people. The host runs deterministic code only — no model calls in the bot process; models run in
   sandboxes. Pure logic lives in its own module with a *.test.ts beside it.
   Direction: docs/vision.md and docs/architecture.md (the target, seven blocks, decisions with their status).
   The target is said with four words (who, what, rule, ask) and stated as a formal model in openspec/model/:
@@ -22,13 +22,14 @@ context: |
 # the <rules> block shows.
 rules:
   proposal:
-    - State the rollout bucket (1/2/3 per docs/rollout.md) and the flag or config gate in Impact
+    - "Say in Impact what changes for the people of a running installation, and what docs/rollout.md asks the maintainer about on its own: new access, deleted data, no simple way back. Name a flag only if one is needed, and why"
     - Say what is out of scope
   specs:
     - Keep each requirement's text under 500 characters, one behaviour per requirement; put the why, examples and edge cases in scenarios or design.md
     - 'The maintainer asks for this standing split (it counts as the user asking): when a change touches an existing spec, split that spec''s requirements over 500 characters in the same delta, the OpenSpec way — under MODIFIED keep the header and every scenario and cut the description to one behaviour without changing its meaning; add each behaviour removed as its own ADDED requirement with its scenarios. The touched spec should then pass `openspec validate <name> --type spec --strict`'
   tasks:
-    - Include the docs/rollout.md ledger row and the Home tab update (if a Slack surface changes) as tasks
+    - Include the Home tab update (if a Slack surface changes) as a task, and the row in docs/rollout.md only if the change adds a flag
+    - Only what the pull request itself does is a task; the change is archived in that pull request, so nothing is left to tick after the merge
     - Name the test or command that verifies each task
 
 # Per-artifact rules (optional)
@@ -44,7 +45,7 @@ rules:
 operations:
   archive:
     guidance:
-      - After merging the delta, run `openspec validate <spec> --type spec --strict` on every main spec the change touched; if one still has requirements over 500 characters, split them (text stays a short SHALL statement, details move into scenarios) in the same archive PR
+      - After merging the delta, run `openspec validate <spec> --type spec --strict` on every main spec the change touched; if one still has requirements over 500 characters, split them (text stays a short SHALL statement, details move into scenarios) in the same PR
 
 # Per-operation guidance (optional)
 # Add advisory guidance for how apply and archive work should be conducted.

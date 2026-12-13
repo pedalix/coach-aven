@@ -27,8 +27,9 @@ The words these docs use, each in a sentence or two.
   Anthropic API key (`ANTHROPIC_API_KEY`), exactly one per installation.
 - **Ops repository (overlay).** A private repository at `infra/<slug>/` holding one installation's hosts, secrets, prompts
   and project registry. This repository holds only mechanisms.
-- **Canary, tag, flag ledger.** `main` runs on the maintainer's installation first. A `vX.Y.Z` tag is what production
-  runs. A flag stages a change, and every flag is listed with its stage in [`rollout.md`](rollout.md).
+- **Canary, tag, flag.** A canary is one of the maintainer's own installations, where a change arrives first. A `vX.Y.Z`
+  tag is what production runs. A flag keeps a change off where it could get in people's way; [`rollout.md`](rollout.md)
+  lists every one that is not on everywhere.
 - **Socket Mode.** The Slack connection the bot dials out on, so no public URL is needed. Teams dials in, so it needs one.
 - **DinD and Sail.** Docker inside the sandbox, so that a Laravel Sail stack can run there. The plain sandbox image has none.
 - **Quickstart.** The trial installation in `quickstart/`: the web chat and unprivileged local sandboxes, driven by

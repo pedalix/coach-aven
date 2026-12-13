@@ -10,11 +10,8 @@
 
 ## Rollout
 
-<!-- Prod must not change as a side effect of a merge (docs/rollout.md). Pick one:
-     - none: docs, CI or tests only;
-     - bucket 1: a bug fix;
-     - bucket 2: default-preserving, and the test that proves today's behaviour is …;
-     - bucket 3: behind a flag that is off by default, with its ledger row in docs/rollout.md. -->
+<!-- What merges reaches every installation the same day (docs/rollout.md). What changes for the people who use one?
+     "Nothing" is an answer. Name what needs its own go: new access, deleted data, no simple way back, a flag. -->
 
 ## Checklist
 
