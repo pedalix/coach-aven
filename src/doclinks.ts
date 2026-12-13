@@ -37,10 +37,8 @@ export function joinPath(base: string, rel: string): string | undefined {
  *   resolved against the doc's directory; the `#fragment` is ignored.
  * - Paths: backticked repository paths, tried against the repository root and the doc's directory
  *   (a package's README names its own files); placeholders (`<slug>`, `*`) are skipped.
- * - `history: true` (a ledger that records the past) checks links but not paths: it names files
- *   that were removed on purpose.
  */
-export function brokenRefs(doc: string, text: string, exists: (p: string) => boolean, o: { history?: boolean } = {}): BrokenRef[] {
+export function brokenRefs(doc: string, text: string, exists: (p: string) => boolean): BrokenRef[] {
   const out: BrokenRef[] = [];
   const prose = text.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '');
   for (const m of prose.matchAll(LINK_RE)) {
@@ -51,7 +49,6 @@ export function brokenRefs(doc: string, text: string, exists: (p: string) => boo
     const resolved = joinPath(dirOf(doc), decodeURI(file));
     if (resolved === undefined || !exists(resolved)) out.push({ doc, kind: 'link', target });
   }
-  if (o.history) return out;
   for (const m of text.matchAll(PATH_RE)) {
     const target = m[1]!.replace(/[/.]+$/, '');
     if (/[<>*]/.test(target)) continue;

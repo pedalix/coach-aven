@@ -1,13 +1,12 @@
 # Contributing
 
-Thanks for looking. This is a small project run by one person for real installations, so the
-bar is: **nothing may change for production users as a side effect of a merge.**
+Thanks for looking. This is a small project run by one person for real installations, and what is
+merged reaches all of them the same day. So the bar is: **a test proves what must not change.**
 
 ## Small fixes
 
-A typo, a docs fix, or a bug fix with a test that proves it: open the PR directly. It is a bug fix
-(bucket 1), needs no OpenSpec change and no ledger row — say what it fixes, label it `fix` or
-`docs`, and make the checks below pass. AI-assisted PRs are welcome on the same terms: you
+A typo, a docs fix, or a bug fix with a test that proves it: open the PR directly. It needs no
+OpenSpec change — say what it fixes, label it `fix` or `docs`, and make the checks below pass. AI-assisted PRs are welcome on the same terms: you
 answer for what you submit.
 
 ## Before a PR
@@ -24,11 +23,12 @@ answer for what you submit.
 - Anything larger than a small fix plans first: an OpenSpec change under
   `openspec/changes/<name>/` (proposal → spec delta → design → tasks). `openspec list` shows what
   is in flight; open a Discussion first if you are not sure a change is wanted.
-- Every behaviour change names its rollout bucket in the PR (`docs/rollout.md`): a bug fix,
-  default-preserving with a test proving today's shape, or behind a flag that is off by
-  default and canaried first — with its ledger row.
+- One PR carries the change, the code, the tests, the documents, and the change archived into the
+  specs. Before writing it, agree on the idea in an issue or a Discussion.
+- The PR says what changes for the people of a running installation. A flag only where the change
+  could get in their way while they work, off by default (`docs/rollout.md`).
 - PR titles become the release notes; label `feature` / `fix` / `ci` / `docs`.
-- `main` is the canary; production runs the last tag.
+- The maintainer merges and deploys it everywhere in one go, their own installations first.
 
 ## Keep installations out of the repo
 

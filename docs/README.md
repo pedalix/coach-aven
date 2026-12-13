@@ -6,7 +6,7 @@ or a person lives in an installation's private ops repo (`infra/<slug>/`).
 ## Start here
 
 - [Why CoachAven](why.md): what runs today — who it is for, what it does differently, what it is not.
-- [How it is built and run](how-we-work.md): invariants, specs first, canary then tag, who does what.
+- [How it is built and run](how-we-work.md): invariants, specs first, one go for every installation, who does what.
 - [Vision](vision.md): where it is going — an organisation's network of agents: join a machine to it, start it,
   use the organisation's tools; what does not move, and what is true of it today.
 - [Target architecture](architecture.md): the target on one page — who, what, rule, ask; one table of rules and one
@@ -43,7 +43,7 @@ or a person lives in an installation's private ops repo (`infra/<slug>/`).
 - [Chat drivers and their capabilities](chat-drivers.md): what Slack, Teams, the web chat and the shadow driver
   implement, in one table pinned by a test.
 - [Local dev](local-dev.md): running beside a production bot without colliding with it.
-- [Rollout ledger](rollout.md): `main` → canary → prod, and the flags in flight.
+- [Rollout](rollout.md): how a change reaches every installation, what is asked on its own, and the flags.
 - [Observability](observability.md) and [Housekeeping](housekeeping.md).
 
 ## Under the hood

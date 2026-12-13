@@ -33,9 +33,9 @@ Decided once and not renegotiated per feature. They hold today and they hold in 
 - **Public mechanism, private specifics.** This repository documents and tests mechanisms under
   fictional names. Anything that names a host, a tenant, a customer or a person lives in an
   installation's private ops repo. CI enforces it (`scripts/public-guard.sh`, gitleaks).
-- **Prod must not change as a side effect of a merge.** Every change is a bug fix, a
-  default-preserving addition with a test, or behind a flag that is off by default and canaried
-  first ([`rollout.md`](rollout.md)).
+- **A change is done when every installation runs it.** One go covers the merge and every deploy,
+  the operator's own installations first; access, deleted data and a change with no simple way back
+  are asked for on their own ([`rollout.md`](rollout.md)).
 - **Learn in shadow before deciding live.** A feature that learns from people derives and shows
   first. It earns the right to hold a decision before it earns the right to make one, and it audits
   its own confident calls ([`attribution.md`](attribution.md)).
@@ -67,10 +67,11 @@ worked around in the meantime.
 
 ## Specs first
 
-Shared-code work starts as an OpenSpec change in `openspec/changes/<name>/`: a proposal with a
-*Why*, a spec delta with requirements and scenarios, a design, and tasks. `openspec list` shows
-what is in flight; after the merge the change is archived (`openspec/changes/archive/`) and its
-spec deltas are merged into `openspec/specs/`, the behaviour of record. The *Why* sections are the project's decision history; [`why.md`](why.md) and this page
+Shared-code work larger than a fix starts with the idea in a few lines and the maintainer's OK. It is
+then written as an OpenSpec change in `openspec/changes/<name>/`: a proposal with a *Why*, a spec
+delta with requirements and scenarios, a design, and tasks. The same pull request carries the code and
+archives the change (`openspec/changes/archive/`), which merges its spec deltas into
+`openspec/specs/`, the behaviour of record. `openspec list` shows what is in flight. The *Why* sections are the project's decision history; [`why.md`](why.md) and this page
 are distilled from them.
 
 Two rules keep the backlog honest.
@@ -85,17 +86,14 @@ Two rules keep the backlog honest.
 
 ## Shipping
 
-- **`main` is the canary.** The operator's own bot runs `main` and is restarted after every merge;
-  production runs the last git tag. A tag is cut only after `main` has run on the canary for about
-  two days, covering at least one full weekday cycle of routines, with no regression.
-- **Three rollout buckets.** Every PR that touches shared code says which: (1) a bug fix or an
-  invisible improvement, ungated, with tests; (2) default-preserving, a new key or code path whose
-  default is today's shape, with a test that proves it; (3) a visible behaviour change behind a
-  flag, off by default, canary first ([`rollout.md`](rollout.md)).
-- **Flags are rollout stages, not switches.** Merged off, then on in the canary, then on in
-  production as a deliberate step, then the default one release later, then retired. The ledger
-  has a row per change with its gate (no flag has completed the whole cycle yet), and every work
-  session starts by reading it and `git log <last tag>..main`.
+- **One go, every installation.** After the maintainer's go the change is merged and deployed with one
+  command, the operator's own installations first and production last, and the command stops at the
+  first one that does not come up. Production runs a tag, cut on the way, of the very image the others
+  already started ([`rollout.md`](rollout.md)).
+- **A flag is the exception.** A new thing is on when it ships. Only what could get in the way of a
+  client's people while they work gets a flag, off by default, listed until it is on everywhere.
+  Until v0.65.0 every change named a rollout bucket and had a row in a ledger; waiting and paperwork
+  took hours where the deploy takes minutes.
 - **Release notes are pull request titles.** Label `feature`, `fix`, `ci` or `docs`; the tag
   triggers CI (typecheck, tests, the public guard, gitleaks) and the GitHub Release. No changelog
   edits, no version bumps.
@@ -139,7 +137,7 @@ gateway to copy and adapt (`infra/gateway/`) and a template for a new ops repo
 | In the product repository | In an ops repo |
 |---|---|
 | mechanisms, modules, templates, tests, docs under fictional names | hosts, tenants, ids, people, credentials, prompts with real context |
-| the rollout ledger: what is in flight and why | the plan: what this installation decided, and when |
+| the flags that are not on everywhere yet | the plan: what this installation decided, and when |
 | runbooks for operations every installation has | notes on this installation's quirks |
 
 This is how an installation is defined today. The target — sign in, start, and change everything

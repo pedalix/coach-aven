@@ -8,7 +8,7 @@ description: Deploy CoachAven installations, answer "is it live / where does it 
 
 # Ship, where, preview
 
-Sessions only merge. Installations move through **one command**, `npm run ship -- <slug>…`, run in the checkout that
+Installations move through **one command**, `npm run ship -- <slug>…`, run in the checkout that
 holds the overlays (the main checkout; from a worktree it tells you where). It deploys in `STAGE` order under one lock:
 the lowest stage gets the newest green `main`, every later stage what the stage below runs, a release stage gets a tag
 `ship` creates. Never deploy around it.
@@ -24,19 +24,21 @@ Answer from this output, not from memory of what a session deployed.
 
 ## Shipping
 
-1. **Plan.** `npm run ship -- --plan <slugs…>` — the version per installation, the range, the merged PRs. Show the user
-   the plan's lines as they are.
-2. **Canary stages** (no new tag): ship on the user's go — `npm run ship -- <slug>`.
-3. **A release stage** (the plan says `new tag` or names a `vX.Y.Z`):
-   - Run **one** fresh, independent, read-only review of `git diff <the installation's current version>..<the
-     candidate commit>`: a new Agent (not you, not a fork that saw the work), told to find correctness bugs and real
-     regressions with a concrete failure scenario each, precision over recall, no style notes, no edits, no GitHub
-     comments. One review per release — not per PR, no second round.
-   - Show the user **one screen**: the version, the PR list from the plan, the review's findings (or "clean"), and
-     anything in `docs/rollout.md`'s ledger that this release moves (a row whose *Prod since* this fills).
-   - Run `npm run ship -- <slug>` only after the user's explicit go for this release ("да", "выкатывай", "ship").
-     Approval of the plan is not approval to ship.
-4. **After.** `npm run where` to confirm; note in the ledger rows whose *Prod since* is now set (a docs PR).
+The user's go for a change ("да", "мержи", "выкатывай", "ship") covers the merge and every installation
+(`docs/rollout.md`). Do not ask again per installation, for the tag or for the release.
+
+1. **Before the go.** For a change larger than a fix, ONE fresh, independent, read-only review of the branch: a new
+   Agent (not you, not a fork that saw the work), told to find correctness bugs and real regressions with a concrete
+   failure scenario each, precision over recall, no style notes, no edits, no GitHub comments. Fix what it finds; no
+   second round, and none at the release. Then say in a few lines what the change gives, what was checked, and whether
+   it holds something that needs its own go: new access for people or nodes, deleted data, no simple way back.
+2. **Merge, wait for `main`'s image, ship everywhere:** `npm run ship -- <every slug with a STAGE>`. One line to the user
+   per stage reached. What can only be proved live is tried on the lowest stages first (`ship` those slugs, try it, then
+   ship the rest), under the same go.
+3. **After.** `npm run where`, and each bot's log for errors. No dates to write down.
+
+`npm run ship -- --plan <slugs…>` changes nothing and shows the range and the pull requests: run it when the range may
+hold somebody else's merged work, and name that work to the user before shipping it to production.
 
 A failure stops `ship` at that installation and names the version it still runs and the rollback command
 (`npm run ship -- <slug> --version <earlier>`). Report it as it is; roll back only on the user's word.

@@ -21,16 +21,15 @@ process. This is the control plane; the heavy work runs in the sandboxes. See `R
   the image `ghcr.io/<owner>/coach-aven:vX.Y.Z`, the same digest as `main`'s `sha-<commit>` → GitHub Release). No
   changelog or version edits. `ship --plan <slug>` changes nothing; `npm run where -- <PR#>` says which installation
   runs a change; `npm run preview` runs a worktree as a loopback web chat on a scratch project before it merges.
-  `ship` and `where` run in the checkout that holds the overlays. Start every work session with `docs/rollout.md`
-  (the flag ledger), `npm run where` and `git log $(git describe --tags --abbrev=0)..main` for what is due to ship,
-  flip or retire.
+  `ship` and `where` run in the checkout that holds the overlays. `npm run where` says what is due to ship.
 
 ## Conventions
 
-- **Prod must not change as a side effect of a merge.** Shared-code behaviour changes are
-  bug fixes (ungated), default-preserving (test proves today's prod shape), or behind a flag
-  that is off by default and canaried first — and the PR says which. Flags are rollout
-  stages, not permanent switches: add the ledger row in the same PR. See `docs/rollout.md`.
+- **One go covers the merge and every installation.** After the maintainer's go: merge, then `npm run ship -- <every
+  slug>`, the operator's own first, stop at the first failure. Ask on its own only for access (people or nodes reach
+  something new), deleting data, and a change with no simple way back. A new thing is on when it ships; a flag only
+  where it could get in the way of a client's people, off by default, with its row in `docs/rollout.md` until it is on
+  everywhere. A test still proves what must not change.
 - **Changing Slack UI/UX → update the App Home tab.** The Home tab (`homeBlocks` in
   `src/chat/slack/blocks.ts`) is the user-facing cheat-sheet. Any new command, button, or changed
   interaction MUST be reflected there in the same change, or it silently goes stale.
@@ -48,10 +47,10 @@ process. This is the control plane; the heavy work runs in the sandboxes. See `R
   companies and `.example` domains — never a real customer, installation, person, host or id. Real ones live in
   the installation's ops repo (`infra/<slug>/`). CI's `scripts/public-guard.sh` checks against a private deny-list.
 - Match the surrounding style: dense, explanatory comments on the *why*; concise code.
-- **Plan before code — OpenSpec.** Shared-code work starts as a change in `openspec/changes/<name>/`
-  (`/openspec-propose`: proposal → spec delta → design → tasks), is implemented with `/openspec-apply-change` in a
-  worktree, ships as a PR that names its rollout bucket and ledger row, and is archived into
-  `openspec/specs/` with `/openspec-archive-change` after the merge. `openspec list` shows what is in flight;
+- **Plan before code — OpenSpec.** Shared-code work larger than a fix starts with the idea in a few lines, for the
+  maintainer's OK. Then ONE pull request carries the change (`/openspec-propose`: proposal → spec delta → design →
+  tasks), the code in a worktree (`/openspec-apply-change`), the documents, and the change archived into
+  `openspec/specs/` (`/openspec-archive-change`) before the merge. `openspec list` shows what is in flight;
   a tenant's own repository records its plans and decisions, this repo records behaviour.
   A requirement's text stays under 500 characters — one behaviour, stated; the why, examples and
   edge cases go in its scenarios or the design. Older specs break this (`openspec validate --specs

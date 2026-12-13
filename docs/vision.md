@@ -119,7 +119,7 @@ Each of these, and the attack on each, is a story in the formal model
 | A key stays where it is | True for the orchestrator's own credentials and for what sits behind a gateway. The credentials a project declares are files in its sandbox. |
 | No cloud in the middle | True: self-hosted, and the relay is sealed end to end. |
 
-All seven blocks are specified, and most of blocks 1 to 6 is built, behind flags
+All seven blocks are specified, and most of blocks 1 to 6 is built, behind two flags
 ([`rollout.md`](rollout.md)). The table describes an installation that turned none of them on.
 
 ## How we get there
