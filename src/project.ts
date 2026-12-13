@@ -162,6 +162,15 @@ export async function seedGitHubAuth(
     log.warn(`gh auth login failed (${headLine(err)}) — continuing without gh auth; a gh command in this turn will report it`);
   }
 }
+
+// The organisation-wide read token (OpenSpec github-read-org), in a file of its own: git and gh keep the project's
+// token, so a push or a pull request never goes out on this one, and what reads the organisation says so by name.
+export const GITHUB_READ_TOKEN_FILE = '/root/.gh-read-token';
+export async function seedGitHubReadToken(sandbox: SandboxHandle, token: string): Promise<void> {
+  await sandbox.uploadFile(Buffer.from(token), GITHUB_READ_TOKEN_FILE);
+  await sandbox.exec(`chmod 600 ${GITHUB_READ_TOKEN_FILE}`, { check: true });
+}
+
 // Bitbucket Cloud (OpenSpec bitbucket-repos D3): the token goes in as a file (never on a command line), and git gets
 // a helper scoped to bitbucket.org. The empty first value resets the helper list for that host, so the generic
 // GitHub helper (seedGitHubAuth) never answers bitbucket.org, whichever comes first in the file; github.com still

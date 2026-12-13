@@ -91,7 +91,7 @@ test('grants — the orchestrator\'s own mints pass no extras', () => {
 // --- bitbucket-repos ---------------------------------------------------------------------------------------------
 import type { SandboxHandle } from './driver.js';
 import type { Store } from './state.js';
-import { githubToken, seedBitbucket, seedComposer } from './tasks.js';
+import { githubToken, seedBitbucket, seedComposer, seedOrgRead } from './tasks.js';
 import { composerAuthScript } from './project.js';
 
 const rec = () => {
@@ -106,6 +106,32 @@ const rec = () => {
 const appCfg = { github: { kind: 'app', appId: '1', privateKey: 'k' }, bitbucket: { token: 'BB', email: 'reader@example.com' } } as unknown as Config;
 const tokenCfg = { github: { kind: 'token', token: 'ghp_static' }, gitIdentity: { login: 'reader', email: 'reader@users.noreply.example' }, bitbucket: { token: 'BB' } } as unknown as Config;
 const noStore = { listGrants: () => [] } as unknown as Store;
+
+// --- github-read-org ---------------------------------------------------------------------------------------------
+test('github-read-org: a project that names no organisation gets no second token and no call', async () => {
+  const r = rec();
+  await seedOrgRead(r.sandbox, appCfg, undefined, () => assert.fail('no mint'));
+  assert.deepEqual([r.execs, r.uploads], [[], {}]);
+});
+
+test('github-read-org: the token goes into a file of its own; git and gh keep the project\'s token', async () => {
+  const r = rec();
+  await seedOrgRead(r.sandbox, appCfg, 'harbor', async (_cfg, org) => `ghs_read_${org}`);
+  assert.deepEqual(r.uploads, { '/root/.gh-read-token': 'ghs_read_harbor' });
+  assert.deepEqual(r.execs, ['chmod 600 /root/.gh-read-token']);
+});
+
+test('github-read-org: a refused mint does not stop the turn', async () => {
+  const r = rec();
+  await seedOrgRead(r.sandbox, appCfg, 'harbor', async () => { throw new Error('Could not resolve GitHub App installation for harbor (404)'); });
+  assert.deepEqual([r.execs, r.uploads], [[], {}]);
+});
+
+test('github-read-org: every turn seeds it, beside the project\'s own token', () => {
+  const src = readFileSync(new URL('./tasks.ts', import.meta.url), 'utf8');
+  assert.match(src, /async function seedRepoAuth\(\)[^}]*seedGitHubAuth\(sandbox, gh\);\s+await seedOrgRead\(sandbox, cfg, opts\.githubReadOrg\);/);
+  assert.match(readFileSync(new URL('./turn.ts', import.meta.url), 'utf8'), /githubReadOrg: project\.githubReadOrg/);
+});
 
 test('bitbucket-repos: the App mints nothing for a Bitbucket-only project (no GitHub call)', async () => {
   assert.equal(await githubToken(appCfg, noStore, 'atlas', ['bitbucket.org/northwind/booking-api'], []), '');

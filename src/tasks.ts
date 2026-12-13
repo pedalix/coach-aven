@@ -1,10 +1,11 @@
 import type { Config, SandboxDriverKind } from './config.js';
 import type { Store } from './state.js';
 import { createDriver, type SandboxHandle } from './driver.js';
-import { getGitHubToken } from './github.js';
+import { getGitHubToken, getOrgReadToken, reportGitHubAuthFailure } from './github.js';
 import { githubExtras } from './grants.js';
 import {
   seedGitHubAuth,
+  seedGitHubReadToken,
   seedClaudeAuth,
   seedComposerAuth,
   seedComposerAuthFile,
@@ -53,6 +54,24 @@ const scopedRepos = (slug: string, repos: string[]) => tokenRepos(githubRepos(re
 export function githubToken(cfg: Config, store: Store, slug: string, repos: string[], scope: string[]): Promise<string> {
   if (cfg.github.kind === 'app' && githubRepos(repos).length === 0) return Promise.resolve('');
   return getGitHubToken(cfg, scope, grantExtras(store, slug));
+}
+
+// The organisation-wide read token of a project with `githubReadOrg` (OpenSpec github-read-org). A mint that fails is
+// reported and the turn goes on: the project's own repositories do not depend on it, and what reads the organisation
+// gets GitHub's refusal and can say so.
+export async function seedOrgRead(
+  sandbox: SandboxHandle,
+  cfg: Config,
+  org: string | undefined,
+  mint: (cfg: Config, org: string) => Promise<string> = getOrgReadToken,
+): Promise<void> {
+  if (!org) return;
+  try {
+    const token = await mint(cfg, org);
+    if (token) await seedGitHubReadToken(sandbox, token);
+  } catch (err) {
+    reportGitHubAuthFailure('getOrgReadToken', err);
+  }
 }
 
 // composer's auth.json in every checkout (bitbucket-repos D8). A project without Bitbucket repos and without
@@ -408,6 +427,8 @@ export async function openChat(
     scanSkills?: boolean;
     // ProjectConfig.composerAuth: the project's composer registries (bitbucket-repos D8).
     composerAuth?: ComposerAuthConfig;
+    // ProjectConfig.githubReadOrg: every turn also gets a read-only token for that organisation (github-read-org).
+    githubReadOrg?: string;
   },
 ): Promise<ChatSession> {
   const sourcesEnabled = opts.sources === true;
@@ -462,6 +483,7 @@ export async function openChat(
   async function seedRepoAuth(): Promise<void> {
     const gh = await githubToken(cfg, store, opts.slug, opts.repos, scopedRepos(opts.slug, opts.repos));
     await seedGitHubAuth(sandbox, gh);
+    await seedOrgRead(sandbox, cfg, opts.githubReadOrg);
     await seedBitbucket(sandbox, cfg, opts.repos);
     await seedComposer(sandbox, cfg, opts.repos, opts.repos.map((r) => repoCheckout(cfg, opts.slug, r)), opts.composerAuth, gh);
   }

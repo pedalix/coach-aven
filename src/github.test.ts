@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { apiHeaders, EXCLUDED_PERMISSIONS, getGitHubToken, isAuthFailure, intersectPermissions, lookupGitIdentity, requestedPermissions } from './github.js';
+import { apiHeaders, EXCLUDED_PERMISSIONS, getGitHubToken, getOrgReadToken, isAuthFailure, intersectPermissions, lookupGitIdentity, readOnlyPermissions, requestedPermissions } from './github.js';
 import { DEFAULT_GIT_IDENTITY } from './gitidentity.js';
 import type { Config } from './config.js';
 
@@ -115,6 +115,20 @@ test('an installation that has not approved the newer reads mints exactly what i
 test('secret scanning alerts and webhooks are never requested, not even through a grant', () => {
   const r = requestedPermissions(INSTALL, { workflows: 'write', actions: 'write', secret_scanning_alerts: 'read', repository_hooks: 'read' });
   for (const p of EXCLUDED_PERMISSIONS) assert.equal(r.permissions[p], undefined, p);
+});
+
+// OpenSpec github-read-org: one token over a whole organisation must not be able to change anything in it.
+test('the organisation-wide token asks for the standing set, every level read, whatever the installation grants', () => {
+  const p = readOnlyPermissions(INSTALL);
+  assert.deepEqual(Object.keys(p).sort(), Object.keys(STANDING).sort());
+  assert.deepEqual([...new Set(Object.values(p))], ['read']);
+  for (const x of [...EXCLUDED_PERMISSIONS, 'workflows', 'issues']) assert.equal(p[x], undefined, x);
+  assert.deepEqual(readOnlyPermissions(undefined), {});
+});
+
+test('without App auth there is no organisation-wide token, and GitHub is not asked', async () => {
+  assert.equal(await getOrgReadToken({ github: { kind: 'token', token: 'ghp_static' } } as Config, 'harbor'), '');
+  assert.equal(await getOrgReadToken({ github: { kind: 'none' } } as Config, 'harbor'), '');
 });
 
 test('an actions grant raises actions to write where the installation approved it, and only to read where not', () => {

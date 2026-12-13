@@ -798,6 +798,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       systemPrompt: project.systemPrompt,
       gitFlow: project.gitFlow,
       ...(project.composerAuth ? { composerAuth: project.composerAuth } : {}),
+      ...(project.githubReadOrg ? { githubReadOrg: project.githubReadOrg } : {}),
       slackUrl,
       mcp: project.mcp,
       avenSession: avenSessionValue(key),

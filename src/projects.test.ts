@@ -230,6 +230,13 @@ test('a project with sources gets the replica mount merged into its sandbox opti
   });
 });
 
+test('githubReadOrg: one organisation\'s login is kept as written; a list, a path or a blank fails the load', () => {
+  const load = (githubReadOrg: unknown) => parseRegistry(JSON.stringify({ projects: [{ slug: 'desk', repos: ['Harbor/desk'], githubReadOrg }] }), 'p.json', {});
+  assert.equal(load('Harbor-Labs').projects[0]!.githubReadOrg, 'Harbor-Labs');
+  assert.equal(load(undefined).projects[0]!.githubReadOrg, undefined);
+  for (const bad of ['', 'Harbor/desk', 'harbor labs', '-harbor', 'harbor-', ['Harbor'], true]) assert.throws(() => load(bad), /githubReadOrg must be one GitHub organisation's login/, JSON.stringify(bad));
+});
+
 test('gitFlow: "pr" | "direct" accepted, absent stays undefined (→ pr); anything else fails the boot', () => {
   withConfigDir((_dir, cfg) => {
     writeFileSync(
