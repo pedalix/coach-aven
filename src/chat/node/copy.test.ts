@@ -20,10 +20,13 @@ function pair(o: { dir?: string; retryMs?: number; key?: string } = {}) {
   const asked: { org?: string; person?: string; input: NodeChatInput }[] = [];
   let fails: Sent | undefined;
   let ids = 0;
+  let online = ['server'];
+  let deaf = false;
   const send = async (_node: string, ask: { input?: unknown }, s?: { org?: string; person?: string }): Promise<Sent> => {
     const input = ask.input as NodeChatInput;
     asked.push({ ...(s?.org ? { org: s.org } : {}), ...(s?.person ? { person: s.person } : {}), input });
     if (fails) return fails;
+    if (deaf && 'read' in input) return new Promise(() => {}); // it went away with the ask
     if ('say' in input) {
       const id = `m${++ids}`;
       journal.append({ t: 'post', id, ...(input.say.thread ? { thread: input.say.thread } : {}), by: { id: 'web.owen@laptop', name: 'Owen' }, text: input.say.text });
@@ -33,10 +36,10 @@ function pair(o: { dir?: string; retryMs?: number; key?: string } = {}) {
     if (input.read.after > journal.seq) return { ok: true, result: { lines: [], again: true } };
     return { ok: true, result: { lines: await linesAfter(journal, input.read.after, Date.now() + 300, Date.now) } };
   };
-  const make = (): Copies => createCopies({ dir, send: send as never, keyOf: (n) => (n === 'server' ? key : undefined), retryMs: o.retryMs ?? 20, tailMs: 200 });
+  const make = (): Copies => createCopies({ dir, send: send as never, keyOf: (n) => (n === 'server' ? key : undefined), online: () => online, retryMs: o.retryMs ?? 20, tailMs: 200 });
   const copies = make();
   const conv = copies.convOf(ROOM)!;
-  return { dir, journal, asked, copies, conv, copy: copies.conversation(conv), make, fail: (s?: Sent) => void (fails = s), rekey: (k: string) => void (key = k), reads: () => asked.filter((a) => 'read' in a.input).length };
+  return { dir, journal, asked, copies, conv, copy: copies.conversation(conv), make, fail: (s?: Sent) => void (fails = s), away: (x: boolean) => void ((deaf = x), (online = x ? [] : ['server'])), rekey: (k: string) => void (key = k), reads: () => asked.filter((a) => 'read' in a.input).length };
 }
 async function until(f: () => unknown, what: string): Promise<void> {
   for (let i = 0; i < 300; i++) {
@@ -119,6 +122,20 @@ test('server is offline — nothing is sent and the sentence says so; a room tha
   await until(() => p.copy.message('x1'), 'what it missed');
   assert.equal(p.copies.why(p.conv), undefined);
   assert.deepEqual(said, ['server is offline.', undefined]);
+});
+
+test('server goes away while a read waits there — it is not waited for, and asked again once it is back', async (t) => {
+  const p = pair();
+  t.after(() => p.copies.stop());
+  const leave = p.copies.watch(p.conv, 'web:owen');
+  t.after(leave);
+  await until(() => p.reads() > 0, 'a read');
+  p.away(true);
+  await until(() => p.copies.why(p.conv) === 'server is offline.', 'the sentence');
+  p.journal.append({ t: 'post', id: 'x1', text: 'written after its restart' });
+  p.away(false);
+  await until(() => p.copy.message('x1'), 'what it wrote');
+  assert.equal(p.copies.why(p.conv), undefined);
 });
 
 test('The rule is taken back — the room keeps what it has, says why, and asks no more until somebody opens it', async (t) => {

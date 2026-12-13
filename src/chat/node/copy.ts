@@ -20,6 +20,8 @@ const SAY_MS = 30_000;
 const READ_MS = 60_000;
 /** How soon a node that is away is asked again, by a read somebody waits for. Offline it costs nothing: nothing is sent. */
 export const RETRY_MS = 15_000;
+/** How often a waiting read looks whether the other node is still there: one that went away answers nothing, and after a restart it knows of no ask. */
+const LOOK_MS = 2_000;
 /** How long a room is read after somebody wrote or pressed a button there, whatever it shows. */
 const TAIL_MS = 60_000;
 /** How long a message that was taken is waited for in the copy before its thread is shown without it. */
@@ -38,6 +40,8 @@ export interface CopyDeps {
   send: NodeLink['send'];
   /** The signing key of a member node, as this node counts it. */
   keyOf(node: string): string | undefined;
+  /** The nodes the hub shows online now. */
+  online(): readonly string[];
   now?: () => number;
   retryMs?: number;
   tailMs?: number;
@@ -141,6 +145,15 @@ export function createCopies(d: CopyDeps): Copies {
   }
   const ask = (r: Reader, person: string | undefined, input: NodeChatInput, ms: number): Promise<Sent> =>
     d.send(r.room.node, { act: 'open', on: formatNodeThing({ kind: 'project', node: r.room.node, name: r.room.slug }), input, deadline: now() + ms }, { org: r.room.org, ...(person ? { person } : {}) });
+  /** A read: its answer, or that the other node went away meanwhile. Nothing is lost by not waiting: the next one asks for the same lines. */
+  async function read(r: Reader): Promise<Sent> {
+    let look: NodeJS.Timeout | undefined;
+    const gone = new Promise<Sent>((resolve) => {
+      look = setInterval(() => void (!d.online().includes(r.room.node) && resolve({ unsent: 'no answer', why: 'offline' })), Math.min(LOOK_MS, retryMs));
+      look.unref?.();
+    });
+    return Promise.race([ask(r, r.person, { read: { after: r.c.seq } }, READ_MS), gone]).finally(() => clearInterval(look));
+  }
   const pause = (r: Reader, ms: number): Promise<void> =>
     new Promise((resolve) => {
       const t = setTimeout(() => r.wake!(), ms);
@@ -175,7 +188,7 @@ export function createCopies(d: CopyDeps): Copies {
     try {
       while (wanted(r)) {
         const at = now();
-        const s = await ask(r, r.person, { read: { after: r.c.seq } }, READ_MS);
+        const s = await read(r);
         if (stopped) return;
         if ('ok' in s) {
           say(r, undefined);

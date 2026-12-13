@@ -38,6 +38,9 @@ import { CONTEXTS_OP, handleContextsRequest, registerAvenCommands } from '../../
 import type { ChatDriver, ConvTarget, MsgRef } from '../../chat/driver.js';
 import { loadedFingerprint, recordLoad } from '../../chat/core/operate.js';
 import { openTasksOf } from '../../chat/core/rulescommands.js';
+import { nodeChatSurface } from '../../chat/node/app.js';
+import { farRooms, type FarRooms } from '../../chat/node/far.js';
+import type { PreparedSurface } from '../../chat/root.js';
 import type { MessageView } from '../../chat/views.js';
 import { configWritesEnv, type Config } from '../../config.js';
 import { completeHistory, configText, readHistory } from '../../confighistory.js';
@@ -215,7 +218,13 @@ export const LOCAL_USER = 'local';
 export const LOCAL_PERSON = 'web:local';
 
 /** What the next session asked on a node does: the test's script, over the routes the engine opened the session with. */
-export type Script = (routes: readonly HostServerRoute[]) => Promise<string>;
+export type Script = (routes: readonly HostServerRoute[], turn: ScriptedTurn) => Promise<string>;
+export interface ScriptedTurn {
+  prompt: string;
+  step(s: string): void;
+  signal: AbortSignal;
+  asks(questions: { question: string; options: { label: string }[] }[]): Promise<Record<string, string>>;
+}
 /** A message the node's turns posted in a conversation (the status, a risky call's approval, the answer). */
 export interface Posted {
   to: ConvTarget;
@@ -240,6 +249,9 @@ export interface Node {
   /** The chat the node's turns post in, and what they posted there. */
   chat: ChatDriver;
   posts: Posted[];
+  /** The conversations of other nodes' people here (OpenSpec node-chat), and the other nodes' projects as this node's web chat has them. */
+  nodeChat: PreparedSurface;
+  far: FarRooms;
   /** What the sessions opened on the node do when asked, from now on. */
   script(s: Script): void;
   /** The notices its operators got (the plane's `alert`). */
@@ -274,7 +286,7 @@ function scriptedSessions(): { open: typeof openChat; script(s: Script): void } 
     const routes = opts.hostServers ?? [];
     opts.onOpen?.({ sessionKey: 'claude-sess-cp', cmdId: '41' });
     return {
-      ask: async () => script(routes),
+      ask: async (prompt: string, step: ScriptedTurn['step'], signal: AbortSignal, asks: ScriptedTurn['asks']) => script(routes, { prompt, step, signal, asks }),
       sessionId: () => 'sess-cp',
       attachInfo: () => ({ sessionKey: 'claude-sess-cp', cmdId: '41' }),
       adoptInflight: async () => ({ ok: true, status: 'ok', text: 'Recovered.' }),
@@ -345,13 +357,15 @@ export async function boot(i: Installed, mesh: LocalNodes, fetchFn: typeof fetch
     surfaces: [surface],
   });
   if (!plane) throw new Error(`${spec.name}: no plane with RULES=1`);
+  // root.ts: the conversations of other nodes' people, a surface over the link alone.
+  const nodeChat = nodeChatSurface(plane.link, pathJoin(dir, 'node-chat', 'served'));
   // root.ts: the runtime, with the plane's link and the member nodes whose question the service answers and asks.
+  const nodes = memberNodes({ link: plane.link, state: store, contexts: () => plane.contexts(), node: plane.node, functions: (t) => plane.tools.ownFunctions(t.name) });
   const runtime = messagingRuntime({
     cfg: { projectsConfigPath: path, messaging: { installation: spec.name } } as unknown as Config,
     store, reg, home: () => surface.home(), platform: surface.name, shadowDir: pathJoin(dir, 'shadow'),
     link: plane.link,
-    nodes: memberNodes({ link: plane.link, state: store, contexts: () => plane.contexts(), node: plane.node, functions: (t) => plane.tools.ownFunctions(t.name) }),
-    localNodes: mesh, keys,
+    nodes, localNodes: mesh, keys,
   });
   const catalogue = createCatalogue({
     path: cataloguePath(env), node: plane.node, projects: () => reg.current.projects, orgs: () => plane.contexts(),
@@ -381,9 +395,19 @@ export async function boot(i: Installed, mesh: LocalNodes, fetchFn: typeof fetch
   });
   runtime.start({ engine, driverFor: () => undefined as never, usageLog: new UsageLog(pathJoin(dir, 'usage')), tz: TZ });
   void catalogue.refresh();
+  // root.ts: what ran when the bot stopped is recovered, then the surface starts. web/app.ts: the other nodes' projects.
+  const chatCfg = { sandbox: { namePrefix: 'proj-', workDir: '/w', autoStopMinutes: 30 } } as unknown as Config;
+  const served = await nodeChat.wire({ cfg: chatCfg, store, reg, engine } as unknown as Parameters<PreparedSurface['wire']>[0]);
+  engine.resumeInflightTurns((ref) => (ref.surface === nodeChat.name ? nodeChat.driverFor() : chat));
+  await served.start();
+  const far = farRooms({
+    node: plane.node, dir: pathJoin(dir, 'node-chat', 'copies'), send: plane.link.send, keyOf: (n) => plane.link.known().nodes[n]?.sign,
+    orgs: nodes.orgs, online: plane.link.online, question: async (n, org) => runtime.messaging()?.question(n, org), retryMs: 50, tailMs: 2_000,
+  });
+  far.copies.resume();
   const lines = (p: string): string[] => (existsSync(p) ? readFileSync(p, 'utf8').split('\n').filter(Boolean) : []);
   return {
-    name: spec.name, dir, path, env, keys, store, reg, plane, runtime, catalogue, routes, engine, chat, posts, script: sessions.script, alerts,
+    name: spec.name, dir, path, env, keys, store, reg, plane, runtime, catalogue, routes, engine, chat, posts, nodeChat, far, script: sessions.script, alerts,
     records: () => {
       const d = pathJoin(dir, 'record');
       return existsSync(d) ? readdirSync(d).sort().flatMap((f) => lines(pathJoin(d, f)).map((l) => JSON.parse(l) as RecordLine)) : [];
@@ -398,6 +422,7 @@ export async function boot(i: Installed, mesh: LocalNodes, fetchFn: typeof fetch
     stop: () => {
       // A turn still running (a call that waits for an approval a failed story never gave) is canceled, as its Cancel
       // button would: its approval closes at once instead of holding the process for APPROVAL_MS.
+      far.copies.stop();
       for (const key of engine.activeKeys()) engine.cancelKey(key);
       plane.stop();
       runtime.stop();

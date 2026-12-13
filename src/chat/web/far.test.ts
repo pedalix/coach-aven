@@ -201,6 +201,7 @@ test('`server` goes offline while a page is open — the page says so and says n
   assert.match(page, /<p class="notice" id="far-state">server is offline\.<\/p>/);
   assert.match(page, /hello/);
   assert.match(nav(page), /server · offline/);
+  l.w.online = ['server'];
   l.w.fails = undefined;
   await until(() => states().at(-1) === '', 'back');
 });
