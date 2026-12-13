@@ -78,6 +78,10 @@ process. This is the control plane; the heavy work runs in the sandboxes. See `R
   `blocks.ts` (all Block Kit), `installations.ts` (OAuth store), `twin.ts` (the test harness).
   Slack output is pinned by recorded call snapshots (`src/fixtures/chat/`, re-snapshot on
   purpose with `UPDATE_SNAPSHOTS=1`).
+- `src/chat/node/` — conversations between nodes (OpenSpec `node-chat`, `docs/web.md` → *Projects of other nodes*): on the
+  project's node a surface without pages (`app.ts`, `driver.ts`, `serve.ts`: the asks `say`, `press`, `read` over the link),
+  on the asking node the copy the web chat draws (`copy.ts`, `opened.ts`, `far.ts`). Both keep the web chat's journal
+  (`src/chat/journal.ts`).
 - `src/turn.ts` (turn lifecycle: `liveTurn`/`doTurn`, queues, agent questions, restart
   recovery), `src/pollers.ts` (scheduler + auto-review/autofix/YouTrack pollers),
   `src/channels.ts` (channel↔project).

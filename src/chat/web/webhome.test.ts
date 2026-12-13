@@ -66,4 +66,5 @@ test('the organisations line only on a node that holds one: its names, the two v
   assert.match(line[0]!, /this node is in `bluefin`, `harbor`/);
   assert.deepEqual(verbsIn(line[0]!, '`/'), new Set(['login', 'logout']));
   assert.match(line[0]!, /\*Add organisation\* in the sidebar/);
+  assert.match(line[0]!, /the projects its other nodes open to this one/);
 });

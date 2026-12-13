@@ -253,7 +253,7 @@ function boot(dir = mkdtempSync(join(tmpdir(), 'aven-proposals-')), o: { remote?
   const read = (p: string): string[] => (existsSync(p) ? readFileSync(p, 'utf8').split('\n').filter(Boolean) : []);
   return {
     dir, path, store, reg, clock, calls, type, press,
-    propose: (args: Record<string, unknown>) => agent({ slug: 'shop', conversationKey: SESSION }, args),
+    propose: (args: Record<string, unknown>, conversationKey = SESSION) => agent({ slug: 'shop', conversationKey }, args),
     tools: (slug: string) => reg.current.projects.find((p) => p.slug === slug)?.tools,
     /** The latest proposal, as state.json keeps it. */
     only: (): ChangeProposal => Object.values((JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')) as { changeProposals?: Record<string, ChangeProposal> }).changeProposals ?? {}).at(-1)!,
@@ -287,6 +287,14 @@ test('writeAndUndoTest (its chat half) — Sam asks for `tracker` in shop and Mi
     ['chat', 'slack:U0MIRA', 'slack:U0SAM', 'project:shop', 'done'],
     ['chat', 'slack:U0MIRA', 'slack:U0SAM', 'project:shop', 'done'],
   ]);
+});
+
+test('propose_change in a conversation with somebody of another node (node-chat D6) — refused with where a change is asked for, and no card waits where nobody can press Apply', async () => {
+  const n = boot();
+  const r = await n.propose({ plug: 'tracker' }, 'node-chat:thread:m1');
+  assert.equal(r.isError, true);
+  assert.match(r.text, /^this conversation is with somebody on another node, and a change is applied by a person of `server`/);
+  assert.equal(n.only(), undefined);
 });
 
 test('addNeedsAnApplierTest (Scenario: Applying one\'s own proposal) — Sam presses Apply on his own proposal: he alone is told it is not his to make, nothing is written, and the proposal keeps waiting', async () => {

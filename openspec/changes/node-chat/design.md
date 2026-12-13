@@ -30,7 +30,7 @@ See `proposal.md` for why. Read on `main` `6138ed2`, 2026-12-13.
 
 **D1. The project's node runs an ordinary conversation, on a driver named `node-chat`.** Its surface (`src/chat/node/`)
 is the web chat's without pages: the same journal, one per asking node and project, under the node's data
-directory. `createMessages` and the engine do the rest, so the session, its continuation, the queue, the steps,
+directory. The turn engine does the rest, so the session, its continuation, the queue, the steps,
 Stop, questions and recovery after a restart are the ones every chat has. The journal's folder is named by the
 asking node's name and key, so a node that takes a freed name later finds nothing. It runs wherever `RULES=1`
 does, beside any other chat, and opens no connection: it is reached through the hub connection the node has.

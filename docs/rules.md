@@ -74,10 +74,12 @@ refused, and a rule that names an organisation lasts as long as the node's stay 
 | `approve` | approve a risky call in a session |
 | `watch` | watch a session; kept, and asked by nothing yet |
 
-`open` decides less than its name says: which of the node's agents a member node is shown, which open tasks a
-`revoke` ends, and whether a person's own client is let in at a project's path of the people's endpoint
-([`agent-messaging.md`](agent-messaging.md#a-persons-own-client-at-a-projects-path)). Who starts a conversation is
-still the chat's gates' to say, and who gives an agent a task `messaging.accept`'s: a rule admits no task.
+`open` decides which of the node's projects a member node is shown and may hold conversations in
+([below](#opening-projects-to-other-nodes)), which open tasks a `revoke` ends, and whether a person's own client is let
+in at a project's path of the people's endpoint
+([`agent-messaging.md`](agent-messaging.md#a-persons-own-client-at-a-projects-path)). Who starts a conversation in this
+node's own chat is still the chat's gates' to say, and who gives an agent a task `messaging.accept`'s: a rule admits no
+task.
 
 ### What
 
@@ -231,6 +233,24 @@ whose provider confirms them on the asking node:
 ```
 aven allow bluefin:group:staff call tool:monitoring
 ```
+
+## Opening projects to other nodes
+
+One rule, written on the node that has the projects, opens every project of an organisation to the organisation's other
+nodes, those added later included:
+
+```
+aven allow nodes:bluefin open context:bluefin
+```
+
+Their people then see the projects in their web chat and talk to the agents there
+([`web.md`](web.md#projects-of-other-nodes)). `aven allow nodes:bluefin open project:shop` opens one project,
+`aven revoke …` takes it back: the next message, and the next read of an answer, is refused.
+
+`nodes:bluefin` takes the word of any Bluefin node for who is asking. A rule for one person
+(`bluefin:mira@bluefin.example`) counts only where the organisation names an identity provider and that person signed in
+([`security.md`](security.md#conversations-between-nodes)). Such a person is `node-chat:<id>@<node>` here: the owner of
+the threads they open, never an operator, and they approve nothing.
 
 ## Opening the node's tools to other nodes
 

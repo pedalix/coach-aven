@@ -208,7 +208,8 @@
       paintUnread();
     });
     // Another node's room: why nothing comes from there now, or nothing while it does (node-chat).
-    es.addEventListener('state', function (e) { sayIn('far-state', JSON.parse(e.data).text); });
+    // Once it does, "offline, nothing was sent" is no longer why the text still waits in the composer.
+    es.addEventListener('state', function (e) { var why = JSON.parse(e.data).text; sayIn('far-state', why); if (!why) sayIn('not-sent', ''); });
     es.addEventListener('dialog', function (e) { showDialog(JSON.parse(e.data)); });
     es.onerror = function () { toast('Connection lost — reconnecting…', 2500); };
     es.onopen = function () { if (es.wasDown) toast('Reconnected', 1500); es.wasDown = true; };

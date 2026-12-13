@@ -136,7 +136,7 @@ test('Two nodes of one organisation — Bluefin lists the node\'s own project, t
 test('An organisation with nothing to show — a node alone, offline, or opening nothing with the rule to write there', async (t) => {
   const l = await laptop(t);
   const group = async (org: string): Promise<string> => new RegExp(`data-group="org:${org}".*?</details>`, 's').exec((await l.as('owen').page('/')).html)![0];
-  assert.match(await group('harbor'), /No other node yet\. Admit one under <strong>Nodes<\/strong>/);
+  assert.match(await group('harbor'), /No other node yet; one that has just joined shows within a minute\. Admit one under <strong>Nodes<\/strong>/);
   l.w.orgs = [{ name: 'harbor', id: 'id-h', nodes: ['server'] }];
   l.w.cards = [];
   assert.match(await group('harbor'), /<code>server<\/code> opens no project to this node\..*<code>aven allow nodes:harbor open context:harbor<\/code>/);

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { Sent } from '../../messaging/nodelink.js';
 import { Journals, type Conversation } from '../journal.js';
 import { createCopies, whyNot, type Copies } from './copy.js';
-import { linesAfter, type NodeChatInput } from './serve.js';
+import { READ_SPARE_MS, linesAfter, type NodeChatInput } from './serve.js';
 
 const ROOM = { org: 'bluefin', node: 'server', slug: 'shop' };
 const OWEN = { person: 'web:owen', name: 'Owen' };
@@ -17,14 +17,14 @@ function pair(o: { dir?: string; retryMs?: number; key?: string } = {}) {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), 'aven-copy-'));
   let key = o.key ?? 'key-of-server';
   const journal = new Journals('node-chat', mkdtempSync(join(tmpdir(), 'aven-orig-')), () => ['shop.jsonl']).conversation('shop');
-  const asked: { org?: string; person?: string; input: NodeChatInput }[] = [];
+  const asked: { org?: string; person?: string; input: NodeChatInput; waits: number }[] = [];
   let fails: Sent | undefined;
   let ids = 0;
   let online = ['server'];
   let deaf = false;
-  const send = async (_node: string, ask: { input?: unknown }, s?: { org?: string; person?: string }): Promise<Sent> => {
+  const send = async (_node: string, ask: { input?: unknown; deadline?: number }, s?: { org?: string; person?: string }): Promise<Sent> => {
     const input = ask.input as NodeChatInput;
-    asked.push({ ...(s?.org ? { org: s.org } : {}), ...(s?.person ? { person: s.person } : {}), input });
+    asked.push({ ...(s?.org ? { org: s.org } : {}), ...(s?.person ? { person: s.person } : {}), input, waits: ask.deadline! - READ_SPARE_MS - Date.now() });
     if (fails) return fails;
     if (deaf && 'read' in input) return new Promise(() => {}); // it went away with the ask
     if ('say' in input) {
@@ -136,6 +136,20 @@ test('server goes away while a read waits there — it is not waited for, and as
   p.away(false);
   await until(() => p.copy.message('x1'), 'what it wrote');
   assert.equal(p.copies.why(p.conv), undefined);
+});
+
+test('server is back and has nothing new — the first read does not wait for news, so the page stops saying it is offline; the next one waits again', async (t) => {
+  const p = pair();
+  t.after(() => p.copies.stop());
+  p.fail({ unsent: 'no answer', why: 'offline' });
+  t.after(p.copies.watch(p.conv, 'web:owen'));
+  await until(() => p.copies.why(p.conv) === 'server is offline.', 'the sentence');
+  p.fail();
+  await until(() => p.copies.why(p.conv) === undefined, 'no sentence');
+  const back = p.asked.at(-1)!;
+  assert.ok(back.waits <= 1_000, `it waits ${back.waits} ms for news`);
+  await until(() => p.asked.at(-1) !== back, 'the next read');
+  assert.ok(p.asked.at(-1)!.waits > 40_000);
 });
 
 test('The rule is taken back — the room keeps what it has, says why, and asks no more until somebody opens it', async (t) => {

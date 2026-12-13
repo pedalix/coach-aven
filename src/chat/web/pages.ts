@@ -208,7 +208,7 @@ const missingLine = (m: Missing, org: OrgNav['held'][number]): Html => {
   const node = h`<code>${m.node ?? ''}</code>`;
   switch (m.why) {
     case 'alone':
-      return h`<p class="meta">No other node yet. ${org.nodes ? h`Admit one under <strong>Nodes</strong>.` : "One is admitted on the node that keeps the organisation's key."}</p>`;
+      return h`<p class="meta">No other node yet; one that has just joined shows within a minute. ${org.nodes ? h`Admit one under <strong>Nodes</strong>.` : "One is admitted on the node that keeps the organisation's key."}</p>`;
     case 'offline':
       return h`<p class="meta">${node} is offline.</p>`;
     case 'silent':

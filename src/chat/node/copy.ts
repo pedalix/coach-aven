@@ -13,11 +13,13 @@ import type { NodeLink, Sent } from '../../messaging/nodelink.js';
 import { formatNodeThing } from '../../messaging/protocol.js';
 import { Journals, type Conversation, type Message, type Stored } from '../journal.js';
 import { farConv, nodeFolder, parseFar, type FarRoom } from './keys.js';
-import type { NodeChatInput, ReadAnswer, Said, Speaker } from './serve.js';
+import { READ_SPARE_MS, type NodeChatInput, type ReadAnswer, type Said, type Speaker } from './serve.js';
 
 /** How long the other node may take over a message or a button, and how long it may keep a read waiting. */
 const SAY_MS = 30_000;
 const READ_MS = 60_000;
+/** The same for the first read after a failure: it waits for no news, so that the page soon says the other node is back. */
+const BACK_MS = READ_SPARE_MS + 1_000;
 /** How soon a node that is away is asked again, by a read somebody waits for. Offline it costs nothing: nothing is sent. */
 export const RETRY_MS = 15_000;
 /** How often a waiting read looks whether the other node is still there: one that went away answers nothing, and after a restart it knows of no ask. */
@@ -152,7 +154,7 @@ export function createCopies(d: CopyDeps): Copies {
       look = setInterval(() => void (!d.online().includes(r.room.node) && resolve({ unsent: 'no answer', why: 'offline' })), Math.min(LOOK_MS, retryMs));
       look.unref?.();
     });
-    return Promise.race([ask(r, r.person, { read: { after: r.c.seq } }, READ_MS), gone]).finally(() => clearInterval(look));
+    return Promise.race([ask(r, r.person, { read: { after: r.c.seq } }, r.why ? BACK_MS : READ_MS), gone]).finally(() => clearInterval(look));
   }
   const pause = (r: Reader, ms: number): Promise<void> =>
     new Promise((resolve) => {

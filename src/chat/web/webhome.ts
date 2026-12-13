@@ -52,7 +52,7 @@ export function webHomeBullets(opts: { messaging?: boolean; outboundFiles?: bool
     // The organisations the node holds (OpenSpec organisation-membership): signing in is the viewer's, the rest its operators'.
     ...(opts.organisations?.length
       ? [
-          `• *Organisations* — this node is in ${opts.organisations.map((o) => `\`${o}\``).join(', ')}; each lists its rooms in the sidebar. *Sign in* beside one, or \`/login <organisation>\`, signs you in there, so that other nodes know it is you who asks; \`/logout <organisation>\` signs you out, and \`/login\` alone says who you are in each. An operator joins or creates one with *Add organisation* in the sidebar, and admits or removes nodes there where the organisation's key is kept.`,
+          `• *Organisations* — this node is in ${opts.organisations.map((o) => `\`${o}\``).join(', ')}; each lists its rooms in the sidebar, with the projects its other nodes open to this one: write there as in any room, and the agent of that node answers (no files or commands there). *Sign in* beside one, or \`/login <organisation>\`, signs you in there, so that other nodes know it is you who asks; \`/logout <organisation>\` signs you out, and \`/login\` alone says who you are in each. An operator joins or creates one with *Add organisation* in the sidebar, and admits or removes nodes there where the organisation's key is kept.`,
         ]
       : []),
     ...(opts.messaging
