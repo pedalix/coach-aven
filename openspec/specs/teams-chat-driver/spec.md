@@ -118,7 +118,7 @@ Every `/aven` verb SHALL be available in Teams as a command message (`@Aven /<ve
 - **THEN** the bot replies with the command list
 
 ### Requirement: Background deliveries
-Scheduled routines, dreams, housekeeping reports, auto-reviews, autofix notices with the Fix button, YouTrack investigations with the ticket card, Full ticket and Report-to-YouTrack dialogs, and ops alerts SHALL be delivered into the bound Teams channel of their project, with the same content and actions as on Slack.
+Scheduled routines, auto-reviews, autofix notices with the Fix button, YouTrack investigations with the ticket card, Full ticket and Report-to-YouTrack dialogs, and ops alerts SHALL be delivered into the bound Teams channel of their project, with the same content and actions as on Slack.
 
 #### Scenario: Routine fires
 - **WHEN** a routine's schedule fires
