@@ -1,7 +1,7 @@
 # chat-preparation Specification
 
 ## Purpose
-TBD - created by archiving change faster-chat-prep. Update Purpose after archive.
+What the bot does to a project's sandbox before a conversation's first turn: fetching the project's repositories, and reaping the worktrees nobody uses any more.
 
 ## Requirements
 

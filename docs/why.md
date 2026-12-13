@@ -102,7 +102,7 @@ only forwards the agent's calls. ([`sources.md`](sources.md))
 attribution layer, which decides which initiative each call, message run and work block belongs
 to, lets rules decide what rules can decide, lets the model propose the rest, and ranks a few
 questions a day for the owner (the review that asks them and records the answers is the canary
-tenant's own tooling today; the platform path is OpenSpec `attribution-answers`, in flight);
+tenant's own tooling; a platform path for it was planned and never built);
 every decision is a line in the attribution ledger with who decided, by which rule or guess, and
 how sure. The learning loop runs in *shadow* first: it derives and
 shows, and the timelog stays the same until the loop has earned the right to decide, while it
@@ -168,8 +168,7 @@ channel has its agent.
 This is the operator's own day today. It needs the project's sources (mail, chat, calendar, call
 recorders), a daemon where that data may live, and a registry of initiatives and people in a
 private tenant repository; the learning part runs in shadow on one installation, and the review
-that asks the questions and writes the answers back is that tenant's own tooling until the
-platform path (OpenSpec `attribution-answers`) lands.
+that asks the questions and writes the answers back is that tenant's own tooling.
 
 ## A day with it: a SaaS team
 

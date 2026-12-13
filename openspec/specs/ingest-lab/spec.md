@@ -1,7 +1,7 @@
 # ingest-lab Specification
 
 ## Purpose
-TBD - created by archiving change ingest-learning-loop. Update Purpose after archive.
+The bench for the attribution layer (`src/lab/`): datasets and labels kept outside the repository, one honest headline per variant, and the replay of the learning loop. Nothing of it runs in an installation.
 
 ## Requirements
 

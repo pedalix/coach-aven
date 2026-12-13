@@ -1,7 +1,7 @@
 # bitbucket-repos Specification
 
 ## Purpose
-TBD - created by archiving change bitbucket-repos. Update Purpose after archive.
+Read-only Bitbucket Cloud repositories in a project, beside GitHub ones: how an entry names its host, which credential reaches which host, what composer gets, and what the agent is told it cannot do there.
 
 ## Requirements
 

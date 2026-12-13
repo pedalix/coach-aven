@@ -1,7 +1,7 @@
 # attribution-learning Specification
 
 ## Purpose
-TBD - created by archiving change ingest-learning-loop. Update Purpose after archive.
+The attribution layer's learning loop: how people's answers and audits calibrate the rules and keys that decide units, which questions the loop ranks for a day, and the shadow mode in which it shows its decisions and changes nothing else.
 
 ## Requirements
 
@@ -20,7 +20,14 @@ The loop SHALL learn only from people: ledger lines decided by a person (`owen` 
 - **THEN** its calibration does not move, and only answers or audits on its units can demote it
 
 ### Requirement: Calibration and trust
-Every rung instance (a rule, a tracker key, a channel, a title pattern, a host, a marker person) SHALL carry a calibration prior from its graded confidence, updated by the answers and audits on units it decided; an instance whose posterior falls below τ (.95) SHALL stop auto-deciding (its units become questions with its label as the guess). A structural decision for an initiative whose client has active sibling initiatives SHALL decide the client at the rung's confidence and the initiative only when the unit carries a cue of that initiative and none of a sibling's, or an earned key confirms it.
+Every rung instance (a rule, a tracker key, a channel, a title pattern, a host, a marker person) SHALL carry a calibration prior from its graded confidence, updated by the answers and audits on units it decided; an instance whose posterior falls below τ (.95) SHALL stop auto-deciding (its units become questions with its label as the guess).
+
+#### Scenario: A rule that lost trust
+- **WHEN** answers bring a rule's posterior below .95
+- **THEN** its units become questions with its label as the guess
+
+### Requirement: Sibling initiatives of one client
+A structural decision for an initiative whose client has active sibling initiatives SHALL decide the client at the rung's confidence and the initiative only when the unit carries a cue of that initiative and none of a sibling's, or an earned key confirms it.
 
 #### Scenario: A tracker project shared by two initiatives
 - **WHEN** the registry routes a key prefix to a client's shop while the same project also carries its ERP sync

@@ -1,7 +1,7 @@
 # bot-git-identity Specification
 
 ## Purpose
-TBD - created by archiving change bot-git-identity. Update Purpose after archive.
+Which account authors the commits made in a sandbox: the one the bot's GitHub credential acts as, resolved before the first sandbox is seeded, or named by hand in the installation's settings.
 
 ## Requirements
 
