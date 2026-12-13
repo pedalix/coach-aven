@@ -1,4 +1,9 @@
-## ADDED Requirements
+# web-chat-driver Specification
+
+## Purpose
+Lets people reach a project's coding agent through a web chat that the installation serves itself, behind a login, with the Slack feature set and no third-party workspace or tenant in between.
+
+## Requirements
 
 ### Requirement: Other nodes' projects in the navigation
 
