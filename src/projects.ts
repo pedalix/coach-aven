@@ -84,6 +84,11 @@ export interface ProjectConfig {
   // current branch, push — a repo with no review flow (an ops ledger the agent itself keeps).
   // Explicit on purpose: never inferred from repo names or `sources`. Applies to new sessions.
   gitFlow?: GitFlow;
+  // A GitHub organisation whose EVERY repository this project's agent may read (OpenSpec github-read-org): each turn
+  // gets a second token in /root/.gh-read-token, read-only, beside the one scoped to `repos`. For a project that
+  // answers across an organisation's repositories without cloning them. It lifts, for reading, the isolation between
+  // projects (github.ts, getGitHubToken), so everyone who may talk to this project reads all of that code. App auth only.
+  githubReadOrg?: string;
   // Composer registries beyond GitHub and Bitbucket (OpenSpec bitbucket-repos D8): host → { username, password },
   // either may hold `${VAR}` refs to the bot's environment (checked at load, resolved when auth.json is written).
   composerAuth?: ComposerAuthConfig;
@@ -267,6 +272,10 @@ export function parseRegistry(json: string, path: string, env: Record<string, st
       throw new Error(
         `${path}: project "${p.slug}" gitFlow must be one of ${GIT_FLOWS.map((f) => `"${f}"`).join(', ')}, got ${JSON.stringify(p.gitFlow)}`,
       );
+    }
+    // GitHub's own rule for an organisation's login; a typo would surface as a failed mint on every turn.
+    if (p.githubReadOrg !== undefined && (typeof p.githubReadOrg !== 'string' || !/^[a-z\d](?:-?[a-z\d]){0,38}$/i.test(p.githubReadOrg))) {
+      throw new Error(`${path}: project "${p.slug}" githubReadOrg must be one GitHub organisation's login, got ${JSON.stringify(p.githubReadOrg)}`);
     }
     // One organisation's name, never a list: a project is held by one context (organisation-membership).
     if (p.organisation !== undefined) {

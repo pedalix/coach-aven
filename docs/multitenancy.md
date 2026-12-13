@@ -86,7 +86,7 @@ most of "tenancy" under a different name:
 |---|---|---|
 | Sandbox | `proj-<slug>` warm box, `SANDBOX_NAME_PREFIX` (`config.ts`) | ✅ per project; prefix proven by dev/prod split |
 | Repos | `project.repos[]`, cloned side by side (`tasks.ts:prepareChat`) | ✅ per project |
-| GitHub token | `getGitHubToken` mints a token **scoped to only that project's repos**; installation **auto-discovered from the repo owner** (`github.ts:discoverInstallationId`) | ✅ per project, multi-org-ready |
+| GitHub token | `getGitHubToken` mints a token **scoped to only that project's repos** (a project that names `githubReadOrg` also gets a read-only one for that whole organisation); installation **auto-discovered from the repo owner** (`github.ts:discoverInstallationId`) | ✅ per project, multi-org-ready |
 | Claude session | one Claude conversation per thread/DM (`state.ts` chats) | ✅ per conversation |
 | MCP servers | `project.mcp[]` materialized per sandbox (`project.ts:seedMcpConfig`) | ✅ per project |
 | System prompt | `project.systemPrompt` layered onto the base (`prompt.ts:buildSystemPrompt`) | ✅ per project |

@@ -301,6 +301,13 @@ test('Scenario: A reader of the first version — schema 1 and every field the s
   assert.equal(onlyProject(doc, 'shpo'), undefined);
 });
 
+test('a project that reads a whole GitHub organisation says so, in the document and in the table', () => {
+  const doc = inventory({ projects: [project('desk', { githubReadOrg: 'Harbor' }), project('shop')] }, stateWith({}), hasOf({}), settings(), NOW);
+  assert.equal(doc.projects[0]!.githubReadOrg, 'Harbor');
+  assert.equal('githubReadOrg' in doc.projects[1]!, false);
+  assert.equal(inventoryText(doc).match(/reads every repository of Harbor on GitHub/g)?.length, 1);
+});
+
 // Task 1.7: the table is pinned byte for byte; re-snapshot on purpose with UPDATE_SNAPSHOTS=1.
 test('the text table — a golden text, ending with the line that says what the inventory does not cover', () => {
   const reg: ProjectsRegistry = {

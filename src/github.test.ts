@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { apiHeaders, EXCLUDED_PERMISSIONS, getGitHubToken, isAuthFailure, intersectPermissions, lookupGitIdentity, requestedPermissions } from './github.js';
+import { apiHeaders, EXCLUDED_PERMISSIONS, getGitHubToken, getOrgReadToken, isAuthFailure, intersectPermissions, lookupGitIdentity, readOnlyPermissions, requestedPermissions } from './github.js';
 import { DEFAULT_GIT_IDENTITY } from './gitidentity.js';
 import type { Config } from './config.js';
 
@@ -115,6 +115,37 @@ test('an installation that has not approved the newer reads mints exactly what i
 test('secret scanning alerts and webhooks are never requested, not even through a grant', () => {
   const r = requestedPermissions(INSTALL, { workflows: 'write', actions: 'write', secret_scanning_alerts: 'read', repository_hooks: 'read' });
   for (const p of EXCLUDED_PERMISSIONS) assert.equal(r.permissions[p], undefined, p);
+});
+
+// OpenSpec github-read-org: one token over a whole organisation must not be able to change anything in it.
+test('the organisation-wide token asks for the standing set, every level read, whatever the installation grants', () => {
+  const p = readOnlyPermissions(INSTALL);
+  assert.deepEqual(Object.keys(p).sort(), Object.keys(STANDING).sort());
+  assert.deepEqual([...new Set(Object.values(p))], ['read']);
+  for (const x of [...EXCLUDED_PERMISSIONS, 'workflows', 'issues']) assert.equal(p[x], undefined, x);
+  assert.deepEqual(readOnlyPermissions(undefined), {});
+});
+
+test('the organisation-wide mint names no repository and asks for read alone', async (t) => {
+  const privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
+  const asked: { url: string; body: unknown }[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string | URL, init?: RequestInit) => {
+    asked.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    const body = String(url).endsWith('/access_tokens') ? { token: 'ghs_wide', expires_at: '2099-01-01T00:00:00Z', permissions: {}, repository_selection: 'all' } : { id: 7, permissions: INSTALL };
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  });
+  // The installation id in .env is the project's; the organisation read is looked up by its own name.
+  const cfg = { github: { kind: 'app', appId: '1', installationId: '5', privateKey } } as unknown as Config;
+  assert.equal(await getOrgReadToken(cfg, 'harbor'), 'ghs_wide');
+  assert.deepEqual(asked, [
+    { url: 'https://api.github.com/orgs/harbor/installation', body: undefined },
+    { url: 'https://api.github.com/app/installations/7/access_tokens', body: { permissions: readOnlyPermissions(INSTALL) } },
+  ]);
+});
+
+test('without App auth there is no organisation-wide token, and GitHub is not asked', async () => {
+  assert.equal(await getOrgReadToken({ github: { kind: 'token', token: 'ghp_static' } } as Config, 'harbor'), '');
+  assert.equal(await getOrgReadToken({ github: { kind: 'none' } } as Config, 'harbor'), '');
 });
 
 test('an actions grant raises actions to write where the installation approved it, and only to read where not', () => {

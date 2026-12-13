@@ -50,18 +50,18 @@ interface Installation {
 async function fetchInstallation(
   appId: string,
   privateKey: string,
-  ref: { repo: string } | { installationId: number },
+  ref: { repo: string } | { installationId: number } | { org: string },
 ): Promise<Installation> {
   const { token: jwt } = await createAppAuth({ appId, privateKey })({ type: 'app' });
   const url =
     'installationId' in ref
       ? `https://api.github.com/app/installations/${ref.installationId}`
-      : `https://api.github.com/repos/${ref.repo}/installation`;
+      : `https://api.github.com/${'org' in ref ? `orgs/${ref.org}` : `repos/${ref.repo}`}/installation`;
   const res = await fetch(url, {
     headers: { Authorization: `Bearer ${jwt}`, Accept: 'application/vnd.github+json' },
   });
   if (!res.ok) {
-    const what = 'installationId' in ref ? `installation ${ref.installationId}` : ref.repo;
+    const what = 'installationId' in ref ? `installation ${ref.installationId}` : 'org' in ref ? ref.org : ref.repo;
     throw new Error(
       `Could not resolve GitHub App installation for ${what} (${res.status}). ` +
         `Is the App installed on that org/repo? ${await res.text()}`,
@@ -147,6 +147,11 @@ export function intersectPermissions(
   return { permissions, missing };
 }
 
+// What the organisation-wide token asks for (OpenSpec github-read-org): the standing set with every level lowered to
+// read, within what the installation granted. Grants never widen it.
+export const readOnlyPermissions = (granted: Record<string, string> | undefined): Record<string, string> =>
+  intersectPermissions(Object.fromEntries(Object.keys(AGENT_PERMISSIONS).map((k) => [k, 'read'])), granted).permissions;
+
 // The permissions the App installation holding `repo` ("Org/name") granted, for `/aven grant`'s reply (OpenSpec
 // project-grants D9). App auth only; undefined when it cannot be read — the caller then claims nothing.
 export async function installationPermissions(cfg: Config, repo: string): Promise<Record<string, string> | undefined> {
@@ -207,6 +212,20 @@ export async function getGitHubToken(cfg: Config, repos: string[], extra?: Recor
     reportGitHubAuthFailure('getGitHubToken', err);
     throw err;
   }
+}
+
+// A read-only token for EVERY repository the App sees in one organisation (`githubReadOrg`). '' without App auth: a
+// static token is already in the sandbox with whatever it reads, and it cannot be lowered to read-only here.
+export async function getOrgReadToken(cfg: Config, org: string): Promise<string> {
+  const auth = cfg.github;
+  if (auth.kind !== 'app') return '';
+  const install = await fetchInstallation(auth.appId, auth.privateKey, { org });
+  const { token } = await createAppAuth({ appId: auth.appId, privateKey: auth.privateKey, installationId: install.id })({
+    type: 'installation',
+    installationId: install.id,
+    permissions: readOnlyPermissions(install.permissions),
+  });
+  return token;
 }
 
 // Who the credential acts as on GitHub — the identity of every commit from a sandbox (gitidentity.ts).
