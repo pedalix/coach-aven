@@ -152,6 +152,8 @@ export interface NodeLink extends Link, LinkPort {
   attach(o: { keys: KeyFile; peers: () => Peers; transport: LinkTransport }): void;
   /** The node's organisations were read again: the listing follows, and a new entry goes to the nodes listed with this one. */
   orgsChanged(): void;
+  /** Who the hub shows online now; nobody before the runtime started. */
+  online(): readonly string[];
 }
 
 /** What the link keeps in state.json (`Store` has it). */
@@ -292,8 +294,15 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
     att.transport.refreshListing?.();
   }
 
-  const sealFor = (to: string, box: string, sealed: Sealed, id = newId()): WireEnvelope =>
-    seal({ v: PROTOCOL_VERSION, id, from: deps.node, to }, sealed, { signing: att!.keys.signing, recipientBox: box });
+  /** Sealed for `to`; none where its box key is no key to seal to: it is that node's word, and must not end anything here. */
+  function sealFor(to: string, box: string, sealed: Sealed, id = newId()): WireEnvelope | undefined {
+    try {
+      return seal({ v: PROTOCOL_VERSION, id, from: deps.node, to }, sealed, { signing: att!.keys.signing, recipientBox: box });
+    } catch (e) {
+      log.warn(`node link: nothing can be sealed for ${to}: ${firstLine(e)}`);
+      return undefined;
+    }
+  }
 
   /**
    * One `do` out, its answer awaited until `deadline` by this node's own timer; the hub's rejection, or nothing sent
@@ -304,6 +313,7 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
   function exchange(out: Outbound, deadline: number): Promise<Outcome | { rejected: string }> {
     const id = newId();
     const wire = sealFor(out.to, out.box, linkSealed('do', id, out.payload), id);
+    if (!wire) return Promise.resolve({ rejected: 'its key does not work' });
     return new Promise((resolve) => {
       const settle = (x: Outcome | { rejected: string }): void => {
         if (!waiting.delete(id)) return;
@@ -381,7 +391,8 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
 
   /** Seal and send a decided answer, under a fresh envelope id. */
   function reply(d: Decided): void {
-    void att!.transport.sendWire(sealFor(d.reply.to, d.reply.box, d.reply.sealed)).catch(() => {});
+    const wire = sealFor(d.reply.to, d.reply.box, d.reply.sealed);
+    if (wire) void att!.transport.sendWire(wire).catch(() => {});
   }
 
   /**
@@ -555,6 +566,8 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
     listedAs(orgs) {
       if (JSON.stringify([...orgs]) !== JSON.stringify(deps.state.linkListed())) deps.state.setLinkListed(orgs);
     },
+
+    online: () => att?.transport.presence().online ?? [],
 
     async send(to, ask, o = {}) {
       if (!att) return { unsent: 'no answer', why: 'this node is not connected to a hub' };

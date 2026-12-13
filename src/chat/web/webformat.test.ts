@@ -58,6 +58,15 @@ test('the core’s mrkdwn: bold, shortcode emoji, <url|label> links, `/aven verb
   assert.equal(mentionsToText('hi <@u1|ann>', () => 'Ann'), 'hi @Ann');
 });
 
+test('text made to be slow to read is read in no time: an answer is the agent\'s word, and may be another node\'s (node-chat)', () => {
+  const t0 = performance.now();
+  for (const p of ['[', '![', '[](', '<@', '<@a|', '<http://a|', '\n', '[a](b ']) for (const f of [plainText, mentionsToText, mrkdwnToHtml]) f(p.repeat(Math.ceil(60_000 / p.length)));
+  const ms = performance.now() - t0;
+  assert.ok(ms < 5_000, `${Math.round(ms)} ms`); // about half a second; with patterns that take the square of the text, sixteen
+  assert.equal(plainText(`\`\`\`js\n${'x\n'.repeat(5_000)}\`\`\`\nafter`), '[code]', 'a long code block at the start is still one word');
+  assert.equal(mentionsToText('<@u1> and <@u2|Ann>', (id) => (id === 'u1' ? 'Owen' : undefined)), '@Owen and @u2');
+});
+
 test('the h template escapes values and embeds Html; plainText strips markup and cuts', () => {
   const name = '<b>Ann</b> & "co"';
   assert.equal(h`<p title="${name}">${name} ${raw('<i>ok</i>')} ${[1, raw('<u/>')]}</p>`.html, '<p title="&lt;b&gt;Ann&lt;/b&gt; &amp; &quot;co&quot;">&lt;b&gt;Ann&lt;/b&gt; &amp; &quot;co&quot; <i>ok</i> 1<u/></p>');

@@ -455,8 +455,9 @@ export function createInteractions(deps: InteractionDeps): Interactions {
         return;
       }
       const q = entry.questions[v.qi];
+      if (!Number.isInteger(v.qi) || !Number.isInteger(v.oi) || !q?.options[v.oi]) return; // no such answer: every button names one, and a value from another node is only that node's word
       let set = entry.picks.get(v.qi) ?? new Set<number>();
-      if (q?.multiSelect) {
+      if (q.multiSelect) {
         if (set.has(v.oi)) set.delete(v.oi);
         else set.add(v.oi);
       } else {

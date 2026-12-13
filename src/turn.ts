@@ -22,7 +22,7 @@ import { STREAM_HARD_MAX_MS, STREAM_MAX_MS, type AskQuestion, type QuestionAnswe
 import { monoNow, STALE_HOLD_MARGIN_MS, stopCutWork, type SandboxUse } from './idlestop.js';
 import { MAX_SLACK_TEXT, errText, alertOps } from './chat/slack/blocks.js';
 import { QueueJournal } from './queuejournal.js';
-import { isThreadKey, threadRoot, slugOfBase, splitTeam } from './teamkeys.js';
+import { isNodeChatKey, isThreadKey, threadRoot, slugOfBase, splitTeam } from './teamkeys.js';
 import { APPROVAL_MS, APPROVE, NOT_REACHABLE, approvalQuestion, checkedRoute, type CallVerdict, type HostCaller, type HostServerRoute, type JsonRpc } from './hosttools.js';
 import { noRule, noRuleSaid, type Authority, type SessionCall } from './authority.js';
 import { beforeAsking, formatThing, type Ask } from './rules.js';
@@ -521,7 +521,9 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
   ): OnQuestion {
     return (questions, toolSignal) =>
       new Promise<QuestionAnswers>((resolve, reject) => {
-        const qid = `q${++questionSeq}`;
+        // With the boot in it, as a turn's id: a question left open by an earlier process keeps its buttons, and a click
+        // there must find nothing, not the question that has its number now.
+        const qid = `q${bootId}-${++questionSeq}`;
         track(qid);
         const multi = questions.some((q) => q.multiSelect);
         void (async () => {
@@ -674,6 +676,11 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
   function askApproval(key: string, session: string, route: HostServerRoute, authority: Authority, fn: string, args: unknown): Promise<Approval> {
     const tool = route.node !== undefined ? `${route.node}/${route.name}` : route.name;
     const here = askHere.get(key);
+    // Somebody of another node may not approve here, and nobody of this node reads the conversation (node-chat D6).
+    if (isNodeChatKey(key)) {
+      const node = authority.facts(Date.now()).node;
+      return Promise.resolve({ ok: false, why: `not approved: \`${tool}\` waits for an approval, which only people of \`${node}\` give, and this conversation is with somebody on another node: make the call in a conversation on \`${node}\` itself` });
+    }
     if (!here) return Promise.resolve({ ok: false, why: `not approved: \`${tool}\` waits for an approval, and this session has no conversation where somebody could give it` });
     const question = approvalQuestion(tool, fn, args);
     if (!question) return Promise.resolve({ ok: false, why: 'not approved: the call is too long to show whole in an approval, and nothing is approved unseen' });

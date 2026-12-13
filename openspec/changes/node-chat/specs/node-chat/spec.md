@@ -93,6 +93,24 @@ late; anything else SHALL arrive as soon as it is written.
 - **WHEN** nobody has the room open and no message in it waits for anything
 - **THEN** `laptop` asks `server` nothing
 
+### Requirement: One node cannot hold up another
+
+A node SHALL take at most 60 messages and clicks a minute from another node, all its people together, and SHALL keep one
+waiting read per conversation, a minute at most. The asking node SHALL keep at most 50 million characters of one
+conversation, and SHALL go on running whatever the other node sends: a line it cannot read shows nothing, and what it
+cannot keep is said in the room.
+
+#### Scenario: Too many messages
+
+- **WHEN** `laptop` sends a 61st message to `server` within a minute
+- **THEN** `server` refuses it with the sentence "too many messages from this node: wait a minute", and `vm` is
+  served as before
+
+#### Scenario: A conversation without end
+
+- **WHEN** the conversation with `shop` grows past what `laptop` keeps
+- **THEN** its room says so, what was read stays, and nothing more is read
+
 ### Requirement: A conversation's ask needs no sign-in
 
 A node SHALL send a conversation's asks for a person who is not signed in to the organisation, naming them as it
@@ -147,3 +165,9 @@ turn or a question of a conversation that node opened.
 - **WHEN** a member node sends the button that applies a change of the configuration, or the Stop of a turn
   somebody runs in `server`'s own chat
 - **THEN** `server` refuses it, and nothing happens
+
+#### Scenario: A question of before a restart
+
+- **WHEN** `server` restarts while a question waits, its agent asks somebody else another one, and Owen clicks the old
+  question's button
+- **THEN** the click answers nothing

@@ -38,7 +38,7 @@
       "channel": "C1",
       "thread_ts": "100.1",
       "text": "❓ The agent has a question",
-      "blocks": "[{\"type\":\"section\",\"text\":{\"type\":\"mrkdwn\",\"text\":\"❓ *The agent needs your input*\"}},{\"type\":\"section\",\"text\":{\"type\":\"mrkdwn\",\"text\":\"*Sure?*\\n• *Yes*\"}},{\"type\":\"actions\",\"block_id\":\"q1:0\",\"elements\":[{\"type\":\"button\",\"text\":{\"type\":\"plain_text\",\"text\":\"Yes\"},\"action_id\":\"answer_q:q1:0:0\",\"value\":\"{\\\"qid\\\":\\\"q1\\\",\\\"qi\\\":0,\\\"oi\\\":0}\"}]}]"
+      "blocks": "[{\"type\":\"section\",\"text\":{\"type\":\"mrkdwn\",\"text\":\"❓ *The agent needs your input*\"}},{\"type\":\"section\",\"text\":{\"type\":\"mrkdwn\",\"text\":\"*Sure?*\\n• *Yes*\"}},{\"type\":\"actions\",\"block_id\":\"q0-1:0\",\"elements\":[{\"type\":\"button\",\"text\":{\"type\":\"plain_text\",\"text\":\"Yes\"},\"action_id\":\"answer_q:q0-1:0:0\",\"value\":\"{\\\"qid\\\":\\\"q0-1\\\",\\\"qi\\\":0,\\\"oi\\\":0}\"}]}]"
     }
   },
   {

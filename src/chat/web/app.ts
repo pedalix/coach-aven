@@ -32,6 +32,7 @@ import { createWebServer, LOCAL_USER, webNameOf } from './server.js';
 import { randomBytes } from 'node:crypto';
 import { openTasksOf } from '../core/rulescommands.js';
 import { createOrgWeb } from '../../org/webjoin.js';
+import { farRooms } from '../node/far.js';
 import { ROUTINE_TZ } from '../../pollers.js';
 import { personOf } from '../../ruletable.js';
 import { CMD } from '../slack/blocks.js';
@@ -79,15 +80,27 @@ export const webSurface: SurfacePlugin = {
         boundOnly: () => true,
       },
       hasHome: true,
-      async wire({ cfg, store, reg, engine, channels, pollers, messaging, surface, plane, changes, orgsRead }: SharedDeps): Promise<WiredSurface> {
+      async wire({ cfg, store, reg, engine, channels, pollers, messaging, surface, plane, nodes, changes, orgsRead }: SharedDeps): Promise<WiredSurface> {
         // The control plane (RULES=1): the node's authority answers `/allow|revoke|rules` and a risky call's approval.
         const rules = plane ? { authority: plane.authority, surface: 'web' as const, tasks: openTasksOf(messaging.messaging, store), orgs: plane.people } : undefined;
+        /** A person of this chat as the node's rules name them. */
+        const person = (user: string): string => personOf('web', org, user, org);
         // The organisations in the navigation and their dialogs (organisation-membership D14), for the same node.
         const orgs = plane
           ? createOrgWeb({
-              chat: plane.people, dir: plane.dir, me: plane.me, isOperator, person: (user) => personOf('web', org, user, org),
+              chat: plane.people, dir: plane.dir, me: plane.me, isOperator, person,
               changed: async () => void (await orgsRead?.()), tz: ROUTINE_TZ, cmd: CMD,
             })
+          : undefined;
+        // The projects other nodes of the organisations open to this one, and the conversations with them (OpenSpec node-chat).
+        const far = plane && nodes
+          ? {
+              ...farRooms({
+                node: plane.node, dir: join(dataRoot(), 'node-chat', 'copies'), send: plane.link.send, keyOf: (n) => plane.link.known().nodes[n]?.sign,
+                orgs: nodes.orgs, online: plane.link.online, question: async (node, o) => messaging.messaging()?.question(node, o),
+              }),
+              person,
+            }
           : undefined;
         const actor = createActorGate(store, org);
         const servedTenant = (t: string | undefined) => t === org;
@@ -98,19 +111,23 @@ export const webSurface: SurfacePlugin = {
         const commands = createCommands({ cfg, store, reg, engine, channels, pollers, homeTeamId: org, isOperator, configuredOperators, operate, home: core.home, onReload: () => messaging.reload(), asks: messaging.asks, ...(surface ? { surface } : {}), ...(rules ? { rules } : {}), ...(changes ? { changes } : {}) });
         // `link`: a fresh key per boot, so a link in an old log line is dead (sessions survive: the cookie's secret persists).
         const loginKey = web.auth === 'link' ? randomBytes(32).toString('base64url') : undefined;
-        const server = createWebServer({ cfg: web, store, reg, history, driver, core, messages, commands, filesRoot, ...(oidc ? { oidc } : {}), ...(loginKey ? { loginKey } : {}), ...(orgs ? { orgs } : {}) });
+        const server = createWebServer({ cfg: web, store, reg, history, driver, core, messages, commands, filesRoot, ...(oidc ? { oidc } : {}), ...(loginKey ? { loginKey } : {}), ...(orgs ? { orgs } : {}), ...(far ? { far } : {}) });
         return {
           async start() {
             if (oidc) await oidc.warmup(); // a wrong issuer or an unreachable one fails the boot here, by name
             else if (web.auth === 'link') log.warn(`web: WEB_AUTH=link — no identity provider; one local user signs in with the link printed below (${web.bind}:${web.port}, base URL ${web.baseUrl})`);
             else log.warn(`web: WEB_AUTH=none — no login, a fixed local user; loopback listener only (${web.bind}:${web.port})`);
             const { port } = await server.listen();
+            far?.copies.resume();
             const rooms = reg.current.projects.filter((p) => p.webRoom !== false).length;
             log.info(`Web chat running (${web.baseUrl} ← ${web.bind}:${port}) — ${reg.current.projects.length} project(s), ${rooms} room(s)`);
             // Straight to stdout, never through log.* — that one can forward to the error tracker (SENTRY_LOGS).
             if (loginKey) printLine(signInLine(web.baseUrl, loginKey));
           },
-          stop: () => server.close(),
+          async stop() {
+            far?.copies.stop();
+            await server.close();
+          },
           closing: 'the web listener',
         };
       },

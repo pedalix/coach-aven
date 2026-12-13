@@ -112,6 +112,13 @@
     try { var n = new Notification('CoachAven', { body: text.slice(0, 160), tag: 'aven-' + (conv || 'home') }); n.onclick = function () { window.focus(); n.close(); }; } catch (e) {}
   }
 
+  function sayIn(id, text) {
+    var el = document.getElementById(id);
+    if (!el) return false;
+    el.textContent = text || '';
+    el.hidden = !text;
+    return true;
+  }
   function toast(text, ms) {
     if (!toastEl) return;
     toastEl.textContent = text;
@@ -200,6 +207,9 @@
       }
       paintUnread();
     });
+    // Another node's room: why nothing comes from there now, or nothing while it does (node-chat).
+    // Once it does, "offline, nothing was sent" is no longer why the text still waits in the composer.
+    es.addEventListener('state', function (e) { var why = JSON.parse(e.data).text; sayIn('far-state', why); if (!why) sayIn('not-sent', ''); });
     es.addEventListener('dialog', function (e) { showDialog(JSON.parse(e.data)); });
     es.onerror = function () { toast('Connection lost — reconnecting…', 2500); };
     es.onopen = function () { if (es.wasDown) toast('Reconnected', 1500); es.wasDown = true; };
@@ -282,6 +292,7 @@
   }
   // The limit is checked here, before any byte leaves the browser: the post is not sent and the file is named.
   function addFiles(list) {
+    if (!document.getElementById('file-input')) { toast('Files cannot be sent to a project of another node', 5000); return; }
     Array.prototype.forEach.call(list, function (f) {
       if (!f || !f.name) return;
       if (f.size > maxFileMb * 1048576) { toast(f.name + ' is too large (limit ' + maxFileMb + ' MB)', 5000); return; }
@@ -299,6 +310,8 @@
     var text = ta.value.trim();
     if ((!text && !pending.length) || !conv) return;
     ta.disabled = true;
+    var far = conv.indexOf('far:') === 0; // another node's project: its node answers, which may take a moment
+    if (far) { sayIn('not-sent', ''); toast('Sending…', 40000); }
     var files = pending.slice();
     var ids = [];
     var chain = Promise.resolve();
@@ -314,10 +327,14 @@
         if (toastEl) toastEl.hidden = true;
         ta.focus();
         // A top-level room post opens its thread: go there.
-        if (!thread && conv.indexOf('room:') === 0 && r.thread) location.href = location.pathname.replace(/\/$/, '') + '/t/' + encodeURIComponent(r.thread);
+        if (!thread && (far || conv.indexOf('room:') === 0) && r.thread) location.href = location.pathname.replace(/\/$/, '') + '/t/' + encodeURIComponent(r.thread);
         else scrollBottom();
       })
-      .catch(function (err) { ta.disabled = false; toast(err.message, 5000); });
+      .catch(function (err) {
+        ta.disabled = false;
+        // The text is still there; in another node's room the reason stays beside it until the next try.
+        if (sayIn('not-sent', err.message)) toastEl.hidden = true; else toast(err.message, 5000);
+      });
   }
   // `/verb` suggestions: a list under the textarea while the text is a lone slash-word; click or Tab completes.
   var suggestEl = document.getElementById('suggest');
@@ -374,7 +391,7 @@
     btn.disabled = true;
     post('/action', body)
       .then(function () { btn.disabled = false; })
-      .catch(function (err) { btn.disabled = false; toast(err.message); });
+      .catch(function (err) { btn.disabled = false; toast(err.message, 5000); });
   });
 
   if (thread || (conv && conv.indexOf('pc:') === 0)) scrollBottom();

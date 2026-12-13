@@ -66,7 +66,7 @@ On a node that holds an organisation, the navigation SHALL list each organisatio
 
 #### Scenario: An organisation with no project yet
 - **WHEN** `server` has just joined `bluefin` and none of its projects names it
-- **THEN** `bluefin` is listed with one line that says so and names the project setting that puts a project there
+- **THEN** `bluefin` is listed, and says what is missing (`node-chat`, *An organisation with nothing to show says what is missing*)
 
 #### Scenario: A node that holds no organisation
 - **WHEN** `laptop` holds no organisation

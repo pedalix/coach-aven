@@ -105,6 +105,22 @@ organisation's context (`context:`) covers no tool: a tool belongs to its node.
 Its node's operators open it, by a `call` rule; whoever the rule covers reads it record by record, from the host's
 copy. A memory of an organisation's project is never opened in another organisation's name.
 
+## Conversations between nodes
+
+A rule `nodes:bluefin open …` lets people of Bluefin's other nodes talk to this node's agents from their own web chat
+([`web.md`](web.md#projects-of-other-nodes)). Nothing is opened without one.
+
+- **Whom the rule trusts.** The asking node's word for who is asking, and so everybody its operator lets into its
+  chat. Such a person gets what the project's agent can do with the project's credentials, as a person in this node's
+  own chat does, less approvals and changes of the configuration. Name a project instead of the whole organisation to
+  open less; with an identity provider, name people.
+- **Checked at every step.** Each message, button and read is an ask of its own, decided here by the rules of that
+  moment and left in the record with the node and the person, never with the text.
+- **Limits.** A node sends at most 60 messages and clicks a minute, all its people together, and one read waits per
+  conversation. The asking node keeps at most 50 million characters of one conversation, then reads no more of it.
+- **The copy stays.** The asking node keeps what it has read. Taking the rule back stops what comes next.
+- **What the hub sees.** Two names, sizes and times; the contents are sealed end to end.
+
 ## Retention
 
 | What | Where | Kept |
@@ -114,6 +130,8 @@ copy. A memory of an organisation's project is never opened in another organisat
 | Agent-messaging tasks and held messages | `state.json` | 30 days after a task ends or a message was held |
 | Usage and answer ratings | `usage/<month>.jsonl`, `feedback/<month>.jsonl` | until you delete them |
 | Web chat history and uploads | `<data dir>/web/<slug>/` (`AVEN_DATA_DIR`, default `data/`) | until you delete them (no policy yet) |
+| Conversations that people of other nodes hold with this node's agents, one folder per asking node (its name and key) and project | `<data dir>/node-chat/served/` | until you delete them (no policy yet) |
+| This node's copies of its people's conversations in other nodes' projects | `<data dir>/node-chat/copies/` | until you delete them; read again from the other node, while it still opens the project |
 | Chat event metadata | `events/` | only with `AVEN_EVENT_LOG=1` (raw bodies only with `=full`); until you delete them |
 | Queued turns (each with its speaker's user id), report drafts, agent-messaging journals | `queue.jsonl`, `drafts/<slug>/`, `shadow/` | until the turn runs / you delete them |
 | Session transcripts | inside the sandbox (`/root/.claude/projects/`) | until the container is recreated |

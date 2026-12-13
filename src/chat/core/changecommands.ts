@@ -35,7 +35,7 @@ import { TOOL_NAME } from '../../nodetools.js';
 import { personOf } from '../../ruletable.js';
 import { parseThing, type Ask, type Thing } from '../../rules.js';
 import { proposalExpired, type ChangeProposal, type ProposalState, type Store } from '../../state.js';
-import { splitTeam } from '../../teamkeys.js';
+import { isNodeChatKey, splitTeam } from '../../teamkeys.js';
 import type { MsgRef } from '../driver.js';
 import type { ChatDriverName } from '../drivers.js';
 import { driverForKey, type DriverFor } from '../surfaces.js';
@@ -417,6 +417,8 @@ export function agentProposals(deps: ChangesChat, session: AgentProposalDeps): P
   return async (caller: HostCaller, args) => {
     const c = agentChange(args);
     if ('error' in c) return refused(c.error);
+    // Its card would wait where nobody can press Apply: the conversation is read on another node (node-chat D8).
+    if (isNodeChatKey(caller.conversationKey)) return refused(`this conversation is with somebody on another node, and a change is applied by a person of \`${deps.node}\`: say what to change, and who asks for it in a conversation on \`${deps.node}\` can have it proposed there`);
     const far = farNode(c.project, deps.node);
     if (far !== undefined && 'define' in c.edit) return refused(DEFINED_THERE);
     if (far !== undefined && !deps.authority.facts(now(deps)).nodes.includes(far)) {

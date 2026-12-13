@@ -96,8 +96,9 @@ command line: [`runtime-config.md`](runtime-config.md#organisations-orgsjson-sig
 
 - **Groups.** One collapsible group per organisation, with the rooms and private conversations of the projects whose
   registry entry names it, then the node's other projects under the node's own name. Which groups are collapsed is this
-  browser's; a collapsed one shows the sum of its unread. An organisation without a project has one line that names the
-  setting. A node in no organisation keeps the two plain lists.
+  browser's; a collapsed one shows the sum of its unread. Under the node's own come the projects other nodes open to it
+  (below). An organisation with nothing to list says why, one line per reason. A node in no organisation keeps the two
+  plain lists.
 - **Add organisation**, at the end, for the node's operators (`WEB_OPERATORS`; under `link` the one local user). It
   shows this node's code, to give to whoever operates the organisation, and takes the admission they send back: the
   entry and the organisation's id are shown, and nothing is joined before you confirm that the id is the one the other
@@ -110,6 +111,29 @@ command line: [`runtime-config.md`](runtime-config.md#organisations-orgsjson-sig
 
 Who may do it is asked again at every step: a step sent by hand by somebody else is refused with a sentence that says
 who can. Naming the identity provider and leaving an organisation stay at the command line.
+
+### Projects of other nodes
+
+A project of another node of the organisation is listed here once that node opens it, with the node's name beside it.
+On the node that has the project, its operator writes one rule ([`rules.md`](rules.md#opening-projects-to-other-nodes)):
+
+```
+aven allow nodes:bluefin open context:bluefin
+```
+
+The room works as any room: threads, live status, ✖ Cancel, the agent's questions, unread counts. The agent runs on
+the project's node, with its sandbox, credentials and tools, and is told who wrote and from which node. What differs:
+
+- **No files, and no commands.** A `/` message is answered with the node where commands are typed. Steps, 👍 / 👎 and
+  ⚙️ Session are not offered.
+- **No approvals.** A risky call, and a change the agent would propose, are refused there: only people of the project's
+  node may allow one.
+- **The other node is offline:** the threads can still be read, a message is not sent and stays in the composer. An
+  answer that was on its way arrives when the node is back.
+- **The rule is taken back:** nothing more arrives, and what was read stays here ([`security.md`](security.md#conversations-between-nodes)).
+
+Both nodes need `RULES=1`, the organisation, a connection to the hub, and a release that has this. The node with the
+project may run any chat, Slack only included. Nothing of these conversations is posted there.
 
 ## What differs for people (the parity matrix)
 

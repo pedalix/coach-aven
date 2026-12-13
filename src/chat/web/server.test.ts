@@ -707,14 +707,6 @@ test('Scenario: Two organisations and a project of the node\'s own — each orga
   });
 });
 
-test('Scenario: An organisation with no project yet — it is listed with one line that names the setting', async () => {
-  await opened({ orgs: orgsOf(), reg: { current: { projects: [three.current.projects[0]!] } } as RegistryRef }, async ({ page }) => {
-    const nav = navOf(await page('sam'));
-    assert.match(nav, /harbor<\/span><\/summary><p class="meta">No project yet: .*<code>"organisation": "harbor"<\/code>/);
-    assert.doesNotMatch(nav, /data-group="node"/, 'no group for a node without a project of its own');
-  });
-});
-
 test('Scenarios: An operator, Somebody else, Not signed in there, An organisation without a provider — who is offered what', async () => {
   const offered = (nav: string): string[][] => [...nav.matchAll(/data-org="([a-z]+)"(?: data-name="([^"]+)")?/g)].map((m) => [m[1]!, ...(m[2] ? [m[2]] : [])]);
   await opened({ orgs: orgsOf({ signedIn: ['web:owen'] }), reg: three }, async ({ page }) => {

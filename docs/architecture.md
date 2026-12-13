@@ -213,8 +213,8 @@ sign-in's lifetime, twelve hours unless an organisation's entry says otherwise, 
 
 All seven are specified: proposal, requirements, design and tasks, in `openspec/changes/`. Most of
 blocks 1 to 6 is built, and runs where its flag is on ([`rollout.md`](rollout.md)); block 7 is not.
-What is built of blocks 2 and 4 still makes a node a member by a person's sign-in. No installation
-has joined an organisation that way, and it is replaced before one does.
+On top of blocks 2 to 4, `node-chat` lets a person use another node's project from their own node's web
+chat ([`web.md`](web.md#projects-of-other-nodes)).
 
 ### Building them in parallel
 
