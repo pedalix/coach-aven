@@ -20,9 +20,10 @@ repository.
 - **A server in the operator's checkout**, `npm run fleet`: it serves the commands of the checkout that holds the
   overlays as MCP over HTTP, behind a bearer. Each function runs one command there and answers with its text.
 - **Two servers on one listener**, because a node marks a whole tool risky and not one function: `/fleet/mcp` has
-  what reads (`where`, `plan`, `progress`, `status`, `logs`, `check_names`) and `ship` for canary installations;
-  `/release/mcp` has `ship` for any installation. A node that marks the second one `risky` gets a person's approval
-  for every ship to a release stage, and asks for none otherwise.
+  what reads (`where`, `plan`, `progress`, `status`, `logs`, `check_names`) and `ship` for canary installations,
+  with a version only as a commit's image; `/release/mcp` has `ship` for any installation and any version. A node
+  that marks the second one `risky` gets a person's approval for every ship to a release stage and for every new
+  release tag, and asks for none otherwise.
 - **`ship` is started, not waited for**: it outlives a tool's call, and a release waits for its workflow. `progress`
   gives its lines and its exit status.
 - **`deploy.sh <slug> logs`** takes `--since <duration>` and `--tail <lines>`; without them it does what it did.

@@ -42,9 +42,16 @@ for any installation. `/fleet/mcp` has everything else, and its `ship` refuses a
 `CANARY=1`, naming it and the release server. The mark is read from the overlays at each call: it is the one `ship`
 already uses to choose a commit's image or a tag, and the server keeps no list of its own.
 
+A release is a version as well as an installation. `ship <canary> --version v1.2.3` creates and pushes the tag
+`v1.2.3` when there is none, and the tag's workflow publishes the release, whatever the installation was. So
+`/fleet/mcp`'s `ship` takes a `version` only as `sha-<commit>`, a commit's image, and refuses a release version
+with the same pointer to the release server. `plan` takes any version: it changes nothing. A canary goes back to a
+release's commit through its `sha-<commit>`, or through the release server with a person's approval.
+
 Rejected: *one server whose `ship` takes a `confirm` argument* — a model's own word is not an approval. *Marking the
 whole server risky* — every `where` and every log line would then wait for a person, and the approval would stop
-meaning anything.
+meaning anything. *Asking git whether the tag exists, and taking an existing one* — one more thing to get wrong on
+the side that needs no approval, for a case the commit's image already covers.
 
 ### D3. The bearer is the server's only check
 
@@ -61,10 +68,12 @@ no ship is sure to fit into a call. `ship` starts `ship <slugs…>` as a process
 and `.fleet-ship.exit` (its exit status, written when it ends). They outlive the call and the server; `progress`
 reads them.
 
-A run counts as running while its process is there and no exit status is. That is the ship lock's own rule
-(`shiplock.ts`), with its limit: a process that died without a status, and whose number another process took, reads
-as running until the operator removes the three files. A start while a run is running is refused, so the lines of a
-running ship are never written over. The real exclusion stays `ship`'s lock: a ship started by hand meanwhile makes
+A run counts as running while its process is there and no exit status is: the ship lock's own rule (`shiplock.ts`).
+One case is taken out of that rule's limit. A run that started before the machine did has no process, whatever
+carries its number now — after a restart some process soon does — so it reads as ended without a status, and the
+next ship can start. What is left: a process that died without a status while the machine stayed up, and whose
+number was taken since, reads as running until the operator removes the three files. A start while a run is running
+is refused, so the lines of a running ship are never written over. The real exclusion stays `ship`'s lock: a ship started by hand meanwhile makes
 the other end with the lock's message, which `progress` shows.
 
 Under systemd's default kill mode a restart of the server's unit ends every process the unit started, a running
@@ -102,7 +111,9 @@ purpose: the looser rule redacts by entropy, and a commit hash in `where` is not
 What these tools show names real installations and hosts, and the repository an agent then writes to may be public.
 `check_names` runs `scripts/public-guard.sh --text` with the operator's private list (`PUBLIC_GUARD_LIST`) and
 answers `clean` or the numbers of the matching lines; the guard itself prints no text. Without a list it is the
-tool's error and says that nothing was checked, never `clean`.
+tool's error and says that nothing was checked, never `clean`. So is a guard that fails — a list it cannot read ends
+it with the status of a match and no line — and what a failing guard printed goes to the server's journal, not to
+the caller: it may quote the list.
 
 The function tells a caller whether a word is on the list. That is accepted: the caller is a project the operator
 plugged the tools into, and it reads the same names in `where` and in the logs.

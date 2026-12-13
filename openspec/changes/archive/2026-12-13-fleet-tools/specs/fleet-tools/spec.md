@@ -88,6 +88,23 @@ the release server.
 - **WHEN** an operator takes `CANARY=1` out of an overlay while the server runs
 - **THEN** the next call for that installation is refused: the mark is read at each call
 
+### Requirement: The fleet's ship takes no release version
+`ship` of `/fleet/mcp` SHALL refuse a `version` that is not `sha-<commit>`, start nothing, and name the release
+server in its error: a ship that names a release tags and publishes it when there is no such tag, whatever the
+installation.
+
+#### Scenario: A new release named for a canary
+- **WHEN** an agent calls `ship` of `/fleet/mcp` for the canary `home` with `version` `v9.9.9`, which no tag has
+- **THEN** nothing is started, no tag is created, and the error says a release version goes through `/release/mcp`
+
+#### Scenario: A commit's image
+- **WHEN** it is called for `home` with `version` `sha-` and a commit's forty characters
+- **THEN** the ship is started with that version
+
+#### Scenario: The same as a plan
+- **WHEN** `plan` is called for `home` with `version` `v9.9.9`
+- **THEN** the answer is what `ship --plan` prints, a new tag included, and nothing is tagged
+
 ### Requirement: The release server ships any installation
 `ship` of `/release/mcp` SHALL start a ship of the named installations whatever their stage, with the installations,
 `version` and `commit` that `npm run ship` takes.
@@ -132,9 +149,13 @@ status, or that it ended without one, each time with the ship's lines; and that 
 - **THEN** the answer says it ended with exit status 1 and carries `ship`'s own lines: where it stopped, the version
   that installation still runs, the rollback command
 
-#### Scenario: The machine went down
+#### Scenario: The ship's process is gone
 - **WHEN** the ship's process is gone and it wrote no exit status
 - **THEN** the answer says it ended without an exit status, and gives no status of its own making
+
+#### Scenario: The machine restarted
+- **WHEN** the machine restarted while the ship ran, and another process now has the ship's process number
+- **THEN** the answer still says it ended without an exit status, and the next ship can be started
 
 ### Requirement: One started ship at a time
 While a ship these tools started is running, a `ship` function of either server SHALL start nothing and answer with
@@ -213,10 +234,14 @@ than 60 000 characters SHALL keep its end, under a first line that says how many
 - **WHEN** 2000 lines are longer than 60 000 characters
 - **THEN** the answer keeps the newest lines and its first line says how many earlier ones were left out
 
+#### Scenario: One line longer than the limit
+- **WHEN** an answer's last line alone is longer than 60 000 characters
+- **THEN** the answer keeps that line's end, and its first line says it holds the end of a longer text
+
 ### Requirement: A text is checked against the private names
 `check_names` SHALL put the given text through the public guard with the operator's private list and answer `clean`,
 or the numbers of the lines that match. It SHALL NOT answer with a matching name, a matching line or any part of the
-list, and without a list it SHALL answer with an error that says nothing was checked.
+list. Without a list, and when the guard fails, it SHALL answer with an error that says nothing was checked.
 
 #### Scenario: A clean text
 - **WHEN** an agent checks a pull request's text that holds invented names only
@@ -229,3 +254,8 @@ list, and without a list it SHALL answer with an error that says nothing was che
 #### Scenario: No list on the machine
 - **WHEN** the server runs without `PUBLIC_GUARD_LIST`
 - **THEN** `check_names` answers with an error that says nothing was checked and that this is not `clean`
+
+#### Scenario: A guard that failed
+- **WHEN** `PUBLIC_GUARD_LIST` names a file that cannot be read, so the guard ends with a failure and no line number
+- **THEN** the answer is an error that says nothing was checked, and what the guard printed is in the server's
+  journal and not in the answer

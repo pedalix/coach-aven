@@ -6,18 +6,23 @@
       checkout's own where…*, *plan is ship --plan…*, *an installation the checkout does not hold…*, *a ref that is
       neither a pull request nor a commit…*
 - [x] 1.2 The split by the overlay's `CANARY` mark: `/fleet/mcp`'s `ship` refuses a release stage and names the
-      release server, reading the mark at each call; `/release/mcp`'s `ship` takes any installation. Tests *the fleet
-      ship starts a ship of canaries…*, *the fleet ship refuses a release stage…*, *the canary mark is read at each
-      call…*, *the release ship starts a ship of any installations…*
+      release server, reading the mark at each call, and refuses a release version (a ship that names one tags and
+      publishes it); `/release/mcp`'s `ship` takes any installation and any version. Tests *the fleet ship starts a
+      ship of canaries…*, *the fleet ship refuses a release stage…*, *the fleet ship takes a commit's image and
+      refuses a release version…*, *the canary mark is read at each call…*, *the release ship starts a ship of any
+      installations…*
 - [x] 1.3 A ship's run in three files (`shipRuns`) and `progress`: started, running, ended with a status, ended
-      without one, a second start refused, a server started anew reading the same run, a file that is not ours.
-      Tests *a ship's run…*, *a ship that cannot be started…*, *a run file that is not one of ours…*, *progress…*
+      without one, a second start refused, a server started anew reading the same run, a run from before the
+      machine's start, a file that is not ours. Tests *a ship's run…*, *a ship that cannot be started…*, *a run from
+      before the machine started…*, *a run file that is not one of ours…*, *progress…*
 - [x] 1.4 `logs`: the count, `since`, and `grep` as a child `grep -E -i` under a limit of its own. Tests *status and
       logs go through deploy.sh…*, *logs with a pattern…*, *logs: no line matches…*, *logs refuses what it cannot
       read…*
 - [x] 1.5 What goes back: colour codes out, token-shaped strings redacted in the exact mode, the end kept; a failed
       command is an answer, an ended one the tool's error. Tests *what goes back…*, *a command that fails…*
-- [x] 1.6 `check_names` over `scripts/public-guard.sh --text`: clean, the line numbers, no list. Test *check_names…*
+- [x] 1.6 `check_names` over `scripts/public-guard.sh --text`: clean, the line numbers, no list, a guard that
+      failed (nothing checked, its words to the journal only). Tests *check_names: clean…* and *check_names: a guard
+      that failed…*
 - [x] 1.7 The HTTP handler: the path picks the server, the bearer comes first, 404 elsewhere. Tests *the path picks
       the server…* and *the bot's own client lists and calls both servers over a real listener* (through
       `src/mcpprobe.ts`)

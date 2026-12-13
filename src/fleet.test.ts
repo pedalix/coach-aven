@@ -137,6 +137,23 @@ test('the fleet ship refuses a release stage, names it and the release server, a
   assert.deepEqual(s.started, []);
 });
 
+test('the fleet ship takes a commit\'s image and refuses a release version: naming one would tag and publish it', async () => {
+  const s = stub();
+  const tools = fleetTools(s.d);
+  for (const version of ['v9.9.9', 'v0.48.0']) {
+    const r = await call(tools, 'ship', { slugs: ['home'], version, commit: SHA });
+    assert.equal(r.isError, true, version);
+    assert.match(r.text, new RegExp(`^\`version\` "${version.replace(/\./g, '\\.')}" names a release, and a ship that names one tags and publishes it when there is no such tag yet, whatever the installation\\.`));
+    assert.match(r.text, /This tool takes `sha-<commit>` only; a release version goes through this server's \/release\/mcp, where a person approves the call\. Nothing was started\.$/);
+  }
+  assert.deepEqual(s.started, [], 'no canary ship carries a release version');
+  // The same arguments are a plan here (it changes nothing), and a ship on the release server.
+  assert.equal((await call(tools, 'plan', { slugs: ['home'], version: 'v9.9.9' })).isError, undefined);
+  assert.equal(s.calls.at(-1)!.line, 'node --import tsx src/shipcli.ts ship --plan home --version v9.9.9');
+  assert.equal((await call(releaseTools(s.d), 'ship', { slugs: ['home'], version: 'v9.9.9', commit: SHA })).isError, undefined);
+  assert.deepEqual(s.started, [['home', '--version', 'v9.9.9', '--commit', SHA]]);
+});
+
 test('the canary mark is read at each call: an overlay that lost it is refused at the next one', async () => {
   const s = stub();
   const overlays = OVERLAYS.map((o) => ({ ...o }));
@@ -169,6 +186,7 @@ test("a ship's run: started, its lines and its exit status in three files; one a
     spawn: (args, log, exit) => (spawned.push({ args, log, exit }), (livePid = 7001)),
     alive: (pid) => pid === livePid,
     now: () => new Date('2026-11-02T10:00:00Z'),
+    bootedAt: () => new Date('2026-11-01T00:00:00Z'),
   });
   assert.deepEqual(runs.state(), { state: 'none' });
 
@@ -180,7 +198,7 @@ test("a ship's run: started, its lines and its exit status in three files; one a
   const second = runs.start(['pilot']);
   assert.deepEqual(second, { ok: false, why: 'a ship is running since 2026-11-02T10:00:00.000Z (`ship home`, process 7001): ask `progress` for its lines, and start the next one when it has ended' });
   // A server started anew reads the same run: the files are the state, not the process that wrote them.
-  const restarted = shipRuns(dir, { spawn: () => assert.fail('nothing is started'), alive: (pid) => pid === livePid, now: () => new Date() });
+  const restarted = shipRuns(dir, { spawn: () => assert.fail('nothing is started'), alive: (pid) => pid === livePid, now: () => new Date(), bootedAt: () => new Date('2026-11-01T00:00:00Z') });
   assert.deepEqual(restarted.state(), runs.state());
   assert.equal(restarted.start(['pilot']).ok, false);
   assert.equal(spawned.length, 1, 'the running ship keeps its files');
@@ -206,14 +224,31 @@ test("a ship's run: started, its lines and its exit status in three files; one a
 
 test('a ship that cannot be started says so and leaves no run behind', () => {
   const dir = mkdtempSync(`${tmpdir()}/fleet-`);
-  const runs = shipRuns(dir, { spawn: () => undefined, alive: () => false, now: () => new Date() });
+  const runs = shipRuns(dir, { spawn: () => undefined, alive: () => false, now: () => new Date(), bootedAt: () => new Date('2026-11-01T00:00:00Z') });
   assert.deepEqual(runs.start(['home']), { ok: false, why: 'the ship could not be started on this machine' });
   assert.deepEqual(runs.state(), { state: 'none' });
 });
 
+test('a run from before the machine started has no process, whatever carries its number now', () => {
+  const dir = mkdtempSync(`${tmpdir()}/fleet-`);
+  let booted = new Date('2026-11-01T00:00:00Z');
+  // `alive` always says yes: after a restart some other process has the number.
+  const runs = shipRuns(dir, { spawn: () => 812, alive: () => true, now: () => new Date('2026-11-02T10:00:00Z'), bootedAt: () => booted });
+  assert.equal(runs.start(['home']).ok, true);
+  assert.equal(runs.state().state, 'running');
+  booted = new Date('2026-11-02T10:07:00Z');
+  const s = runs.state();
+  assert.equal(s.state, 'ended');
+  assert.equal(s.state === 'ended' && 'exit' in s, false, 'no status is made up');
+  assert.equal(runs.start(['home']).ok, true, 'and the next ship starts');
+  // A few seconds between the two clocks are not a restart.
+  booted = new Date('2026-11-02T10:00:03Z');
+  assert.equal(runs.state().state, 'running');
+});
+
 test('a run file that is not one of ours is no run, and does not stand in the way of a start', () => {
   const dir = mkdtempSync(`${tmpdir()}/fleet-`);
-  const runs = shipRuns(dir, { spawn: () => 7002, alive: () => true, now: () => new Date('2026-11-02T10:00:00Z') });
+  const runs = shipRuns(dir, { spawn: () => 7002, alive: () => true, now: () => new Date('2026-11-02T10:00:00Z'), bootedAt: () => new Date('2026-11-01T00:00:00Z') });
   for (const junk of ['', 'null', '{"args":"home","startedAt":"x","pid":1}', '{"args":["home"],"pid":"1"}', 'not json']) {
     writeFileSync(`${dir}/.fleet-ship.json`, junk);
     assert.deepEqual(runs.state(), { state: 'none' }, JSON.stringify(junk));
@@ -296,6 +331,9 @@ test('what goes back: no colour codes, no token-shaped strings, the end of a tex
   assert.ok(cut.endsWith(`line 2999 ${'x'.repeat(40)}`));
   const [, left, kept] = /^\((\d+) earlier lines left out: the answer holds the last (\d+)\)/.exec(cut)!;
   assert.equal(Number(left) + Number(kept), 3000);
+  // One line longer than the limit has no whole line to start from: its end is kept, and the head says so.
+  const oneLine = shown(`first\n${'y'.repeat(MAX_TEXT + 500)}z`);
+  assert.equal(oneLine, `(the answer holds the last ${MAX_TEXT} characters of a longer text)\n${'y'.repeat(MAX_TEXT - 1)}z`);
 });
 
 test('a command that fails is an answer with its exit status; one that outlives the limit is an error', async () => {
@@ -324,9 +362,25 @@ test('check_names: clean, or the numbers of the matching lines and never the nam
   assert.match(n.text, /no private list of real names \(PUBLIC_GUARD_LIST\), so nothing was checked: do not read this as clean/);
   assert.deepEqual(none.calls[0]!.env, { PUBLIC_GUARD_REQUIRE_PRIVATE: '1' });
 
-  const broken = stub(() => ran('', 127, 'bash: scripts/public-guard.sh: No such file or directory'));
-  assert.equal((await call(fleetTools(broken.d), 'check_names', { text: 'x' })).isError, true);
   assert.match((await call(fleetTools(stub().d), 'check_names', { text: '  ' })).text, /`text` is the text to check/);
+});
+
+test('check_names: a guard that failed checked nothing, and what it printed goes to the journal, never to the caller', async () => {
+  // A list that cannot be read ends the guard with status 1 and no line: the status of a match, without one.
+  const unreadable = stub(() => ran('', 1, 'scripts/public-guard.sh: line 24: /private/names.txt: No such file or directory'));
+  const r = await call(fleetTools(unreadable.d), 'check_names', { text: 'x' });
+  assert.deepEqual(r, { text: "the names guard failed (exit status 1) before it compared anything, so nothing was checked: do not read this as clean. What it printed is in the server's journal, for the operator", isError: true });
+  assert.deepEqual(unreadable.logged, ['fleet check_names', 'fleet check_names: the guard failed (exit status 1): scripts/public-guard.sh: line 24: /private/names.txt: No such file or directory']);
+
+  // Whatever a failing guard prints may quote the list.
+  const quoting = stub(() => ran('Caldora GmbH', 3, 'grep: Unmatched [ in Caldora'));
+  const q = await call(fleetTools(quoting.d), 'check_names', { text: 'x' });
+  assert.equal(q.isError, true);
+  assert.equal(q.text.includes('Caldora'), false);
+
+  const late = stub(() => ({ ...ran('line:1'), late: true }));
+  const l = await call(fleetTools(late.d), 'check_names', { text: 'x' });
+  assert.deepEqual(l, { text: "the names guard did not finish within 100 s, so nothing was checked: do not read this as clean. What it printed is in the server's journal, for the operator", isError: true });
 });
 
 // ---- over HTTP ----------------------------------------------------------------------------------------------------------

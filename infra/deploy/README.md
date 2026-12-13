@@ -156,8 +156,8 @@ Two MCP servers on one listener, because a node marks a whole tool risky and not
 
 | Address | Functions |
 | --- | --- |
-| `/fleet/mcp` | `where`, `plan` (`ship --plan`), `ship` for installations with `CANARY=1`, `progress`, `status`, `logs` (`since`, `lines`, `grep`), `check_names` |
-| `/release/mcp` | `ship` for any installation, a release stage included |
+| `/fleet/mcp` | `where`, `plan` (`ship --plan`), `ship` for installations with `CANARY=1` and a `version` only as `sha-<commit>`, `progress`, `status`, `logs` (`since`, `lines`, `grep`), `check_names` |
+| `/release/mcp` | `ship` for any installation and any version: a release stage, and a release version (`v1.2.3`) |
 
 A node holds them as two of its tools ([Node tools](../../docs/runtime-config.md#node-tools-tools); the registry and
 `RULES=1` are that node's):
@@ -179,8 +179,10 @@ aven allow project:aven call tool:release
 ```
 
 With `"risky": true` each call of `release` waits for a person's *Approve* in the conversation: a ship to a release
-stage is approved by a person every time, and a canary ship, a plan or a log is not. The approval is given on the
-node that holds the tool; a conversation opened from another node is told so.
+stage is approved by a person every time, and a canary ship, a plan or a log is not. A release version counts as a
+release whatever the installation: `ship <canary> --version v1.2.3` tags and publishes `v1.2.3` when there is no
+such tag, so `fleet`'s `ship` refuses it. The approval is given on the node that holds the tool; a conversation
+opened from another node is told so.
 
 - **The address.** `url` is where that node's bot reaches this machine: `127.0.0.1` when the bot shares the machine's
   network (a compose installation on Linux does), `host.docker.internal` under Docker Desktop. Such an address is
@@ -193,14 +195,15 @@ node that holds the tool; a conversation opened from another node is told so.
 - **`ship` answers at once** and runs on; `progress` gives its lines and its exit status, kept in
   `.fleet-ship.{json,log,exit}` in `infra/`. It is the same `ship` under the same lock: one started by hand meanwhile
   makes the other end with the lock's message. Under systemd give the unit `KillMode=process`, or a restart of the
-  server ends a ship in progress.
+  server ends a ship in progress. A ship whose process died without a status reads as running while another process
+  has its number (not after a restart of the machine): remove the three files then.
 - **What goes back** is text: colour codes and token-shaped strings taken out, the end kept when it is longer than
   60 000 characters. It names your installations and carries their bots' log lines, so plug these tools only into a
   project whose people may read that.
 - **`check_names`.** With `PUBLIC_GUARD_LIST=<file>` in the server's environment (your private list of real names, one
   pattern per line, the list `scripts/public-guard.sh` reads) an agent checks a diff, a commit message or a pull
   request's text before it becomes public. The answer has the numbers of the matching lines, never the names; without
-  the list the function says that nothing was checked.
+  the list, or with one it cannot read, the function says that nothing was checked.
 
 ## Day-2 commands
 

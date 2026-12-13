@@ -9,7 +9,9 @@
 // the processes, the clock; what a function does and answers is fleet.ts.
 import { Command } from 'commander';
 import { spawn, spawnSync } from 'node:child_process';
+import { accessSync, constants } from 'node:fs';
 import type { Server } from 'node:http';
+import { uptime } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { FLEET_PATH, RELEASE_PATH, fleetHttp, handleFleetHttp, shipCommand, shipRuns, type FleetDeps, type Ran } from './fleet.js';
 import { isLoopback, listenHttp, parseListen } from './mcphttp.js';
@@ -78,6 +80,15 @@ const alive = (pid: number): boolean => {
   }
 };
 
+const readable = (path: string): boolean => {
+  try {
+    accessSync(path, constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export interface ServeOptions {
   listen: string;
   /** The checkout that holds the overlays. */
@@ -93,7 +104,7 @@ export function fleetDeps(o: Pick<ServeOptions, 'root' | 'namesList' | 'log'>): 
     node: process.execPath,
     overlays: () => readOverlays(o.root).overlays,
     run: runIn(o.root),
-    ships: shipRuns(`${o.root}/infra`, { spawn: startShipIn(o.root, process.execPath), alive, now: () => new Date() }),
+    ships: shipRuns(`${o.root}/infra`, { spawn: startShipIn(o.root, process.execPath), alive, now: () => new Date(), bootedAt: () => new Date(Date.now() - uptime() * 1000) }),
     ...(o.namesList ? { namesList: o.namesList } : {}),
     log: o.log,
   };
@@ -116,6 +127,7 @@ export async function serve(o: ServeOptions): Promise<Server> {
   o.log(`fleet tools: http://${host}:${port}${FLEET_PATH} (what reads, canary ships) and ${RELEASE_PATH} (any ship) → ${o.root}; canary: ${names(true)}; release: ${names(false)}`);
   if (!isLoopback(host)) o.log(`fleet tools: listening beyond this machine (${host}): the bearer is the only check, and the traffic is not encrypted here`);
   if (!o.namesList) o.log('fleet tools: no PUBLIC_GUARD_LIST on this machine: `check_names` will say that it checked nothing');
+  else if (!readable(o.namesList)) o.log(`fleet tools: PUBLIC_GUARD_LIST names a file that cannot be read (${o.namesList}): \`check_names\` will say that it checked nothing`);
   return server;
 }
 

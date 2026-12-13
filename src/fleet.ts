@@ -12,7 +12,8 @@
 //                 so that each call waits for a person's Approve
 //
 // The split follows the overlays and keeps no list of its own: an installation is a canary because its overlay says
-// so, exactly as `ship` reads it.
+// so, exactly as `ship` reads it. A release is also a VERSION: `ship <canary> --version v1.2.3` tags and publishes
+// v1.2.3 when there is no such tag, so the fleet's `ship` takes a commit's image (`sha-<commit>`) and nothing else.
 //
 // Every function is a command of this checkout, run in it under a time limit below the calling node's (shared-tools
 // D9 ends a tool's call after 115 s). `ship` outlives that limit — a release waits for its workflow — so it is
@@ -85,6 +86,8 @@ export interface ShipRuns {
 }
 
 export const shipArgs = (run: ShipRun): string => `ship ${run.args.join(' ')}`;
+/** How far the two clocks behind "started before the machine did" may disagree. */
+const BOOT_SLACK_MS = 5_000;
 
 /** What was started, as the file holds it; a file that is absent or is not one of ours is no run. */
 function readRun(path: string): ShipRun | undefined {
@@ -100,13 +103,20 @@ function readRun(path: string): ShipRun | undefined {
  * The run of a ship in three files under `dir` (the checkout's `infra/`, beside the lock): what was started, its
  * lines, its exit status. `spawn` starts `ship <args>` on its own, its output into `logPath`, its exit status into
  * `exitPath` when it ends, and gives the pid (undefined: it could not be started). A run counts as running while
- * its process is there and no exit status is: the rule of the ship lock beside it (shiplock.ts), with its limit —
- * a process that died without a status, and whose number another process took, reads as running until the
- * operator removes the three files.
+ * its process is there and no exit status is — the rule of the ship lock beside it (shiplock.ts) — and never when
+ * it started before the machine did: after a restart another process soon carries the same number. What is left
+ * of that rule's limit: a process that died without a status while the machine stayed up, and whose number was
+ * taken since, reads as running until the operator removes the three files.
  */
 export function shipRuns(
   dir: string,
-  o: { spawn: (args: string[], logPath: string, exitPath: string) => number | undefined; alive: (pid: number) => boolean; now: () => Date },
+  o: {
+    spawn: (args: string[], logPath: string, exitPath: string) => number | undefined;
+    alive: (pid: number) => boolean;
+    now: () => Date;
+    /** When this machine started: a run from before it has no process, whatever now carries its number. */
+    bootedAt: () => Date;
+  },
 ): ShipRuns {
   const meta = `${dir}/.fleet-ship.json`, log = `${dir}/.fleet-ship.log`, exit = `${dir}/.fleet-ship.exit`;
   const state = (): ShipState => {
@@ -117,7 +127,8 @@ export function shipRuns(
       const n = Number.parseInt(readFileSync(exit, 'utf8').trim(), 10);
       return { state: 'ended', run, lines, ...(Number.isInteger(n) ? { exit: n } : {}) };
     }
-    return o.alive(run.pid) ? { state: 'running', run, lines } : { state: 'ended', run, lines };
+    const beforeBoot = Date.parse(run.startedAt) < o.bootedAt().getTime() - BOOT_SLACK_MS;
+    return !beforeBoot && o.alive(run.pid) ? { state: 'running', run, lines } : { state: 'ended', run, lines };
   };
   return {
     state,
@@ -147,7 +158,9 @@ export function shown(text: string): string {
   const clean = scrubText(text.replace(ANSI, '').replace(/\r/g, ''), { exactOnly: true }).text.trimEnd();
   if (clean.length <= MAX_TEXT) return clean;
   const cut = clean.slice(clean.length - MAX_TEXT);
-  const kept = cut.slice(cut.indexOf('\n') + 1);
+  const nl = cut.indexOf('\n');
+  if (nl < 0) return `(the answer holds the last ${MAX_TEXT} characters of a longer text)\n${cut}`;
+  const kept = cut.slice(nl + 1);
   const left = clean.slice(0, clean.length - kept.length).split('\n').length - 1;
   return `(${left} earlier lines left out: the answer holds the last ${kept.split('\n').length})\n${kept}`;
 }
@@ -169,6 +182,7 @@ function refuse(why: string): never {
 
 const SLUG = /^[a-z0-9][a-z0-9-]*$/;
 const VERSION = /^(v\d+\.\d+\.\d+|sha-[0-9a-f]{40})$/;
+const COMMIT_IMAGE = /^sha-[0-9a-f]{40}$/;
 const COMMIT = /^[0-9a-f]{7,40}$/;
 const REF = /^(#?\d+|[0-9a-f]{7,40})$/;
 const SINCE = /^\d+[smh]$/;
@@ -214,16 +228,18 @@ export const shipCommand = (node: string, words: string[]): string[] => [node, .
 const DEPLOY_SH = 'infra/deploy/deploy.sh';
 const GUARD_SH = 'scripts/public-guard.sh';
 
-const SHIP_SCHEMA = {
+const shipSchema = (version: string) => ({
   type: 'object',
   properties: {
     slugs: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'the installations, by the names `where` lists' },
-    version: { type: 'string', description: 'optional: an existing release to go back to or ship again (v1.2.3), or sha-<commit> for a canary' },
+    version: { type: 'string', description: version },
     commit: { type: 'string', description: 'optional: ship this commit of main instead of the newest green one' },
   },
   required: ['slugs'],
   additionalProperties: false,
-};
+});
+const SHIP_SCHEMA = shipSchema('optional: a release (v1.2.3) — an existing one to go back to or ship again, a new one to tag on the commit — or sha-<commit> for a canary');
+const CANARY_SHIP_SCHEMA = shipSchema("optional: sha-<commit>, to put the canaries on that commit's image; a release version (v1.2.3) is refused here");
 
 function startShip(d: FleetDeps, words: string[]): ToolResult {
   const started = d.ships.start(words);
@@ -286,15 +302,15 @@ async function checkNames(d: FleetDeps, a: Args): Promise<ToolResult> {
     input: a.text,
     env: { PUBLIC_GUARD_REQUIRE_PRIVATE: '1', ...(d.namesList ? { PUBLIC_GUARD_LIST: d.namesList } : {}) },
   });
-  if (r.late) return told(r, 'the check');
-  if (r.status === 0) return { text: 'clean: no line matches the list of real names' };
-  if (r.status === 1) {
-    // The guard names a hit as `<label>:<line>` and never the text: the list must not come back through its answers.
-    const hit = [...new Set(r.stdout.split('\n').map((l) => /^line:(\d+)$/.exec(l.trim())?.[1]).filter((n): n is string => !!n))];
-    return { text: `${hit.length} line${hit.length === 1 ? '' : 's'} of the text match${hit.length === 1 ? 'es' : ''} the list of real names: ${hit.join(', ')}. Write those lines with invented names and check again; the list itself is never shown.` };
-  }
-  if (r.status === 2) return { text: 'this machine has no private list of real names (PUBLIC_GUARD_LIST), so nothing was checked: do not read this as clean', isError: true };
-  return { ...told(r, 'the check'), isError: true };
+  if (!r.late && r.status === 0) return { text: 'clean: no line matches the list of real names' };
+  // The guard names a hit as `<label>:<line>` and never the text: the list must not come back through its answers.
+  const hit = r.late || r.status !== 1 ? [] : [...new Set(r.stdout.split('\n').map((l) => /^line:(\d+)$/.exec(l.trim())?.[1]).filter((n): n is string => !!n))];
+  if (hit.length) return { text: `${hit.length} line${hit.length === 1 ? '' : 's'} of the text match${hit.length === 1 ? 'es' : ''} the list of real names: ${hit.join(', ')}. Write those lines with invented names and check again; the list itself is never shown.` };
+  if (!r.late && r.status === 2) return { text: 'this machine has no private list of real names (PUBLIC_GUARD_LIST), so nothing was checked: do not read this as clean', isError: true };
+  // Anything else is the guard failing before it compared (a list it cannot read, for one; that exits 1 with no
+  // line). What it printed may quote the list, so it goes to the operator's journal and never to the caller.
+  d.log?.(`fleet check_names: the guard ${r.late ? 'did not finish' : `failed (exit status ${r.status})`}: ${r.stderr.trim().slice(0, 500) || '(it printed nothing)'}`);
+  return { text: `the names guard ${r.late ? `did not finish within ${CALL_MS / 1000} s` : `failed (exit status ${r.status}) before it compared anything`}, so nothing was checked: do not read this as clean. What it printed is in the server's journal, for the operator`, isError: true };
 }
 
 /** One function: its call logged for the operator, a refusal answered as the tool's error. */
@@ -341,8 +357,8 @@ export function fleetTools(d: FleetDeps): HostToolDef[] {
         name: 'ship',
         description:
           'Start a ship of canary installations, in stage order: the lowest stage gets the newest green main, a later one what the stage below runs. It answers at once; `progress` has its lines. ' +
-          'An installation that is a release stage is refused here: it is shipped through the release tool.',
-        inputSchema: SHIP_SCHEMA,
+          'An installation that is a release stage, and a release version (v1.2.3), are refused here: both go through the release tool.',
+        inputSchema: CANARY_SHIP_SCHEMA,
       },
       (a) => {
         const { overlays, words } = shipWords(d, a);
@@ -351,6 +367,14 @@ export function fleetTools(d: FleetDeps): HostToolDef[] {
           refuse(
             `${release.map((o) => `\`${o.slug}\``).join(', ')}: a release stage (no CANARY=1 in its overlay), and this tool ships canary installations only. ` +
               `A release goes through this server's ${RELEASE_PATH}, which a node holds as a tool of its own and marks risky, so that a person approves each call. Nothing was started.`,
+          );
+        }
+        // Whatever the installation: `ship --version v1.2.3` creates and pushes that tag when there is none, and the
+        // tag is a release (its workflow publishes it). Here a version is a commit's image, which ships nothing new.
+        if (typeof a.version === 'string' && a.version && !COMMIT_IMAGE.test(a.version)) {
+          refuse(
+            `\`version\` ${JSON.stringify(a.version)} names a release, and a ship that names one tags and publishes it when there is no such tag yet, whatever the installation. ` +
+              `This tool takes \`sha-<commit>\` only; a release version goes through this server's ${RELEASE_PATH}, where a person approves the call. Nothing was started.`,
           );
         }
         return startShip(d, words);
