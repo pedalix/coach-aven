@@ -126,6 +126,23 @@ test('the organisation-wide token asks for the standing set, every level read, w
   assert.deepEqual(readOnlyPermissions(undefined), {});
 });
 
+test('the organisation-wide mint names no repository and asks for read alone', async (t) => {
+  const privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
+  const asked: { url: string; body: unknown }[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string | URL, init?: RequestInit) => {
+    asked.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    const body = String(url).endsWith('/access_tokens') ? { token: 'ghs_wide', expires_at: '2099-01-01T00:00:00Z', permissions: {}, repository_selection: 'all' } : { id: 7, permissions: INSTALL };
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  });
+  // The installation id in .env is the project's; the organisation read is looked up by its own name.
+  const cfg = { github: { kind: 'app', appId: '1', installationId: '5', privateKey } } as unknown as Config;
+  assert.equal(await getOrgReadToken(cfg, 'harbor'), 'ghs_wide');
+  assert.deepEqual(asked, [
+    { url: 'https://api.github.com/orgs/harbor/installation', body: undefined },
+    { url: 'https://api.github.com/app/installations/7/access_tokens', body: { permissions: readOnlyPermissions(INSTALL) } },
+  ]);
+});
+
 test('without App auth there is no organisation-wide token, and GitHub is not asked', async () => {
   assert.equal(await getOrgReadToken({ github: { kind: 'token', token: 'ghp_static' } } as Config, 'harbor'), '');
   assert.equal(await getOrgReadToken({ github: { kind: 'none' } } as Config, 'harbor'), '');
