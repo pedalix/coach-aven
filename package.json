@@ -27,6 +27,7 @@
     "release": "bash scripts/release.sh",
     "ship": "tsx src/shipcli.ts ship",
     "where": "tsx src/shipcli.ts where",
+    "fleet": "tsx src/fleetcli.ts",
     "preview": "tsx src/previewcli.ts"
   },
   "dependencies": {

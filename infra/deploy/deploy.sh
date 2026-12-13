@@ -34,7 +34,9 @@
 #                  → docker compose up -d → wait 90 s for the driver's "bot running" line → one line in
 #                  REMOTE_DIR/deploys.log; red when the line does not come. Rollback = deploy <earlier
 #                  version> (its image is still on the box).
-#   logs [-f]      The bot's log (docker compose logs).
+#   logs [-f] [--since <duration>] [--tail <lines>]
+#                  The bot's log (docker compose logs): its last 100 lines; with --since (30m, 2h) every
+#                  line of that time, unless --tail says how many.
 #   status         The pinned version, the containers, the last deploys.
 #   pinned         The pinned version alone (vX.Y.Z or sha-<commit>); exit 1 when nothing is pinned.
 #   start|stop|restart  Lifecycle; restart = up -d --force-recreate + the same wait.
@@ -454,7 +456,23 @@ cmd_restart() {
   log "Recreating the containers of $SERVICE_NAME on $DEPLOY_HOST (an edited .env or compose file takes effect)"
   run_remote restart
 }
-cmd_logs()   { local f=""; [[ "${1:-}" == -f ]] && f="-f"; dssh "cd $REMOTE_DIR/compose && docker compose logs --no-log-prefix --tail=100 $f bot"; }
+# The command `logs` runs on the box. Its arguments are checked here: they end up in a remote shell's command line.
+logs_command() {
+  local f="" since="" tail=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      "") ;;
+      -f) f=" -f" ;;
+      --since) [[ "${2:-}" =~ ^[0-9]+[smh]$ ]] || die "logs --since takes a duration such as 30m or 2h"; since=" --since=$2"; shift ;;
+      --tail) [[ "${2:-}" =~ ^[0-9]+$ ]] || die "logs --tail takes a number of lines"; tail="$2"; shift ;;
+      *) die "logs takes -f, --since <duration> and --tail <lines>, not '$1'" ;;
+    esac
+    shift
+  done
+  [[ -n "$tail" ]] || { [[ -n "$since" ]] && tail=all || tail=100; }
+  printf 'cd %s/compose && docker compose logs --no-log-prefix --tail=%s%s%s bot' "$REMOTE_DIR" "$tail" "$since" "$f"
+}
+cmd_logs()   { local c; c="$(logs_command "$@")" || exit 1; dssh "$c"; }
 cmd_status() { dssh "cd $REMOTE_DIR/compose && echo '# pinned ($REMOTE_DIR/compose/.env)' && cat .env && echo && docker compose ps && echo && echo '# last deploys ($REMOTE_DIR/deploys.log)' && tail -5 $REMOTE_DIR/deploys.log 2>/dev/null || true"; }
 # The pinned version alone, for `ship` and `where` (OpenSpec ship-dispatcher D4): what runs, read where it runs.
 cmd_pinned() {
@@ -482,7 +500,8 @@ case "${2:-}" in
   export)       cmd_export ;;
   import|pull)  cmd_import ;;
   deploy)       cmd_deploy "${3:-}" ;;
-  logs)         cmd_logs "${3:-}" ;;
+  logs)         cmd_logs "${@:3}" ;;
+  logs-command) logs_command "${@:3}"; echo ;;   # no ssh (tests): the command logs runs on the box
   status)       cmd_status ;;
   pinned)       cmd_pinned ;;
   start)        cmd_start ;;
