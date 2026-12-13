@@ -1,3 +1,5 @@
+> **Closed 2026-12-13.** Shadow mode on the operator's own project since 2026-10-16. 5.3 lists follow-ups, which are not part of this change; none is in flight.
+
 # Tasks
 
 ## 1. The bench (`src/lab/`)

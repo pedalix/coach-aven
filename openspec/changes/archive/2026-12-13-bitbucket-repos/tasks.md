@@ -1,3 +1,5 @@
+> **Closed 2026-12-13.** Merged as pull request 208. 5.3: an installation has run a project of Bitbucket repos since 2026-11-18 (clone, fetch, answers from the code); the composer and refused-push checks of the task were not recorded.
+
 # Tasks
 
 ## 1. Parsing and validation

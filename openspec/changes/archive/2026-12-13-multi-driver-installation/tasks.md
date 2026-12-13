@@ -1,3 +1,5 @@
+> **Closed 2026-12-13.** Running: the web chat beside Slack on the operator's own installation since 2026-10-26. 1.6 and 2.7 were not run as written: no installation ran a second Slack app beside Teams, so Slack as an additional surface is proven by tests only.
+
 # Tasks
 
 ## 1. PR 1 — surfaces in the core, one driver still (default-preserving)

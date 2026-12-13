@@ -1,3 +1,5 @@
+> **Closed 2026-12-13.** On every installation with Slack since v0.55.0 (`OUTBOUND_FILES=1`). 6.2, the check by hand in a marked thread, was not recorded; the recorded Slack calls and the source's skip are covered by tests.
+
 # Tasks
 
 ## 1. The probe (gates everything below)

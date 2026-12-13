@@ -1,3 +1,5 @@
+> **Closed 2026-12-13.** Merged as pull request 209 and running on every installation. 3.1 was never measured: no before-and-after timing exists, and none is claimed.
+
 # Tasks
 
 ## 1. Code

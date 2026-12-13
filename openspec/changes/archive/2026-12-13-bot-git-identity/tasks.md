@@ -1,3 +1,5 @@
+> **Closed 2026-12-13.** On every installation since v0.55.0. 3.1 was not run as a written check; an installation on its own App has committed under its bot account since.
+
 # Tasks
 
 ## 1. Identity

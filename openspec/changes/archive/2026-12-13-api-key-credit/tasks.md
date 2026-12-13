@@ -1,3 +1,5 @@
+> **Closed 2026-12-13.** Running since v0.44.0. 6.2 happened in another form: the operator's own installation has run on an API key since 2026-10-30, without the separate workspace and spend limit the task names.
+
 # Tasks
 
 ## 1. The credit in configuration (bucket 2)
