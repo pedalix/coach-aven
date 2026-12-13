@@ -45,4 +45,4 @@
       table of `docs/architecture.md`, the ledger row in `docs/rollout.md`. Verify: `src/doclinks.test.ts`,
       `src/chat/web/webhome.test.ts`
 - [x] 4.2 Try it on a scratch pair of nodes by hand, as the person who will use it, before the pull request is ready
-- [ ] 4.3 The canary of design.md (Migration Plan), with its date in the ledger row
+- [x] 4.3 The canary of design.md (Migration Plan), with its date in the ledger row
