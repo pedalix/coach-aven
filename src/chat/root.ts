@@ -34,7 +34,8 @@ import { agentProposals, sessionCardPoster, type ChangesChat } from './core/chan
 import { secretIsSet } from '../inventorycli.js';
 import { log } from '../log.js';
 import type { ChatDriver } from './driver.js';
-import type { ChatDriverName } from './drivers.js';
+import { NODE_CHAT, type ChatDriverName } from './drivers.js';
+import { nodeChatSurface } from './node/app.js';
 import type { DriverFor } from './surfaces.js';
 import { alertOps, setAlertSink, type AlertLevel } from './slack/blocks.js';
 
@@ -106,6 +107,8 @@ async function plugin(name: ChatDriverName): Promise<SurfacePlugin> {
       return (await import('./teams/app.js')).teamsSurface;
     case 'web':
       return (await import('./web/app.js')).webSurface;
+    case NODE_CHAT:
+      throw new Error('it is no chat to choose: it runs wherever RULES=1 does');
   }
 }
 
@@ -154,6 +157,13 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
       return { name, home: () => s.homeTenantId(), ...(s.isOperator ? { isOperator: s.isOperator } : {}), ...(s.onePerson ? { onePerson: s.onePerson } : {}) };
     }),
   });
+
+  // The conversations people of other nodes hold with this node's agents (OpenSpec node-chat): a surface like the
+  // others from here on, reached through the link alone. The plane does not count it among the node's chats: its
+  // people are another node's, so the rules derive nothing for them and it names no operators.
+  if (plane) {
+    surfaces.set(NODE_CHAT, nodeChatSurface(plane.link));
+  }
 
   // Bot-served MCP servers (hostrouter.ts): `host` (agent messaging's tools) and the channel-served
   // `sources` are answered by this process over each session's control channel.

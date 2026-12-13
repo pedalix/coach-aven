@@ -27,6 +27,7 @@ import type { ChatDriverName } from './chat/drivers.js';
 import { activeGrants } from './grants.js';
 import { HOST_SERVER_NAME, servedServers } from './hostrouter.js';
 import { domainOf } from './messaging/marks.js';
+import { NODE_CHAT } from './chat/drivers.js';
 import { parsePersonPattern, parseTarget } from './messaging/protocol.js';
 import { everyoneRule, isOperatorNow } from './operators.js';
 import { recordDir, rulesPath } from './paths.js';
@@ -109,6 +110,11 @@ export function derive(reg: ProjectsRegistry, state: RuleState, node: NodeSettin
   // An organisation the node holds: its operators group sees its context (changing it is a rule the node's owners write).
   // One whose entry names no provider has no people, so no group.
   for (const c of node.contexts ?? []) if (c.operators !== undefined) add({ group: [c.org, c.operators] }, 'see', { kind: 'context', name: c.org }, `organisation ${c.org} held`);
+
+  // Whoever writes from another node's chat speaks in the conversation they write in (node-chat D6), as a chat's own
+  // people do. A derived `write` counts only in the session's own conversation (`rules.ts`), and who reaches one is
+  // asked at every message: an `open` of the project. They get no other rule, and `nodeOperator` knows no such surface.
+  if (node.contexts?.length) add({ local: `${NODE_CHAT}:*` }, 'write', { kind: 'node', name: '' }, "other nodes' conversations");
 
   // Who reads along (`teamProjects`) and who drives (`effectiveAccess`), per surface and workspace: the home one and
   // every other workspace of the registry that is no surface's home. A surface whose home is unresolved (an OAuth

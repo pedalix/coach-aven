@@ -993,7 +993,7 @@ signature, of the length of real ones):
 
 | Field | What |
 | --- | --- |
-| `name` | 1 to 32 of `a-z`, `0-9` and `-`; not a word a rule begins with (`slack`, `teams`, `web`, `mcp`, `nodes`, `tool`, `session`, `project`, `context`, `node`) |
+| `name` | 1 to 32 of `a-z`, `0-9` and `-`; not a word a rule begins with (`slack`, `teams`, `web`, `node-chat`, `mcp`, `nodes`, `tool`, `session`, `project`, `context`, `node`) |
 | `key` | the organisation's public key: its id, the same for as long as it exists |
 | `number`, `at` | 1 for the first entry, one more at each change; the highest a node has seen counts |
 | `issuer` | the identity provider's `https` issuer, without user, query or fragment |

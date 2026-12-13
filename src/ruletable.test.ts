@@ -185,6 +185,22 @@ describe('derive (task 2.1): an organisation the node holds', () => {
     assert.deepEqual(texts.filter((t) => t.includes('context:bluefin')), []);
   });
 
+  test("node-chat \"Two people in one thread\", \"An operator's command\": Sam of laptop speaks in the session Owen of laptop opened there, and is nobody's operator; a node in no organisation derives nothing for them", () => {
+    const state = stateWith();
+    const [owen, sam] = ['node-chat:web.owen@laptop', 'node-chat:web.sam@laptop'];
+    const there = thing('session', 'node-chat:thread:m1');
+    const elsewhere = thing('session', SAM_THREAD);
+    const rules = derive(reg, state, n, T0);
+    const f = factsOf(reg, state, n, T0, { sessionProject: () => 'caldora', owner: (s) => (s.name === there.name ? owen! : 'slack:U0MIRA') });
+    const speaks = (who: string, on: Thing, conversation: string): boolean => allowed(asks(who, 'write', on, { from: 'vm', conversation }), rules, f).ok;
+    assert.equal(speaks(sam!, there, there.name), true);
+    assert.equal(speaks(sam!, elsewhere, there.name), false, "a session of vm's own chat");
+    assert.equal(speaks(sam!, there, elsewhere.name), false, 'a session is spoken in where it is');
+    for (const act of ['change', 'see', 'approve'] as const) for (const on of [thing('node', ''), thing('project', 'caldora'), there]) assert.equal(allowed(asks(sam!, act, on, { from: 'vm' }), rules, f).ok, false, `${act} ${on.kind}`);
+    assert.equal(nodeOperator(state, n)(sam), false);
+    assert.deepEqual(derivedTexts(reg, state, node({ installation: 'vm' })).filter((t) => t.includes('node-chat')), []);
+  });
+
   test('Scenario: Revoked like any derived rule', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ruletable-'));
     const state = stateWith();

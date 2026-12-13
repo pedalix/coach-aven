@@ -639,6 +639,42 @@ describe('the sending side', () => {
     assert.ok('unsent' in r && r.unsent === 'signed out' && /names no identity provider/.test(r.why) && !/aven login/.test(r.why), JSON.stringify(r));
   });
 
+  test("node-chat: a conversation's ask needs no sign-in — An organisation without a provider; Another command; and the name an ask gives itself is nobody's to a rule", async () => {
+    const nodesOnly = testOrg('bluefin');
+    const [laptop, server] = [machine('laptop'), machine('server')];
+    for (const m of [laptop, server]) join(m, nodesOnly);
+    hubLists(nodesOnly.id, [listing(laptop, T0), listing(server, T0 + MIN)], laptop, server);
+    await meet(server, laptop, 'bluefin', NOW - MIN);
+    const say = { say: { as: 'web:local', name: 'Owen', text: 'the import fails' } };
+    const open = sends(laptop, { ask: { act: 'open', on: 'project:server/shop', person: 'web:local', input: say }, org: 'bluefin' }, { online: ['server'], now: NOW });
+    assert.ok('send' in open);
+    assert.equal(open.send.payload.proof, undefined);
+    assert.equal(open.send.payload.ask!.person, 'web:local');
+    assert.deepEqual(open.send.payload.ask!.input, say);
+    // Every other ask of a person still needs the sign-in, a change of the same project included.
+    for (const act of ['see', 'change', 'watch'] as const) {
+      const r = sends(laptop, { ask: { act, on: 'project:server/shop', person: 'web:local' }, org: 'bluefin' }, { online: ['server'], now: NOW });
+      assert.ok('unsent' in r && r.unsent === 'signed out', act);
+    }
+    const node = sends(laptop, { ask: { act: 'open', on: 'node:server', person: 'web:local' }, org: 'bluefin' }, { online: ['server'], now: NOW });
+    assert.ok('unsent' in node && node.unsent === 'signed out', 'a project, and nothing wider');
+  });
+
+  test('node-chat "A rule that names a person": with no sign-in, calling oneself Mira is nothing to a rule about her; signed in, the ask carries her proof', async () => {
+    const w = await met();
+    const opens = (who: string): Rule => ({ who: { member: ['bluefin', who] }, may: 'open', on: { kind: 'project', name: 'shop' }, since: 0, by: '' });
+    w.rules = [opens('mira')];
+    const anonymous = sends(w.m.laptop, { ask: { act: 'open', on: 'project:server/shop', person: MIRA }, org: 'bluefin' }, { online: ['server'], now: NOW });
+    assert.ok('send' in anonymous);
+    assert.equal(anonymous.send.payload.proof, undefined);
+    assert.deepEqual((await roundTrip(w, 'laptop', 'server', anonymous.send)).outcome, { ended: 'refused: not allowed' });
+    const owen = sends(w.m.laptop, { ask: { act: 'open', on: 'project:server/shop', person: OWEN }, org: 'bluefin' }, { online: ['server'], now: NOW });
+    assert.ok('send' in owen && owen.send.payload.proof);
+    assert.deepEqual((await roundTrip(w, 'laptop', 'server', owen.send)).outcome, { ended: 'refused: not allowed' }, 'Owen is proven, and the rule is about Mira');
+    w.rules = [opens('owen')];
+    assert.deepEqual((await roundTrip(w, 'laptop', 'server', owen.send)).outcome, { ok: true, result: 'done' });
+  });
+
   test('Scenario: Told it was removed — a node whose newest entry names its own key as removed sends no ask there and says why', async () => {
     const org = testOrg('bluefin');
     const [server, vm] = [machine('server'), machine('vm')];

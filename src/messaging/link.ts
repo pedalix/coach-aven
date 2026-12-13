@@ -428,8 +428,9 @@ export function toMember(to: string, name: string, node: LinkNode, now: number):
 
 /**
  * The sending side (D7 to D10). An ask about a thing of this node is decided here and never sent. Otherwise it is made
- * in one organisation and goes as `toMember` says, a person's ask only while that person is signed in here. On the wire
- * whom it is for is their proven e-mail where they are signed in here, else a session's owner as this node names them.
+ * in one organisation and goes as `toMember` says, a person's ask only while that person is signed in here, but for a
+ * conversation's (`open project`). On the wire whom it is for is their proven e-mail where they are signed in here, else
+ * a session's owner, or who writes in the conversation, as this node names them.
  * Never over 256 KiB, and, unless it is an agent message, never to a node the hub shows offline: that one ends at once
  * as `no answer`. Its deadline stays `SKEW_MS` inside the task expiry, which the
  * receiver's clock judges: one as far as the expiry (an agent message's, its task's) would be dropped as too far by
@@ -443,7 +444,10 @@ export function prepare(out: Outgoing, node: LinkNode, o: { online: readonly str
   const name = organisation(out, to, node);
   if (typeof name !== 'string') return name;
   const signIn = signInFor(node, node.orgs[name]!);
-  if (!out.ask.session && !signIn) return signedOut(node, name);
+  // A conversation's ask (node-chat D5) counts for this node, whoever writes: it goes without a sign-in, and the other
+  // node lets it in only by a rule that names nodes.
+  const conversation = out.ask.act === 'open' && thing.kind === 'project';
+  if (!out.ask.session && !signIn && !conversation) return signedOut(node, name);
   const m = toMember(to, name, node, o.now);
   if ('unsent' in m) return m;
   if (!out.message && !o.online.includes(to)) return unsent('no answer', `${to} is offline`);

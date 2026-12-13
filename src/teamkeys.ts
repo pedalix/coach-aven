@@ -1,4 +1,4 @@
-import { CHAT_DRIVERS, type ChatDriverName } from './chat/drivers.js';
+import { CHAT_DRIVERS, NODE_CHAT, type ChatDriverName } from './chat/drivers.js';
 // Tenant-scoped session keys — THE one place the team dimension of a key is encoded and
 // decoded. A session key may carry an optional leading tenant segment:
 //
@@ -20,7 +20,10 @@ const TENANT_RE = /^[TE][A-Z0-9]{5,}$/;
 // driver's name as its first segment, before the tenant: `web:thread:…`, `slack:T0CLIENT1:thread:…`.
 // The default surface's keys stay bare, so prod's records never change shape. Driver names never
 // match TENANT_RE (lowercase) nor a key kind, so a head is never read twice.
-const SURFACE_RE = new RegExp(`^(${CHAT_DRIVERS.join('|')}):`);
+const SURFACE_RE = new RegExp(`^(${[...CHAT_DRIVERS, NODE_CHAT].join('|')}):`);
+
+/** A conversation somebody of another node holds with this node's agent (OpenSpec node-chat): nobody on this node reads it or presses in it. */
+export const isNodeChatKey = (key: string): boolean => splitTeam(key).surface === NODE_CHAT;
 
 // The tenant id for an event/command — MIRRORS the installation store's queryKey rule
 // exactly: the enterprise id identifies the tenant only for an ORG-WIDE install; a

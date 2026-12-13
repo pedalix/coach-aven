@@ -354,8 +354,8 @@ export function beforeAsking(a: Ask, rules: readonly Rule[], f: Facts): boolean 
 
 // ── the text form: `<who> <verb> <what> [until <time>]` ──────────────────────────────────────────
 
-/** The chat drivers (`src/chat/drivers.ts`) and the people's endpoint: the first word of a person the node knows. */
-const SURFACES: readonly string[] = ['slack', 'teams', 'web', 'mcp'];
+/** The chat drivers (`src/chat/drivers.ts`; `node-chat` is people of other nodes, as those name them) and the people's endpoint: the first word of a person the node knows. */
+const SURFACES: readonly string[] = ['slack', 'teams', 'web', 'node-chat', 'mcp'];
 /** No organisation is named like these (block 2 refuses such names): the text form would read it as something else. */
 const RESERVED = new Set<string>([...SURFACES, ...KINDS, 'nodes']);
 const NAME_RE = /^[a-z0-9][a-z0-9-]*$/;

@@ -90,7 +90,7 @@ test("Scenario: A name the rules already use — no organisation has the first w
 });
 
 test('the refused words are exactly the first words that a rule reads as no organisation (src/rules.ts)', () => {
-  assert.deepEqual(new Set(Object.keys(RULE_WORDS)), new Set(['slack', 'teams', 'web', 'mcp', 'nodes', ...KINDS]));
+  assert.deepEqual(new Set(Object.keys(RULE_WORDS)), new Set(['slack', 'teams', 'web', 'node-chat', 'mcp', 'nodes', ...KINDS]));
   for (const w of Object.keys(RULE_WORDS)) {
     const r = parseRule(`${w}:group:staff see node`, 0, 'UTC');
     assert.ok('error' in r || !('group' in r.who), `${w}:group:staff is no group of an organisation`);
@@ -116,5 +116,5 @@ test('docs: the entry runtime-config.md documents under *Organisations* parses, 
   const rows = [...section.matchAll(/^\| ((?:`\w+`(?:, )?)+) \|/gm)].flatMap((m) => [...m[1]!.matchAll(/`(\w+)`/g)].map((x) => x[1]!));
   assert.deepEqual(rows.sort(), Object.keys(e).sort());
   const row = /^\| `name` \|(.*)$/m.exec(section)!;
-  assert.deepEqual([...row[1]!.matchAll(/`([a-z]+)`/g)].map((m) => m[1]).sort(), Object.keys(RULE_WORDS).sort());
+  assert.deepEqual([...row[1]!.matchAll(/`([a-z]{2,}(?:-[a-z]+)*)`/g)].map((m) => m[1]).sort(), Object.keys(RULE_WORDS).sort());
 });

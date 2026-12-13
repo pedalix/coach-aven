@@ -1,0 +1,172 @@
+// What a conversation from another node asks of this one (OpenSpec node-chat, design D2, D3, D8): three things, each an
+// ask to `open` the project, which the link put to this node's rules before it came here and answers for (nodelink.ts).
+//
+//   say    a message, in a thread or starting one: it is written into the journal and runs a turn;
+//   press  a button of a message: Stop, or an answer to an agent's question, and only where that message shows it;
+//   read   what the journal holds after line N: at once, or as soon as there is something, or nothing near the
+//          ask's deadline. A status line that only ticks is held back, so a turn costs few asks.
+//
+// The asking node names the thread, the message and the line; whatever it names is looked up in ITS journal of THAT
+// project (keys.ts), so it reaches no conversation but its own people's.
+
+import type { AskHandler } from '../../messaging/nodelink.js';
+import { Refused } from '../../messaging/nodelink.js';
+import { MAX_CONTENT } from '../../messaging/link.js';
+import { resolveBySlug, type ProjectConfig, type RegistryRef } from '../../projects.js';
+import type { TurnEngine } from '../../turn.js';
+import { log } from '../../log.js';
+import { captureError } from '../../sentry.js';
+import { errText } from '../slack/blocks.js';
+import { keyFor } from '../surfaces.js';
+import { NODE_CHAT } from '../drivers.js';
+import type { ChatDriver } from '../driver.js';
+import type { Interactions } from '../core/interactions.js';
+import type { Conversation, Journals, Stored, StoredView } from '../journal.js';
+import { newId } from '../web/keys.js';
+import { farUser, servedConv } from './keys.js';
+import type { NodeCtx } from './driver.js';
+
+/** Whose words or click it is, as the asking node knows them: their chat's name for them, and what they are called. */
+export interface Speaker {
+  as: string;
+  name?: string;
+}
+/** What an ask carries: exactly one of the three. */
+export type NodeChatInput =
+  | { say: Speaker & { text: string; thread?: string } }
+  | { press: Speaker & { msg: string; action: string; value: string } }
+  | { read: { after: number } };
+export interface Said {
+  id: string;
+  thread: string;
+}
+/** `again`: the copy is longer than the journal, so it is not this journal's: start over. */
+export interface ReadAnswer {
+  lines: Stored[];
+  again?: true;
+}
+
+/** The longest message taken: the web composer's own limit. */
+export const MAX_TEXT = 20_000;
+/** A read answers this long before its ask's deadline, so that the answer arrives in time. */
+export const READ_SPARE_MS = 10_000;
+/** How long a status line that only changed may wait for something better to go with. */
+export const STATUS_HOLD_MS = 10_000;
+/** What one answer carries at most: the link's limit, less what wraps it. */
+const MAX_LINES = MAX_CONTENT - 4096;
+
+export interface ServeDeps {
+  journals: Journals;
+  driver: ChatDriver;
+  engine: Pick<TurnEngine, 'liveTurn'>;
+  reg: RegistryRef;
+  /** The signing key a member node is heard by (the link's table of nodes). */
+  keyOf(node: string): string | undefined;
+  /** What the two buttons do: the core's own handlers. */
+  actions: Interactions['actions'];
+  ids?: () => string;
+  now?: () => number;
+}
+
+const obj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+const str = (x: unknown): string => (typeof x === 'string' ? x : '');
+/** A name as it is shown: one line, short. */
+const shown = (x: unknown): string => str(x).replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 80);
+const malformed = (what: string): Refused => new Refused('not allowed', `${what}: the two nodes run releases that do not understand each other`);
+
+/** Whether a message shows this button now: the two kinds another node may press, and only their own message's. */
+export function shows(view: StoredView | undefined, action: string, value: string): boolean {
+  if (action === 'cancel_turn') return (view?.kind === 'status' || view?.kind === 'background') && view.turnId === value;
+  if (action !== 'answer_q' && action !== 'submit_q') return false;
+  let qid: unknown;
+  try {
+    qid = (JSON.parse(value) as { qid?: unknown }).qid;
+  } catch {
+    return false;
+  }
+  return view?.kind === 'question' && !view.done && qid === view.qid;
+}
+
+const onlyTicks = (ev: Stored): boolean => ev.t === 'update' && ev.view?.kind === 'status';
+
+/** The lines after `after`, once there are any worth an answer, or what there is at `until`. */
+export function linesAfter(c: Conversation, after: number, until: number, now: () => number): Promise<Stored[]> {
+  return new Promise((resolve) => {
+    let timer: NodeJS.Timeout | undefined;
+    let off = (): void => {};
+    const look = (): void => {
+      const lines = c.since(after);
+      // Held back from the moment the first of them was written, whoever was asking then.
+      const due = lines.length === 0 ? until : lines.every(onlyTicks) ? Math.min(until, (Date.parse(lines[0]!.at) || 0) + STATUS_HOLD_MS) : 0;
+      clearTimeout(timer);
+      if (due > now()) return void (timer = setTimeout(look, due - now()));
+      off();
+      resolve(lines);
+    };
+    off = c.subscribe(look);
+    look();
+  });
+}
+
+/** As many of the lines as one answer carries, in order; the reader asks again for the rest. */
+export function cut(lines: Stored[], max = MAX_LINES): Stored[] {
+  let size = 0;
+  const n = lines.findIndex((l) => (size += Buffer.byteLength(JSON.stringify(l)) + 1) > max);
+  return n < 0 ? lines : lines.slice(0, Math.max(1, n));
+}
+
+export function serveNodeChat(d: ServeDeps): AskHandler<'open project'> {
+  const ids = d.ids ?? (() => newId('m'));
+  const now = d.now ?? Date.now;
+
+  function say(c: Conversation, project: ProjectConfig, from: string, s: Record<string, unknown>): Said {
+    const text = str(s.text).trim();
+    const thread = str(s.thread) || undefined;
+    if (!str(s.as) || !text) throw malformed('a message came without its text or its author');
+    if (text.length > MAX_TEXT) throw new Refused('too large', `a message has at most ${MAX_TEXT} characters`);
+    const root = thread === undefined ? undefined : c.message(thread);
+    if (thread !== undefined && (!root || root.thread)) throw new Refused('not allowed', 'there is no such thread');
+    const id = ids();
+    const user = farUser(str(s.as), from);
+    const name = shown(s.name) || user;
+    c.append({ t: 'post', id, ...(thread ? { thread } : {}), by: { id: user, name }, text });
+    const where = { conv: c.conv, thread: thread ?? id };
+    // The agent reads who writes and from where, as that node says it: below the text, which the engine reads first.
+    void d.engine
+      .liveTurn(d.driver, c.conv, id, where.thread, keyFor(NODE_CHAT, undefined, undefined, `thread:${where.thread}`), project, `${text}\n\n(Written by ${name}, on the node ${from}.)`, undefined, { asker: user })
+      .catch((e: unknown) => void d.driver.post(where, { kind: 'text', text: errText(e instanceof Error ? e : new Error(String(e))) }).catch(() => {}));
+    return { id, thread: where.thread };
+  }
+
+  function press(c: Conversation, from: string, p: Record<string, unknown>): void {
+    const m = c.message(str(p.msg));
+    const action = str(p.action);
+    const value = str(p.value);
+    if (!str(p.as) || !m || !shows(m.view, action, value)) throw new Refused('not allowed', 'that button is not there any more');
+    const user = farUser(str(p.as), from);
+    const where = { conv: c.conv, ...(m.thread ? { thread: m.thread } : {}) };
+    const ctx: NodeCtx = { ...where, user };
+    void d.actions[action]!({ id: action, value, actor: { user }, where, msg: { conv: c.conv, id: m.id, ...(m.thread ? { thread: m.thread } : {}) }, canDialog: false, ctx }, d.driver).catch((e: unknown) => {
+      log.error(`node-chat ${action}: ${e instanceof Error ? e.message : String(e)}`);
+      captureError(e, { subsystem: 'node-chat' });
+    });
+  }
+
+  return async (ask, authority, _proven, input, deadline) => {
+    const key = d.keyOf(ask.from);
+    const project = resolveBySlug(d.reg.current, ask.on.name);
+    // A rule on the whole node opens every name, a project's or not: nothing is said of which exist.
+    if (!key || !project) throw new Refused('not allowed');
+    const i = obj(input) ? input : {};
+    const c = d.journals.conversation(servedConv(ask.from, key, project.slug));
+    if (obj(i.say)) return say(c, project, ask.from, i.say);
+    if (obj(i.press)) return press(c, ask.from, i.press);
+    if (!obj(i.read) || !Number.isSafeInteger(i.read.after) || (i.read.after as number) < 0) throw malformed('the ask says nothing this node knows');
+    const after = i.read.after as number;
+    if (after > c.seq) return { lines: [], again: true } satisfies ReadAnswer;
+    const lines = await linesAfter(c, after, (deadline ?? now()) - READ_SPARE_MS, now);
+    // The rule may have been taken back while this one waited: nothing written since is given.
+    if (!authority.check(ask, 'link').ok) throw new Refused('not allowed');
+    return { lines: cut(lines) } satisfies ReadAnswer;
+  };
+}

@@ -9,7 +9,8 @@ import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runChat, type PreparedSurface, type SurfacePlugin } from './root.js';
-import type { ChatDriverName } from './drivers.js';
+import { NODE_CHAT, type ChatDriverName } from './drivers.js';
+import type { DriverFor } from './surfaces.js';
 import type { Config } from '../config.js';
 import { Store } from '../state.js';
 
@@ -20,6 +21,7 @@ function setup() {
   const cfg = { projectsConfigPath: projects, chatSurfaces: [] as ChatDriverName[], sandbox: { namePrefix: 'proj-', workDir: '/w', autoStopMinutes: 1 }, sandboxDriver: 'ssh-docker', messaging: { installation: 'local' } } as unknown as Config;
   const store = new Store(join(dir, 'state.json'));
   const events: string[] = [];
+  let driverFor: DriverFor | undefined;
   const plugin = (name: ChatDriverName, o: { prepareFails?: boolean; startFails?: boolean; operators?: string[] } = {}): SurfacePlugin => ({
     name,
     async prepare(): Promise<PreparedSurface> {
@@ -33,6 +35,7 @@ function setup() {
         ...(o.operators ? { isOperator: (u: string | undefined) => !!u && o.operators!.includes(u) } : {}),
         async wire(shared) {
           if (shared.plane) events.push(`plane:${name}:${shared.plane.node}`);
+          driverFor = shared.driverFor;
           events.push(`wire:${name}:${shared.surface ?? 'default'}:${await shared.channels.channelIdForSlug({ findConversation: async () => undefined }, shared.reg.current.projects[0]!)}`);
           return {
             async start() {
@@ -48,7 +51,7 @@ function setup() {
       };
     },
   });
-  return { cfg, store, events, plugin, dir };
+  return { cfg, store, events, plugin, dir, driver: (surface: ChatDriverName) => driverFor!({ surface }) };
 }
 
 test('one default surface and one additional: both prepared first, wired with their name and their own channel directory, started in order', async () => {
@@ -81,10 +84,11 @@ test('a surface that cannot be prepared fails the boot before anything starts', 
 
 // The control plane (src/plane.ts) is built after every surface is prepared and before anything is wired.
 test('without RULES no surface is handed a control plane, and the installation directory gets no file of it', async () => {
-  const { cfg, store, events, plugin, dir } = setup();
+  const { cfg, store, events, plugin, dir, driver } = setup();
   await runChat(cfg, 'slack', { store, plugins: { slack: plugin('slack') }, env: { AVEN_DIR: dir } });
   assert.deepEqual(events, ['prepare:slack', 'wire:slack:default:C_ALPHA', 'start:slack']);
   assert.deepEqual(readdirSync(dir).sort(), ['projects.config.json', 'state.json']); // no rules.jsonl, no record/, no control/
+  assert.throws(() => driver(NODE_CHAT), /surface node-chat is not available/);
 });
 
 test('RULES=1 where everyone would be the node\'s operator fails the boot before anything is wired, naming what to set', async () => {
@@ -94,10 +98,11 @@ test('RULES=1 where everyone would be the node\'s operator fails the boot before
   assert.deepEqual(events, ['prepare:slack']);
 });
 
-test('RULES=1 with named operators: every surface is wired with the one control plane of the node', async () => {
-  const { cfg, store, events, plugin, dir } = setup();
+test('RULES=1 with named operators: every surface is wired with the one control plane of the node, and the conversations of other nodes have their surface', async () => {
+  const { cfg, store, events, plugin, dir, driver } = setup();
   (cfg as { rules?: boolean }).rules = true;
   cfg.chatSurfaces = ['teams'];
   await runChat(cfg, 'teams', { store, plugins: { teams: plugin('teams', { operators: ['29:mira'] }) }, env: { AVEN_DIR: dir } });
   assert.deepEqual(events, ['prepare:teams', 'plane:teams:local', 'wire:teams:default:19:ALPHA@thread.tacv2', 'start:teams']);
+  assert.equal(driver(NODE_CHAT).capabilities.outboundFiles, false);
 });
