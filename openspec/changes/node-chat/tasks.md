@@ -7,8 +7,8 @@
       and project; no files, no dialogs. Verify: `src/chat/node/driver.test.ts` (two nodes, one project, two
       journals; a key under a taken-over name finds nothing)
 - [ ] 1.3 The surface `node-chat` (`src/chat/node/app.ts`): composed in `src/chat/root.ts` wherever the plane is, never a
-      run mode nor a `CHAT_SURFACES` name; its keys in `src/teamkeys.ts`, its people in `src/ruletable.ts` with no
-      derived rule and never operators; approvals refused with their sentence (`src/turn.ts`). Verify:
+      run mode nor a `CHAT_SURFACES` name; its keys in `src/teamkeys.ts`, its people in `src/ruletable.ts` with the
+      one derived rule of design D6 and never operators; approvals refused with their sentence (`src/turn.ts`). Verify:
       `src/chat/node/app.test.ts`, `src/ruletable.test.ts`, and a Slack installation with `RULES` unset composing
       exactly today's surfaces (`src/chat/root.test.ts`)
 - [ ] 1.4 `src/chat/node/serve.ts`: what acts on `open project`: `say` into `createMessages`, `press` for Stop and a

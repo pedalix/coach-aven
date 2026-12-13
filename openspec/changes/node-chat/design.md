@@ -68,11 +68,12 @@ person's ask still needs a sign-in. A person who is signed in is named with the 
 them (`bluefin:mira@bluefin.example`). *Rejected:* waiting for an identity provider: none of the organisations in
 use names one, and between nodes of one operator the node is the right word.
 
-**D6. Somebody from another node is nobody special.** On the project's node they are `node-chat:<asking node>/<id>`
-(in a rule `node:` alone already means the sessions of a node): the owner of the sessions they open, never an
-operator, and no rule derived from the configuration names them. A call
-that waits for an approval is refused there with a sentence that says so, as in any conversation where nobody could
-approve it. *Rejected:* approvals from afar: that is block 7's `approve`.
+**D6. Somebody from another node is nobody special.** On the project's node they are `node-chat:<id>@<asking node>`
+(in a rule `node:` alone already means the sessions of a node): the owner of the threads they open, never an
+operator. One derived rule, `node-chat:* write node`, lets whoever writes in a thread speak in it, as a chat's own
+people do; a derived `write` counts only in the conversation it is made in (`rules`), and a conversation is reached
+only from its node (D1). A call that waits for an approval is refused there with a sentence that says so, as in any
+conversation where nobody could approve it. *Rejected:* approvals from afar: that is block 7's `approve`.
 
 **D7. The list is asked when a page opens.** The web chat puts the question of `node-login` D14 to each online
 member node whose last answer is over a minute old, waits at most two seconds, and draws what it has. Kept in

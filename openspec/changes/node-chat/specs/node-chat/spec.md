@@ -117,9 +117,15 @@ it. Every other ask a person makes of another node SHALL still need their sign-i
 
 ### Requirement: A person of another node has no rights of the node's own
 
-On the project's node a person of another node SHALL own the sessions they open and SHALL never count as an
-operator or as a person of its chats. A call that waits for an approval SHALL be refused in such a conversation,
-with a sentence that says why.
+On the project's node a person of another node SHALL own the threads they open, MAY write in the threads of their
+node as anybody in a room may, and SHALL never count as an operator or as a person of its chats. A call that waits
+for an approval SHALL be refused in such a conversation, with a sentence that says why.
+
+#### Scenario: Two people in one thread
+
+- **WHEN** Sam, who uses `laptop`'s chat too, writes in the thread Owen opened
+- **THEN** the session goes on for him, its tool calls are decided as those of any thread two people share, and the
+  record names each as the one who spoke
 
 #### Scenario: A risky call
 
