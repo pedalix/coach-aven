@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, appendFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { History, fromStored, toStored, visibleFor } from './history.js';
@@ -52,6 +52,23 @@ test('reopening the directory replays the file; a torn last line is dropped; rep
   // ... on a line of its own: a third start reads it, and the numbers are still the lines' (node-chat counts on that).
   const third = new History(dir, clock).conversation('pc:u1:alpha');
   assert.deepEqual(third.since(0).map((e) => [e.seq, e.id]), [[1, 'm1'], [2, 'm2'], [3, 'm4']]);
+});
+
+test('a write that fails halfway — the next line starts on a line of its own', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'aven-web-hist-'));
+  const h1 = new History(dir, clock);
+  const c = h1.conversation('room:alpha');
+  c.append({ t: 'post', id: 'm1', text: 'a', by: { id: 'u1' } });
+  const file = h1.fileOf('room:alpha')!;
+  renameSync(file, `${file}.kept`);
+  mkdirSync(file); // a write here fails
+  assert.throws(() => c.append({ t: 'post', id: 'm2', text: 'b', by: { id: 'u1' } }));
+  assert.equal(c.seq, 1, 'nothing was kept of it');
+  rmSync(file, { recursive: true });
+  renameSync(`${file}.kept`, file);
+  appendFileSync(file, '{"t":"post","id":"m2"'); // what a full disk had taken of it
+  assert.equal(c.append({ t: 'post', id: 'm3', text: 'c', by: { id: 'u1' } }).seq, 2);
+  assert.deepEqual(new History(dir, clock).conversation('room:alpha').since(0).map((e) => [e.seq, e.id]), [[1, 'm1'], [2, 'm3']]);
 });
 
 test('a copy of a journal (node-chat): it takes the next line and no other, reads back the same, and can start again', () => {

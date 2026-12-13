@@ -210,14 +210,39 @@ test('Only the buttons that act there — Stop goes to `server`; another button,
   const l = await laptop(t);
   const owen = l.as('owen', 'Owen');
   const conv = convOf((await owen.page(ROOM)).html);
-  const click = (action: string, value: string, sig = buttonSig(SECRET, action, value)) => owen.post('/action', { action, value, sig, conv, msg: 's1' });
+  const click = (action: string, value: string, sig = buttonSig(SECRET, action, value, conv)) => owen.post('/action', { action, value, sig, conv, msg: 's1' });
   assert.equal((await click('cancel_turn', 't1')).status, 202);
   assert.deepEqual(l.asked.filter((a) => 'press' in a.input).map((a) => a.input), [{ press: { as: 'web:owen', name: 'Owen', msg: 's1', action: 'cancel_turn', value: 't1' } }]);
   assert.equal((await click('cancel_turn', 't1', 'forged')).status, 403);
+  // What `server` writes on its button is signed for its own conversation: it is no button of this node's rooms, nor the other way round.
+  l.journal.append({ t: 'post', id: 'r9', by: { id: 'web.owen@laptop' }, text: 'x' });
+  l.journal.append({ t: 'post', id: 's9', thread: 'r9', view: { kind: 'status', line: 'Working', turnId: 'a-turn-of-laptop', notify: '' } });
+  const frames = await owen.stream(`conv=${encodeURIComponent(conv)}&thread=r9`);
+  await until(() => l.far.copies.conversation(conv).message('s9'), 'the copy');
+  for (const html of [(await owen.page(`${ROOM}/t/r9`)).html, String(frames.find(([e, d]) => e === 'msg' && d.id === 's9')?.[1].html ?? '')]) {
+    const sig = /data-value="a-turn-of-laptop" data-sig="([^"]+)"/.exec(html)?.[1];
+    assert.equal(sig, buttonSig(SECRET, 'cancel_turn', 'a-turn-of-laptop', conv));
+    assert.equal((await owen.post('/action', { action: 'cancel_turn', value: 'a-turn-of-laptop', sig, conv: 'room:shop' })).status, 403);
+  }
+  assert.equal((await click('cancel_turn', 't1', buttonSig(SECRET, 'cancel_turn', 't1'))).status, 403);
   assert.equal((await click('proposal_apply', 'p1')).status, 400);
   l.w.fails = { ended: 'refused: not allowed', why: 'that button is not there any more' } as Sent;
   assert.deepEqual(await click('cancel_turn', 't1'), { status: 409, body: { error: 'server refused: that button is not there any more.' } });
   assert.deepEqual([l.core, l.asked.filter((a) => 'press' in a.input).length], [[], 2]);
+});
+
+test('A conversation too long to draw — the page shows its newest messages and says so', async (t) => {
+  const l = await laptop(t);
+  const owen = l.as('owen');
+  const conv = convOf((await owen.page(ROOM)).html);
+  l.journal.append({ t: 'post', id: 'r1', by: { id: 'web.owen@laptop', name: 'Owen' }, text: 'hello' });
+  for (let i = 1; i <= 5; i++) l.journal.append({ t: 'post', id: `a${i}`, thread: 'r1', view: { kind: 'answer', markdown: 'word '.repeat(100_000) } });
+  await owen.stream(`conv=${encodeURIComponent(conv)}`);
+  await until(() => l.far.copies.conversation(conv).message('a5'), 'the copy');
+  const { html } = await owen.page(`${ROOM}/t/r1`);
+  assert.deepEqual([...html.matchAll(/id="msg-(\w+)"/g)].map((m) => m[1]), ['a3', 'a4', 'a5']);
+  assert.match(html, /Only the newest are shown/);
+  assert.doesNotMatch((await owen.page(ROOM)).html, /Only the newest are shown/);
 });
 
 test('A message kind this release does not know — its text, or a line that says why, and the rest of the thread is drawn', async (t) => {

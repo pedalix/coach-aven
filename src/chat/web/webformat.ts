@@ -62,7 +62,8 @@ md.renderer.rules.image = (tokens, idx) => {
   return src ? `<a class="img-link" href="${escapeHtml(src)}" target="_blank" rel="noopener noreferrer">🖼 ${escapeHtml(alt)}</a>` : `<span class="img-link">🖼 ${escapeHtml(alt)}</span>`;
 };
 
-const MENTION = /<@([^>|\s]+)(?:\|[^>]*)?>/g;
+// No `<` inside: without it each `<@` of a long run of them would scan to the end of the text (the same in mrkdwnToTeams).
+const MENTION = /<@([^<>|\s]+)(?:\|[^<>]*)?>/g;
 /** `<@id>` → `@Name` (or `@id` for a person never seen), before the markdown pass. */
 export function mentionsToText(text: string, nameOf: (id: string) => string | undefined = () => undefined): string {
   return text.replace(MENTION, (_m, id: string) => `@${nameOf(id) ?? id}`);
@@ -78,10 +79,12 @@ export function mrkdwnToHtml(text: string, nameOf?: (id: string) => string | und
   return markdownToHtml(mrkdwnToTeams(text), nameOf);
 }
 
+/** How much of a text its one line is made from: the patterns below take time with the square of it, on text made for that. */
+const PLAIN_FROM = 4_000;
 /** One line of plain text for a notification, a thread card, a page title: markup stripped, whitespace collapsed, cut. */
 export function plainText(text: string, max = 160): string {
-  const t = mrkdwnToTeams(mentionsToText(text))
-    .replace(/```[\s\S]*?```/g, ' [code] ')
+  const t = mrkdwnToTeams(mentionsToText(text.slice(0, PLAIN_FROM)))
+    .replace(/```[\s\S]*?(?:```|$)/g, ' [code] ')
     .replace(/`([^`]*)`/g, '$1')
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')

@@ -116,6 +116,8 @@ A rule `nodes:bluefin open …` lets people of Bluefin's other nodes talk to thi
   open less; with an identity provider, name people.
 - **Checked at every step.** Each message, button and read is an ask of its own, decided here by the rules of that
   moment and left in the record with the node and the person, never with the text.
+- **Limits.** A node sends at most 60 messages and clicks a minute, all its people together, and one read waits per
+  conversation. The asking node keeps at most 50 million characters of one conversation, then reads no more of it.
 - **The copy stays.** The asking node keeps what it has read. Taking the rule back stops what comes next.
 - **What the hub sees.** Two names, sizes and times; the contents are sealed end to end.
 

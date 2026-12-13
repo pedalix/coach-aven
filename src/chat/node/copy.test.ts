@@ -2,7 +2,7 @@
 // does, from a journal of its own. `laptop` asks, `server` holds `shop`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Sent } from '../../messaging/nodelink.js';
@@ -13,7 +13,7 @@ import { READ_SPARE_MS, linesAfter, type NodeChatInput } from './serve.js';
 const ROOM = { org: 'bluefin', node: 'server', slug: 'shop' };
 const OWEN = { person: 'web:owen', name: 'Owen' };
 
-function pair(o: { dir?: string; retryMs?: number; key?: string } = {}) {
+function pair(o: { dir?: string; retryMs?: number; key?: string; maxCopy?: number } = {}) {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), 'aven-copy-'));
   let key = o.key ?? 'key-of-server';
   const journal = new Journals('node-chat', mkdtempSync(join(tmpdir(), 'aven-orig-')), () => ['shop.jsonl']).conversation('shop');
@@ -36,7 +36,7 @@ function pair(o: { dir?: string; retryMs?: number; key?: string } = {}) {
     if (input.read.after > journal.seq) return { ok: true, result: { lines: [], again: true } };
     return { ok: true, result: { lines: await linesAfter(journal, input.read.after, Date.now() + 300, Date.now) } };
   };
-  const make = (): Copies => createCopies({ dir, send: send as never, keyOf: (n) => (n === 'server' ? key : undefined), online: () => online, retryMs: o.retryMs ?? 20, tailMs: 200 });
+  const make = (): Copies => createCopies({ dir, send: send as never, keyOf: (n) => (n === 'server' ? key : undefined), online: () => online, retryMs: o.retryMs ?? 20, tailMs: 600, ...(o.maxCopy ? { maxCopy: o.maxCopy } : {}) });
   const copies = make();
   const conv = copies.convOf(ROOM)!;
   return { dir, journal, asked, copies, conv, copy: copies.conversation(conv), make, fail: (s?: Sent) => void (fails = s), away: (x: boolean) => void ((deaf = x), (online = x ? [] : ['server'])), rekey: (k: string) => void (key = k), reads: () => asked.filter((a) => 'read' in a.input).length };
@@ -150,6 +150,81 @@ test('server is back and has nothing new — the first read does not wait for ne
   assert.ok(back.waits <= 1_000, `it waits ${back.waits} ms for news`);
   await until(() => p.asked.at(-1) !== back, 'the next read');
   assert.ok(p.asked.at(-1)!.waits > 40_000);
+});
+
+test('server restarted during the turn — its status is gone and the message is still marked as worked on: it is read on, nobody looking, until the answer is there', async (t) => {
+  const p = pair();
+  t.after(() => p.copies.stop());
+  const said = await p.copies.say(p.conv, OWEN, 'a long one');
+  assert.ok('id' in said);
+  p.journal.append({ t: 'mark', id: said.id, mark: 'working', op: 'add' });
+  p.journal.append({ t: 'post', id: 's1', thread: said.id, view: { kind: 'status', line: 'Working', turnId: 't1', notify: '' } });
+  await until(() => p.copy.message('s1'), 'the status');
+  p.journal.append({ t: 'update', id: 's1', view: { kind: 'text', text: 'Reconnected after a restart' } });
+  await new Promise((r) => setTimeout(r, 1500)); // well past the tail of Owen's message
+  p.journal.append({ t: 'post', id: 'a1', thread: said.id, view: { kind: 'answer', markdown: 'Line 12.' } });
+  p.journal.append({ t: 'mark', id: said.id, mark: 'working', op: 'remove' });
+  await until(() => p.copy.message('a1'), 'the answer');
+  same(p.copy, p.journal);
+});
+
+test('A line no release would write — it keeps its number and shows nothing; a time far ahead keeps nobody reading', async (t) => {
+  const p = pair();
+  t.after(() => p.copies.stop());
+  const line = (x: object): void => void p.journal.append(x as never);
+  line({ t: 'post', id: 'm1', text: 'hello', by: { id: 'web.owen@laptop' } });
+  line({ t: 'mark', id: 'm1', mark: { toString: 1 }, op: 'add' });
+  line({ t: 'mark', id: 'm1', mark: 'done', op: 'explode' });
+  line({ t: 'tally', id: 'm1', good: 'x', bad: 1 });
+  line({ t: 'post', id: 'm2', text: 'x', visibleTo: { a: 1 } });
+  line({ t: 'post', id: 's9', at: '2126-01-01T00:00:00.000Z', view: { kind: 'status', line: 'Working', turnId: 't', notify: '' } });
+  const leave = p.copies.watch(p.conv, 'web:owen');
+  await until(() => p.copy.seq === 6, 'every number');
+  leave();
+  assert.deepEqual([p.copy.message('m1')!.marks, p.copy.message('m1')!.tally, p.copy.message('m2')], [[], undefined, undefined]);
+  await new Promise((r) => setTimeout(r, 1200));
+  const n = p.reads();
+  await idle();
+  assert.equal(p.reads(), n, 'nothing here is waited for');
+});
+
+test('A node that writes without end — the copy stops at its limit and says so, and the reads do not follow one another at once', async (t) => {
+  const p = pair({ maxCopy: 40_000 });
+  t.after(() => p.copies.stop());
+  t.after(p.copies.watch(p.conv, 'web:owen'));
+  for (let i = 0; i < 9; i++) p.journal.append({ t: 'post', id: `b${i}`, text: 'x'.repeat(10_000) });
+  await until(() => p.copies.why(p.conv), 'the sentence');
+  assert.equal(p.copies.why(p.conv), 'The conversation with shop has outgrown what this node keeps of it: nothing more is read.');
+  const n = p.reads();
+  await idle();
+  assert.equal(p.reads(), n);
+});
+
+test('What came cannot be kept, or a page fails to show it — the process goes on, the room says so, and it is read again once somebody opens it', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const p = pair();
+  t.after(() => p.copies.stop());
+  const off = p.copy.subscribe(() => {
+    throw new Error('a page that cannot draw it');
+  });
+  p.journal.append({ t: 'post', id: 'x1', text: 'one' });
+  t.after(p.copies.watch(p.conv, 'web:owen'));
+  await until(() => p.copies.why(p.conv) === 'What server answered could not be kept here.', 'the sentence');
+  off();
+  p.journal.append({ t: 'post', id: 'x2', text: 'two' });
+  t.after(p.copies.watch(p.conv, 'web:owen'));
+  await until(() => p.copy.message('x2'), 'the next line');
+  assert.equal(p.copies.why(p.conv), undefined);
+});
+
+test('A stray file beside the copies — the start reads past it', () => {
+  const p = pair();
+  writeFileSync(join(p.dir, '.DS_Store'), 'x');
+  mkdirSync(join(p.dir, 'bluefin'), { recursive: true });
+  writeFileSync(join(p.dir, 'bluefin', 'notes.txt'), 'x');
+  p.copies.resume();
+  assert.deepEqual(p.copies.kept('bluefin'), []);
+  p.copies.stop();
 });
 
 test('The rule is taken back — the room keeps what it has, says why, and asks no more until somebody opens it', async (t) => {

@@ -325,8 +325,10 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     for (const r of farEntries()) threadNews[r.conv] = sidebarThreads(roomNews(far!.copies.conversation(r.conv).all(), farViewer(user)));
     return { activity, threadNews };
   };
+  const farOf = (conv: string | undefined): string | undefined => (conv !== undefined && far?.find(conv) ? conv : undefined);
   const page = (req: Req, res: Response, shell: Omit<Shell, 'viewer' | 'projects'>, content: ReturnType<typeof homePage>, status = 200) =>
-    res.status(status).type('html').send(signButtons(cfg.sessionSecret, layout({ viewer: viewerOf(req.session!), projects: rooms(), ...(deps.orgs ? { orgs: deps.orgs.nav(req.session!.user) } : {}), ...(far ? { far: Object.fromEntries(far.orgs().map((o) => [o, far.in(o)])) } : {}), ...sidebarFor(req.session!.user), now: new Date(now()).toISOString(), verbs: VERBS, maxFileMb: cfg.maxFileMb, ...shell }, content)));
+    // A page of another node's conversation has that conversation's buttons and no other, so it is signed for it (buttons.ts).
+    res.status(status).type('html').send(signButtons(cfg.sessionSecret, layout({ viewer: viewerOf(req.session!), projects: rooms(), ...(deps.orgs ? { orgs: deps.orgs.nav(req.session!.user) } : {}), ...(far ? { far: Object.fromEntries(far.orgs().map((o) => [o, far.in(o)])) } : {}), ...sidebarFor(req.session!.user), now: new Date(now()).toISOString(), verbs: VERBS, maxFileMb: cfg.maxFileMb, ...shell }, content), farOf(shell.stream?.conv)));
   const notFound = (req: Req, res: Response, what: string) => page(req, res, { title: 'Not found' }, homePage(h404(what)), 404);
 
   // Sign out: our cookie goes, and so does the identity provider's session when it offers an end-session
@@ -391,10 +393,16 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     const viewer = farViewer(req.session!.user);
     const at = farPlace(room, far!.copies.why(room.conv));
     const title = `#${room.slug} · ${room.node}`;
-    if (tid === undefined) return page(req, res, { title, stream: { conv: room.conv }, verbs: [] }, roomPage(at, threadsOf(conv, viewer), nameOf));
+    /** The newest that fit on one page; the page says when they are not all. */
+    const fit = <T>(newest: T[]): T[] => {
+      const some = fitting(newest);
+      if (at.far) at.far.cut = some.length < newest.length;
+      return some;
+    };
+    if (tid === undefined) return page(req, res, { title, stream: { conv: room.conv }, verbs: [] }, roomPage(at, fit(threadsOf(conv, viewer)), nameOf));
     const root = conv.message(tid);
     if (!root || root.thread) return notFound(req, res, 'thread');
-    page(req, res, { title: `${title} · thread`, stream: { conv: room.conv, thread: root.id }, verbs: [] }, threadPage(at, root.id, conv.thread(root.id).filter((m) => visibleFor(viewer, m.visibleTo)), nameOf));
+    page(req, res, { title: `${title} · thread`, stream: { conv: room.conv, thread: root.id }, verbs: [] }, threadPage(at, root.id, fit(conv.thread(root.id).filter((m) => visibleFor(viewer, m.visibleTo)).reverse()).reverse(), nameOf));
   });
 
   app.get('/p/:slug', (req: Req, res) => {
@@ -423,13 +431,21 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     streams.set(person, (streams.get(person) ?? 0) + 1);
     const at: Place = room ? farPlace(room) : parsed!.kind === 'room' ? ownRoom(project!) : ownPrivate(project!, person);
     const viewer = room ? farViewer(person) : person; // as the conversation names them
+    // From here on: whatever fails below, a page that went away gives its place back and nothing goes on for it.
+    const offs: (() => void)[] = [];
+    req.on('close', () => {
+      for (const off of offs) off();
+      const n = (streams.get(person) ?? 1) - 1;
+      if (n > 0) streams.set(person, n);
+      else streams.delete(person);
+    });
     const c = room ? far!.copies.conversation(conv) : history.conversation(conv);
     res.status(200);
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('X-Accel-Buffering', 'no'); // nginx: no proxy buffering on this response
     res.flushHeaders();
     const send = (event: string, id: number | undefined, data: unknown) => {
-      const d = data && typeof data === 'object' && typeof (data as { html?: unknown }).html === 'string' ? { ...data, html: signButtons(cfg.sessionSecret, (data as { html: string }).html) } : data;
+      const d = data && typeof data === 'object' && typeof (data as { html?: unknown }).html === 'string' ? { ...data, html: signButtons(cfg.sessionSecret, (data as { html: string }).html, room && conv) } : data;
       res.write(`event: ${event}\n${id !== undefined ? `id: ${id}\n` : ''}data: ${JSON.stringify(d)}\n\n`);
     };
     const frame = (ev: Stored) => {
@@ -454,11 +470,11 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     const last = Number(req.get('last-event-id') ?? req.query.since ?? NaN);
     if (Number.isFinite(last)) for (const ev of c.since(last)) frame(ev);
     else send('ready', c.seq, {});
-    const offConv = c.subscribe(frame);
+    offs.push(c.subscribe(frame));
     // The sidebar, live: news in any room or in this person's private conversations (unread.ts sideNews). No event
     // id — these are not the page's conversation, and a reconnect does not replay them: the next page renders the
     // sidebar whole.
-    const offSide = rooms()
+    offs.push(...rooms()
       .flatMap((p) => [roomConv(p.slug), privateConv(person, p.slug)])
       .filter((id) => history.fileOf(id))
       .map((id) => ({ other: history.conversation(id), as: person }))
@@ -467,25 +483,16 @@ export function createWebServer(deps: WebServerDeps): WebServer {
         other.subscribe((ev) => {
           const d = sideNews(other, ev, as);
           if (d) send('side', undefined, d);
-        }));
+        })));
     // Another node's room is read while a page of it is open, and says when nothing comes from there (node-chat D4).
-    const offFar: (() => void)[] = [];
     if (room) {
       const state = (why: string | undefined): void => send('state', undefined, { text: why ?? '' });
       state(far!.copies.why(conv));
-      offFar.push(far!.copies.onWhy(conv, state), far!.copies.watch(conv, far!.person(person)));
+      offs.push(far!.copies.onWhy(conv, state), far!.copies.watch(conv, far!.person(person)));
     }
-    const offUser = driver.onUser(person, (p) => send(p.kind, undefined, p));
+    offs.push(driver.onUser(person, (p) => send(p.kind, undefined, p)));
     const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
-    req.on('close', () => {
-      clearInterval(ping);
-      offConv();
-      for (const off of [...offSide, ...offFar]) off();
-      offUser();
-      const n = (streams.get(person) ?? 1) - 1;
-      if (n > 0) streams.set(person, n);
-      else streams.delete(person);
-    });
+    offs.push(() => clearInterval(ping));
   });
 
   // ── posting, actions, dialogs ───────────────────────────────────────────────────────────────────
@@ -632,13 +639,13 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     const h = core.actions[action];
     if (!h) return void res.status(400).json({ error: `unknown action ${action}` });
     const value = typeof b.value === 'string' ? b.value : '';
+    const conv = typeof b.conv === 'string' ? b.conv : '';
+    const room = far?.find(conv);
     // Only a button this server rendered (buttons.ts): the core's handlers trust the value as Slack's would.
-    if (!verifyButton(cfg.sessionSecret, action, value, b.sig)) {
+    if (!verifyButton(cfg.sessionSecret, action, value, b.sig, room && conv)) {
       log.warn(`web: rejected an unsigned ${action} from ${s.user}`);
       return void res.status(403).json({ error: 'unknown button — reload the page' });
     }
-    const conv = typeof b.conv === 'string' ? b.conv : '';
-    const room = far?.find(conv);
     if (room) {
       // That node acts on it, and only on a button of a message it wrote there itself (node-chat D8).
       if (!PRESSES.has(action) || typeof b.msg !== 'string') return void res.status(400).json({ error: `this button does not act on ${room.node}` });
@@ -741,6 +748,15 @@ export function createWebServer(deps: WebServerDeps): WebServer {
       }),
     close: () => new Promise<void>((resolve) => (listener ? listener.close(() => resolve()) : resolve())),
   };
+}
+
+/** What another node's page may hold, in characters: its messages are that node's to make long and many, and drawing them holds up everybody here. */
+const FAR_PAGE = 2_000_000;
+/** The first of the items, newest first, that fit on one page. */
+function fitting<T>(items: T[]): T[] {
+  let size = 0;
+  const n = items.findIndex((x) => (size += JSON.stringify(x).length) > FAR_PAGE);
+  return n < 0 ? items : items.slice(0, Math.max(1, n));
 }
 
 function lastVisible(msgs: Message[], viewer: string): Message | undefined {

@@ -631,6 +631,23 @@ describe('the running link: introductions, deadlines, answers, the operators tol
     assert.equal((await w.laptop.link.send('server', { act: 'call', on: 'tool:server/notes' }, { person: OWEN }) as { ok?: boolean }).ok, true);
   });
 
+  test('A box key nothing can be sealed to: what is sent there ends at once, and an ask that came with one is left without an answer; the link goes on', async () => {
+    const w = await world();
+    allow(w.server, 'nodes:bluefin call tool:notes');
+    const ask = () => w.laptop.link.send('server', { act: 'call', on: 'tool:server/notes' }, { person: OWEN });
+    const kept = w.laptop.store.linkNodes();
+    w.laptop.store.setLinkNodes({ ...kept, server: { ...kept.server!, box: 'no-key' } });
+    assert.deepEqual(await ask(), { rejected: 'its key does not work' });
+    // The other way round: laptop's own signature over a box key that is none.
+    const bad = rogueDo(w.laptop.n, w.server.n, { ...shows(w.laptop.n), box: 'no-key', message: { act: 'call', on: 'tool:server/notes' } });
+    const sent = w.m.sent.length;
+    await w.server.link.inbound(bad);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(w.m.sent.length, sent, 'nothing went out');
+    w.laptop.store.setLinkNodes(kept);
+    assert.equal((await ask() as { ok?: boolean }).ok, true);
+  });
+
   test('An introduction on its way is not sent again on presence; one that ran out unanswered is (D8)', async () => {
     const w = await world({ serverSilent: true });
     const intros = () => w.m.sent.filter((x) => x.from === 'laptop' && x.to === 'server').length;

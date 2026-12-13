@@ -94,6 +94,8 @@ export class Conversation {
   private readonly lines: string[] = []; // the raw lines, for replay (`since`)
   private torn = false; // the file ends inside a line
   seq = 0;
+  /** What the lines take, in characters. */
+  size = 0;
 
   constructor(
     readonly conv: string,
@@ -112,6 +114,7 @@ export class Conversation {
           continue; // a torn last line after a crash: the event never was acknowledged
         }
         this.lines.push(line);
+        this.size += line.length;
         this.seq = ev.seq;
         this.apply(ev);
       }
@@ -176,10 +179,13 @@ export class Conversation {
     // After a torn line the next one starts on a line of its own, or the two would be read as neither and the numbers
     // would no longer be the lines'.
     if (!this.lines.length) mkdirSync(dirname(this.file), { recursive: true }); // only what is written to has a folder
-    appendFileSync(this.file, `${this.torn ? '\n' : ''}${line}\n`);
+    const text = `${this.torn ? '\n' : ''}${line}\n`;
+    this.torn = true; // if this throws (the disk is full), half of it may be there
+    appendFileSync(this.file, text);
     this.torn = false;
     this.seq = ev.seq;
     this.lines.push(line);
+    this.size += line.length;
     this.apply(ev);
     for (const l of this.listeners) l(ev);
   }
@@ -195,6 +201,7 @@ export class Conversation {
     if (existsSync(this.file)) writeFileSync(this.file, '');
     this.torn = false;
     this.seq = 0;
+    this.size = 0;
     this.lines.length = 0;
     this.order.length = 0;
     this.messages.clear();

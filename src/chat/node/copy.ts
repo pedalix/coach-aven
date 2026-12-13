@@ -9,8 +9,11 @@
 
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { log } from '../../log.js';
 import type { NodeLink, Sent } from '../../messaging/nodelink.js';
 import { formatNodeThing } from '../../messaging/protocol.js';
+import { captureError } from '../../sentry.js';
+import type { Mark } from '../driver.js';
 import { Journals, type Conversation, type Message, type Stored } from '../journal.js';
 import { farConv, nodeFolder, parseFar, type FarRoom } from './keys.js';
 import { READ_SPARE_MS, type NodeChatInput, type ReadAnswer, type Said, type Speaker } from './serve.js';
@@ -28,6 +31,11 @@ const LOOK_MS = 2_000;
 const TAIL_MS = 60_000;
 /** How long a message that was taken is waited for in the copy before its thread is shown without it. */
 const ARRIVES_MS = 5_000;
+/** Between two reads, after one that brought something: at least this, and longer the more it brought. What the other node writes is drawn here, so it does not set the pace. */
+const BREATH_MS = 250;
+const CHARS_PER_MS = 100;
+/** A copy grows no further than this; a project in daily use writes a few megabytes a month. */
+export const MAX_COPY = 50_000_000;
 /** An unfinished message older than this is waited for no more: its turn or question ended with no word of it. */
 const UNFINISHED_MS = 24 * 60 * 60_000;
 
@@ -47,6 +55,7 @@ export interface CopyDeps {
   now?: () => number;
   retryMs?: number;
   tailMs?: number;
+  maxCopy?: number;
 }
 
 interface Reader {
@@ -65,24 +74,30 @@ interface Reader {
   wake?: () => void;
 }
 
+const foldersIn = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((f) => f.isDirectory()).map((f) => f.name) : []);
 const obj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const PLAIN_ID = /^[A-Za-z0-9._-]{1,128}$/;
 
-/** A message something is still to come for. */
+/** A message something is still to come for: the bot's that goes on, or a person's that is still being worked on (after a restart there, the status is gone and only the mark says so). */
 const unfinished = (m: Message, now: number): boolean =>
-  (m.view?.kind === 'status' || m.view?.kind === 'background' || (m.view?.kind === 'question' && !m.view.done)) && now - (Date.parse(m.updatedAt) || 0) < UNFINISHED_MS;
+  (m.view?.kind === 'status' || m.view?.kind === 'background' || (m.view?.kind === 'question' && !m.view.done) || m.marks.includes('working')) &&
+  Math.abs(now - (Date.parse(m.updatedAt) || 0)) < UNFINISHED_MS; // the clock is the other node's: a time far ahead is no reason to read for ever
+
+const MARKS: ReadonlySet<unknown> = new Set<Mark>(['working', 'done', 'failed', 'note']);
+const optional = (x: unknown, type: 'string' | 'object'): boolean => x === undefined || (type === 'string' ? typeof x === 'string' : obj(x));
 
 /**
- * A line as it is kept. What a newer release writes and this one cannot read keeps its number and nothing else, so the
- * numbers stay the other node's; a view this release does not know is kept and drawn as best it can be (web/pages.ts).
+ * A line as it is kept. What this release cannot read, a newer release's or a broken one, keeps its number and nothing
+ * else, so the numbers stay the other node's; a view this release does not know is kept and drawn as best it can be
+ * (web/pages.ts). Everything outside a view is checked here, because the pages draw it as their own.
  */
 function readable(x: unknown, now: number): Stored | undefined {
   if (!obj(x) || !Number.isSafeInteger(x.seq)) return undefined;
   const fine =
     typeof x.t === 'string' && typeof x.id === 'string' && PLAIN_ID.test(x.id) && typeof x.at === 'string' && !Number.isNaN(Date.parse(x.at)) &&
-    (x.thread === undefined || (typeof x.thread === 'string' && PLAIN_ID.test(x.thread))) && (x.text === undefined || typeof x.text === 'string') &&
-    (x.by === undefined || (obj(x.by) && typeof x.by.id === 'string' && (x.by.name === undefined || typeof x.by.name === 'string'))) &&
-    (x.view === undefined || obj(x.view)) && (x.priv === undefined || obj(x.priv));
+    (x.thread === undefined || (typeof x.thread === 'string' && PLAIN_ID.test(x.thread))) && optional(x.text, 'string') && optional(x.visibleTo, 'string') &&
+    (x.by === undefined || (obj(x.by) && typeof x.by.id === 'string' && optional(x.by.name, 'string'))) && optional(x.view, 'object') && optional(x.priv, 'object') &&
+    (x.t !== 'mark' || (MARKS.has(x.mark) && (x.op === 'add' || x.op === 'remove'))) && (x.t !== 'tally' || (Number.isSafeInteger(x.good) && Number.isSafeInteger(x.bad)));
   return (fine ? x : { t: 'unknown', id: '', at: new Date(now).toISOString(), seq: x.seq }) as unknown as Stored;
 }
 
@@ -123,6 +138,7 @@ export function createCopies(d: CopyDeps): Copies {
   const now = d.now ?? Date.now;
   const retryMs = d.retryMs ?? RETRY_MS;
   const tailMs = d.tailMs ?? TAIL_MS;
+  const maxCopy = d.maxCopy ?? MAX_COPY;
   const journals = new Journals('far', d.dir, (conv) => {
     const r = parseFar(conv);
     return r && [r.org, r.folder, `${r.slug}.jsonl`];
@@ -189,13 +205,20 @@ export function createCopies(d: CopyDeps): Copies {
     r.running = true;
     try {
       while (wanted(r)) {
+        if (r.c.size > maxCopy) {
+          r.closed = true;
+          say(r, `The conversation with ${r.room.slug} has outgrown what this node keeps of it: nothing more is read.`);
+          return;
+        }
         const at = now();
+        const before = r.c.size;
         const s = await read(r);
         if (stopped) return;
         if ('ok' in s) {
           say(r, undefined);
           // An answer that brought nothing comes when its wait is over; one that comes at once would be asked for in a loop.
-          if (!keep(r, s.result) && now() - at < 1000) await pause(r, 1000);
+          if (keep(r, s.result)) await pause(r, Math.max(BREATH_MS, (r.c.size - before) / CHARS_PER_MS));
+          else if (now() - at < 1000) await pause(r, 1000);
           continue;
         }
         const f = whyNot(s, r.room, r.c.seq > 0);
@@ -203,6 +226,12 @@ export function createCopies(d: CopyDeps): Copies {
         say(r, f.why);
         if (!f.closed) await pause(r, retryMs);
       }
+    } catch (e) {
+      // Not the other node's word: this one could not keep or show what came (a full disk, a defect here). Asked again when somebody opens the room.
+      log.error(`node-chat: the copy of ${r.c.conv}: ${e instanceof Error ? e.message : String(e)}`);
+      captureError(e, { subsystem: 'node-chat' });
+      r.closed = true;
+      say(r, `What ${r.room.node} answered could not be kept here.`);
     } finally {
       r.running = false;
     }
@@ -235,8 +264,7 @@ export function createCopies(d: CopyDeps): Copies {
     conversation: (conv) => reader(conv).c,
     kept(org) {
       const dir = join(d.dir, org);
-      if (!existsSync(dir)) return [];
-      return readdirSync(dir).flatMap((folder) => {
+      return foldersIn(dir).flatMap((folder) => {
         const node = folder.replace(/\.[0-9a-f]{16}$/, '');
         const key = d.keyOf(node);
         if (key === undefined || nodeFolder(node, key) !== folder) return [];
@@ -280,8 +308,7 @@ export function createCopies(d: CopyDeps): Copies {
       return { ok: true };
     },
     resume() {
-      if (!existsSync(d.dir)) return;
-      for (const org of readdirSync(d.dir)) for (const room of this.kept(org)) void run(reader(this.convOf(room)!));
+      for (const org of foldersIn(d.dir)) for (const room of this.kept(org)) void run(reader(this.convOf(room)!));
     },
     stop() {
       stopped = true;

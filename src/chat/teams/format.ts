@@ -58,8 +58,8 @@ export function mrkdwnToTeams(s: string): string {
   return (
     s
       // <url|label> and <url> links
-      .replace(/<(https?:\/\/[^|>]+)\|([^>]+)>/g, '[$2]($1)')
-      .replace(/<(https?:\/\/[^>]+)>/g, '$1')
+      .replace(/<(https?:\/\/[^|<>]+)\|([^<>]+)>/g, '[$2]($1)')
+      .replace(/<(https?:\/\/[^<>]+)>/g, '$1')
       // *bold* → **bold** (not already-double, not a bullet "• *x*" either — that is bold too)
       .replace(/(^|[^*\w])\*(?!\*)([^*\n]+?)\*(?!\*)/g, '$1**$2**')
       // :shortcode:

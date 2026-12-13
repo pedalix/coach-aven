@@ -109,6 +109,9 @@ names the node where commands are typed.
   in the composer. An answer that was on its way is in the journal, and is read when the link is back.
 - **[Two releases]** The journal's lines are another release's. → D8; the fixture of one release is read by the
   tests of the next.
+- **[A node that sends without end, or what nobody can read]** It is a member, not a friend. → What it may send a minute,
+  what is kept and what one page draws are bounded; a bad line shows nothing; a button it wrote is signed for its own
+  conversation and passes for none of this node's.
 - **[The hub sees timing]** of a conversation: two names, sizes, times. → Accepted; contents are sealed.
 
 ## Migration Plan

@@ -379,9 +379,9 @@ test('turn record: agent question answered, then the answer', async () => {
       ask: async ({ onQuestion }) => {
         const p = onQuestion([{ question: 'Which DB?', options: [{ label: 'Postgres' }, { label: 'SQLite' }] }]);
         await quiesce();
-        const entry = engineRef.questions.get('q1')!;
+        const entry = engineRef.questions.get('q0-1')!;
         entry.picks.set(0, new Set([1]));
-        engineRef.questions.finalize(entry, 'q1');
+        engineRef.questions.finalize(entry, 'q0-1');
         const answers = await p;
         return `Going with ${answers['Which DB?']}.`;
       },

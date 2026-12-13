@@ -218,10 +218,10 @@ test('web turn: an agent question is posted, answered through the core’s actio
     const t = mention(engine, driver, 'r1', 'set up storage');
     await quiesce();
     // The person picks the second option: what the core's answer_q handler does with the engine's registry.
-    const entry = engine.questions.get('q1')!;
+    const entry = engine.questions.get(`q${BOOT}-1`)!;
     entry.picks.set(0, new Set([1]));
-    await driver.update({ conv: ROOM, id: entry.ts }, { kind: 'question', questions: entry.questions, picks: entry.picks, multi: entry.multi, qid: 'q1', done: true });
-    engine.questions.finalize(entry, 'q1');
+    await driver.update({ conv: ROOM, id: entry.ts }, { kind: 'question', questions: entry.questions, picks: entry.picks, multi: entry.multi, qid: `q${BOOT}-1`, done: true });
+    engine.questions.finalize(entry, `q${BOOT}-1`);
     await t;
     return { history, convs: [ROOM] };
   });

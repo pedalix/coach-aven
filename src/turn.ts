@@ -521,7 +521,9 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
   ): OnQuestion {
     return (questions, toolSignal) =>
       new Promise<QuestionAnswers>((resolve, reject) => {
-        const qid = `q${++questionSeq}`;
+        // With the boot in it, as a turn's id: a question left open by an earlier process keeps its buttons, and a click
+        // there must find nothing, not the question that has its number now.
+        const qid = `q${bootId}-${++questionSeq}`;
         track(qid);
         const multi = questions.some((q) => q.multiSelect);
         void (async () => {

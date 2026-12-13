@@ -50,6 +50,12 @@ export interface ReadAnswer {
 export const MAX_TEXT = 20_000;
 /** A read answers this long before its ask's deadline, so that the answer arrives in time. */
 export const READ_SPARE_MS = 10_000;
+/** A read waits no longer than this, whatever deadline its ask names. */
+const READ_MOST_MS = 60_000;
+/** Messages and clicks one node may send in a minute, all its people together. */
+export const PER_MINUTE = 60;
+/** The longest value a button has. */
+const MAX_VALUE = 2_000;
 /** How long a status line that only changed may wait for something better to go with. */
 export const STATUS_HOLD_MS = 10_000;
 /** What one answer carries at most: the link's limit, less what wraps it. */
@@ -89,8 +95,8 @@ export function shows(view: StoredView | undefined, action: string, value: strin
 
 const onlyTicks = (ev: Stored): boolean => ev.t === 'update' && ev.view?.kind === 'status';
 
-/** The lines after `after`, once there are any worth an answer, or what there is at `until`. */
-export function linesAfter(c: Conversation, after: number, until: number, now: () => number): Promise<Stored[]> {
+/** The lines after `after`, once there are any worth an answer, or what there is at `until` or when `enough` fires. */
+export function linesAfter(c: Conversation, after: number, until: number, now: () => number, enough?: AbortSignal): Promise<Stored[]> {
   return new Promise((resolve) => {
     let timer: NodeJS.Timeout | undefined;
     let off = (): void => {};
@@ -99,11 +105,13 @@ export function linesAfter(c: Conversation, after: number, until: number, now: (
       // Held back from the moment the first of them was written, whoever was asking then.
       const due = lines.length === 0 ? until : lines.every(onlyTicks) ? Math.min(until, (Date.parse(lines[0]!.at) || 0) + STATUS_HOLD_MS) : 0;
       clearTimeout(timer);
-      if (due > now()) return void (timer = setTimeout(look, due - now()));
+      if (due > now() && !enough?.aborted) return void (timer = setTimeout(look, due - now()));
       off();
+      enough?.removeEventListener('abort', look);
       resolve(lines);
     };
     off = c.subscribe(look);
+    enough?.addEventListener('abort', look);
     look();
   });
 }
@@ -142,7 +150,7 @@ export function serveNodeChat(d: ServeDeps): AskHandler<'open project'> {
     const m = c.message(str(p.msg));
     const action = str(p.action);
     const value = str(p.value);
-    if (!str(p.as) || !m || !shows(m.view, action, value)) throw new Refused('not allowed', 'that button is not there any more');
+    if (!str(p.as) || !m || value.length > MAX_VALUE || !shows(m.view, action, value)) throw new Refused('not allowed', 'that button is not there any more');
     const user = farUser(str(p.as), from);
     const where = { conv: c.conv, ...(m.thread ? { thread: m.thread } : {}) };
     const ctx: NodeCtx = { ...where, user };
@@ -152,6 +160,17 @@ export function serveNodeChat(d: ServeDeps): AskHandler<'open project'> {
     });
   }
 
+  /** A node's messages and clicks of the last minute: its people are its own word, so they share one count. */
+  const recent = new Map<string, number[]>();
+  function count(from: string): void {
+    const t = now();
+    const of = (recent.get(from) ?? []).filter((x) => t - x < 60_000);
+    if (of.length >= PER_MINUTE) throw new Refused('not allowed', 'too many messages from this node: wait a minute');
+    recent.set(from, [...of, t]);
+  }
+  /** The read that waits in a conversation: one, as its node asks one at a time; a newer one ends it. */
+  const waiting = new Map<string, AbortController>();
+
   return async (ask, authority, _proven, input, deadline) => {
     const key = d.keyOf(ask.from);
     const project = resolveBySlug(d.reg.current, ask.on.name);
@@ -159,12 +178,17 @@ export function serveNodeChat(d: ServeDeps): AskHandler<'open project'> {
     if (!key || !project) throw new Refused('not allowed');
     const i = obj(input) ? input : {};
     const c = d.journals.conversation(servedConv(ask.from, key, project.slug));
+    if (obj(i.say) || obj(i.press)) count(ask.from);
     if (obj(i.say)) return say(c, project, ask.from, i.say);
     if (obj(i.press)) return press(c, ask.from, i.press);
     if (!obj(i.read) || !Number.isSafeInteger(i.read.after) || (i.read.after as number) < 0) throw malformed('the ask says nothing this node knows');
     const after = i.read.after as number;
     if (after > c.seq) return { lines: [], again: true } satisfies ReadAnswer;
-    const lines = await linesAfter(c, after, (deadline ?? now()) - READ_SPARE_MS, now);
+    waiting.get(c.conv)?.abort();
+    const mine = new AbortController();
+    waiting.set(c.conv, mine);
+    const lines = await linesAfter(c, after, Math.min(deadline ?? now(), now() + READ_MOST_MS) - READ_SPARE_MS, now, mine.signal);
+    if (waiting.get(c.conv) === mine) waiting.delete(c.conv);
     // The rule may have been taken back while this one waited: nothing written since is given.
     if (!authority.check(ask, 'link').ok) throw new Refused('not allowed');
     return { lines: cut(lines) } satisfies ReadAnswer;

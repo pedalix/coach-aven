@@ -57,8 +57,8 @@ export interface Place {
   path: string;
   /** The line under the heading. */
   about: Html | string;
-  /** Another node's project: the node, and why nothing comes from there now. */
-  far?: { node: string; why?: string };
+  /** Another node's project: the node, why nothing comes from there now, and whether the page shows only the newest (`cut`). */
+  far?: { node: string; why?: string; cut?: boolean };
 }
 export const ownRoom = (p: ProjectConfig): Place => ({ conv: roomConv(p.slug), slug: p.slug, path: `/r/${encodeURIComponent(p.slug)}`, about: p.repos.join(', ') });
 export const ownPrivate = (p: ProjectConfig, user: string): Place => ({ conv: privateConv(user, p.slug), slug: p.slug, path: `/p/${encodeURIComponent(p.slug)}`, about: p.repos.join(', ') });
@@ -149,7 +149,7 @@ const composer = (placeholder: string, hint: Html, far = false): Html =>
   h`<form class="composer" id="composer" autocomplete="off">${far ? h`<p class="notice" id="not-sent" role="alert" hidden></p>` : ''}<textarea name="text" rows="2" maxlength="20000" placeholder="${placeholder}"></textarea><ul class="suggest" id="suggest" hidden></ul><ul class="pending-files" id="pending" hidden></ul><div class="composer-row"><span class="hint">${hint}</span><span class="composer-tools">${far ? '' : h`<label class="btn small">📎 Attach<input type="file" id="file-input" multiple hidden></label>`}<button type="submit" class="btn primary">Send</button></span></div></form>`;
 
 /** Why nothing comes from the other node now; the page's stream keeps it (`state`). */
-const farState = (at: Place): Html => (at.far ? h`<p class="notice" id="far-state"${at.far.why ? '' : raw(' hidden')}>${at.far.why ?? ''}</p>` : raw(''));
+const farState = (at: Place): Html => (at.far ? h`<p class="notice" id="far-state"${at.far.why ? '' : raw(' hidden')}>${at.far.why ?? ''}</p>${at.far.cut ? h`<p class="notice">Only the newest are shown: the whole conversation is too long for one page.</p>` : ''}` : raw(''));
 
 export function roomPage(at: Place, threads: { summary: ThreadSummary; last?: Message; news?: string[] }[], nameOf: NameOf): Html {
   const hint = at.far ? h`A top-level post starts a thread; <code>!</code> for a note. Commands are typed on <code>${at.far.node}</code>.` : h`A top-level post starts a thread; <code>!</code> for a note; <code>/help</code> for commands.`;

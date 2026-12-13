@@ -23,7 +23,7 @@ import { Journals, type Stored } from '../journal.js';
 import { nodeChatSurface } from './app.js';
 import { servedJournals } from './driver.js';
 import { farUser, parseFar, parseServed, farConv, servedConv } from './keys.js';
-import { cut, linesAfter, shows, type ReadAnswer, type Said, STATUS_HOLD_MS } from './serve.js';
+import { PER_MINUTE, cut, linesAfter, shows, type ReadAnswer, type Said, STATUS_HOLD_MS } from './serve.js';
 
 type Question = { question: string; options: { label: string }[]; multiSelect?: boolean };
 interface Turn {
@@ -181,6 +181,52 @@ test('A conversation belongs to the node that opened it — another member node 
   delete s.keys.laptop;
   await assert.rejects(s.say('hello'), refused(undefined), 'a node server does not know');
   assert.equal(readdirSync(join(s.dir, 'served')).length, 1, 'and no folder was made for a name that only asked');
+});
+
+test('A question of before a restart — its buttons are still in the thread, and a click there is nobody\'s answer, whatever question is open on server now', async () => {
+  const asks = (q: string): Script => async (t) => `${q} ${(await t.asks([{ question: q, options: [{ label: 'no' }, { label: 'yes' }] }]))[q]}`;
+  const before = await server({ script: asks('Which branch?') });
+  const { thread } = await before.say('release it');
+  const q = await until(() => last(before, 'question'), 'the question');
+  const value = JSON.stringify({ qid: (q.view as { qid: string }).qid, qi: 0, oi: 1 });
+  await new Promise((r) => setTimeout(r, 5)); // another boot, another moment
+  const after = await server({ dir: before.dir, script: asks('Deploy clientsite?') });
+  const posts: { qid?: string }[] = [];
+  const own = { update: async () => {}, post: async (_to: unknown, v: { qid?: string }) => (posts.push(v), { conv: 'C1', id: `x${posts.length}` }), mark: async () => {}, permalink: async () => undefined, capabilities: { outboundFiles: false } } as never;
+  void after.engine.liveTurn(own, 'C1', undefined, 'r1', 'thread:r1', reg.current.projects[1]!, 'deploy', undefined, { asker: 'U0MIRA' });
+  const mine = await until(() => posts.find((v) => v.qid)?.qid, "Mira's question");
+  assert.notEqual(mine, (q.view as { qid: string }).qid);
+  await after.ask('laptop', { press: { ...after.owen, msg: q.id, action: 'answer_q', value } });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual([after.engine.questions.get(mine)!.picks.size, !!after.engine.questions.get(mine)!.done], [0, false], 'still hers to answer');
+  after.engine.cancelKey('thread:r1');
+  before.engine.cancelKey(`node-chat:thread:${thread}`);
+});
+
+test('A node that sends without end — its messages and clicks have a limit together, another node keeps its own; an answer the question does not have is kept nowhere', async () => {
+  const s = await server();
+  s.script(async (t) => `${Object.values(await t.asks([{ question: 'A?', options: [{ label: 'a' }] }, { question: 'B?', options: [{ label: 'b' }] }]))}`);
+  const { thread } = await s.say('two questions');
+  const q = await until(() => last(s, 'question'), 'the questions');
+  const press = (value: string) => s.ask('laptop', { press: { ...s.owen, msg: q.id, action: 'answer_q', value } });
+  const qid = (q.view as { qid: string }).qid;
+  for (const v of [{ qi: 'x'.repeat(50), oi: 0 }, { qi: 0, oi: 'length' }, { qi: 0, oi: 7 }, { qi: 9, oi: 0 }]) await press(JSON.stringify({ qid, ...v }));
+  await assert.rejects(press(JSON.stringify({ qid, qi: 0, oi: 0, pad: 'x'.repeat(5000) })), refused(/button/));
+  assert.equal(s.engine.questions.get(qid)!.picks.size, 0);
+  for (let i = 6; i < PER_MINUTE; i++) await assert.rejects(s.say('x', 'no-such-thread'), refused(/no such thread/));
+  await assert.rejects(s.say('one more'), refused(/^too many messages from this node: wait a minute$/));
+  const other = await s.say('hello', undefined, s.owen, 'vm');
+  await until(() => s.engine.turnOn(`node-chat:thread:${other.thread}`), "vm's turn");
+  for (const x of [thread, other.thread]) s.engine.cancelKey(`node-chat:thread:${x}`); // no question stays open behind the test
+});
+
+test('One read waits per conversation, a minute at most — a newer one ends the older, and a deadline far away keeps nothing here', async () => {
+  const s = await server();
+  const older = s.ask<ReadAnswer>('laptop', { read: { after: 0 } }, { ms: 8 * 24 * 60 * 60_000 });
+  await new Promise((r) => setImmediate(r));
+  const newer = s.ask<ReadAnswer>('laptop', { read: { after: 0 } }, { ms: 10_100 });
+  assert.deepEqual(await older, { lines: [] });
+  assert.deepEqual(await newer, { lines: [] });
 });
 
 test('A project that does not exist is refused like one that is not open: in no words', async () => {
