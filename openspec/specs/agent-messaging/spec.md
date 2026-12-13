@@ -117,10 +117,10 @@ A `send_message` call that the bot serves twice SHALL start one task, for exampl
 - **THEN** the call returns an error, and nothing of the task's messages is returned
 
 ### Requirement: Only chat and shadow conversations start tasks
-A conversation that is neither a chat conversation nor a shadow conversation SHALL NOT start tasks, because answers would have nowhere to go; one-off `/aven` answers and dreams are such conversations.
+A conversation that is neither a chat conversation nor a shadow conversation SHALL NOT start tasks, because answers would have nowhere to go; one-off `/aven` answers and the nightly memory tidy are such conversations.
 
-#### Scenario: A dream sends
-- **WHEN** a dream, or a one-off `/aven` answer, calls `send_message`
+#### Scenario: A tidy sends
+- **WHEN** a nightly tidy, or a one-off `/aven` answer, calls `send_message`
 - **THEN** no task is started
 
 ### Requirement: Only the task's counterpart speaks on it

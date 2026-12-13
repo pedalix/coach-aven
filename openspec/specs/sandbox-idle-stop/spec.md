@@ -52,7 +52,7 @@ A container's last activity SHALL be the latest of: the start or the end of any 
 - **THEN** each output counts as activity and the container stays up until it has been quiet for `SANDBOX_AUTOSTOP_MINUTES`
 
 ### Requirement: Turns hold the container whatever their silence
-The bot SHALL NOT stop a project's container while any turn of that project is being accepted, queued, running, or waiting for a person to answer an agent question; while a one-off answer or a dream runs on it; or while a turn that a bot restart interrupted is being recovered. These hold the container however long the turn has produced no output and made no call into it — except a hold older than the turn hard cap (`STREAM_HARD_MAX_MINUTES`) plus five minutes, measured from when its turn left its conversation's queue, which SHALL count as lingering work instead.
+The bot SHALL NOT stop a project's container while any turn of that project is being accepted, queued, running, or waiting for a person to answer an agent question; while a one-off answer or a nightly tidy runs on it; or while a turn that a bot restart interrupted is being recovered. These hold the container however long the turn has produced no output and made no call into it — except a hold older than the turn hard cap (`STREAM_HARD_MAX_MINUTES`) plus five minutes, measured from when its turn left its conversation's queue, which SHALL count as lingering work instead.
 
 #### Scenario: A long silent command
 - **WHEN** a turn runs one command for 45 minutes that prints nothing and makes no other call

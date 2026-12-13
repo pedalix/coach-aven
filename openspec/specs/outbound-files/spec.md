@@ -27,15 +27,6 @@ conversation after its answer.
 - **WHEN** the bot restarts while a turn runs and the agent had saved a file in the turn's directory
 - **THEN** after the recovery the answer is followed by the file (or by the notice naming it), as it would be live
 
-### Requirement: A conversation marked as holding another domain's data takes no file uploads
-In a conversation the bot marks as holding another domain's data, outbound files SHALL not be uploaded; a marked text
-notice SHALL name them instead, and the bytes SHALL stay in the sandbox.
-
-#### Scenario: Marked thread
-- **WHEN** a turn in a marked conversation saves `chart.png`
-- **THEN** no upload happens and a marked notice names `chart.png` (the project's own sources skip it like every
-  marked post)
-
 ### Requirement: Outbound admission matches inbound
 A file in the outbox SHALL be posted only when it is of a type the inbound side accepts (images, PDFs, text, data and
 office documents), at most 25 MB, and within the first 10 regular files of the directory in name order; anything
@@ -128,3 +119,30 @@ and name what to ask for; with the flag off, or on Teams, the sheet SHALL be unc
 #### Scenario: Flag on, Slack
 - **WHEN** an operator opens the App Home on an installation with the flag set
 - **THEN** the *Share files* line says the bot can send files back
+
+### Requirement: A marked conversation's files are posted with the marker
+In a conversation the bot marks as holding another domain's data, outbound files SHALL be posted as in any other
+conversation, and the post SHALL carry the marker the project's chat sources skip, so that neither the post nor a
+record of its files enters the project's store.
+
+#### Scenario: Marked thread on Slack
+- **WHEN** a turn in a marked Slack conversation saves `chart.png`
+- **THEN** `chart.png` appears in the thread after the answer, and the project's Slack source ingests neither a
+  message nor a file record for that post
+
+#### Scenario: Unmarked thread is unchanged
+- **WHEN** a turn in a conversation without marks posts `chart.png`
+- **THEN** the post carries no marker, and the project's Slack source ingests it as it does today
+
+#### Scenario: Marked during the turn
+- **WHEN** another domain's answer reaches the conversation while the turn runs, and the turn then saves a file
+- **THEN** the file is posted with the marker
+
+#### Scenario: Recovered after a restart
+- **WHEN** the bot restarts during a turn of a marked conversation and the recovery finds a file in the turn's
+  directory
+- **THEN** the file is posted with the marker, as it would be live
+
+#### Scenario: Marked room on the web
+- **WHEN** a turn in a marked web room saves `orders.csv`
+- **THEN** the thread offers `orders.csv` as a download, as in any room (no chat source reads the web chat)
