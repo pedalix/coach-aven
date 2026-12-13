@@ -152,6 +152,8 @@ export interface NodeLink extends Link, LinkPort {
   attach(o: { keys: KeyFile; peers: () => Peers; transport: LinkTransport }): void;
   /** The node's organisations were read again: the listing follows, and a new entry goes to the nodes listed with this one. */
   orgsChanged(): void;
+  /** Who the hub shows online now; nobody before the runtime started. */
+  online(): readonly string[];
 }
 
 /** What the link keeps in state.json (`Store` has it). */
@@ -555,6 +557,8 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
     listedAs(orgs) {
       if (JSON.stringify([...orgs]) !== JSON.stringify(deps.state.linkListed())) deps.state.setLinkListed(orgs);
     },
+
+    online: () => att?.transport.presence().online ?? [],
 
     async send(to, ask, o = {}) {
       if (!att) return { unsent: 'no answer', why: 'this node is not connected to a hub' };

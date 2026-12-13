@@ -112,13 +112,13 @@ test('server is offline — nothing is sent and the sentence says so; a room tha
   const leave = p.copies.watch(p.conv, 'web:owen');
   t.after(leave);
   await until(() => p.copies.why(p.conv), 'the sentence');
-  assert.equal(p.copies.why(p.conv), '`server` is offline.');
-  assert.deepEqual(await p.copies.say(p.conv, OWEN, 'hello'), { why: '`server` is offline. Nothing was sent.' });
+  assert.equal(p.copies.why(p.conv), 'server is offline.');
+  assert.deepEqual(await p.copies.say(p.conv, OWEN, 'hello'), { why: 'server is offline. Nothing was sent.' });
   p.journal.append({ t: 'post', id: 'x1', text: 'while away' });
   p.fail();
   await until(() => p.copy.message('x1'), 'what it missed');
   assert.equal(p.copies.why(p.conv), undefined);
-  assert.deepEqual(said, ['`server` is offline.', undefined]);
+  assert.deepEqual(said, ['server is offline.', undefined]);
 });
 
 test('The rule is taken back — the room keeps what it has, says why, and asks no more until somebody opens it', async (t) => {
@@ -129,7 +129,7 @@ test('The rule is taken back — the room keeps what it has, says why, and asks 
   await until(() => p.copy.message('x1'), 'the message');
   p.fail({ ended: 'refused: not allowed' } as Sent);
   await until(() => p.copies.why(p.conv), 'the sentence');
-  assert.equal(p.copies.why(p.conv), '`server` no longer opens `shop` to this node.');
+  assert.equal(p.copies.why(p.conv), 'server no longer opens shop to this node.');
   const n = p.reads();
   await idle();
   assert.equal(p.reads(), n, 'a refusal is not asked again');
@@ -190,9 +190,10 @@ test('A line of a newer release keeps its number, whatever it says', async (t) =
 
 test('Every way an ask ends has its sentence, and says whether asking again helps', () => {
   const t = (s: unknown, before = false) => whyNot(s as never, ROOM, before);
-  assert.deepEqual(t({ ended: 'refused: not allowed' }), { why: '`server` does not open `shop` to this node.', closed: true });
-  assert.deepEqual(t({ ended: 'refused: not allowed', why: 'there is no such thread' }), { why: '`server` refused: there is no such thread.', closed: true });
-  assert.deepEqual(t({ ended: 'not a member' }), { why: '`server` does not count this node as one of `bluefin`.', closed: true });
-  assert.deepEqual(t({ ended: 'no answer' }), { why: '`server` did not answer.', closed: false });
-  assert.deepEqual(t({ rejected: 'rate limited' }), { why: 'The hub did not pass it on to `server`: rate limited.', closed: false });
+  assert.deepEqual(t({ ended: 'refused: not allowed' }), { why: 'server does not open shop to this node.', closed: true });
+  assert.deepEqual(t({ ended: 'refused: not allowed', why: 'there is no such thread' }), { why: 'server refused: there is no such thread.', closed: true });
+  assert.deepEqual(t({ ended: 'not a member' }), { why: 'server does not count this node as one of bluefin.', closed: true });
+  assert.deepEqual(t({ ended: 'no answer' }), { why: 'server did not answer.', closed: false });
+  assert.deepEqual(t({ unsent: 'not a member', why: '`server` is no member node of bluefin here' }), { why: 'Nothing can be asked of server: server is no member node of bluefin here.', closed: true });
+  assert.deepEqual(t({ rejected: 'rate limited' }), { why: 'The hub did not pass it on to server: rate limited.', closed: false });
 });

@@ -80,16 +80,17 @@ function readable(x: unknown, now: number): Stored | undefined {
   return (fine ? x : { t: 'unknown', id: '', at: new Date(now).toISOString(), seq: x.seq }) as unknown as Stored;
 }
 
-/** What an ask that did not go through means to whoever waits for it: the sentence, and whether asking again helps. */
+/** What an ask that did not go through means to whoever waits for it: the sentence, as plain text, and whether asking again helps. */
 export function whyNot(s: Exclude<Sent, { ok: true }>, room: FarRoom, before: boolean): { why: string; closed: boolean } {
-  const at = `\`${room.node}\``;
-  if ('rejected' in s) return { why: `The hub did not pass it on to ${at}: ${s.rejected}.`, closed: false };
-  if ('here' in s) return { why: `\`${room.slug}\` is a project of this node.`, closed: true };
-  if ('unsent' in s) return s.unsent === 'no answer' ? { why: `${at} is offline.`, closed: false } : { why: `${s.why[0]!.toUpperCase()}${s.why.slice(1)}.`, closed: true };
-  if (s.ended === 'no answer') return { why: `${at} did not answer.`, closed: false };
-  if (s.ended === 'not a member') return { why: `${at} does not count this node as one of \`${room.org}\`.`, closed: true };
-  if ('why' in s && s.why) return { why: `${at} refused: ${s.why}.`, closed: true };
-  return { why: `${at} ${before ? 'no longer opens' : 'does not open'} \`${room.slug}\` to this node.`, closed: true };
+  const { node, slug, org } = room;
+  const said = (words: string): string => words.replaceAll('`', '').replace(/\.$/, '');
+  if ('rejected' in s) return { why: `The hub did not pass it on to ${node}: ${said(s.rejected)}.`, closed: false };
+  if ('here' in s) return { why: `${slug} is a project of this node.`, closed: true };
+  if ('unsent' in s) return s.unsent === 'no answer' ? { why: `${node} is offline.`, closed: false } : { why: `Nothing can be asked of ${node}: ${said(s.why)}.`, closed: true };
+  if (s.ended === 'no answer') return { why: `${node} did not answer.`, closed: false };
+  if (s.ended === 'not a member') return { why: `${node} does not count this node as one of ${org}.`, closed: true };
+  if ('why' in s && s.why) return { why: `${node} refused: ${said(s.why)}.`, closed: true };
+  return { why: `${node} ${before ? 'no longer opens' : 'does not open'} ${slug} to this node.`, closed: true };
 }
 
 export interface Copies {
@@ -244,12 +245,12 @@ export function createCopies(d: CopyDeps): Copies {
       const r = reader(conv);
       const s = await ask(r, who.person, { say: { ...speaker(who), text, ...(thread ? { thread } : {}) } }, SAY_MS);
       if (!('ok' in s)) {
-        if ('ended' in s && s.ended === 'no answer') return { why: `\`${r.room.node}\` did not answer in time. Your message may have arrived: look into the room before you send it again.` };
+        if ('ended' in s && s.ended === 'no answer') return { why: `${r.room.node} did not answer in time. Your message may have arrived: look into the room before you send it again.` };
         const { why } = whyNot(s, r.room, r.c.seq > 0);
         return { why: `${why} Nothing was sent.` };
       }
       const said = s.result as Said;
-      if (!obj(s.result) || typeof said.id !== 'string' || typeof said.thread !== 'string') return { why: `\`${r.room.node}\` answered in words this release does not know. Look into the room before you send it again.` };
+      if (!obj(s.result) || typeof said.id !== 'string' || typeof said.thread !== 'string') return { why: `${r.room.node} answered in words this release does not know. Look into the room before you send it again.` };
       r.until = now() + tailMs;
       again(r, who.person);
       await arrived(r, said.id);

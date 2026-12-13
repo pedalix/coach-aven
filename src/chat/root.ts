@@ -21,7 +21,7 @@ import { createPollers, ROUTINE_TZ, type Pollers } from '../pollers.js';
 import { createHostRouter } from '../hostrouter.js';
 import { loadedFingerprint, recordLoad } from './core/operate.js';
 import { messagingRuntime, type MessagingRuntime } from '../messaging/runtime.js';
-import { memberNodes } from '../messaging/service.js';
+import { memberNodes, type MemberNodes } from '../messaging/service.js';
 import { createCatalogue } from '../catalogue.js';
 import { cataloguePath, installDir } from '../paths.js';
 import { signInsOf } from '../org/node.js';
@@ -54,6 +54,8 @@ export interface SharedDeps {
   surface?: ChatDriverName;
   /** The control plane (src/plane.ts): present only with `RULES=1`. */
   plane?: Plane;
+  /** The organisations' other nodes, as the link counts them now; with the plane. */
+  nodes?: MemberNodes;
   /** The chat's changes of the configuration on this surface (core/changecommands.ts): present only where the bot may write its file (`CONFIG_WRITES`). */
   changes?: ChangesChat;
   /** Read the node's organisations again, after the chat changed them: the hub's listing and the other nodes follow. With `RULES=1` only. */
@@ -171,10 +173,11 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
   // the service is started once the engine exists. Nothing reaches it without a `messaging` block.
   // With the plane: the link between nodes rides the runtime's transport, a project's plugged tools are routes of its
   // sessions, and every call a session makes on a served route is put to the node's authority first.
+  const nodes = plane ? memberNodes({ link: plane.link, state: store, contexts: () => plane.contexts(), node: plane.node, functions: (t) => plane.tools.ownFunctions(t.name) }) : undefined;
   const runtime = messagingRuntime({
     cfg, store, reg, home: () => def.homeTenantId(), platform: defaultName,
     // With the plane: the link, and the member nodes whose question the service answers (what this node opens) and asks.
-    ...(plane ? { link: plane.link, signin: (answer) => plane.signInAnswer(answer), nodes: memberNodes({ link: plane.link, state: store, contexts: () => plane.contexts(), node: plane.node, functions: (t) => plane.tools.ownFunctions(t.name) }) } : {}),
+    ...(plane ? { link: plane.link, signin: (answer) => plane.signInAnswer(answer), nodes } : {}),
     // A person's own client at a project's path of the people's endpoint (shared-tools D14): the project's plugged tools,
     // each call decided by the node's authority as that person's session of the project.
     ...(plane ? { projects: { registry: () => reg.current, authority: plane.authority, tools: plane.tools, signIns: (org: string) => signInsOf(org, { dir: installDir(options.env ?? process.env) }) } } : {}),
@@ -264,7 +267,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
 
   const wired = new Map<ChatDriverName, WiredSurface>();
   for (const [name, s] of surfaces) {
-    wired.set(name, await s.wire({ cfg, store, reg, engine, channels: channelsOf.get(name)!, pollers, messaging, driverFor, ...(name === defaultName ? {} : { surface: name }), ...(plane ? { plane, orgsRead } : {}), ...(changesFor(name) ? { changes: changesFor(name)! } : {}) }));
+    wired.set(name, await s.wire({ cfg, store, reg, engine, channels: channelsOf.get(name)!, pollers, messaging, driverFor, ...(name === defaultName ? {} : { surface: name }), ...(plane ? { plane, nodes, orgsRead } : {}), ...(changesFor(name) ? { changes: changesFor(name)! } : {}) }));
   }
 
   // Recovery order matters: reattach the turns that were RUNNING first, then replay the journaled

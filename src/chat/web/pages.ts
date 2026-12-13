@@ -14,6 +14,9 @@ import { fmtSize } from './files.js';
 import { isImage, mimeOf } from '../../attachments.js';
 import type { Mark } from '../driver.js';
 import type { OrgNav } from '../../org/webjoin.js';
+import type { FarEntry, FarNav, Missing } from '../node/far.js';
+import { PRESSES } from '../node/keys.js';
+import { onlyButtons } from './buttons.js';
 
 export interface Viewer {
   user: string;
@@ -40,9 +43,30 @@ export interface Shell {
   maxFileMb?: number;
   /** The node's organisations for this viewer (organisation-membership D14); absent with the rules off. */
   orgs?: OrgNav;
+  /** Per organisation, its other nodes' projects (OpenSpec node-chat). */
+  far?: Record<string, FarNav>;
   /** A URL the page moves on to at once (`<meta http-equiv="refresh">`): the hand-off to the identity provider's sign-out. */
   refresh?: string;
 }
+
+/** A conversation's pages as they are drawn: a room or a private conversation of a project here, or the room of another node's project. */
+export interface Place {
+  conv: string;
+  slug: string;
+  /** The page; a thread's is `<path>/t/<id>`. */
+  path: string;
+  /** The line under the heading. */
+  about: Html | string;
+  /** Another node's project: the node, and why nothing comes from there now. */
+  far?: { node: string; why?: string };
+}
+export const ownRoom = (p: ProjectConfig): Place => ({ conv: roomConv(p.slug), slug: p.slug, path: `/r/${encodeURIComponent(p.slug)}`, about: p.repos.join(', ') });
+export const ownPrivate = (p: ProjectConfig, user: string): Place => ({ conv: privateConv(user, p.slug), slug: p.slug, path: `/p/${encodeURIComponent(p.slug)}`, about: p.repos.join(', ') });
+const farPath = (r: FarEntry): string => `/n/${[r.org, r.node, r.slug].map(encodeURIComponent).join('/')}`;
+export const farPlace = (r: FarEntry, why?: string): Place => ({
+  conv: r.conv, slug: r.slug, path: farPath(r), far: { node: r.node, ...(why ? { why } : {}) },
+  about: h`On <code>${r.node}</code>, in ${r.org}. The agent works there, with that node's access.${r.description ? h` ${r.description}` : ''}`,
+});
 
 const MARK_LABEL: Record<Mark, string> = { working: '👀 seen', done: '✅ done', failed: '❌ failed', note: '🤫 note' };
 
@@ -76,9 +100,31 @@ export function messageBody(m: Message, nameOf: NameOf, slug = ''): Rendered {
   return { html: h`<p class="meta">(empty)</p>`, text: '' };
 }
 
+/**
+ * A message another node wrote (node-chat D8): only the buttons that act there, no files, and one this release cannot
+ * draw by its text, or by a line that says why. That node may run a newer release, and nothing it sends breaks a page.
+ */
+function farBody({ files: _files, ...m }: Message, nameOf: NameOf, node: string): Rendered {
+  const drawn = (x: Message): Rendered | undefined => {
+    try {
+      const r = messageBody(x, nameOf) as Rendered | undefined; // none for a kind the switch does not know
+      return r && { html: raw(onlyButtons(r.html.html, PRESSES)), text: r.text };
+    } catch {
+      return undefined;
+    }
+  };
+  const r = drawn(m);
+  if (r) return r;
+  const v = (m.view ?? m.priv ?? {}) as { text?: unknown; markdown?: unknown };
+  const text = [v.text, v.markdown].find((x): x is string => typeof x === 'string' && !!x.trim());
+  const { priv: _priv, ...rest } = m;
+  return (text !== undefined && drawn({ ...rest, view: { kind: 'answer', markdown: text } })) || { html: h`<p class="meta">A message this release cannot show: <code>${node}</code> runs another one.</p>`, text: 'A message this release cannot show' };
+}
+export const bodyAt = (at: Place, m: Message, nameOf: NameOf): Rendered => (at.far ? farBody(m, nameOf, at.far.node) : messageBody(m, nameOf, at.slug));
+
 /** The whole message element — swapped in place by the client on an update. */
-export function messageHtml(m: Message, nameOf: NameOf, slug = ''): Html {
-  const body = messageBody(m, nameOf, slug);
+export function messageHtml(m: Message, nameOf: NameOf, at: Place): Html {
+  const body = bodyAt(at, m, nameOf);
   const who = m.by ? (nameOf(m.by.id) ?? m.by.name ?? m.by.id) : 'CoachAven';
   const cls = ['msg', m.by ? 'person' : 'bot', m.visibleTo ? 'private' : '', m.by?.id].filter(Boolean).join(' ');
   return h`<article class="${cls}" id="msg-${m.id}" data-id="${m.id}"${m.thread ? h` data-thread="${m.thread}"` : ''}><header><span class="who">${who}</span> ${time(m.at)}${m.visibleTo ? h` <span class="tag">only you</span>` : ''}${m.marks.length ? h` <span class="marks">${m.marks.map((k) => h`<span class="mark mark-${k}">${MARK_LABEL[k]}</span>`)}</span>` : ''}</header><div class="body">${body.html}</div></article>`;
@@ -88,29 +134,36 @@ export function messageHtml(m: Message, nameOf: NameOf, slug = ''): Html {
  * A thread in the room list: the root post, who, when, how many replies, the latest line. `news`: when its messages
  * became news for this viewer (unread.ts) — the client counts the ones after the viewer last opened the thread.
  */
-export function threadCardHtml(slug: string, t: ThreadSummary, last: Message | undefined, nameOf: NameOf, news?: string[]): Html {
+export function threadCardHtml(at: Place, t: ThreadSummary, last: Message | undefined, nameOf: NameOf, news?: string[]): Html {
   const root = t.root;
   const who = root.by ? (nameOf(root.by.id) ?? root.by.name ?? root.by.id) : 'CoachAven';
-  const title = root.by ? plainText(root.text ?? '', 140) || messageBody(root, nameOf, slug).text : messageBody(root, nameOf, slug).text || 'CoachAven';
-  const latest = last && last.id !== root.id ? messageBody(last, nameOf, slug).text : '';
-  return h`<a class="thread-card${root.visibleTo ? ' private' : ''}" id="thread-${root.id}" data-seen-key="${threadSeenKey(roomConv(slug), root.id)}" data-news="${cardNews(news)}" href="/r/${encodeURIComponent(slug)}/t/${encodeURIComponent(root.id)}"><div class="title">${title || '(empty)'}${root.visibleTo ? h` <span class="tag">only you</span>` : ''}</div><div class="meta"><span class="who">${who}</span> · ${time(root.at)} · ${t.replies} ${t.replies === 1 ? 'reply' : 'replies'}${latest ? h` · <span class="latest">${latest.slice(0, 120)}</span>` : ''}</div></a>`;
+  const title = root.by ? plainText(root.text ?? '', 140) || bodyAt(at, root, nameOf).text : bodyAt(at, root, nameOf).text || 'CoachAven';
+  const latest = last && last.id !== root.id ? bodyAt(at, last, nameOf).text : '';
+  return h`<a class="thread-card${root.visibleTo ? ' private' : ''}" id="thread-${root.id}" data-seen-key="${threadSeenKey(at.conv, root.id)}" data-news="${cardNews(news)}" href="${at.path}/t/${encodeURIComponent(root.id)}"><div class="title">${title || '(empty)'}${root.visibleTo ? h` <span class="tag">only you</span>` : ''}</div><div class="meta"><span class="who">${who}</span> · ${time(root.at)} · ${t.replies} ${t.replies === 1 ? 'reply' : 'replies'}${latest ? h` · <span class="latest">${latest.slice(0, 120)}</span>` : ''}</div></a>`;
 }
 
 // The composer: the text, the files picked (or dropped / pasted — app.js), the send button; `/` opens the verb
 // suggestions. `required` is off because a file alone is a message (the core's FILES_ONLY).
-const composer = (placeholder: string, hint: Html): Html =>
-  h`<form class="composer" id="composer" autocomplete="off"><textarea name="text" rows="2" maxlength="20000" placeholder="${placeholder}"></textarea><ul class="suggest" id="suggest" hidden></ul><ul class="pending-files" id="pending" hidden></ul><div class="composer-row"><span class="hint">${hint}</span><span class="composer-tools"><label class="btn small">📎 Attach<input type="file" id="file-input" multiple hidden></label><button type="submit" class="btn primary">Send</button></span></div></form>`;
+// Another node's project takes no files (node-chat), and a message it did not take stays, with the reason above it.
+const composer = (placeholder: string, hint: Html, far = false): Html =>
+  h`<form class="composer" id="composer" autocomplete="off">${far ? h`<p class="notice" id="not-sent" role="alert" hidden></p>` : ''}<textarea name="text" rows="2" maxlength="20000" placeholder="${placeholder}"></textarea><ul class="suggest" id="suggest" hidden></ul><ul class="pending-files" id="pending" hidden></ul><div class="composer-row"><span class="hint">${hint}</span><span class="composer-tools">${far ? '' : h`<label class="btn small">📎 Attach<input type="file" id="file-input" multiple hidden></label>`}<button type="submit" class="btn primary">Send</button></span></div></form>`;
 
-export function roomPage(project: ProjectConfig, threads: { summary: ThreadSummary; last?: Message; news?: string[] }[], nameOf: NameOf): Html {
-  return h`<section class="room" data-conv="${roomConv(project.slug)}"><header class="page-head"><h1>${project.slug}</h1><p class="meta">${project.repos.join(', ')}</p></header>${composer('Start a new thread — a task for the agent, or a note beginning with !', h`A top-level post starts a thread; <code>!</code> for a note; <code>/help</code> for commands.`)}<div class="threads" id="threads">${threads.length ? threads.map((t) => threadCardHtml(project.slug, t.summary, t.last, nameOf, t.news)) : h`<p class="meta empty">No threads yet.</p>`}</div></section>`;
+/** Why nothing comes from the other node now; the page's stream keeps it (`state`). */
+const farState = (at: Place): Html => (at.far ? h`<p class="notice" id="far-state"${at.far.why ? '' : raw(' hidden')}>${at.far.why ?? ''}</p>` : raw(''));
+
+export function roomPage(at: Place, threads: { summary: ThreadSummary; last?: Message; news?: string[] }[], nameOf: NameOf): Html {
+  const hint = at.far ? h`A top-level post starts a thread; <code>!</code> for a note. Commands are typed on <code>${at.far.node}</code>.` : h`A top-level post starts a thread; <code>!</code> for a note; <code>/help</code> for commands.`;
+  return h`<section class="room" data-conv="${at.conv}"><header class="page-head"><h1>${at.slug}</h1><p class="meta">${at.about}</p></header>${farState(at)}${composer('Start a new thread — a task for the agent, or a note beginning with !', hint, !!at.far)}<div class="threads" id="threads">${threads.length ? threads.map((t) => threadCardHtml(at, t.summary, t.last, nameOf, t.news)) : h`<p class="meta empty">No threads yet.</p>`}</div></section>`;
 }
 
-export function threadPage(project: ProjectConfig, rootId: string, messages: Message[], nameOf: NameOf): Html {
-  return h`<section class="thread" data-conv="${roomConv(project.slug)}" data-thread="${rootId}"><header class="page-head"><p class="crumbs"><a href="/r/${encodeURIComponent(project.slug)}">${project.slug}</a> › thread</p></header><div class="messages" id="messages">${messages.map((m) => messageHtml(m, nameOf, project.slug))}</div>${composer('Reply in this thread…', h`Replies continue the agent's session. <code>/help</code> for commands.`)}</section>`;
+export function threadPage(at: Place, rootId: string, messages: Message[], nameOf: NameOf): Html {
+  const hint = at.far ? h`Replies continue the agent's session on <code>${at.far.node}</code>.` : h`Replies continue the agent's session. <code>/help</code> for commands.`;
+  return h`<section class="thread" data-conv="${at.conv}" data-thread="${rootId}"><header class="page-head"><p class="crumbs"><a href="${at.path}">${at.slug}</a> › thread${at.far ? h` <span class="tag">${at.far.node}</span>` : ''}</p></header><div class="messages" id="messages">${messages.map((m) => messageHtml(m, nameOf, at))}</div>${farState(at)}${composer('Reply in this thread…', hint, !!at.far)}</section>`;
 }
 
 export function privatePage(project: ProjectConfig, viewer: Viewer, messages: Message[], nameOf: NameOf): Html {
-  return h`<section class="private" data-conv="${privateConv(viewer.user, project.slug)}"><header class="page-head"><h1>${project.slug} <span class="tag">private</span></h1><p class="meta">Only you see this conversation. ${project.repos.join(', ')}</p></header><div class="messages" id="messages">${messages.length ? messages.map((m) => messageHtml(m, nameOf, project.slug)) : h`<p class="meta empty">Ask the agent something — nobody else sees this conversation.</p>`}</div>${composer('Ask the agent privately…', h`<code>/help</code> for commands.`)}</section>`;
+  const at = ownPrivate(project, viewer.user);
+  return h`<section class="private" data-conv="${at.conv}"><header class="page-head"><h1>${at.slug} <span class="tag">private</span></h1><p class="meta">Only you see this conversation. ${at.about}</p></header><div class="messages" id="messages">${messages.length ? messages.map((m) => messageHtml(m, nameOf, at)) : h`<p class="meta empty">Ask the agent something — nobody else sees this conversation.</p>`}</div>${composer('Ask the agent privately…', h`<code>/help</code> for commands.`)}</section>`;
 }
 
 export function homePage(content: Html): Html {
@@ -140,29 +193,49 @@ export function deniedPage(email: string | undefined): Html {
   return h`<section class="denied"><h1>No access</h1><p>${email ? h`<strong>${email}</strong> is signed in but not on this installation's list.` : 'Your account is not on this installation\'s list.'} Ask the operator to add you.</p><p><a class="btn" href="/signing-out">Sign in as someone else</a></p></section>`;
 }
 
-type Links = Pick<Shell, 'active' | 'threadNews' | 'activity'>;
+type Links = Pick<Shell, 'active' | 'threadNews' | 'activity' | 'stream'>;
+const ACTIVE = raw(' class="active"'); // markup: a plain string would be escaped
 const roomLink = (p: ProjectConfig, s: Links): Html =>
-  h`<li><a href="/r/${encodeURIComponent(p.slug)}" data-conv="${roomConv(p.slug)}" data-threads="${s.threadNews?.[roomConv(p.slug)] ?? ''}"${s.active?.slug === p.slug && s.active.kind === 'room' ? ' class="active"' : ''}>#${p.slug}</a></li>`;
+  h`<li><a href="/r/${encodeURIComponent(p.slug)}" data-conv="${roomConv(p.slug)}" data-threads="${s.threadNews?.[roomConv(p.slug)] ?? ''}"${s.active?.slug === p.slug && s.active.kind === 'room' ? ACTIVE : ''}>#${p.slug}</a></li>`;
 const privateLink = (p: ProjectConfig, user: string, s: Links): Html =>
-  h`<li><a href="/p/${encodeURIComponent(p.slug)}" data-conv="${privateConv(user, p.slug)}" data-last="${s.activity?.[privateConv(user, p.slug)] ?? ''}"${s.active?.slug === p.slug && s.active.kind === 'private' ? ' class="active"' : ''}>🔒 ${p.slug}</a></li>`;
+  h`<li><a href="/p/${encodeURIComponent(p.slug)}" data-conv="${privateConv(user, p.slug)}" data-last="${s.activity?.[privateConv(user, p.slug)] ?? ''}"${s.active?.slug === p.slug && s.active.kind === 'private' ? ACTIVE : ''}>🔒 ${p.slug}</a></li>`;
+
+/** Another node's project: its name, its node, and why it cannot be reached now. */
+const farLink = (r: FarEntry, s: Links): Html =>
+  h`<li><a href="${farPath(r)}" data-conv="${r.conv}" data-threads="${s.threadNews?.[r.conv] ?? ''}"${s.stream?.conv === r.conv ? ACTIVE : ''}>#${r.slug} <span class="far">${r.node}${r.state ? ` · ${r.state}` : ''}</span></a></li>`;
+/** Why an organisation lists nothing, a line per reason, each with what changes it. */
+const missingLine = (m: Missing, org: OrgNav['held'][number]): Html => {
+  const node = h`<code>${m.node ?? ''}</code>`;
+  switch (m.why) {
+    case 'alone':
+      return h`<p class="meta">No other node yet. ${org.nodes ? h`Admit one under <strong>Nodes</strong>.` : "One is admitted on the node that keeps the organisation's key."}</p>`;
+    case 'offline':
+      return h`<p class="meta">${node} is offline.</p>`;
+    case 'silent':
+      return h`<p class="meta">${node} has not answered yet. Reload the page in a minute.</p>`;
+    case 'opens nothing':
+      return h`<p class="meta">${node} opens no project to this node. To open its projects of ${org.name}, run there: <code>aven allow nodes:${org.name} open context:${org.name}</code></p>`;
+  }
+};
 
 /** The rooms and the private conversations, as two lists: every node that holds no organisation. */
 const plainNav = (shell: Shell, user: string): Html =>
   h`<h2>Rooms</h2><ul>${shell.projects.map((p) => roomLink(p, shell))}</ul><h2>Private</h2><ul>${shell.projects.map((p) => privateLink(p, user, shell))}</ul>`;
 
 /**
- * One group per organisation the node holds, then the node's own projects under its name (web-chat-driver,
- * "Organisations in the navigation"). Which are collapsed is the browser's own matter (app.js), as is the count on a
+ * One group per organisation the node holds, with the projects of this node and then those other nodes open to it, or
+ * why there are none (node-chat); then the node's own projects under its name (web-chat-driver, "Organisations in the
+ * navigation"). Which are collapsed is the browser's own matter (app.js), as is the count on a
  * heading. `data-name` is the organisation a heading's button is about.
  */
 function groupedNav(shell: Shell, orgs: OrgNav, user: string): Html {
   const names = new Set(orgs.held.map((o) => o.name));
-  const group = (id: string, title: Html | string, projects: ProjectConfig[], empty?: Html): Html =>
-    h`<details class="org" data-group="${id}" open><summary><span class="name">${title}</span></summary>${projects.length ? h`<ul>${projects.map((p) => h`${roomLink(p, shell)}${privateLink(p, user, shell)}`)}</ul>` : (empty ?? '')}</details>`;
+  const group = (id: string, title: Html | string, projects: ProjectConfig[], far?: FarNav, org?: OrgNav['held'][number]): Html =>
+    h`<details class="org" data-group="${id}" open><summary><span class="name">${title}</span></summary>${projects.length || far?.rooms.length ? h`<ul>${projects.map((p) => h`${roomLink(p, shell)}${privateLink(p, user, shell)}`)}${(far?.rooms ?? []).map((r) => farLink(r, shell))}</ul>` : org ? (far?.missing ?? []).map((m) => missingLine(m, org)) : ''}</details>`;
   const own = shell.projects.filter((p) => !p.organisation || !names.has(p.organisation));
   return h`${orgs.held.map((o) => {
     const buttons = h`${o.signIn ? h`<button type="button" class="btn small" data-org="signin" data-name="${o.name}">Sign in</button>` : ''}${o.nodes ? h`<button type="button" class="btn small" data-org="nodes" data-name="${o.name}">Nodes</button>` : ''}`;
-    return h`<div class="org-group">${group(`org:${o.name}`, o.name, shell.projects.filter((p) => p.organisation === o.name), h`<p class="meta">No project yet: one belongs here once its registry entry says <code>"organisation": "${o.name}"</code>.</p>`)}${o.signIn || o.nodes ? h`<div class="org-tools">${buttons}</div>` : ''}</div>`;
+    return h`<div class="org-group">${group(`org:${o.name}`, o.name, shell.projects.filter((p) => p.organisation === o.name), shell.far?.[o.name], o)}${o.signIn || o.nodes ? h`<div class="org-tools">${buttons}</div>` : ''}</div>`;
   })}${own.length ? h`<div class="org-group">${group('node', orgs.node, own)}</div>` : ''}`;
 }
 

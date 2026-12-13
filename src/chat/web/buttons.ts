@@ -25,6 +25,10 @@ export function signButtons(secret: string, html: string): string {
   return html.replace(/data-action="([^"]*)" data-value="([^"]*)"/g, (m, a: string, v: string) => `${m} data-sig="${buttonSig(secret, unescapeAttr(a), unescapeAttr(v))}"`);
 }
 
+/** The HTML with no button but those of `actions`: what another node's message may offer here (node-chat D8). */
+export const onlyButtons = (html: string, actions: ReadonlySet<string>): string =>
+  html.replace(/<button [^>]*?data-action="([^"]*)"[^>]*>[\s\S]*?<\/button>/g, (m, a: string) => (actions.has(a) ? m : '')).replace(/<div class="actions"><\/div>/g, '');
+
 /** Was this action and value rendered by this server? Constant-time; anything but a matching string is no. */
 export function verifyButton(secret: string, action: string, value: string, sig: unknown): boolean {
   if (typeof sig !== 'string' || !sig) return false;

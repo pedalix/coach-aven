@@ -31,6 +31,9 @@ export function parseServed(conv: string): { from: string; slug: string } | unde
  */
 export const farUser = (as: string, node: string): string => `${as.replace(/[^A-Za-z0-9._@-]/g, '.').slice(0, 128)}@${node}`;
 
+/** The buttons of a conversation that act across nodes: Stop, and an answer to an agent's question. */
+export const PRESSES: ReadonlySet<string> = new Set(['cancel_turn', 'answer_q', 'submit_q']);
+
 /** A project of another node as this node's web chat shows it: one room. */
 export interface FarRoom {
   org: string;

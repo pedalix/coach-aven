@@ -65,7 +65,7 @@ export function lastNews(messages: Message[], viewer: string): string | undefine
   return last;
 }
 
-/** What the sidebar learns from one event: a room's thread and when it got news, or a private conversation's news. */
+/** What the sidebar learns from one event: a room's thread (another node's project's room too) and when it got news, or a private conversation's news. */
 export interface SideNews {
   conv: string;
   root?: string; // a room's thread; a private conversation is one dot
@@ -82,7 +82,7 @@ export function sideNews(c: { conv: string; message(id: string): Message | undef
   const m = c.message(ev.id);
   const at = m && newsAt(m, viewer);
   if (!m || !at || at !== ev.at) return undefined;
-  if (parseConv(c.conv)?.kind !== 'room') return { conv: c.conv, at };
+  if (parseConv(c.conv)?.kind === 'private') return { conv: c.conv, at };
   const root = m.thread ? c.message(m.thread) : m;
   if (!root || (root.visibleTo && root.visibleTo !== viewer)) return undefined;
   return { conv: c.conv, root: root.id, at };

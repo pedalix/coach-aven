@@ -23,7 +23,7 @@ import type { ChatDriver } from '../driver.js';
 import type { Interactions } from '../core/interactions.js';
 import type { Conversation, Journals, Stored, StoredView } from '../journal.js';
 import { newId } from '../web/keys.js';
-import { farUser, servedConv } from './keys.js';
+import { PRESSES, farUser, servedConv } from './keys.js';
 import type { NodeCtx } from './driver.js';
 
 /** Whose words or click it is, as the asking node knows them: their chat's name for them, and what they are called. */
@@ -76,8 +76,8 @@ const malformed = (what: string): Refused => new Refused('not allowed', `${what}
 
 /** Whether a message shows this button now: the two kinds another node may press, and only their own message's. */
 export function shows(view: StoredView | undefined, action: string, value: string): boolean {
+  if (!PRESSES.has(action)) return false;
   if (action === 'cancel_turn') return (view?.kind === 'status' || view?.kind === 'background') && view.turnId === value;
-  if (action !== 'answer_q' && action !== 'submit_q') return false;
   let qid: unknown;
   try {
     qid = (JSON.parse(value) as { qid?: unknown }).qid;
