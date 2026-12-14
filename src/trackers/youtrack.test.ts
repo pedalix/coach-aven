@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   matchesPrefix,
@@ -7,6 +7,7 @@ import {
   linkTypeLabel,
   mapIssue,
   pickTagApplier,
+  lastTagged,
   taggerMatches,
   applierName,
   youtrackTracker,
@@ -133,6 +134,39 @@ test('pickTagApplier: an authorless entry yields undefined, missing name fields 
     pickTagApplier([{ timestamp: 1, author: { login: 'Owen' }, added: [{ name: 'ai-auto-review' }] }], 'ai-auto-review'),
     { login: 'Owen', fullName: '', email: '' },
   );
+});
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+test('lastTagged: per issue the latest time OUR tag was set; removals and other tags do not count', () => {
+  const at = (iso: string): number => Date.parse(iso);
+  const rows = [
+    { timestamp: at('2026-07-03T09:00:00Z'), target: { idReadable: 'BRS-1' }, added: [{ name: 'ai auto review' }] },
+    { timestamp: at('2026-07-03T08:30:00Z'), target: { idReadable: 'BRS-1' }, removed: [{ name: 'AI auto review' }], added: [] },
+    { timestamp: at('2026-07-03T08:00:00Z'), target: { idReadable: 'BRS-1' }, added: [{ name: 'AI auto review' }] },
+    { timestamp: at('2026-07-03T10:00:00Z'), target: { idReadable: 'BRS-2' }, added: [{ name: 'Critical' }] },
+    { timestamp: at('2026-07-03T10:00:00Z'), added: [{ name: 'AI auto review' }] }, // of nothing we can name
+  ];
+  assert.deepEqual([...lastTagged(rows, 'AI auto review')], [['BRS-1', '2026-07-03T09:00:00.000Z']]);
+});
+
+test('taggedSince: one question for all tickets, and a refusal is an error, not "nobody set the tag"', async () => {
+  const yt = { baseUrl: 'https://yt.example.com', token: 't', label: 'AI auto review', ping: [], englishTaggers: [] };
+  const tracker = youtrackTracker({ youtrack: yt } as unknown as Config, yt);
+  const since = new Date('2026-07-02T00:00:00Z');
+  const asked: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    asked.push(String(url));
+    return Response.json([{ timestamp: Date.parse('2026-07-03T09:00:00Z'), target: { idReadable: 'BRS-1' }, added: [{ name: 'AI auto review' }] }]);
+  }) as typeof fetch;
+  assert.deepEqual([...(await tracker.taggedSince([ticketOf('BRS-1'), ticketOf('BRS-2')], since))], [['BRS-1', '2026-07-03T09:00:00.000Z']]);
+  assert.equal(asked.length, 1);
+  assert.ok(asked[0].includes(`start=${since.getTime()}`) && asked[0].includes('reverse=true'));
+  globalThis.fetch = (async () => new Response('', { status: 403 })) as typeof fetch;
+  await assert.rejects(tracker.taggedSince([ticketOf('BRS-1')], since), /403/);
 });
 
 test('taggerMatches: matches login OR email, case-insensitively; empty list = feature off', () => {

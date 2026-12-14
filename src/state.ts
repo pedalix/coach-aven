@@ -170,8 +170,9 @@ export interface PrWatch {
 // One ticket's investigation (the ticket poller). The ticket id is the idempotency
 // key; `rootTs` is the Slack thread the investigation runs in, so the ticket is durably linked
 // to the thread and — via chats[`thread:<rootTs>`] — to the Claude session. This replaces the
-// old boolean seen-set: the poller investigates each tagged ticket once, and the record is the
-// hook future two-way sync (pull new comments into the thread / post findings back) will use.
+// old boolean seen-set: the poller investigates a ticket once per time the tag is set (a new
+// investigation replaces the record, the old thread stays), and the record is the hook future
+// two-way sync (pull new comments into the thread / post findings back) will use.
 export interface TicketInvestigation {
   tracker?: string; // whose ticket it is (absent = youtrack, the only one there was)
   slug: string; // owning project
@@ -664,13 +665,13 @@ export class Store {
   }
 
   // ── ticket investigations (the ticket poller) ────────────────────────────
-  // Every ticket id we've already investigated — the union of the new records and the legacy
-  // seen-set — so the poller dedups across both and a state written by an older build still
-  // dedups after upgrade.
-  investigatedTicketIds(): Set<string> {
-    return new Set([
-      ...Object.keys(this.data.youtrackInvestigations ?? {}),
-      ...Object.keys(this.data.seenYouTrackTickets ?? {}),
+  // Every ticket we've already investigated → when the last investigation started (ISO) — the
+  // union of the new records and the legacy seen-set — so the poller dedups across both and a
+  // state written by an older build still dedups after upgrade.
+  investigatedTickets(): Map<string, string> {
+    return new Map([
+      ...Object.entries(this.data.seenYouTrackTickets ?? {}),
+      ...Object.entries(this.data.youtrackInvestigations ?? {}).map(([id, r]): [string, string] => [id, r.startedAt]),
     ]);
   }
 

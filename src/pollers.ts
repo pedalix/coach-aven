@@ -75,6 +75,7 @@ export const ROUTINE_TZ = process.env.AVEN_TZ || 'UTC';
 const AUTO_REVIEW_POLL_MS = 180_000; // 3 min
 const AUTOFIX_POLL_MS = 120_000; // 2 min
 const TICKET_POLL_MS = 120_000; // 2 min — ticket investigations
+const RETAG_WINDOW_MS = 24 * 3_600_000; // how far back a tag set again is looked for: longer than a bot is ever down
 const CLI_PIN_POLL_MS = 24 * 3_600_000; // daily — is the Claude Code pin behind npm stable?
 const SOURCES_POLL_MS = 60_000; // 1 min tick; each project's own interval/backoff decides (sources/sync.ts)
 /** SOURCES_DAEMON=1: a sources daemon on this host ingests every project; the bot pulls and builds none (OpenSpec sources-daemon). */
@@ -698,8 +699,8 @@ export function createPollers(
   }
 
   // Ticket poller: every couple of minutes, ask each tracker the installation has credentials for (trackers/) which
-  // tickets carry the trigger tag, and start a read-only investigation in the project that owns each — once per ticket
-  // (the seen-set in state.json survives restarts). One loop per tracker: one that fails never holds up another.
+  // tickets carry the trigger tag, and start a read-only investigation in the project that owns each — once each time the
+  // tag is set (the records in state.json survive restarts). One loop per tracker: one that fails never holds up another.
   function startTicketPollers(): void {
     for (const tracker of trackersOf(cfg)) {
       const tick = async (): Promise<void> => {
@@ -708,11 +709,19 @@ export function createPollers(
         if (!mapped.length) return;
         const tickets = await tracker.flagged();
         if (!tickets.length) return;
-        const seen = store.investigatedTicketIds();
+        const investigated = store.investigatedTickets();
+        const known = tickets.filter((t) => investigated.has(t.id));
+        // A history that cannot be read is reported, and holds up no ticket that is new.
+        const taggedAt = known.length
+          ? await tracker.taggedSince(known, new Date(Date.now() - RETAG_WINDOW_MS)).catch((e: unknown) => {
+              pollFail(tracker.name)(e);
+              return new Map<string, string>();
+            })
+          : new Map<string, string>();
         for (const project of mapped) {
-          for (const t of dueTickets(tickets, { seen, owns: (x) => tracker.owns(project, x) })) {
+          for (const t of dueTickets(tickets, { investigated, taggedAt, owns: (x) => tracker.owns(project, x) })) {
             if (await fireInvestigation(project, tracker, t)) {
-              seen.add(t.id); // fireInvestigation persisted the record; keep this tick's set current
+              investigated.set(t.id, new Date().toISOString()); // the record is stored; keep this tick's copy current
               log.info(`${tracker.name} investigate ${t.id} (${project.slug})`);
             }
           }

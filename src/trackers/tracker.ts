@@ -15,6 +15,7 @@ export interface Ticket {
   projects: string[]; // the tracker's projects or boards the ticket is in
   tags: string[];
   createdAt: string; // ISO 8601 ("" if unknown)
+  updatedAt?: string; // ISO 8601, where the driver needs it
   reporter: string; // login or full name ("" if unknown)
   fields: TicketField[]; // fields that carry a value (Priority, State, Section, …)
   links: TicketLink[]; // linked issues, one entry per target ("duplicates GLACIER-30 …")
@@ -58,6 +59,8 @@ export interface Tracker {
   serves(project: ProjectConfig): boolean; // does the project take tickets of this tracker at all
   owns(project: ProjectConfig, ticket: Ticket): boolean;
   flagged(): Promise<Ticket[]>; // every OPEN ticket that carries the trigger tag
+  // When the trigger tag was last set on these tickets, by ticket id (ISO 8601), as far as that was after `since`.
+  taggedSince(tickets: Ticket[], since: Date): Promise<Map<string, string>>;
   // The reads of one ticket degrade quietly ([] / null / undefined): an investigation goes on with what it has.
   ticket(id: string): Promise<Ticket | null>;
   comments(id: string): Promise<TicketComment[]>; // oldest first
@@ -68,10 +71,18 @@ export interface Tracker {
 
 export const ticketLabel = (t: Pick<Ticket, 'id' | 'label'>): string => t.label ?? t.id;
 
-// Which flagged tickets are NEW work for a project: the project owns them and they have not been seen before.
-// Pure — the caller records the fire (mirrors prsToReview / dueRoutines). `seen` is read, not mutated.
-export function dueTickets(tickets: Ticket[], opts: { seen: Set<string>; owns: (t: Ticket) => boolean }): Ticket[] {
-  return tickets.filter((t) => t.id && !opts.seen.has(t.id) && opts.owns(t));
+// Which flagged tickets are work for a project: it owns them, and they were never investigated or the tag was set again
+// after the last investigation started. Both maps go by ticket id and hold ISO times. Pure — the caller records the
+// fire (mirrors prsToReview / dueRoutines).
+export function dueTickets(
+  tickets: Ticket[],
+  opts: { investigated: Map<string, string>; taggedAt: Map<string, string>; owns: (t: Ticket) => boolean },
+): Ticket[] {
+  return tickets.filter((t) => {
+    if (!t.id || !opts.owns(t)) return false;
+    const started = opts.investigated.get(t.id);
+    return started === undefined || Date.parse(opts.taggedAt.get(t.id) ?? '') > Date.parse(started);
+  });
 }
 
 // Compact extras for the ticket's channel header: "🔴 Critical · 2d old". Priority comes from the fields (any

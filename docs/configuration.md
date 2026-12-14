@@ -164,12 +164,14 @@ optionally more beside it. [Chat surfaces](runtime-config.md#chat-surfaces-chat_
 
 ### YouTrack
 
-The support-ticket investigation poller: on only when both `YOUTRACK_URL` and `YOUTRACK_TOKEN` are set.
+The support-ticket investigation poller: on only when both `YOUTRACK_URL` and `YOUTRACK_TOKEN` are set. A ticket is
+investigated once each time the tag is set: take the tag off and set it again for a new thread with a new
+investigation. This works for both trackers, for a tag set within the last 24 hours.
 
 | Variable | Default | What it does |
 |---|---|---|
 | `YOUTRACK_URL` | — | The YouTrack base URL. |
-| `YOUTRACK_TOKEN` | — | A read-only permanent token (it must read activities for `YOUTRACK_ENGLISH_TAGGERS`). |
+| `YOUTRACK_TOKEN` | — | A read-only permanent token. It must read activities: they say who set the tag and when. |
 | `YOUTRACK_LABEL` | `AI auto review` | The tag that triggers an investigation. |
 | `YOUTRACK_PING` | — | Comma-separated chat user ids to mention with each finding. |
 | `YOUTRACK_ENGLISH_TAGGERS` | — | Comma-separated logins or e-mails whose tag means the write-up comes back in English. |
