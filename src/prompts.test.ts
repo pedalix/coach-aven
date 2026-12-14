@@ -58,6 +58,7 @@ test('investigationPrompt: developers get evidence and a fix, not words for a cu
   assert.match(p, /Do not comment on the task on your own/);
   assert.match(p, /https:\/\/tracker\.example\/1/);
   assert.doesNotMatch(p, /SUPPORT AGENT|YouTrack|no file paths/);
+  assert.match(p, /"I did not check" is not a gap in the data/);
 });
 
 test("investigationPrompt: an englishTaggers flag overrides the ticket's language, both places", () => {
