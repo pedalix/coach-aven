@@ -222,6 +222,8 @@ commands on an operator's shell, or tests; or they are standard variables of the
 | `CLI_PROBE_API_KEY` | — | The CLI probe: an API key instead. |
 | `CLI_PROBE_CACHE` | `~/.cache/coach-aven/cli-probe` | The CLI probe: where installed CLI versions are cached. |
 | `CLI_PROBE_DEBUG` | off | The CLI probe: `1` prints the stack of an error. |
+| `FLEET_TOKEN` | — (required) | `npm run fleet`: the bearer of the tools it serves; it does not start without one. [The same commands as tools](../infra/deploy/README.md#the-same-commands-as-tools-npm-run-fleet). |
+| `PUBLIC_GUARD_LIST` | — | `npm run fleet`: the file with the operator's private list of real names, for its `check_names` (the list `scripts/public-guard.sh` reads). |
 | `SLACK_API_BASE` | `https://slack.com/api` | The Slack source's client: a test's local mock only. |
 | `MSGRAPH_API_BASE` | `https://graph.microsoft.com` | The Microsoft Graph source's client: tests only. |
 | `MSGRAPH_LOGIN_BASE` | `https://login.microsoftonline.com` | The same, for the login endpoint. |

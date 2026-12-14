@@ -633,6 +633,10 @@ takes it off (*A tool's secrets* below). An `oauth` tool's token is minted with 
 sent, naming the reference. Whatever the server answers is passed on with every credential value taken out
 (`[redacted]`). See [`security.md`](security.md#tools-of-the-node).
 
+**A server of your own.** A tool need not be somebody else's service. The checkout that holds an operator's overlays
+serves `where`, `ship` and the bots' logs as two such tools, for an agent that works on the installations themselves:
+[`infra/deploy/README.md`](../infra/deploy/README.md#the-same-commands-as-tools-npm-run-fleet).
+
 **`RULES=1`.** Both the list and the field load only with the rules on; otherwise the load fails, naming the field
 (here the list; a project's field alone reads `project "shop" "tools"`):
 

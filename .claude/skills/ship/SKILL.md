@@ -43,6 +43,23 @@ hold somebody else's merged work, and name that work to the user before shipping
 A failure stops `ship` at that installation and names the version it still runs and the rollback command
 (`npm run ship -- <slug> --version <earlier>`). Report it as it is; roll back only on the user's word.
 
+## From a sandbox: the tools `fleet` and `release`
+
+A session inside a sandbox has no overlays, so `npm run ship` and `npm run where` do not work there. Where the project
+has the tools `fleet` and `release` (`infra/deploy/README.md` → *The same commands as tools*), the same steps are
+their functions:
+
+- `where` and `plan` in place of `npm run where` and `ship --plan`;
+- `fleet`'s `ship` for the canary installations, then `progress` until it says `ended`, with the exit status;
+- `release`'s `ship` for a release stage, and for any ship that names a release version (`v1.2.3`): the call waits
+  for a person's *Approve* in the conversation, so say what ships and why before you call it;
+- `status` and `logs` (with `since` and `grep`) after a ship, and to look into a failure;
+- `check_names` on a commit's and a pull request's text before it leaves the sandbox: what these tools show names
+  real installations, and none of that belongs in the repository.
+
+A ship of the installation the conversation itself runs in restarts its bot under the turn: the ship goes on, and
+`progress` in the next turn says how it ended.
+
 ## Preview before merge
 
 When the user wants to see a change before it merges: `npm run preview` in the change's worktree → give the URL

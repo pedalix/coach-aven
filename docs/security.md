@@ -64,6 +64,15 @@ server repeats a credential carries `[redacted]` in its place. A tool whose `oau
 gateway entry makes fails the load, because that token is in the project's sandbox every turn. `secrets/` is not in
 the ops repository, and `deploy.sh` `export` and `import` never carry it.
 
+**The fleet's tools.** `npm run fleet`
+([`infra/deploy/README.md`](../infra/deploy/README.md#the-same-commands-as-tools-npm-run-fleet)) makes an operator's
+checkout such a tool: its functions run `ship`, `where` and `deploy.sh` with the operator's own access to every
+installation of that checkout, and the sandbox that asks holds none of it. The server checks its bearer and nothing
+else, so it listens on loopback and does not start without one; which project may call it is the node's rules, and a
+ship to a release stage is a second tool, to be marked `risky`. Its answers name the operator's installations and
+carry their bots' log lines with token-shaped strings taken out: a line can still hold what a bot logged about its
+people, so the tools belong in a project whose people may read that.
+
 **An exposed value.** A credential that was typed into a chat, a proposal, a sandbox or a log is exposed: revoke or
 rotate it at its issuer, then put the new value on the machine with `aven secret set <tool> <NAME>`. A definition the
 bot is asked to write (with `CONFIG_WRITES=1`) that carries a value instead of a `${secret:NAME}` name is refused, and

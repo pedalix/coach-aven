@@ -142,6 +142,69 @@ npm run where -- 142                     # which installation runs PR #142 (or a
 - `ship` deploys from your machine with `deploy.sh`, as `npm run ops -- <slug> deploy` does; the ops repository's
   deploy workflow and `npm run release` stay for deploying from GitHub instead.
 
+## The same commands as tools: `npm run fleet`
+
+An agent in a sandbox holds no overlay, no SSH key and no deploy credential, and should not be given them. The
+checkout that holds the overlays can serve its own commands as tools instead (OpenSpec `fleet-tools`): each function
+runs a command here, as you, and only its text goes back.
+
+```bash
+FLEET_TOKEN=<a long random value> npm run fleet    # 127.0.0.1:3418; --listen <host:port> for another address
+```
+
+Two MCP servers on one listener, because a node marks a whole tool risky and not one of its functions:
+
+| Address | Functions |
+| --- | --- |
+| `/fleet/mcp` | `where`, `plan` (`ship --plan`), `ship` for installations with `CANARY=1` and a `version` only as `sha-<commit>`, `progress`, `status`, `logs` (`since`, `lines`, `grep`), `check_names` |
+| `/release/mcp` | `ship` for any installation and any version: a release stage, and a release version (`v1.2.3`) |
+
+A node holds them as two of its tools ([Node tools](../../docs/runtime-config.md#node-tools-tools); the registry and
+`RULES=1` are that node's):
+
+```json
+{
+  "tools": [
+    { "name": "fleet", "url": "http://127.0.0.1:3418/fleet/mcp", "headers": { "Authorization": "Bearer ${secret:FLEET_TOKEN}" } },
+    { "name": "release", "url": "http://127.0.0.1:3418/release/mcp", "headers": { "Authorization": "Bearer ${secret:FLEET_TOKEN}" }, "risky": true }
+  ],
+  "projects": [{ "slug": "aven", "repos": ["Bluefin/aven"], "tools": ["fleet", "release"] }]
+}
+```
+
+```bash
+aven secret set fleet FLEET_TOKEN && aven secret set release FLEET_TOKEN   # the value the server was started with
+aven allow project:aven call tool:fleet
+aven allow project:aven call tool:release
+```
+
+With `"risky": true` each call of `release` waits for a person's *Approve* in the conversation: a ship to a release
+stage is approved by a person every time, and a canary ship, a plan or a log is not. A release version counts as a
+release whatever the installation: `ship <canary> --version v1.2.3` tags and publishes `v1.2.3` when there is no
+such tag, so `fleet`'s `ship` refuses it. The approval is given on the node that holds the tool; a conversation
+opened from another node is told so.
+
+- **The address.** `url` is where that node's bot reaches this machine: `127.0.0.1` when the bot shares the machine's
+  network (a compose installation on Linux does), `host.docker.internal` under Docker Desktop. Such an address is
+  written into the registry by hand: a tool the bot is asked to add from the chat may not point at a private address.
+- **The bearer is required.** Without `FLEET_TOKEN` the server does not start: these tools ship installations, and a
+  loopback port can be reached by more than you think (Docker Desktop forwards it to every container).
+- **What a function runs.** `ship`, `where`, `deploy.sh <slug> status|logs` and `scripts/public-guard.sh`, in this
+  checkout, with the server's environment. So the server needs what `ship` needs: ssh to the boxes, `gh`, and for a
+  release a git credential that can push the tag. A command that is waited for gets 100 s.
+- **`ship` answers at once** and runs on; `progress` gives its lines and its exit status, kept in
+  `.fleet-ship.{json,log,exit}` in `infra/`. It is the same `ship` under the same lock: one started by hand meanwhile
+  makes the other end with the lock's message. Under systemd give the unit `KillMode=process`, or a restart of the
+  server ends a ship in progress. A ship whose process died without a status reads as running while another process
+  has its number (not after a restart of the machine): remove the three files then.
+- **What goes back** is text: colour codes and token-shaped strings taken out, the end kept when it is longer than
+  60 000 characters. It names your installations and carries their bots' log lines, so plug these tools only into a
+  project whose people may read that.
+- **`check_names`.** With `PUBLIC_GUARD_LIST=<file>` in the server's environment (your private list of real names, one
+  pattern per line, the list `scripts/public-guard.sh` reads) an agent checks a diff, a commit message or a pull
+  request's text before it becomes public. The answer has the numbers of the matching lines, never the names; without
+  the list, or with one it cannot read, the function says that nothing was checked.
+
 ## Day-2 commands
 
 All take the slug first: `npm run ops -- <slug> <command>` (no slug → the help and the slugs found).
@@ -153,7 +216,7 @@ All take the slug first: `npm run ops -- <slug> <command>` (no slug → the help
 | `import` | pull the box's runtime back into the ops checkout, show the drift |
 | `status` | the pin, `docker compose ps`, the last deploys |
 | `pinned` | the pinned version alone (`vX.Y.Z` or `sha-<commit>`); exit 1 when nothing is pinned |
-| `logs [-f]` | the bot's log (`docker compose logs bot`) |
+| `logs [-f] [--since 30m] [--tail 500]` | the bot's log (`docker compose logs bot`): its last 100 lines; with `--since` every line of that time, unless `--tail` says how many |
 | `restart` | `up -d --force-recreate` + the same wait (an edited `.env` or compose file takes effect) |
 | `start` / `stop` | `up -d` + wait / `docker compose stop` |
 | `ssh` | interactive shell on the box (deployer) |

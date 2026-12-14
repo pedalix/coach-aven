@@ -15,6 +15,11 @@ process. This is the control plane; the heavy work runs in the sandboxes. See `R
   `src/routinescli.ts`, `src/control.ts`).
 - `npm run ops -- <slug> <command>` — export/import/logs/status for ONE installation: the ops repo
   checked out at `infra/<slug>/` (`infra/README.md`). No default slug, on purpose.
+- `npm run fleet` — serve this checkout's `where`, `ship --plan`, `ship`, status, logs and the names guard as MCP
+  tools (OpenSpec `fleet-tools`: `src/fleet.ts` the functions, pure; `src/fleetcli.ts` the listener and the
+  processes), for a node to hold as its tools so that an agent in a sandbox ships and reads logs without an overlay
+  or a key: `/fleet/mcp` (what reads, canary ships) and `/release/mcp` (any ship; the node marks it risky). See
+  `infra/deploy/README.md` → *The same commands as tools*.
 - **Deploys go through `npm run ship -- <slug>…` only** (OpenSpec `ship-dispatcher`): sessions merge, `ship` moves
   installations in `STAGE` order (`deploy.env`) under one lock — the lowest stage gets the newest green `main`, a
   later stage what the stage below runs, a release stage is tagged by `ship` (the tag triggers CI: typecheck + test →

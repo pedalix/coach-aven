@@ -161,6 +161,27 @@ test('compose: IMAGE and SERVICE_NAME from the overlay name the image and the pr
   assert.match(out, /^        tag: acme-bot$/m);
 });
 
+test('logs: the last 100 lines as before; --since and --tail narrow it, and nothing else reaches the box (fleet-tools)', () => {
+  writeFileSync(`${OVERLAY}/deploy.env`, BASE);
+  const logs = (...args: string[]) => spawnSync('bash', [`${ROOT}infra/deploy/deploy.sh`, SLUG, 'logs-command', ...args], { encoding: 'utf8' });
+  const said = (...args: string[]) => logs(...args).stdout.trim();
+  const base = 'cd /var/www/coach-aven/compose && docker compose logs --no-log-prefix';
+  // Without an option the command is the one `logs` always ran.
+  assert.equal(said(), `${base} --tail=100 bot`);
+  assert.equal(said('-f'), `${base} --tail=100 -f bot`);
+  // A time alone means every line of that time; --tail says how many of them.
+  assert.equal(said('--since', '30m'), `${base} --tail=all --since=30m bot`);
+  assert.equal(said('--tail', '500'), `${base} --tail=500 bot`);
+  assert.equal(said('--since', '2h', '--tail', '50', '-f'), `${base} --tail=50 --since=2h -f bot`);
+  // The options end up in a remote shell's command line: anything that is not a duration or a number is refused here.
+  for (const bad of [['--since', '1 day'], ['--since', '5m; id'], ['--tail', '5; id'], ['--tail', 'all'], ['--since'], ['$(id)'], ['bot; id']]) {
+    const r = logs(...bad);
+    assert.equal(r.status, 1, bad.join(' '));
+    assert.equal(r.stdout.trim(), '', bad.join(' '));
+    assert.match(r.stderr, /logs (--since takes a duration|--tail takes a number|takes -f, --since <duration> and --tail <lines>)/);
+  }
+});
+
 test('the sandbox host deploy.sh reads is the bot\'s: the last non-empty SANDBOX_HOST; the retired name is not read', () => {
   writeFileSync(`${OVERLAY}/deploy.env`, BASE);
   const host = (env: string) => execFileSync('bash', [`${ROOT}infra/deploy/deploy.sh`, SLUG, 'sandbox-host'], { encoding: 'utf8', input: env }).trim();
