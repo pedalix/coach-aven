@@ -35,13 +35,13 @@ other nodes. The chat's gates and `messaging.accept` still decide who drives the
   signed in (`node`). Built already for changes of the configuration (`config-writes`).
 - A sign-in started at the command line and finished in a browser on another machine (`node`).
 
-**One operation, four ways in.** Agreed with the maintainer on 2026-12-14; no requirement is written for it yet.
+**One operation, four ways in.** Agreed with the maintainer on 2026-12-14; the first requirements are those of the node's picture (`node-page`, specs `node` and `web-chat-driver`).
 - An operation of the control plane is one function that returns data, not text. The command line, a chat command,
   a page and a tool only show or pass on what it returned. Today the rules and the configuration changes are built
-  so; the inventory, `aven status` and the `aven org` verbs are the command line's own, and read files.
-- A page *Node* in the web chat, over JSON routes behind the web chat's own sign-in: organisations, nodes,
-  projects, tools, rules, who reaches what. *Rejected:* a public HTTP API with a sign-in of its own, while the only
-  client is that page.
+  so, and since `node-page` the node's picture: its organisations, inventory and rules as one document. The command
+  line still reads files for `orch inventory` and `aven status`, and the `aven org` verbs are its own.
+- **Built in `node-page`:** the page *Node* in the web chat and `/api/node`, behind the web chat's own sign-in and
+  the node's check. *Rejected:* a public HTTP API with a sign-in of its own, while the only client is that page.
 - The same operations as tools of the node (`shared-tools`), each call decided by the check, a changing one marked
   risky. A project that plugs them in is an organisation's control plane as an agent.
 

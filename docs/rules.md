@@ -124,6 +124,10 @@ their name and e-mail (the identity provider's subject under `WEB_AUTH=oidc`, `l
 sign-in link). The commands exist only with `RULES=1`. `allow` takes
 `<who> <verb> <what> [for <n>m|<n>h | until <time>]`; `revoke` takes the rule without its end.
 
+In the web chat the rules of the whole node are also on the page *Node* (`/node`, and as JSON at `/api/node`), beside
+the node's organisations and projects: the rows `rules node` lists, behind the same `see` of the node
+([`web.md`](web.md#the-page-node)).
+
 **Who may.** Writing or revoking a rule changes the rule's thing. That is allowed to the node's operators, to a
 session's owner for the session, and to whom a `change` rule on the thing covers. The answer, a refusal included, is
 shown to the person who typed the command only.

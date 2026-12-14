@@ -461,7 +461,37 @@ function whenText(t: number, tz: string): string {
  * call; a revoked derived rule is listed as revoked, by whom and when, as long as its source still gives it.
  */
 export function formatRules(a: Ask, v: RulesView, f: Facts, direct: (tool: string, project: string | undefined) => boolean, tz: string): string {
-  type Section = 'on' | 'holds' | 'held' | 'for';
+  return listingText(listRules(a, v, f, direct), f, tz);
+}
+
+/** A rule as `rules` lists it. `direct`: on a tool the sandbox calls directly, so no call of it is checked. */
+export interface ListedRule {
+  rule: Rule;
+  direct: boolean;
+}
+/** A derived rule somebody revoked, while its source still gives it. */
+export interface ListedRevoke {
+  rule: RuleKey;
+  source: string;
+  by: string;
+  at: number;
+  direct: boolean;
+}
+/**
+ * What `rules <what>` answers, as data: `formatRules` above says which rules and why; `listingText` is its text, and
+ * a page draws the same rows. `owner` is set for a session only (ruletable's NO_SUCH_SESSION and UNKNOWN_OWNER included).
+ */
+export interface RulesListing {
+  on: Thing;
+  owner?: string;
+  /** Rules on the thing, on what holds it, on what it holds, and for the sessions in it: each in the table's order. */
+  reach: { on: ListedRule[]; holds: ListedRule[]; held: ListedRule[]; for: ListedRule[] };
+  revoked: ListedRevoke[];
+}
+
+/** Pure: the rows of `rules <what>` for an ask the check allowed (see `formatRules`). */
+export function listRules(a: Ask, v: RulesView, f: Facts, direct: (tool: string, project: string | undefined) => boolean): RulesListing {
+  type Section = keyof RulesListing['reach'];
   const on = a.on;
   const org = a.org ?? '';
   // In an organisation's name, nothing of another one: no rule that names it, as who or as its context, and none
@@ -479,24 +509,28 @@ export function formatRules(a: Ask, v: RulesView, f: Facts, direct: (tool: strin
   /** The section a rule is listed in, if it reaches the thing: by its thing, else by the sessions its who names. */
   const section = (r: RuleKey): Section | undefined =>
     !ownOrg(r) ? undefined : where(r.on) ?? ('from' in r.who && where(r.who.from) ? 'for' : undefined);
-  const notChecked = (r: RuleKey): string => (r.on.kind === 'tool' && direct(r.on.name, whoProject(r, f)) ? ' — not checked per call: the sandbox calls it directly' : '');
-  const line = (r: Rule): string =>
-    `• ${formatRule(r, f.now, tz)} — ${r.source ?? `allowed by ${r.by || 'nobody'}, ${whenText(r.since, tz)}`}${notChecked(r)}`;
+  const isDirect = (r: RuleKey): boolean => r.on.kind === 'tool' && direct(r.on.name, whoProject(r, f));
 
-  const groups: Record<Section, string[]> = { on: [], holds: [], held: [], for: [] };
+  const reach: RulesListing['reach'] = { on: [], holds: [], held: [], for: [] };
   for (const r of v.table) {
     const s = section(r);
-    if (s) groups[s].push(line(r));
+    if (s) reach[s].push({ rule: r, direct: isDirect(r) });
   }
-  const revoked: string[] = [];
+  const revoked: ListedRevoke[] = [];
   for (const x of v.revoked) {
     const d = v.derived.find((r) => same(r, x.rule, f));
-    if (d && section(x.rule)) {
-      revoked.push(`• ${formatRule(x.rule, f.now, tz)} — ${d.source}; revoked by ${x.by || 'nobody'}, ${whenText(x.at, tz)}${notChecked(x.rule)}`);
-    }
+    if (d && section(x.rule)) revoked.push({ rule: x.rule, source: d.source ?? '', by: x.by, at: x.at, direct: isDirect(x.rule) });
   }
+  return { on, ...(on.kind === 'session' ? { owner: f.owner(on) } : {}), reach, revoked };
+}
 
-  const owner = on.kind === 'session' ? f.owner(on) : undefined;
+/** Pure: a listing as the chat and the command line print it. */
+export function listingText(l: RulesListing, f: Facts, tz: string): string {
+  const { on, owner } = l;
+  const notChecked = (direct: boolean): string => (direct ? ' — not checked per call: the sandbox calls it directly' : '');
+  const line = ({ rule: r, direct }: ListedRule): string =>
+    `• ${formatRule(r, f.now, tz)} — ${r.source ?? `allowed by ${r.by || 'nobody'}, ${whenText(r.since, tz)}`}${notChecked(direct)}`;
+  const revoked = l.revoked.map((x) => `• ${formatRule(x.rule, f.now, tz)} — ${x.source}; revoked by ${x.by || 'nobody'}, ${whenText(x.at, tz)}${notChecked(x.direct)}`);
   const out = [
     `Rules that reach ${formatThing(on)}`,
     owner === undefined
@@ -512,11 +546,11 @@ export function formatRules(a: Ask, v: RulesView, f: Facts, direct: (tool: strin
   const put = (title: string, lines: string[]): void => {
     if (lines.length) out.push('', title, ...lines);
   };
-  put(`On ${formatThing(on)}:`, groups.on);
-  put('On what holds it:', groups.holds);
-  put('On what it holds:', groups.held);
-  put(on.kind === 'session' ? 'What this session may do:' : 'What the sessions in it may do:', groups.for);
+  put(`On ${formatThing(on)}:`, l.reach.on.map(line));
+  put('On what holds it:', l.reach.holds.map(line));
+  put('On what it holds:', l.reach.held.map(line));
+  put(on.kind === 'session' ? 'What this session may do:' : 'What the sessions in it may do:', l.reach.for.map(line));
   put('Revoked derived rules (they stay out until an `allow` writes one back):', revoked);
-  if (!Object.values(groups).some((g) => g.length)) out.push('', 'No rule in force reaches it.');
+  if (!Object.values(l.reach).some((g) => g.length)) out.push('', 'No rule in force reaches it.');
   return out.join('\n');
 }

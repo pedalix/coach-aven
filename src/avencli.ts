@@ -33,13 +33,13 @@ import { CHAT_DRIVERS, type ChatDriverName } from './chat/drivers.js';
 import { rulesEnv } from './config.js';
 import { NOT_RUNNING, request, type Answered } from './control.js';
 import { log as defaultLog } from './log.js';
-import { messagingEnv } from './messaging/config.js';
 import type { SocketFactory } from './messaging/hubclient.js';
 import { prepareNode, type Prepared } from './messaging/join.js';
-import { isMember, letGo, type NodeTable } from './messaging/nodes.js';
+import type { NodeTable } from './messaging/nodes.js';
+import { hubPart, organisationsPart } from './picture.js';
 import { codeOf } from './org/admission.js';
 import { hasProvider, providerFields, providerProblems, type OrgProvider } from './org/entry.js';
-import { loopback, MACHINE, NOTICE_BEFORE_MS, signIn, signInsOf, signOut, SIGNIN_PORT, type Redirect } from './org/node.js';
+import { loopback, MACHINE, signIn, signOut, SIGNIN_PORT, type Redirect } from './org/node.js';
 import { admit, admittedAsAnother, create, entryRows, join, leave, offered, orgKeyPath, orgsPath, orgStatus, remove, RULES_OFF, setProvider, uncreatable, type NodeDeps, type OrgDeps } from './org/orgs.js';
 import { installDir, statePath } from './paths.js';
 import type { Plane } from './plane.js';
@@ -318,44 +318,34 @@ function nodesOf(env: Env): NodeTable {
 async function status(d: AvenDeps): Promise<number> {
   const env = d.env;
   const dir = installDir(env);
-  let hub: string;
-  try {
-    const m = messagingEnv(env);
-    hub = m.hub ? `hub: ${m.installation} at ${m.hub.url}` : m.hubProblem ? `hub: none in use (${m.hubProblem})` : 'hub: none — this node is listed on no hub';
-  } catch (e) {
-    hub = `hub: none in use (${message(e)})`;
-  }
-  d.out(`${hub}\n`);
+  // The data is picture.ts': what the web chat's page *Node* draws too. Here it is printed.
+  const hub = hubPart(env);
+  d.out(`${hub.url ? `hub: ${hub.name} at ${hub.url}` : hub.problem ? `hub: none in use (${hub.problem})` : 'hub: none — this node is listed on no hub'}\n`);
   const me = itself(d);
   // Only a key that is written down: a machine without one draws a new key each time, whose code would name nobody.
   if (me.ok && !me.fresh) d.out(`code: ${codeOf(me.deps.me)}\n`);
-  const orgs = orgStatus({ dir, log: d.log });
+  const orgs = organisationsPart({ dir, log: d.log, nodes: nodesOf(env), at: Date.now() });
   if (!orgs.length) {
     d.out('This node holds no organisation.\n');
     return 0;
   }
-  const now = Date.now();
-  const nodes = letGo(nodesOf(env), orgs);
+  const contexts = me.ok && !me.fresh ? orgStatus({ dir, log: d.log }) : [];
   for (const c of orgs) {
-    const is = c.nodes ? 'this node keeps its key' : c.removed ? 'this node was removed' : 'another node keeps its key';
-    d.out(`${c.name}  ${c.id}\n  ${is}; admitted ${c.admission.at}; entry ${c.entry.number}\n`);
-    const another = me.ok && !me.fresh ? admittedAsAnother(c, me.deps.me) : undefined;
+    const is = c.key === 'here' ? 'this node keeps its key' : c.key === 'removed' ? 'this node was removed' : 'another node keeps its key';
+    d.out(`${c.name}  ${c.id}\n  ${is}; admitted ${c.admitted}; entry ${c.entry}\n`);
+    const ctx = contexts.find((x) => x.name === c.name);
+    const another = ctx && me.ok ? admittedAsAnother(ctx, me.deps.me) : undefined;
     if (another) d.out(`  ${another}\n`);
-    if (hasProvider(c.entry)) {
-      const signIns = signInsOf(c.name, { dir });
-      d.out(`  people sign in at ${c.entry.issuer}${signIns.length ? '' : '; nobody is signed in here'}\n`);
-      for (const s of signIns) {
-        const where = s.for === MACHINE ? 'on this machine' : `for ${s.for}`;
-        // An hour left means no renewal came (it is due at half the lifetime): ending, whether or not tries go on —
-        // what the operators are told then (organisation-membership: A node with no alert channel).
-        const state = s.once ? ', not renewed' : s.until - now <= NOTICE_BEFORE_MS ? ', ending' : s.renewing ? ', renewing' : '';
-        const end = s.until <= now ? `ended ${iso(s.until)}` : `until ${iso(s.until)}${state}`;
-        d.out(`  ${s.person}  ${where}  ${end}${s.ended ? ` (renewing ended: ${s.ended})` : ''}\n`);
+    if (c.provider !== undefined) {
+      d.out(`  people sign in at ${c.provider}${c.signIns.length ? '' : '; nobody is signed in here'}\n`);
+      for (const s of c.signIns) {
+        const where = s.machine ? 'on this machine' : `for ${s.for}`;
+        const end = s.state === 'ended' ? `ended ${s.until}` : `until ${s.until}${s.state === 'kept' ? '' : `, ${s.state}`}`;
+        d.out(`  ${s.person}  ${where}  ${end}${s.renewingEnded ? ` (renewing ended: ${s.renewingEnded})` : ''}\n`);
       }
     } else d.out('  names no identity provider: it has nodes and no people\n');
     for (const n of c.nodes ?? []) d.out(`  ${n.removed ? 'removed ' : 'admitted'}  ${n.name}  ${n.key}  ${n.at}\n`);
-    const met = Object.keys(nodes).filter((name) => isMember(nodes, name, c)).sort();
-    d.out(`  member nodes met: ${met.length ? met.join(', ') : 'none yet'}\n`);
+    d.out(`  member nodes met: ${c.met.length ? c.met.join(', ') : 'none yet'}\n`);
   }
   if (!rulesEnv(env.RULES)) d.out('RULES is off: the node counts none of these organisations until RULES=1; nothing is deleted.\n');
   return 0;

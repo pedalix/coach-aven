@@ -49,9 +49,11 @@ import type { NodeCode } from './org/admission.js';
 import type { OrgChat } from './org/chat.js';
 import { accountsOf, commandLineSigner, hubPage, MACHINE, machineUsers, renewSignIns, signIn, signInsOf, signOut, type HubPage } from './org/node.js';
 import { admittedAsAnother, readContexts, takeEntry, type Context } from './org/orgs.js';
-import { historyPath, installDir, installPath, settingPath } from './paths.js';
+import { historyPath, installDir, installPath, projectsConfigDefault, settingPath } from './paths.js';
 import { unjoined, type RegistryRef } from './projects.js';
-import type { RecordLog } from './record.js';
+import type { RecordLog, Via } from './record.js';
+import { inventoryOf } from './inventorycli.js';
+import { nodePicture } from './picture.js';
 import { personOf, rulesAtBoot, staysOf, type NodeSettings, type RuleJournal, type Surface } from './ruletable.js';
 import { secretValue } from './secrets.js';
 import type { Store } from './state.js';
@@ -122,6 +124,11 @@ export interface Plane {
   people: OrgChat;
   /** A sign-in's answer the hub handed over (`signin` frame): to the one that waits for its state, if any does. */
   signInAnswer(answer: SignInAnswer): void;
+  /**
+   * The node's picture (src/picture.ts) for a person, as the node's rules name them: their `see` of the node is asked
+   * of the authority first, and a refusal says who may. From the registry and the state the bot runs on.
+   */
+  picture(person: string, via: Via): ReturnType<typeof nodePicture>;
   /** Read `orgs.json` again: at `/aven reload`, and when the command line or the web chat says it changed. */
   reload(): Promise<void>;
   /** The command line asks the running bot (`control/`): the part that owns the request's `op` answers it. Naming an `op` twice is a mistake of the composition. */
@@ -458,6 +465,23 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
     signInAnswer(answer) {
       // One that nothing waits for is dropped: answered already, ten minutes old, or not this node's at all.
       if (!page?.deliver(answer)) log.info('organisations: an answer of the hub\'s sign-in page waited for no sign-in here: dropped');
+    },
+    picture(person, via) {
+      const path = cfg.projectsConfigPath ?? settingPath(env.PROJECTS_CONFIG_PATH, env) ?? projectsConfigDefault(env);
+      return nodePicture({ id: randomUUID(), from: node, person, speaker: person }, via, {
+        node, authority: decided, env, dir, clock,
+        nodes: () => store.linkNodes(),
+        inventory: (now) => {
+          // No registry file to compare with (a registry that was never on disk): the document then has no config part.
+          let fingerprint: string | undefined;
+          try {
+            fingerprint = configFingerprint(path);
+          } catch {
+            fingerprint = undefined;
+          }
+          return inventoryOf({ reg: reg.current, state: store, path, ...(fingerprint !== undefined ? { fingerprint } : {}), orgs: contexts }, env, now);
+        },
+      });
     },
     async reload() {
       reload();

@@ -114,7 +114,10 @@ building; a part that is built leaves this change with its requirements.
 
 ## 5. One operation, four ways in
 
-- [ ] 5.1 The requirements: an operation returns data; what each way in adds. With the maintainer, before code
-- [ ] 5.2 The inventory, `aven status` and the `aven org` verbs as functions the running bot answers too
-- [ ] 5.3 The page *Node* in the web chat and its JSON routes
+- [x] 5.1 The requirements: an operation returns data; what each way in adds. Written for the node's picture in
+  `node-page` (specs `node`, `web-chat-driver`), 2026-12-14
+- [ ] 5.2 The `aven org` verbs as functions the running bot answers too; `orch inventory` and `aven status` asking the
+  running bot where one runs. (`node-page` made the inventory, the organisations and the rules functions that return
+  data, which the running bot answers as the node's picture; the command line still reads files.)
+- [x] 5.3 The page *Node* in the web chat and its JSON route (`node-page`)
 - [ ] 5.4 The operations as tools of the node, the changing ones risky

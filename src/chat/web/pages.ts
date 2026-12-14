@@ -243,7 +243,7 @@ function groupedNav(shell: Shell, orgs: OrgNav, user: string): Html {
 export function layout(shell: Shell, content: Html): string {
   const v = shell.viewer;
   const nav = v
-    ? h`<nav class="side"><a class="brand" href="/">CoachAven</a>${shell.orgs?.held.length ? groupedNav(shell, shell.orgs, v.user) : plainNav(shell, v.user)}${shell.orgs?.add ? h`<button type="button" class="btn small add-org" data-org="add">Add organisation</button>` : ''}</nav>`
+    ? h`<nav class="side"><a class="brand" href="/">CoachAven</a>${shell.orgs?.held.length ? groupedNav(shell, shell.orgs, v.user) : plainNav(shell, v.user)}${shell.orgs?.add ? h`<a class="btn small node-link" href="/node">Node</a><button type="button" class="btn small add-org" data-org="add">Add organisation</button>` : ''}</nav>`
     : raw('');
   const head = v
     ? h`<header class="top"><button type="button" class="btn small" id="notify" title="Browser notifications for answers while this tab is in the background">🔔 Notify</button><span class="viewer">${v.name ?? v.user}</span><form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="${v.csrf}"><button type="submit" class="btn small">Sign out</button></form></header>`

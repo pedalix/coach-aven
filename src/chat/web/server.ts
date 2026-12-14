@@ -31,7 +31,9 @@ import { newId, parseConv, privateConv, roomConv, userIdOf } from './keys.js';
 import { attachmentDisposition, findUpload, mimeOf, storeUpload, toRef } from './files.js';
 import { MAX_FILES, isSupported } from '../../attachments.js';
 import { renderHomeView, renderOrgDialog } from './webviews.js';
-import { Html, h } from './webformat.js';
+import { Html, h, markdownToHtml } from './webformat.js';
+import { nodePage, nodeRefusedPage } from './nodepage.js';
+import type { NodePicture } from '../../picture.js';
 import { bodyAt, deniedPage, farPlace, homePage, layout, linkLoginPage, loginPage, messageHtml, ownPrivate, ownRoom, privatePage, roomPage, signedOutPage, signingOutPage, threadCardHtml, threadPage, type Place, type Shell, type Viewer } from './pages.js';
 import { LOGIN_COOKIE, LOGIN_MAX_AGE_MS, SESSION_COOKIE, SESSION_MAX_AGE_MS, checkCsrf, cookieHeader, csrfToken, isAllowed, open, openSession, parseCookies, seal, sealSession, type Oidc, type Session } from './auth.js';
 import { pkce } from '../../oidc.js';
@@ -61,6 +63,8 @@ export interface WebServerDeps {
   orgs?: OrgWeb;
   /** Other nodes' projects in the organisations (OpenSpec node-chat), and the person of a session as this node's rules name them; with `RULES=1` only. */
   far?: FarRooms & { person(user: string): string };
+  /** The node's picture for a session's user (src/picture.ts): the page *Node* and `/api/node`; with `RULES=1` only. */
+  node?: { picture(user: string): { ok: true; picture: NodePicture } | { ok: false; why: string } };
   /** Where uploads live (`<data dir>/web`, the history's root); files.ts lays them out per conversation. */
   filesRoot: string;
 }
@@ -257,7 +261,7 @@ export function createWebServer(deps: WebServerDeps): WebServer {
   });
 
   // ── the session gate ────────────────────────────────────────────────────────────────────────────
-  const isApi = (req: Request) => req.path === '/stream' || req.path.startsWith('/post') || req.path === '/action' || req.path === '/dialog' || req.path === '/logout';
+  const isApi = (req: Request) => req.path.startsWith('/api/') || req.path === '/stream' || req.path.startsWith('/post') || req.path === '/action' || req.path === '/dialog' || req.path === '/logout';
   // A session is revoked by a later sign-out of its person (every copy of the cookie, not only this browser's), and
   // the allow-list is checked on every request, so taking someone off it takes effect without waiting for the
   // cookie to expire (the security review of 2026-10-30).
@@ -356,6 +360,21 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     );
     page(req, res, { title: 'Home' }, homePage(home));
   });
+
+  // The node's picture (OpenSpec node-page): one operation, drawn as a page and handed over as JSON. Who may have it
+  // is the node's check (`see` on the node), asked at each reading; a refusal says why and who changes it.
+  if (deps.node) {
+    const picture = deps.node.picture;
+    app.get('/api/node', (req: Req, res) => {
+      const r = picture(req.session!.user);
+      res.status(r.ok ? 200 : 403).json(r.ok ? r.picture : { error: r.why });
+    });
+    app.get('/node', (req: Req, res) => {
+      const r = picture(req.session!.user);
+      if (!r.ok) return void page(req, res, { title: 'Node' }, nodeRefusedPage(markdownToHtml(r.why)), 403);
+      page(req, res, { title: `Node ${r.picture.node}` }, nodePage(r.picture));
+    });
+  }
 
   /** A room's threads as this viewer may see them, newest activity first. */
   const threadsOf = (conv: Conversation, viewer: string) => {

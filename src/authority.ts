@@ -51,8 +51,8 @@ import {
   LONGEST_GRANT_MS, type Ask, type Facts, type Rule, type RuleText, type SignIn, type Thing, type Verdict,
 } from './rules.js';
 import {
-  NO_SUCH_SESSION, UNKNOWN_OWNER, calledDirectly, derive, fold, formatRules, isOwnerPerson, nodeOperator, pluggedInto, staysOf, whoProject,
-  type JournalLine, type NodeSettings, type RuleJournal, type RuleState,
+  NO_SUCH_SESSION, UNKNOWN_OWNER, calledDirectly, derive, fold, isOwnerPerson, listRules, listingText, nodeOperator, pluggedInto, staysOf, whoProject,
+  type JournalLine, type NodeSettings, type RuleJournal, type RuleState, type RulesListing,
 } from './ruletable.js';
 import type { ChatRecord, RoutineRecord, Store } from './state.js';
 import { splitTeam } from './teamkeys.js';
@@ -149,7 +149,9 @@ export interface Authority {
    * plugging a tool in lets nobody call it. Nobody asked, so no record line is written.
    */
   projectCalls(project: string, tool: string): boolean;
-  /** `rules <what>`: a `see` ask on the thing, and the listing when it is allowed. */
+  /** `rules <what>` as data: a `see` ask on the thing (one record line), and the listing when it is allowed, with the facts it was read at. */
+  rules(what: Thing, asker: Asker, via: Via): { ok: true; listing: RulesListing; facts: Facts } | { ok: false; why: string };
+  /** The same ask, answered as the text the chat and the command line print. */
   rulesText(what: Thing, asker: Asker, via: Via): { ok: true; text: string } | { ok: false; why: string };
   /**
    * The check alone, with no record line: for a caller that acts on what it lets through and then writes the ask's
@@ -352,7 +354,7 @@ export function createAuthority(deps: AuthorityDeps): Authority {
     };
   }
 
-  return {
+  const api: Authority = {
     facts: (now) => factsIn(deps.registry(), now),
     table: (now) => snapshot(now).rules,
 
@@ -465,7 +467,7 @@ export function createAuthority(deps: AuthorityDeps): Authority {
       return { ok: true, ask, org: thingOrg({ kind: 'session', name: c.session }, f) };
     },
 
-    rulesText(what, asker, via) {
+    rules(what, asker, via) {
       const now = clock();
       const { reg, f, derived, rules } = snapshot(now);
       const ask = heard({ ...asker, act: 'see', on: what }, via, f);
@@ -473,7 +475,12 @@ export function createAuthority(deps: AuthorityDeps): Authority {
       write(ask, v, via, now);
       if (!v.ok) return { ok: false, why: `you may not see \`${formatThing(what)}\`` };
       const view = { table: rules, derived, revoked: fold(journal.read(), f, staysOf(settings)).revoked };
-      return { ok: true, text: formatRules(ask, view, f, (t, p) => calledDirectly(reg, t, p), tz) };
+      return { ok: true, listing: listRules(ask, view, f, (t, p) => calledDirectly(reg, t, p)), facts: f };
+    },
+    rulesText(what, asker, via) {
+      const r = api.rules(what, asker, via);
+      return r.ok ? { ok: true, text: listingText(r.listing, r.facts, tz) } : r;
     },
   };
+  return api;
 }
