@@ -4,7 +4,7 @@
 directory says the same thing a third time, in a form a machine can check: a state machine in
 [Quint](https://quint-lang.org), with the people who would attack it built in.
 
-It exists so that the changes that specify the target (`openspec/changes/organisation-membership`,
+It exists so that the changes that specify the target (`organisation-membership`,
 `session-authority`, `node-login`, `shared-tools`, `chat-write-path`, `shared-sessions`, and
 `agent-inventory` for what `see` shows) are written against one skeleton, and so that a
 contradiction shows up here, in minutes, instead of in the code.

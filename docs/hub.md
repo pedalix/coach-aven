@@ -203,7 +203,7 @@ off, a last line says that the node counts none of these organisations; nothing 
 
 ## Organisations at the hub
 
-An organisation is a key (OpenSpec `organisation-membership`, `node-login`). The hub helps its nodes find each other.
+An organisation is a key (OpenSpec `organisation`, `node`). The hub helps its nodes find each other.
 It decides nothing about them and holds nothing about an organisation but its id and the nodes listed under it. Who is a
 member is proved between the nodes, with admissions the hub never sees.
 
@@ -239,7 +239,7 @@ member is proved between the nodes, with admissions the hub never sees.
 ## The link between member nodes
 
 Nodes that hold one organisation ask each other through the hub without pinning each other: the link (OpenSpec
-`node-login`). It needs `RULES=1`, the organisation joined (`aven org join`) and a hub (`HUB_URL`). A node that holds no
+`node`). It needs `RULES=1`, the organisation joined (`aven org join`) and a hub (`HUB_URL`). A node that holds no
 organisation sends and hears exactly what it did before.
 
 **Member nodes.** For a node, another node is a member node of an organisation when it showed an admission that verifies

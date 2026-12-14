@@ -214,7 +214,7 @@ builds, the prompt paragraph) stays as for a mounted project.
 ## Inventory (`orch inventory`)
 
 What each project's agent can reach and who can reach it, read from the installation directory's files and the
-environment — whether or not a bot runs (OpenSpec `agent-inventory`; the document `src/inventory.ts`, the command
+environment — whether or not a bot runs (OpenSpec `inventory`; the document `src/inventory.ts`, the command
 `src/inventorycli.ts`). It writes nothing, opens no connection and prints no secret value.
 
 - `orch inventory` — the table: per project, in the registry's order, its repositories and git flow, the sandbox
@@ -893,7 +893,7 @@ chat's Home page takes the same view as `/home` (`homeView` in `src/chat/core/in
 
 ## Rules (`RULES`)
 
-Off by default. OpenSpec `session-authority`; the kernel is `src/rules.ts`, the table and its journal
+Off by default. OpenSpec `rules`; the kernel is `src/rules.ts`, the table and its journal
 `src/ruletable.ts`, the record `src/record.ts` (all pure or file-local, tested). With `RULES` unset nothing below is
 read, written or created, and every gate answers as it does today.
 
@@ -954,7 +954,7 @@ operator: [`rules.md`](rules.md). Who may drive the agent is still answered by t
 
 A node joins an organisation so that the organisation's nodes and people count here: a rule can name them
 (`nodes:bluefin`, `bluefin:group:staff`; [`rules.md`](rules.md#who)) and a project can belong to it. OpenSpec
-`organisation-membership`; the parts are `src/org/` and `src/avencli.ts`. It needs `RULES=1`; with the rules off the
+`organisation`; the parts are `src/org/` and `src/avencli.ts`. It needs `RULES=1`; with the rules off the
 node counts none of the organisations it holds, and deletes nothing.
 
 **An organisation is a key.** It is made on one node and kept there alone, in `org-keys/<organisation>.json`; its
@@ -1082,7 +1082,7 @@ Google is not among them: its ID token carries no groups, and it wants a client 
 
 ## Changes from the chat (`CONFIG_WRITES`)
 
-Off by default. OpenSpec `chat-write-path`: the edits are `src/changes.ts` (pure), the store and its history
+Off by default. OpenSpec `config-writes`: the edits are `src/changes.ts` (pure), the store and its history
 `src/confighistory.ts`, the one function every way in calls `src/changeconfig.ts`, the command line
 `src/changescli.ts` and `src/secretscli.ts` (all tested). The node changes its own `projects.config.json` when somebody
 asks: a tool plugged into a project or taken out, a project's last change undone, a new tool defined together with

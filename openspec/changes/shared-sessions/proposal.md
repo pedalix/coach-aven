@@ -1,3 +1,7 @@
+> **2026-12-14.** Written before `node-chat`. Its journal, position and waiting read (`src/chat/journal.ts`,
+> `openspec/specs/node-chat`) are what this change designs as `src/conversation.ts`: before it is built, the design
+> and the tasks are to be laid over that journal. The requirements stand.
+
 # Proposal
 
 ## Why
