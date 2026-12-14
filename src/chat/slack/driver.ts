@@ -42,6 +42,7 @@ import {
   proposalText,
   markedFileBlocks,
 } from './blocks.js';
+import { ticketLabel } from '../../trackers/tracker.js';
 import { fallbackText, mdToMrkdwn } from '../../format.js';
 import { log } from '../../log.js';
 
@@ -83,10 +84,10 @@ export function renderMessageView(v: MessageView): { text: string; blocks?: any[
         blocks: autofixNotifyBlocks(v.watch, v.notes),
       };
     case 'ticketHeader':
-      return { text: `:ticket: <${v.url}|${v.ticket.id}> — ${v.ticket.summary}${v.extras ? `  ·  ${v.extras}` : ''}` };
+      return { text: `:ticket: <${v.url}|${ticketLabel(v.ticket)}> — ${v.ticket.summary}${v.extras ? `  ·  ${v.extras}` : ''}` };
     case 'ticketCard':
       return {
-        text: `${v.ticket.id}: ${v.ticket.summary}`,
+        text: `${ticketLabel(v.ticket)}: ${v.ticket.summary}`,
         blocks: ticketCardBlocks(v.ticket, v.url, v.attachmentNames, v.flaggedBy),
       };
     case 'question':

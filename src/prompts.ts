@@ -135,6 +135,7 @@ export function investigationPrompt(
       `Your job:`,
       `- Check the cause YOURSELF, in this project's code and (where available) its errors, logs and metrics. The description may already name a cause or a fix, written by a person or by another agent: treat it as a claim to verify, not as a finding.`,
       `- If ${tracker} tools are available, look for related tasks — especially completed ones — before concluding, and link any that matter.`,
+      `- Before you write, go through what you are about to call unconfirmed. If one of your tools can settle it (an error's other events or its tags, a count, a search for related tasks), run it now. "I did not check" is not a gap in the data: only what your tools cannot show may stay open.`,
       `- FACTS ONLY: every claim must be backed by something you actually saw — a code path you read, a log line, an error, a metric. Never present a hypothesis as a finding; when the evidence is missing, say plainly that you don't know and name exactly what would settle it.`,
       `- Post ONE concise writeup, ${writeupLang}. Your reader is a DEVELOPER of this project. Shape it EXACTLY like this:`,
       `  1. *Verdict* — 1–3 sentences: what breaks, for whom, the cause, and whether the task describes it correctly.`,
