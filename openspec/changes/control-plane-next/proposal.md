@@ -52,4 +52,6 @@ other nodes. The chat's gates and `messaging.accept` still decide who drives the
 - Requirements and scenarios whose statement was written on 2026-12-14, not moved: in `inventory` *Who can reach a
   project is read from the rules*; in `rules` the three requirements (their scenarios *A node's operator and
   somebody's session* and *A message is an ask* are moved); in `node` *A sign-in's code reaches the waiting command
-  through the bot* (its scenario is moved); in `shared-tools` the requirement's statement.
+  through the bot* (its scenario is moved); in `shared-tools` the requirement's statement. In `node`, the scenario
+  *The organisation's operators see, and change nothing* is moved from `rules` under *The picture across the
+  organisation*.
