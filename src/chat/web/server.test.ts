@@ -805,7 +805,7 @@ test('Scenarios: The page and the JSON are one picture; Somebody the check refus
     assert.equal(refused.status, 403);
     const text = await refused.text();
     assert.match(text, /you may not see <code>node<\/code>.*<code>allow &lt;who&gt; see node<\/code>/s, 'why, and the command that changes it');
-    assert.doesNotMatch(text, /bluefin|tracker/, 'nothing of the picture');
+    assert.doesNotMatch(/<main id="main">.*<\/main>/s.exec(text)![0], /bluefin|tracker|shop|web:sam/, 'nothing of the picture: the navigation is every page\'s');
     assert.deepEqual(asked, ['owen', 'owen', 'sam', 'sam'], 'asked at every reading');
     assert.equal((await fetch(`${at}/api/node`)).status, 401, 'not signed in: JSON, no redirect');
   } finally {

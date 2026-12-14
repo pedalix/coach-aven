@@ -329,8 +329,8 @@ answer 403 with the check's sentence and nothing of the picture.
 #### Scenario: Somebody the check refuses
 
 - **WHEN** Sam, whom no rule lets see the node, opens `/node`
-- **THEN** the answer is 403, says he may not see the node and names `allow <who> see node`, and names no
-  organisation and no project
+- **THEN** the answer is 403, says he may not see the node and names `allow <who> see node`, and shows nothing
+  of the picture: only the navigation every page of his has
 
 #### Scenario: Rules are off
 

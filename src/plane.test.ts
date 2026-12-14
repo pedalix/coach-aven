@@ -434,6 +434,7 @@ test("Scenarios: An operator reads the picture; Somebody else is refused; A rule
     assert.equal(pic.node, 'server');
     assert.deepEqual(pic.organisations.map((o) => [o.name, o.key, o.provider]), [['bluefin', 'elsewhere', 'https://id.bluefin.example']]);
     assert.deepEqual(pic.inventory.projects.map((p) => p.slug), ['caldora', 'harborsite', 'ops'], 'the registry the bot runs on');
+    assert.equal(pic.inventory.config?.status, 'unknown', 'the bot recorded no load here: never good news, and the picture still comes');
     assert.ok(pic.rules.some((r) => r.who === 'web:*' && r.may === 'see' && r.on === 'project:caldora' && r.source !== undefined), 'a derived rule, with what it is derived from');
     assert.equal(lines().length, before + 1, 'one reading, one line');
     assert.deepEqual(lines().slice(before, before + 1).map((l) => [l.person, l.act, l.on, l.answer, l.by]), [['web:mira', 'see', 'node', 'done', 'owner']]);
@@ -449,11 +450,11 @@ test("Scenarios: An operator reads the picture; Somebody else is refused; A rule
     const reloaded = plane.picture('web:mira', 'chat');
     assert.ok(reloaded.ok && reloaded.picture.inventory.projects.some((p) => p.slug === 'booking'), 'no restart');
 
+    const count = lines().length;
     const sam = plane.picture('web:sam', 'chat');
     assert.ok(!sam.ok);
     assert.match(sam.why, /you may not see `node`.*operators see it.*`allow <who> see node`/);
-    assert.equal('picture' in sam, false, 'nothing of the picture for a refused asker');
-    assert.deepEqual(lines().slice(-1).map((l) => [l.person, l.answer]), [['web:sam', 'refused']]);
+    assert.deepEqual(lines().slice(count).map((l) => [l.person, l.act, l.on, l.answer]), [['web:sam', 'see', 'node', 'refused']], 'one line for the refusal too');
 
     const rule = parseRule('web:sam see node', Date.parse('2031-03-02T10:00:00Z'), 'UTC');
     assert.ok(!('error' in rule));
