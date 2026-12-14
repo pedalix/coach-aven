@@ -11,7 +11,7 @@ import { renderMessageView, slackDriver } from './driver.js';
 import { autofixNotifyBlocks, shortRepo, ticketCardBlocks } from './blocks.js';
 import { CARDS } from '../../fixtures/chat/proposal/cases.js';
 import type { PrWatch } from '../../state.js';
-import type { YouTrackIssue } from '../../youtrack.js';
+import type { Ticket } from '../../trackers/tracker.js';
 
 let api: RecordingApi;
 let d: ReturnType<typeof slackDriver>;
@@ -35,11 +35,12 @@ async function newPayload(run: () => Promise<unknown>): Promise<unknown> {
 }
 
 const watch = { repo: 'Org/alpha', number: 7, slug: 'alpha', channel: 'C1', createdBy: 'U1', createdAt: '2026-10-15T00:00:00.000Z' } as PrWatch;
-const ticket: YouTrackIssue = {
+const ticket: Ticket = {
   id: 'SUP-12',
   summary: 'Checkout fails on Safari',
   description: 'Steps: open checkout, pay.',
-  projectShortName: 'SUP',
+  url: 'https://yt.example/issue/SUP-1',
+  projects: ['SUP'],
   tags: ['aven'],
   createdAt: '2026-10-13T09:00:00.000Z',
   reporter: 'ann',

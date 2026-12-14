@@ -70,6 +70,17 @@ test('investigationPrompt: the ticket language is the default reader language', 
   assert.doesNotMatch(p, /flagged for AI review by/); // unknown tagger → no attribution
 });
 
+test('investigationPrompt: developers get evidence and a fix, not words for a customer', () => {
+  const p = investigationPrompt({ ...ticket, url: 'https://tracker.example/1' }, '', { tracker: 'Asana', audience: 'developers' });
+  assert.match(p, /This Asana task was flagged for you/);
+  assert.match(p, /Do NOT modify code, create branches, commit, or open PRs/);
+  assert.match(p, /treat it as a claim to verify/);
+  assert.match(p, /the file and line/);
+  assert.match(p, /Do not comment on the task on your own/);
+  assert.match(p, /https:\/\/tracker\.example\/1/);
+  assert.doesNotMatch(p, /SUPPORT AGENT|YouTrack|no file paths/);
+});
+
 test("investigationPrompt: an englishTaggers flag overrides the ticket's language, both places", () => {
   const p = investigationPrompt(ticket, '<@U1>', { flaggedBy: 'Owen', replyLanguage: 'English' });
   assert.match(p, /flagged for AI review by Owen/);

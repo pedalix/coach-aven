@@ -9,7 +9,7 @@ import { operatorControls, type OperatorPart, type OperatorProject } from '../..
 import { MARKED_EVENT } from '../driver.js';
 import type { ProjectConfig, ProjectsRegistry } from '../../projects.js';
 import type { AskQuestion } from '../../claudeSession.js';
-import type { YouTrackIssue, YouTrackComment } from '../../youtrack.js';
+import { ticketLabel, type Ticket, type TicketComment } from '../../trackers/tracker.js';
 import { prUrls, mdToMrkdwn, fmtElapsed } from '../../format.js';
 import { trailView } from '../../steps.js';
 import { BAD_REASONS, type Tally } from '../../feedback.js';
@@ -541,14 +541,14 @@ export function questionBlocks(
   return blocks;
 }
 
-// ── YouTrack ticket card ────────────────────────────────────────────────────
+// ── ticket card ────────────────────────────────────────────────────
 // First reply in an investigation thread: the ticket itself — description excerpt, fields,
-// linked issues, attached files — so nobody has to open YouTrack to see what the thread is
+// linked issues, attached files — so nobody has to open the tracker to see what the thread is
 // about. Longer descriptions are cut with a link to the full ticket.
 const TICKET_EXCERPT = 600;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack block union
 export function ticketCardBlocks(
-  t: YouTrackIssue,
+  t: Ticket,
   ticketUrl: string,
   attachmentNames: string[],
   // Who applied the trigger tag, when we could read it — transparency about what started this
@@ -617,23 +617,23 @@ const modalShell = (title: string, blocks: any[]): any => ({
 // are dropped first (the newest carry the state of the conversation).
 
 // Placeholder shown immediately on click: `trigger_id` expires in 3 seconds, so we open
-// first and swap the content in via views.update once YouTrack answers.
+// first and swap the content in via views.update once the tracker answers.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack view union
 export function ticketLoadingView(id: string): any {
   return modalShell(id, [{ type: 'section', text: { type: 'mrkdwn', text: '⏳ Loading the ticket…' } }]);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack view union
-export function ticketUnavailableView(id: string, ticketUrl: string): any {
+export function ticketUnavailableView(id: string, ticketUrl?: string): any {
   return modalShell(id, [
-    { type: 'section', text: { type: 'mrkdwn', text: `⚠️ Couldn't load *${id}* from YouTrack right now — <${ticketUrl}|open it there>.` } },
+    { type: 'section', text: { type: 'mrkdwn', text: `⚠️ Couldn't load *${id}* right now${ticketUrl ? ` — <${ticketUrl}|open it in the tracker>` : ''}.` } },
   ]);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack view union
-export function ticketModalView(t: YouTrackIssue, ticketUrl: string, comments: YouTrackComment[], attachmentNames: string[]): any {
+export function ticketModalView(t: Ticket, ticketUrl: string, comments: TicketComment[], attachmentNames: string[]): any {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const blocks: any[] = [{ type: 'section', text: { type: 'mrkdwn', text: `*<${ticketUrl}|${t.id}> — ${t.summary}*`.slice(0, MODAL_TEXT) } }];
+  const blocks: any[] = [{ type: 'section', text: { type: 'mrkdwn', text: `*<${ticketUrl}|${ticketLabel(t)}> — ${t.summary}*`.slice(0, MODAL_TEXT) } }];
   const meta = [
     t.reporter ? `👤 ${t.reporter}` : '',
     t.createdAt ? `created ${t.createdAt.slice(0, 10)}` : '',
@@ -645,18 +645,18 @@ export function ticketModalView(t: YouTrackIssue, ticketUrl: string, comments: Y
   blocks.push({ type: 'divider' });
 
   // Full description — chunked, but still bounded (a pathological ticket shouldn't eat the
-  // whole comment budget). Past 3 chunks we hand over to YouTrack itself.
+  // whole comment budget). Past 3 chunks we hand over to the tracker itself.
   const desc = mdToMrkdwn(t.description.trim()) || '_(no description)_';
   const descChunks = chunkText(desc, MODAL_TEXT);
   for (const c of descChunks.slice(0, 3)) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: c } });
-  if (descChunks.length > 3) blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `… <${ticketUrl}|description continues in YouTrack>` }] });
+  if (descChunks.length > 3) blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `… <${ticketUrl}|description continues in the ticket>` }] });
 
   const links = t.links
     .map((l) => `🔗 ${l.type} *${l.id}* — ${l.summary}${l.resolved ? ' _(resolved)_' : ''}`)
     .join('\n');
   if (links) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: links.slice(0, MODAL_TEXT) } });
   // File names only — we deliberately don't mirror the bytes into Slack (the agent gets
-  // them in its sandbox; humans have the YouTrack link).
+  // them in its sandbox; humans have the ticket's link).
   if (attachmentNames.length) blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `📎 ${attachmentNames.join(', ')}`.slice(0, MODAL_TEXT) }] });
 
   if (comments.length) {
@@ -676,7 +676,7 @@ export function ticketModalView(t: YouTrackIssue, ticketUrl: string, comments: Y
       );
     }
   }
-  return modalShell(t.id, blocks);
+  return modalShell(ticketLabel(t), blocks);
 }
 
 // ── Trail modal ─────────────────────────────────────────────────────────────
@@ -949,7 +949,7 @@ export function homeBullets(opts: { messaging?: boolean; outboundFiles?: boolean
     "• *Long tasks* — if a task runs long I won't cut it off: past ~15 minutes the working message stops ticking and turns into a *🌙 Working in the background* card (*🧭 Show steps* still live, *✖ Cancel* still stops me), and the answer arrives as a *new message* in the thread when it's done.",
     `• *Review a PR* — \`${CMD} review <PR url or #number> [low|med|high]\` posts a read-only review here (works in DMs too). \`${CMD} review auto on|off [effort]\` reviews new PRs automatically _(managed from the project's owner workspace)_.`,
     `• *Watch a PR* — \`${CMD} autofix <PR>\` pings here on CI failures / new reviews with a *Fix* button (\`${CMD} autofix off <PR>\` / \`list\`).`,
-    '• *Auto-investigate support tickets* — tag a YouTrack ticket with the agreed label and I open a thread in the matching project channel: the ticket card (description, priority, links, files — *🔍 Full ticket* pops up the whole thing, comments included) followed by a read-only investigation, then I ping the owners. Reply in that thread to dig deeper (I keep the context) or ask me there to implement the fix and open a pull request, or hit *📝 Report to YouTrack* to post an internal comment back to the ticket — a pop-up takes your instructions (a one-liner is fine; fixed delivery rules are always appended), then the draft comes back for review/edit before posting (or tick _post immediately_ to send the answer word-for-word) (pilot; only for projects with a YouTrack mapping above). The card shows *who* flagged the ticket, and the writeup follows the ticket\'s own language so support can relay it — except when one of the team\'s own accounts applies the tag, which gets you the answer in English.',
+    '• *Auto-investigate tickets* — tag a YouTrack ticket or an Asana task with the agreed tag and I open a thread in the matching project channel: the ticket card (description, priority, links, files — *🔍 Full ticket* pops up the whole thing, comments included) followed by a read-only investigation, then I ping the owners. Reply in that thread to dig deeper (I keep the context) or ask me there to implement the fix and open a pull request, or hit *📝 Report to YouTrack* to post an internal comment back to the ticket — a pop-up takes your instructions (a one-liner is fine; fixed delivery rules are always appended), then the draft comes back for review/edit before posting (or tick _post immediately_ to send the answer word-for-word) (pilot; only for projects with a YouTrack mapping above). The card shows *who* flagged the ticket, and the writeup follows the ticket\'s own language so support can relay it — except when one of the team\'s own accounts applies the tag, which gets you the answer in English.',
     `• *What's here* — \`${CMD} access\` shows this channel's repos + tools.`,
     `• *Inspect my context* — \`${CMD} memory\` shows what I've learned, with a button per topic to drill in (\`${CMD} memory <topic>\` also works, \`${CMD} memory live\` reads the sandbox now, \`${CMD} memory log\` shows snapshot history); \`${CMD} prompt\` shows my system prompt.`,
     `• *Memory upkeep* — automatic, nothing to switch on: at night I tidy a project's memory when my own check finds problems in it (records without a kind or status, duplicates for one ticket, personal data).`,
@@ -1016,9 +1016,10 @@ export function homeBlocks(projects: ProjectConfig[], prefix: string, opts: { me
     const channel = p.slackChannel ? '_(custom channel)_' : `#${prefix}${p.slug}`;
     const repos = p.repos.map((r) => `\`${shortRepo(r)}\``).join(', ');
     const yt = p.youtrackProjects?.length ? `\n   YouTrack: ${p.youtrackProjects.map((x) => `\`${x}\``).join(', ')}` : '';
+    const asana = p.asanaProjects?.length ? `\n   Asana: ${plural(p.asanaProjects.length, 'board')}` : '';
     blocks.push({
       type: 'section',
-      text: { type: 'mrkdwn', text: `• *${p.slug}* — ${channel}\n   ${plural(p.repos.length, 'repo')}: ${repos}${yt}` },
+      text: { type: 'mrkdwn', text: `• *${p.slug}* — ${channel}\n   ${plural(p.repos.length, 'repo')}: ${repos}${yt}${asana}` },
     });
   }
   // One bullet per line; packSections() lays them out into as many mrkdwn section blocks

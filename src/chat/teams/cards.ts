@@ -7,6 +7,7 @@
 //
 // Golden-tested: src/chat/teams/cards.test.ts pins every kind.
 
+import { ticketLabel } from '../../trackers/tracker.js';
 import { decidedAt, proposalWaits, type DialogView, type HomeView, type MessageView, type PrivateView } from '../views.js';
 import type { ProjectConfig } from '../../projects.js';
 import { fmtElapsed, prUrls } from '../../format.js';
@@ -125,9 +126,9 @@ export function renderMessageView(v: MessageView, nameOf?: (id: string) => strin
     case 'autofixNotice':
       return { text: `🔧 ${v.watch.repo}#${v.watch.number}: ${v.notes.join('; ')}` };
     case 'ticketHeader':
-      return { text: `🎫 [${v.ticket.id}](${v.url}) — ${v.ticket.summary}${v.extras ? `  ·  ${v.extras}` : ''}` };
+      return { text: `🎫 [${ticketLabel(v.ticket)}](${v.url}) — ${v.ticket.summary}${v.extras ? `  ·  ${v.extras}` : ''}` };
     case 'ticketCard':
-      return { text: `🎫 **[${v.ticket.id}](${v.url})** — ${v.ticket.summary}${v.flaggedBy ? `\n\n_flagged by ${v.flaggedBy}_` : ''}` };
+      return { text: `🎫 **[${ticketLabel(v.ticket)}](${v.url})** — ${v.ticket.summary}${v.flaggedBy ? `\n\n_flagged by ${v.flaggedBy}_` : ''}` };
     case 'question':
       return renderQuestion(v);
     case 'proposal':
@@ -308,9 +309,9 @@ export function renderDialogView(v: DialogView): { title: string; card: Adaptive
     case 'ticketLoading':
       return { title: v.id, card: card([text('⏳ Loading…')]) };
     case 'ticket':
-      return { title: v.issue.id, card: card([text(`**[${v.issue.id}](${v.url})** — ${v.issue.summary}`), text(markdownToTeams(v.issue.description ?? '').slice(0, 20_000))]) };
+      return { title: ticketLabel(v.issue), card: card([text(`**[${ticketLabel(v.issue)}](${v.url})** — ${v.issue.summary}`), text(markdownToTeams(v.issue.description ?? '').slice(0, 20_000))]) };
     case 'ticketUnavailable':
-      return { title: v.id, card: card([text(`Could not load [${v.id}](${v.url}).`)]) };
+      return { title: v.id, card: card([text(`Could not load ${v.url ? `[${v.id}](${v.url})` : v.id}.`)]) };
     case 'reportPrompt':
       // The generation prompt, editable; "post immediately" as a one-choice multi-select (Teams
       // has no checkbox — a multi-select ChoiceSet submits a comma-separated string, which

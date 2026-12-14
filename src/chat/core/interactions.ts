@@ -25,7 +25,8 @@ import { projectCwd } from '../../project.js';
 import { memoryFilePath } from '../../memory.js';
 import { memoryRepoDir, readSnapshotFile } from '../../memjournal.js';
 import { captureError } from '../../sentry.js';
-import { getIssue, listComments, listAttachments, postInternalComment } from '../../youtrack.js';
+import { trackersOf } from '../../trackers/index.js';
+import { postInternalComment } from '../../trackers/youtrack.js';
 import { isBadReason, isTurnId, type Tally } from '../../feedback.js';
 import { errText } from '../slack/blocks.js';
 import { log } from '../../log.js';
@@ -280,19 +281,24 @@ export function createInteractions(deps: InteractionDeps): Interactions {
     ticket_modal: async (a, d) => {
       const id = a.value;
       if (!id || !a.canDialog) return;
+      // The button carries the id alone; the investigation's record says whose it is.
+      const owner = store.getInvestigation(id)?.tracker ?? 'youtrack';
+      const tracker = trackersOf(cfg).find((t) => t.name === owner);
       const opened = await d.openDialog(a, { kind: 'ticketLoading', id }).catch((e) => {
         log.error(`ticket_modal ${id}: open failed: ${e instanceof Error ? e.message : String(e)}`);
         return undefined;
       });
       if (!opened) return;
-      const url = `${(cfg.youtrack?.baseUrl ?? '').replace(/\/$/, '')}/issue/${id}`;
-      const [issue, comments, attachments] = await Promise.all([getIssue(cfg, id), listComments(cfg, id), listAttachments(cfg, id)]);
+      if (!tracker) log.warn(`ticket_modal ${id}: no credentials for ${owner}`);
+      const [issue, comments, attachments] = tracker
+        ? await Promise.all([tracker.ticket(id), tracker.comments(id), tracker.attachments(id)])
+        : [null, [], { refs: [] }];
       await d
         .updateDialog(
           opened,
           issue
-            ? { kind: 'ticket', issue, url, comments, attachmentNames: attachments.map((x) => x.name) }
-            : { kind: 'ticketUnavailable', id, url },
+            ? { kind: 'ticket', issue, url: issue.url, comments, attachmentNames: attachments.refs.map((x) => x.name) }
+            : { kind: 'ticketUnavailable', id, url: tracker?.url(id) },
         )
         .catch((e) => log.error(`ticket_modal ${id}: update failed: ${e instanceof Error ? e.message : String(e)}`));
     },

@@ -167,12 +167,13 @@ export interface PrWatch {
   lastReviewId?: number;
 }
 
-// One YouTrack ticket's investigation (the pilot poller). The ticket id is the idempotency
+// One ticket's investigation (the ticket poller). The ticket id is the idempotency
 // key; `rootTs` is the Slack thread the investigation runs in, so the ticket is durably linked
 // to the thread and — via chats[`thread:<rootTs>`] — to the Claude session. This replaces the
 // old boolean seen-set: the poller investigates each tagged ticket once, and the record is the
 // hook future two-way sync (pull new comments into the thread / post findings back) will use.
 export interface TicketInvestigation {
+  tracker?: string; // whose ticket it is (absent = youtrack, the only one there was)
   slug: string; // owning project
   teamId?: string; // owning tenant (absent = home) — where the investigation thread lives
   surface?: string; // owning chat surface (absent = the default driver)
@@ -210,7 +211,7 @@ interface StateShape {
   // "<Org/repo>#<number>" → ISO timestamp it was auto-reviewed (dedup across restarts).
   reviewedPrs?: Record<string, string>;
   prWatches?: Record<string, PrWatch>; // key = "<Org/repo>#<number>"
-  // YouTrack ticket id (e.g. "ESET-42") → its investigation. Supersedes seenYouTrackTickets.
+  // Ticket id of any tracker ("ESET-42", an Asana gid) → its investigation. Supersedes seenYouTrackTickets.
   youtrackInvestigations?: Record<string, TicketInvestigation>;
   // Legacy pre-record dedup (ticket id → ISO). Still READ for dedup back-compat; not written.
   seenYouTrackTickets?: Record<string, string>;
@@ -663,7 +664,7 @@ export class Store {
     this.save();
   }
 
-  // ── YouTrack investigations (the pilot poller) ───────────────────────────
+  // ── ticket investigations (the ticket poller) ────────────────────────────
   // Every ticket id we've already investigated — the union of the new records and the legacy
   // seen-set — so the poller dedups across both and a state written by an older build still
   // dedups after upgrade.

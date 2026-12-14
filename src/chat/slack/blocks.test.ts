@@ -31,7 +31,7 @@ import {
   type TrailMeta,
   type SessionPanelInfo,
 } from './blocks.js';
-import type { YouTrackIssue, YouTrackComment } from '../../youtrack.js';
+import type { Ticket, TicketComment } from '../../trackers/tracker.js';
 import type { ProjectConfig } from '../../projects.js';
 
 // The action row is the last block; its button action_ids tell us which affordance rendered.
@@ -213,11 +213,12 @@ test('sessionPanelBlocks: reflects turn-in-flight and prCreated in the summary t
 
 // ── ticket card + full-ticket modal ─────────────────────────────────────────
 
-const issue = (over: Partial<YouTrackIssue> = {}): YouTrackIssue => ({
+const issue = (over: Partial<Ticket> = {}): Ticket => ({
   id: 'ENG-1',
   summary: 'Checkout broken',
   description: 'Steps to reproduce…',
-  projectShortName: 'ENG',
+  url: 'https://yt.example/issue/ENG-1',
+  projects: ['ENG'],
   tags: [],
   createdAt: '2026-07-01T10:00:00.000Z',
   reporter: 'jdoe',
@@ -225,7 +226,7 @@ const issue = (over: Partial<YouTrackIssue> = {}): YouTrackIssue => ({
   links: [],
   ...over,
 });
-const comment = (i: number, text = `comment ${i}`): YouTrackComment => ({ author: `u${i}`, createdAt: '2026-07-02T00:00:00.000Z', text });
+const comment = (i: number, text = `comment ${i}`): TicketComment => ({ author: `u${i}`, createdAt: '2026-07-02T00:00:00.000Z', text });
 const URL = 'https://yt.example/issue/ENG-1';
 
 test('ticketCardBlocks: offers the "🔍 Full ticket" modal button carrying the ticket id', () => {
@@ -257,7 +258,7 @@ test('ticketModalView: huge ticket stays under Slack limits, keeps the NEWEST co
   assert.ok(all.includes('comment 199')); // newest kept
   assert.ok(!all.includes('comment 0 ')); // oldest dropped…
   assert.ok(all.includes('earlier comments')); // …and said so
-  assert.ok(all.includes('description continues')); // over-long description hands over to YouTrack
+  assert.ok(all.includes('description continues')); // over-long description hands over to the tracker
 });
 
 // ── App Home tab ─────────────────────────────────────────────────────────────
@@ -311,7 +312,7 @@ test('homeBlocks: "How to use me" bullets survive packing intact, every section 
   // Bluefin-check both ends and the newest bullet.
   assert.ok(bullets[0].startsWith('• *Build / collaborate*'));
   assert.ok(bullets.some((b) => b.startsWith('• *Pasted secrets stay here*')));
-  assert.ok(bullets.some((b) => b.startsWith('• *Auto-investigate support tickets*') && b.includes('English.')));
+  assert.ok(bullets.some((b) => b.startsWith('• *Auto-investigate tickets*') && b.includes('English.')));
 });
 
 test('onboardingHomeBlocks: stays under Slack\'s 3000-char section cap', () => {

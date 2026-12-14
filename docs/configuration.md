@@ -25,7 +25,7 @@ beside it, `projects.d/<slug>.md` is the project's system prompt (a non-empty fi
 **`.env` is read once, at boot:** any change needs a restart (`docker compose up -d --force-recreate`
 under compose). **`/aven reload`** (operator-only) re-reads `projects.config.json`, `projects.d/*.md` and
 `hub.peers.json` and swaps the registry in place; a config that fails validation keeps the old one. A
-reload reaches what is read per use (channel bindings, `youtrackProjects`, `deliverTo`, `webRoom`,
+reload reaches what is read per use (channel bindings, `youtrackProjects`, `asanaProjects`, `deliverTo`, `webRoom`,
 `messaging`, `sources`) at once, but a running conversation keeps the prompt, MCP servers and options its
 session was opened with, and an existing container keeps the `sandbox` options it was created with. The
 `projects.config.json` table below says which applies where.
@@ -174,6 +174,17 @@ The support-ticket investigation poller: on only when both `YOUTRACK_URL` and `Y
 | `YOUTRACK_PING` | — | Comma-separated chat user ids to mention with each finding. |
 | `YOUTRACK_ENGLISH_TAGGERS` | — | Comma-separated logins or e-mails whose tag means the write-up comes back in English. |
 
+### Asana
+
+The same poller for a development board: on only when both `ASANA_TOKEN` and `ASANA_TAG` are set. The write-up is for
+the project's developers (cause, evidence, smallest fix), not for a support desk.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `ASANA_TOKEN` | — | A personal access token. The poller only reads; what it can see is what the token's account can see. |
+| `ASANA_TAG` | — | The gid of the tag that triggers an investigation: the number in the tag's own address. |
+| `ASANA_PING` | — | Comma-separated chat user ids to mention with each finding. |
+
 ### Sources
 
 | Variable | Default | What it does |
@@ -263,6 +274,7 @@ in force): there an empty list loads, and the first project comes from `add`.
 | `driver` | `"ssh-docker"` | `SANDBOX_DRIVER` | The sandbox driver; any other value stops the boot. [Selecting the driver](sandbox-drivers.md#selecting-the-driver). | boot, reload |
 | `cliVersion` | string (`x.y.z`) | `CLAUDE_CLI_VERSION` | This project's Claude Code CLI pin: the canary knob. | chat prep, housekeeping |
 | `youtrackProjects` | string[] | — | YouTrack id prefixes whose tagged tickets this project investigates. | each poll |
+| `asanaProjects` | string[] | — | Asana boards (project gids) whose tagged tasks this project investigates. | each poll |
 | `sandbox` | object | `{ "privileged": false, "dind": false, "mounts": [] }` | How the container runs: plain by default; `"dind": true` for docker-in-docker (implies `privileged`), read-only `mounts`, its own `image` (else `SANDBOX_IMAGE`). [Sandbox drivers](sandbox-drivers.md#ssh-docker). | new containers only (`docker rm` to apply) |
 | `scrubSecrets` | boolean | `true` | Redacts secrets from what people type before it reaches the model; `false` opts out. | new sessions |
 | `sources` | object | — | Mail, chat, calendars, trackers and recorded calls ingested for the project, and an optional `daemon` (`url`, `tokenEnv`). [Sources → Config](sources.md#config). | each poll; the tools at session open |

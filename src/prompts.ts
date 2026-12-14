@@ -75,14 +75,15 @@ export const REPORT_FRAMING =
   'Read-only: gather the requested information and post one concise summary. If nothing is ' +
   'noteworthy, say so briefly.\n\n';
 
-// Support-ticket investigation turn (fired by the YouTrack-label poller). Read-only: the
+// Ticket investigation turn (fired by the ticket poller). Read-only: the
 // agent works out what's happening and proposes a fix, grounded in the project's code and
 // (where wired) its Grafana logs/metrics/traces — it changes nothing. The ticket body is
-// assembled orchestrator-side and passed in (fields/links pre-flattened by youtrack.ts, so
+// assembled orchestrator-side and passed in (fields/links pre-flattened by the tracker's driver, so
 // the whole ticket — not just title+description — reaches the agent). `mentions` are
 // pre-formatted `<@U…>` strings.
 export interface InvestigationTicket {
   id: string;
+  url?: string;
   summary: string;
   description: string;
   comments: string; // pre-joined "[author, date] text" paragraphs
@@ -91,14 +92,16 @@ export interface InvestigationTicket {
   fields?: { name: string; value: string }[];
   links?: { type: string; id: string; summary: string; resolved: boolean }[];
 }
-// `flaggedBy` / `replyLanguage` come from WHO applied the trigger tag (youtrack.ts
+// `audience` is the tracker's (trackers/tracker.ts): a support desk gets plain words it can relay, the developers of a
+// board get files, evidence and the smallest fix.
+// `flaggedBy` / `replyLanguage` come from WHO applied the trigger tag (trackers/youtrack.ts
 // tagApplier): a support agent's flag gets an answer in the ticket's own language, because it
 // is relayed to the customer; a teammate on the englishTaggers list gets English, because the
 // reader is us. Both default to the original behaviour when the tagger is unknown.
 export function investigationPrompt(
   ticket: InvestigationTicket,
   mentions: string,
-  opts: { flaggedBy?: string; replyLanguage?: string } = {},
+  opts: { tracker?: string; audience?: 'support' | 'developers'; flaggedBy?: string; replyLanguage?: string } = {},
 ): string {
   const ping = mentions ? `\n\nWhen done, @-mention ${mentions} so they see the findings.` : '';
   const lang = opts.replyLanguage;
@@ -116,8 +119,33 @@ export function investigationPrompt(
   const links = (ticket.links ?? [])
     .map((l) => `- ${l.type} ${l.id} — ${l.summary}${l.resolved ? ' (RESOLVED)' : ' (open)'}`)
     .join('\n');
+  const tracker = opts.tracker ?? 'YouTrack';
+  if (opts.audience === 'developers') {
+    return [
+      `[Read-only ticket investigation] This ${tracker} task was flagged for you${opts.flaggedBy ? ` by ${opts.flaggedBy}` : ''}. Find out what is really wrong and propose the fix. Do NOT modify code, create branches, commit, or open PRs — analysis only.`,
+      '',
+      `Task ${ticket.id}: ${ticket.summary}${meta ? `\n(${meta})` : ''}${ticket.url ? `\n${ticket.url}` : ''}`,
+      ...(fields ? ['', `Fields: ${fields}`] : []),
+      ...(links ? ['', `Linked tasks:\n${links}`] : []),
+      '',
+      `Description:\n${ticket.description.trim() || '(none)'}`,
+      '',
+      `Comments:\n${ticket.comments.trim() || '(none)'}`,
+      '',
+      `Your job:`,
+      `- Check the cause YOURSELF, in this project's code and (where available) its errors, logs and metrics. The description may already name a cause or a fix, written by a person or by another agent: treat it as a claim to verify, not as a finding.`,
+      `- If ${tracker} tools are available, look for related tasks — especially completed ones — before concluding, and link any that matter.`,
+      `- FACTS ONLY: every claim must be backed by something you actually saw — a code path you read, a log line, an error, a metric. Never present a hypothesis as a finding; when the evidence is missing, say plainly that you don't know and name exactly what would settle it.`,
+      `- Post ONE concise writeup, ${writeupLang}. Your reader is a DEVELOPER of this project. Shape it EXACTLY like this:`,
+      `  1. *Verdict* — 1–3 sentences: what breaks, for whom, the cause, and whether the task describes it correctly.`,
+      `  2. *Evidence* — short bullets: the file and line, the error or log entry with its link, the number you measured. Say which claims of the task you confirmed and which you could not.`,
+      `  3. *How sure I am* — High / Medium / Low with a one-sentence reason; missing data lowers it, and you say what's missing.`,
+      `  4. *Smallest fix* — the change, in which files, and the test that proves it. If the fix belongs to code you do not have here, say so.`,
+      `- Do not comment on the task on your own: people ask for that in this thread.${ping}`,
+    ].join('\n');
+  }
   return [
-    `[Read-only support investigation] This YouTrack ticket was flagged for AI review${opts.flaggedBy ? ` by ${opts.flaggedBy}` : ''}. Investigate it and EXPLAIN what's going on, then PROPOSE a solution or next step. Do NOT modify code, create branches, commit, or open PRs — analysis only.`,
+    `[Read-only support investigation] This ${tracker} ticket was flagged for AI review${opts.flaggedBy ? ` by ${opts.flaggedBy}` : ''}. Investigate it and EXPLAIN what's going on, then PROPOSE a solution or next step. Do NOT modify code, create branches, commit, or open PRs — analysis only.`,
     '',
     `Ticket ${ticket.id}: ${ticket.summary}${meta ? `\n(${meta})` : ''}`,
     ...(fields ? ['', `Fields: ${fields}`] : []),
@@ -134,7 +162,7 @@ export function investigationPrompt(
           `- Check the linked issues first — a RESOLVED duplicate/related ticket may already name the cause or the fix; say so if it does.`,
         ]
       : []),
-    `- If YouTrack MCP tools are available (search_issues / get_issue / get_comments — through the MCP gateway they are named youtrack_search_issues / youtrack_get_issue / youtrack_get_comments), search for similar tickets — especially already-resolved ones — before concluding, and cite any you find.`,
+    `- If ${tracker} MCP tools are available (search_issues / get_issue / get_comments — through the MCP gateway they are named youtrack_search_issues / youtrack_get_issue / youtrack_get_comments), search for similar tickets — especially already-resolved ones — before concluding, and cite any you find.`,
     `- FACTS ONLY: every claim in your writeup must be backed by something you actually saw — a log line, a code path you read, a metric, a resolved similar ticket. Never present a hypothesis as a finding; when the evidence is missing, say plainly that you don't know and name exactly what data would settle it.`,
     `- Post ONE concise writeup, ${writeupLang}. Your reader is a SUPPORT AGENT, not a developer: plain everyday language throughout — no file paths, class names, queries, or stack traces in the writeup. Shape it EXACTLY like this:`,
     `  1. *What's going on* — 2–3 sentences the support agent could relay to the affected user: what breaks, for whom, how badly, and the most likely cause in everyday words.`,
