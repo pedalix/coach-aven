@@ -100,7 +100,7 @@ Everything an installation **has** lives in one directory, the installation dire
 `installation-directory`): the configuration the bot reads — `.env`, `projects.config.json` with
 `projects.d/<slug>.md` and `hub.peers.json` beside it, `mirrors.json`, the GitHub App key under the name
 `.env` gives it — and every file the bot writes at runtime: `state.json`, `queue.jsonl`, `usage/`,
-`drafts/`, `facts/`, `memory/`, `feedback/`, `events/`, `shadow/`, the mirror job's `mirrors/`, and `data/`
+`facts/`, `memory/`, `feedback/`, `events/`, `shadow/`, the mirror job's `mirrors/`, and `data/`
 unless `AVEN_DATA_DIR` names another place. The layout is the ops overlay's (`infra/<slug>/`), so an
 overlay checkout with its two secret files in place is a complete installation directory.
 

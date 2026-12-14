@@ -1,5 +1,5 @@
 // Where source data lives on the BOT HOST. One directory per project under the installation
-// directory (src/paths.ts), beside facts/, memory/ and drafts/ (all gitignored, all mode 700):
+// directory (src/paths.ts), beside facts/ and memory/ (all gitignored, all mode 700):
 //
 //   data/<slug>/raw/<kind>/…        append-only JSONL from the pullers, scrubbed at write
 //   data/<slug>/vault/*.json.age    carrier bodies + raw secrets, encrypted to the operator's age key

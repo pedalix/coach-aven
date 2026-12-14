@@ -107,7 +107,7 @@ data/<slug>/raw/msgraph/<account-slug>/{messages,calendar,files,tombstones}.json
 data/<slug>/vault/<id>.json.age
 ```
 
-`data/` sits at the package root beside `facts/`, `memory/`, `drafts/` (gitignored, mode 700;
+`data/` sits at the package root beside `facts/`, `memory/` (gitignored, mode 700;
 `AVEN_DATA_DIR` relocates it). Raw files are **append-only**: the same id may recur (edits,
 resyncs) and deletions arrive as `{ "deleted": true }` tombstones — the store compacts by id,
 last record wins, tombstone wins.

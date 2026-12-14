@@ -11,7 +11,6 @@ import { Store } from './state.js';
 import { QueueJournal } from './queuejournal.js';
 import { UsageLog } from './metering.js';
 import { FeedbackLog } from './feedback.js';
-import { DraftStore } from './drafts.js';
 import type { ProjectConfig, RegistryRef } from './projects.js';
 import type { openChat } from './tasks.js';
 import { createTurnEngine } from './turn.js';
@@ -36,7 +35,6 @@ async function opened(kind: CreditKind | undefined) {
     journal: new QueueJournal(join(dir, 'queue.jsonl')),
     usageLog: new UsageLog(join(dir, 'usage')),
     feedbackLog: new FeedbackLog(join(dir, 'feedback')),
-    drafts: new DraftStore(join(dir, 'drafts')),
   });
   await engine.sessionFor('thread:1700000000.000001', ALPHA);
   return { engine, onRateLimit };

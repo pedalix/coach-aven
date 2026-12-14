@@ -38,8 +38,7 @@
         "key": "dm:D_HOME:beta",
         "slug": "beta",
         "question": "what is up?",
-        "attachments": false,
-        "autoPost": false
+        "attachments": false
       }
     }
   ]

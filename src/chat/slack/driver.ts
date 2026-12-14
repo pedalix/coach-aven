@@ -29,10 +29,6 @@ import {
   homeBlocks,
   onboardingHomeBlocks,
   questionBlocks,
-  reportExpiredView,
-  reportModalView,
-  reportPostedBlocks,
-  reportPromptModalView,
   sessionPanelBlocks,
   statusBlocks,
   ticketLoadingView,
@@ -71,12 +67,8 @@ export function renderMessageView(v: MessageView): { text: string; blocks?: any[
     case 'backgroundDone':
       return { text: v.label, blocks: backgroundDoneBlocks(v.label, { steps: v.steps, elapsedMs: v.elapsedMs }) };
     case 'answer': {
-      const blocks = answerBlocks(v.markdown, v.opts);
-      if (v.notice) blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: v.notice }] });
-      return { text: fallbackText(v.markdown), blocks };
+      return { text: fallbackText(v.markdown), blocks: answerBlocks(v.markdown, v.opts) };
     }
-    case 'reported':
-      return { text: `✅ Reported to ${v.ticket}`, blocks: reportPostedBlocks(v.markdown, v.ticket, v.url, v.group) };
     case 'projectPicker':
       return { text: 'Which project?', blocks: dmPickerBlocks(v.pid, v.projects) };
     case 'line':
@@ -148,12 +140,6 @@ export function renderDialogView(v: DialogView): any {
       return ticketModalView(v.issue, v.url, v.comments, v.attachmentNames);
     case 'ticketUnavailable':
       return ticketUnavailableView(v.id, v.url);
-    case 'reportPrompt':
-      return reportPromptModalView(v.ticket, v.prompt, v.contract, v.meta);
-    case 'report':
-      return reportModalView(v.ticket, v.draft, v.meta);
-    case 'reportExpired':
-      return reportExpiredView(v.ticket);
   }
 }
 

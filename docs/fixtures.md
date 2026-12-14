@@ -44,7 +44,7 @@ Needs prod's journal in **full** mode (`AVEN_EVENT_LOG=full`) — metadata-only 
 
 **By shape, not by blacklist.** A blacklist of known names would have missed everything the
 first eyeball pass over real fixtures caught: `first_name`, avatar URLs, `name_normalized`
-channel names, PR URLs into a client repo, a prefilled report draft. Every rule below matches
+channel names, PR URLs into a client repo. Every rule below matches
 a *kind* of value, so the next identifying field Slack adds is caught by the rule it belongs
 to, not by someone noticing it.
 

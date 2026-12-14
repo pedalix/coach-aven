@@ -25,15 +25,9 @@ import { extractSlackFiles, hydrateSlackFiles, type FileInfoFn, type SlackFile }
 import { stripMention } from '../../format.js';
 import {
   info,
-  textFromMarkdownBlocks,
   FB_CALLBACK,
   FB_REASON,
   FB_NOTE,
-  YT_SEND_CALLBACK,
-  YT_SEND_INPUT,
-  YT_PROMPT_CALLBACK,
-  YT_PROMPT_INPUT,
-  YT_PROMPT_NOW,
 } from './blocks.js';
 import { log } from '../../log.js';
 import type { Messaging } from '../../messaging/service.js';
@@ -221,19 +215,6 @@ export function registerEvents(app: bolt.App, deps: EventDeps): void {
         note: v[FB_NOTE.block]?.[FB_NOTE.action]?.value ?? undefined,
       }),
     },
-    [YT_PROMPT_CALLBACK]: {
-      id: 'yt_prompt',
-      fields: (v) => ({
-        instructions: v[YT_PROMPT_INPUT.block]?.[YT_PROMPT_INPUT.action]?.value ?? '',
-        now: (v[YT_PROMPT_NOW.block]?.[YT_PROMPT_NOW.action]?.selected_options ?? [])
-          .map((o) => o.value ?? '')
-          .filter((x) => x === YT_PROMPT_NOW.value),
-      }),
-    },
-    [YT_SEND_CALLBACK]: {
-      id: 'yt_send',
-      fields: (v) => ({ text: v[YT_SEND_INPUT.block]?.[YT_SEND_INPUT.action]?.value ?? '' }),
-    },
   };
   for (const [callback, spec] of Object.entries(SUBMITS)) {
     app.view(callback, async ({ ack, view, body, client, context }) => {
@@ -302,7 +283,6 @@ function toAction(
     actor: { tenant, user: b.user?.id },
     where: conv ? { conv, thread: b.container?.thread_ts ?? b.message?.thread_ts } : undefined,
     msg: conv && b.message?.ts ? { conv, id: b.message.ts, thread: b.message.thread_ts } : undefined,
-    msgText: b.message?.blocks ? textFromMarkdownBlocks(b.message.blocks as never[]) : undefined,
     canDialog: !!b.trigger_id,
     ctx,
   };

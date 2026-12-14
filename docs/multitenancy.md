@@ -328,7 +328,7 @@ in `state.json` `teamAccess`, keyed by raw tenant id):
   every install. A client team's installing user (from the OAuth record) is still
   pre-seeded as its ADMIN, so `restrict` stays reachable from the client's side later.
 - Enforcement at the entry handlers: mentions, DMs, and buttons/modals that start or
-  steer work (make_pr, autofix, yt_report + both YT modals, question answer/submit,
+  steer work (make_pr, autofix, question answer/submit,
   cancel) — each denial names the admins who can grant access. **Thread replies from
   non-cleared users are ignored silently** — viewers chatting in an agent thread must
   not drive it, but per-message denials would spam them. Read surfaces (trails, ticket

@@ -10,7 +10,7 @@ import { factsDir } from './paths.js';
 // orchestration bookkeeping (state.json, queue.jsonl) or free text only Claude reads
 // (memory/). A fact is different: it is machine-produced, machine-consumed, and
 // re-derivable from the environment, so it lives in its own per-project file
-// (./facts/<slug>.json, beside drafts/ and memory/) and never in state.json.
+// (./facts/<slug>.json, beside memory/) and never in state.json.
 //
 // Deliberately minimal (see the assessment's pushback #2/#3): facts only — things that
 // are objectively true of the environment right now — with mandatory provenance
@@ -59,7 +59,7 @@ export interface Fact {
 export const projectSubject = (slug: string) => `project:${slug}`;
 
 export class FactStore {
-  // `base` is injectable so tests use a throwaway dir (same pattern as DraftStore).
+  // `base` is injectable so tests use a throwaway dir (same pattern as Store).
   constructor(private readonly base: string = factsDir()) {}
 
   private file(slug: string): string {

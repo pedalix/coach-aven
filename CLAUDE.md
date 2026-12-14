@@ -113,8 +113,7 @@ process. This is the control plane; the heavy work runs in the sandboxes. See `R
   over the JSON field). Read at boot; `/aven reload` re-reads at runtime (new sessions
   only — running conversations keep their session's prompt/MCP).
 - `src/state.ts` — single-file `state.json`: projects, chat→session bindings, routines.
-  Beside it: `src/queuejournal.ts` (`queue.jsonl` — queued-turn journal, replayed at boot),
-  `src/drafts.ts` (`drafts/<slug>/` — report drafts on disk, per project), and
+  Beside it: `src/queuejournal.ts` (`queue.jsonl` — queued-turn journal, replayed at boot) and
   `src/metering.ts` (`usage/<month>.jsonl` — per-turn token/cost attribution, `/aven usage`).
 - `src/schedule.ts` — pure cron/schedule logic for scheduled report jobs; `src/routineguard.ts` —
   the routine delivery guard (missed-fire catch-up, outcome + one retry, "previous run" preamble),

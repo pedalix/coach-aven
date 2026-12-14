@@ -663,7 +663,6 @@ export function createWebServer(deps: WebServerDeps): WebServer {
       actor: { tenant: cfg.org, user: s.user },
       where: { conv, ...(thread ? { thread } : {}) },
       ...(msgId ? { msg: { conv, id: msgId, ...(thread ? { thread } : {}) } } : {}),
-      msgText: msg && visibleFor(s.user, msg.visibleTo) ? msg.text : undefined,
       canDialog: true,
       ctx: { conv, ...(thread ? { thread } : {}), user: s.user } satisfies WebCtx,
     };

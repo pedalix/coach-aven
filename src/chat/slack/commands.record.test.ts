@@ -57,7 +57,6 @@ function recordingEngine(store: Store) {
     resumeQueuedTurns: () => {},
     questions: { get: () => undefined, isCompleted: () => false, answeredAll: () => false, finalize: () => {} },
     trail: () => undefined,
-    ytDraft: () => undefined,
     usageReport: (days: number) => `usage report for ${days}d`,
     recordFeedback: () => ({ good: 0, bad: 0 }),
   } as unknown as TurnEngine;

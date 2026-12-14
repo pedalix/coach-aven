@@ -566,7 +566,7 @@ function fitsAdd(a: AddProject, on: Thing, config: ConfigJson, ctx: FitsContext)
     if (!(ctx.held ?? []).includes(org)) return no(`\`${ctx.node}\` holds no organisation \`${org}\`: a project goes into the context of an organisation its node joined`);
   }
   // Without regard to case: the loader takes a hand-written `Shop`, and on a filesystem that ignores case (macOS's
-  // by default) `memory/Shop/`, `facts/Shop.json` and `drafts/Shop/` are `shop`'s too.
+  // by default) `memory/Shop/` and `facts/Shop.json` are `shop`'s too.
   const same = (s: unknown): boolean => typeof s === 'string' && s.toLowerCase() === slug;
   const taken = config.projects.find((p) => same(p.slug))?.slug;
   const kept = sandboxes.find(same);
