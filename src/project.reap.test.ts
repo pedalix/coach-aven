@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { reapWorktrees } from './project.js';
@@ -42,9 +42,14 @@ const localSandbox = {
 } as unknown as SandboxHandle;
 
 // Make a worktree look untouched for two days: its admin files, the only activity record the reaper reads.
+// fs.utimesSync, not `touch -d '2 days ago'`: BusyBox touch (Alpine) has no relative dates. A file that is
+// absent stays absent (what `touch -c` did).
 const ageAdminFiles = (wt: string) => {
   const gd = git(wt, 'rev-parse', '--absolute-git-dir');
-  execFileSync('touch', ['-c', '-d', '2 days ago', join(gd, 'HEAD'), join(gd, 'index'), join(gd, 'logs', 'HEAD')]);
+  const when = new Date(Date.now() - 2 * 24 * 3600 * 1000);
+  for (const f of [join(gd, 'HEAD'), join(gd, 'index'), join(gd, 'logs', 'HEAD')]) {
+    if (existsSync(f)) utimesSync(f, when, when);
+  }
 };
 
 test('reapWorktrees: a worktree made just now on a ten-day-old commit is kept (the commit date is not its activity)', async () => {
