@@ -74,7 +74,6 @@ function fakeEngine(store: Store) {
     resumeQueuedTurns: () => {},
     questions: { get: () => undefined, isCompleted: () => false, answeredAll: () => false, finalize: () => {} },
     trail: () => undefined,
-    ytDraft: () => undefined,
     usageReport: () => '',
     recordFeedback: (rec: FeedbackRecord) => {
       ratings.push(rec);

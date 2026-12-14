@@ -58,12 +58,8 @@ export function answerCard(v: Extract<MessageView, { kind: 'answer' }>, tally?: 
   const prs = prUrls(v.markdown);
   for (const url of prs.slice(0, 5)) actions.push(link(prs.length === 1 ? '🔗 View PR' : `🔗 PR #${url.split('/').pop()}`, url));
   if (o.trail && o.trail.steps > 0) actions.push(dialog('🧭 Show steps', 'show_trail', o.trail.turnId));
-  if (o.ytDraft) actions.push(execute('✏️ Edit & send', 'yt_edit_send', JSON.stringify({ t: o.ytDraft.ticket, d: o.ytDraft.draftId })));
-  else {
-    if (o.ytReport && o.followUp) actions.push(execute('📝 Report to YouTrack', 'yt_report', JSON.stringify({ t: o.ytReport, key: o.followUp.key, channel: o.followUp.channel, threadTs: o.followUp.threadTs })));
-    if (o.followUp) actions.push(execute('⚙️ Session', 'session_panel', JSON.stringify({ key: o.followUp.key, channel: o.followUp.channel, threadTs: o.followUp.threadTs })));
-    if (o.rate) actions.push(...ratingActions(o.rate, tally));
-  }
+  if (o.followUp) actions.push(execute('⚙️ Session', 'session_panel', JSON.stringify({ key: o.followUp.key, channel: o.followUp.channel, threadTs: o.followUp.threadTs })));
+  if (o.rate) actions.push(...ratingActions(o.rate, tally));
   if (!actions.length) return undefined;
   const body = o.trail && o.trail.steps > 0 ? [text(`🧭 ${plural(o.trail.steps, 'step')} · ${fmtElapsed(o.trail.elapsedMs)}`, { isSubtle: true, size: 'Small' })] : [];
   // Teams shows six primary actions; the rest fold into an overflow menu.
@@ -96,13 +92,10 @@ export function renderMessageView(v: MessageView, nameOf?: (id: string) => strin
     case 'backgroundDone':
       return { text: `${mrkdwnToTeams(v.label)}\n\n🧭 ${plural(v.steps, 'step')} · ${fmtElapsed(v.elapsedMs)}` };
     case 'answer': {
-      const body = markdownToTeams(v.markdown);
-      const t = v.notice ? `${body}\n\n_${mrkdwnToTeams(v.notice)}_` : body;
+      const t = markdownToTeams(v.markdown);
       const c = answerCard(v);
       return c ? { text: t, card: c } : { text: t };
     }
-    case 'reported':
-      return { text: `✅ Reported to [${v.ticket}](${v.url}) (${v.group})\n\n${markdownToTeams(v.markdown)}` };
     case 'projectPicker':
       return {
         card: card(
@@ -312,35 +305,6 @@ export function renderDialogView(v: DialogView): { title: string; card: Adaptive
       return { title: ticketLabel(v.issue), card: card([text(`**[${ticketLabel(v.issue)}](${v.url})** — ${v.issue.summary}`), text(markdownToTeams(v.issue.description ?? '').slice(0, 20_000))]) };
     case 'ticketUnavailable':
       return { title: v.id, card: card([text(`Could not load ${v.url ? `[${v.id}](${v.url})` : v.id}.`)]) };
-    case 'reportPrompt':
-      // The generation prompt, editable; "post immediately" as a one-choice multi-select (Teams
-      // has no checkbox — a multi-select ChoiceSet submits a comma-separated string, which
-      // events.ts turns into the array the core expects for the fields named in `multi`).
-      return {
-        title: `📝 Report to ${v.ticket}`,
-        card: card(
-          [
-            text('**Instructions for the draft** — edit before running:', { isSubtle: true }),
-            { type: 'Input.Text', id: 'instructions', isMultiline: true, isRequired: true, errorMessage: 'Say what to write', value: v.prompt },
-            { type: 'Input.ChoiceSet', id: 'now', isMultiSelect: true, style: 'expanded', choices: [{ title: 'Post to the ticket immediately (no review)', value: 'now' }] },
-            text(`_${mrkdwnToTeams(v.contract)}_`, { isSubtle: true, size: 'Small' }),
-          ],
-          [{ type: 'Action.Submit', title: 'Draft the report', data: { dialog: 'yt_prompt', multi: ['now'], meta: JSON.stringify({ t: v.ticket, key: v.meta.key, channel: v.meta.channel, threadTs: v.meta.threadTs }) } }],
-        ),
-      };
-    case 'report':
-      return {
-        title: `📝 Report to ${v.ticket}`,
-        card: card(
-          [
-            text('Posted as an **internal** comment on the ticket — edit first if needed:', { isSubtle: true }),
-            { type: 'Input.Text', id: 'text', isMultiline: true, isRequired: true, errorMessage: 'Nothing to post', value: v.draft.slice(0, 20_000) },
-          ],
-          [{ type: 'Action.Submit', title: 'Send to YouTrack', data: { dialog: 'yt_send', meta: JSON.stringify({ t: v.ticket, channel: v.meta.channel, ts: v.meta.ts, threadTs: v.meta.threadTs }) } }],
-        ),
-      };
-    case 'reportExpired':
-      return { title: `📝 Report to ${v.ticket}`, card: card([text('⌛ This draft has expired.')]) };
   }
 }
 

@@ -6,7 +6,7 @@ Keeps an installation's configuration and state in one directory that depends ne
 ## Requirements
 
 ### Requirement: One setting names the installation directory
-The bot SHALL keep every file it writes at runtime under the installation directory, named by `AVEN_DIR`. That covers `state.json`, `queue.jsonl`, `usage/`, `drafts/`, `facts/`, `memory/`, `feedback/`, `events/`, `shadow/` and the mirror job's `mirrors/`, and `data/` unless `AVEN_DATA_DIR` names another place.
+The bot SHALL keep every file it writes at runtime under the installation directory, named by `AVEN_DIR`. That covers `state.json`, `queue.jsonl`, `usage/`, `facts/`, `memory/`, `feedback/`, `events/`, `shadow/` and the mirror job's `mirrors/`, and `data/` unless `AVEN_DATA_DIR` names another place.
 
 #### Scenario: Directory set
 - **WHEN** the bot runs with `AVEN_DIR=/srv/acme` and a turn completes

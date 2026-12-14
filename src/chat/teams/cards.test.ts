@@ -26,11 +26,8 @@ const messages: Record<string, MessageView> = {
   answerDecorated: {
     kind: 'answer',
     markdown: 'Opened https://github.com/Org/alpha/pull/7 for review.',
-    opts: { followUp, trail: { turnId: 't1', steps: 9, elapsedMs: 65_000 }, ytReport: 'SUP-1' },
-    notice: ':warning: auto-post failed',
+    opts: { followUp, trail: { turnId: 't1', steps: 9, elapsedMs: 65_000 } },
   },
-  answerDraft: { kind: 'answer', markdown: 'Draft comment', opts: { followUp, ytDraft: { ticket: 'SUP-1', draftId: 'd1' } } },
-  reported: { kind: 'reported', markdown: 'Posted this.', ticket: 'SUP-1', url: 'https://yt/SUP-1', group: 'Support' },
   picker: { kind: 'projectPicker', pid: 'p1', projects: [alpha, beta] },
   question: {
     kind: 'question',
@@ -89,9 +86,6 @@ const dialogs: Record<string, DialogView> = {
   ticketLoading: { kind: 'ticketLoading', id: 'SUP-1' },
   ticket: { kind: 'ticket', issue: { id: 'SUP-1', summary: 'Checkout fails', description: 'Steps…' } as never, url: 'https://yt/SUP-1', comments: [], attachmentNames: [] },
   ticketUnavailable: { kind: 'ticketUnavailable', id: 'SUP-1', url: 'https://yt/SUP-1' },
-  reportPrompt: { kind: 'reportPrompt', ticket: 'SUP-1', prompt: 'p', contract: 'c', meta: { key: 'k', channel: 'c' } },
-  report: { kind: 'report', ticket: 'SUP-1', draft: 'draft', meta: { channel: 'c', ts: '1' } },
-  reportExpired: { kind: 'reportExpired', ticket: 'SUP-1' },
 };
 
 const homes: Record<string, HomeView> = {

@@ -8,7 +8,7 @@ LLM anywhere in the loop.
 Everything else on disk is either orchestration bookkeeping (`state.json`,
 `queue.jsonl`) or free text only Claude reads (`memory/<slug>`). A fact is different: it
 is machine-produced, machine-consumed, and re-derivable from the environment, so it
-lives beside `drafts/` and `memory/` in its own gitignored per-project file and is never
+lives beside `memory/` in its own gitignored per-project file and is never
 in `state.json`.
 
 ## Shape

@@ -26,7 +26,6 @@ import { isNodeChatKey, isThreadKey, threadRoot, slugOfBase, splitTeam } from '.
 import { APPROVAL_MS, APPROVE, NOT_REACHABLE, approvalQuestion, checkedRoute, type CallVerdict, type HostCaller, type HostServerRoute, type JsonRpc } from './hosttools.js';
 import { noRule, noRuleSaid, type Authority, type SessionCall } from './authority.js';
 import { beforeAsking, formatThing, type Ask } from './rules.js';
-import { DraftStore } from './drafts.js';
 import { UsageLog, aggregateUsage, originUser, usageSummaryText, type TurnUsage } from './metering.js';
 import { RateLimitTracker, type RateLimitInfo } from './ratelimit.js';
 import { FeedbackLog, joinUsage, feedbackSummaryText, tallyFor, type FeedbackRecord, type Tally } from './feedback.js';
@@ -132,10 +131,6 @@ export interface TurnEngine {
   // A turn's tool-call trail (for the "🧭 Show steps" button) — live from the moment the
   // turn is queued, kept after it settles; undefined once evicted or after a restart.
   trail(turnId: string): TurnTrail | undefined;
-  // A report-draft turn's answer text (for "✏️ Edit & send"), stored on disk
-  // (drafts/<slug>/<turnId>.md) so it survives restarts; undefined once pruned past the
-  // per-project cap — the click then gets the "draft expired" modal.
-  ytDraft(draftId: string): string | undefined;
   // Token/cost/turn summary over the last N days (mrkdwn, for `/aven usage`), with the
   // answer-feedback cut appended — cost is only half the picture (feedback.ts).
   usageReport(days: number): string;
@@ -145,12 +140,6 @@ export interface TurnEngine {
   recordFeedback(rec: FeedbackRecord): Tally;
 }
 
-// Per-turn behavior switches. `ytDraftFor` marks a "📝 Report to YouTrack" draft turn: the
-// answer renders as an editable ticket-comment draft (Edit & send button) instead of the
-// normal follow-up buttons — see answerBlocks' ytDraft mode. `autoPost` (the modal's
-// "post immediately" checkbox) delivers the answer straight to its destination — supplied as
-// a callback by events.ts so the turn engine stays ignorant of YouTrack; when it throws, the
-// answer degrades to the reviewable draft with the error attached (never silently lost).
 export type TurnOutcome = 'ok' | 'error' | 'canceled';
 
 export interface TurnOpts {
@@ -158,8 +147,6 @@ export interface TurnOpts {
   // asked. It is also the turn's speaker (turnSpeaker, OpenSpec session-authority D5): kept with the turn while it
   // waits in the queue and while it runs, and given back to a turn replayed after a restart.
   asker?: string;
-  ytDraftFor?: string;
-  autoPost?: (text: string) => Promise<{ url: string; group: string }>;
   // Called with the final answer after it is delivered (routine runs rewrite their top-level
   // parent to the answer's headline — routinerun.ts), and with what the turn used: it is metered
   // only once it settles, after this call, so a caller that reports a cost reads it here (a shadow
@@ -264,7 +251,6 @@ export interface TurnDeps {
   journal?: QueueJournal;
   usageLog?: UsageLog;
   feedbackLog?: FeedbackLog;
-  drafts?: DraftStore;
   // Agent messaging's shadow conversations (agent-messaging D10, task 5.7): their chat driver, the
   // options a replayed shadow turn needs (callbacks, origin), and what a recovered one hands its
   // result to. Without it an `a2a:` key is recovered like any other.
@@ -439,8 +425,8 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
   const feedbackLog = deps.feedbackLog ?? new FeedbackLog();
 
   // turnIds carry a per-boot prefix: they used to be `t<seq>` and reset every restart,
-  // which was fine while everything keyed by them was in-memory — but drafts now live on
-  // disk, and boot #2's t5 must not collide with (and clobber) boot #1's t5.
+  // which was fine while everything keyed by them was in-memory — but the usage and feedback logs are on
+  // disk, and boot #2's t5 must not be taken for boot #1's t5.
   const bootId = Date.now().toString(36);
   let turnSeq = 0;
 
@@ -473,9 +459,6 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
   // for a peek-behind affordance.
   const trails = new Map<string, TurnTrail>();
   const MAX_TRAILS = 200;
-  // Report drafts by turnId, for "✏️ Edit & send" — on disk (drafts/<slug>/<turnId>.md,
-  // see drafts.ts) so a deploy no longer kills every pending draft's button.
-  const drafts = deps.drafts ?? new DraftStore();
   function startTrail(turnId: string): TurnTrail {
     const trail: TurnTrail = { steps: [], elapsedMs: 0, done: false };
     trails.set(turnId, trail);
@@ -976,7 +959,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     project: ProjectConfig,
     question: string,
     // Inbound files to download into the sandbox before the turn runs (Slack uploads /
-    // YouTrack ticket files). Optional so the many other call sites are unaffected.
+    // a ticket's files). Optional so the many other call sites are unaffected.
     attachments?: { refs: AttachmentRef[]; bearer: string },
     opts?: TurnOpts,
   ): Promise<void> {
@@ -1039,7 +1022,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       msgTs,
       question,
       // onAnswer alone keeps a turn replayable (a replay just skips the parent's headline update).
-      plain: !attachments?.refs.length && (!opts || (!opts.ytDraftFor && !opts.autoPost)),
+      plain: !attachments?.refs.length,
       ...(opts?.origin ? { origin: opts.origin } : {}),
       ...(speaker ? { speaker } : {}),
     });
@@ -1196,9 +1179,8 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
 
     const start = Date.now();
     const speaker = turnSpeaker(key, opts?.asker); // who spoke this turn: kept below in `current` and `inflight` (D5)
-    // What the deliverer sees of this turn (agent-messaging D11). Automatic: flagged by its caller,
-    // or a turn that posts to YouTrack on its own.
-    current.set(key, { turnId, startedAt: start, automatic: opts?.automatic === true || !!opts?.ytDraftFor || !!opts?.autoPost, injected: 0, ...(speaker ? { speaker } : {}), ...(opts?.routine ? { routine: opts.routine.id } : {}) });
+    // What the deliverer sees of this turn (agent-messaging D11). Automatic: flagged by its caller.
+    current.set(key, { turnId, startedAt: start, automatic: opts?.automatic === true, injected: 0, ...(speaker ? { speaker } : {}), ...(opts?.routine ? { routine: opts.routine.id } : {}) });
     lastTurn.delete(key);
     lastTurn.set(key, { ...(speaker ? { speaker } : {}), ...(opts?.routine ? { routine: opts.routine.id } : {}) });
     for (const k of lastTurn.keys()) {
@@ -1402,39 +1384,16 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       await pendingFlush; // let any in-flight status tick land before the final "answered" update
       finished = true;
       const capped = answer.slice(0, MAX_SLACK_TEXT) || '(no output)';
-      // Follow-up buttons (Report to YouTrack) only in build channels (thread sessions), not
+      // Follow-up buttons only in build channels (thread sessions), not
       // in the private /aven + DM Q&A paths where they would just be noise.
       const followUp = isThreadKey(key) ? { key, channel, threadTs } : undefined;
-      // Investigation thread → offer "📝 Report to YouTrack" (thread root ↔ ticket id via state).
-      const inv = followUp ? store.investigationByRoot(threadRoot(key) ?? '') : undefined;
       const elapsedMs = Date.now() - start;
-      // Skip-preview draft: deliver the answer directly (the autoPost hook), and only fall
-      // back to the reviewable draft — error attached — when delivery fails.
-      let view: MessageView | undefined;
-      if (opts?.ytDraftFor && opts.autoPost) {
-        try {
-          const posted = await opts.autoPost(capped);
-          view = { kind: 'reported', markdown: capped, ticket: opts.ytDraftFor, url: posted.url, group: posted.group };
-        } catch (e) {
-          const why = e instanceof Error ? e.message : String(e);
-          drafts.put(project.slug, turnId, capped); // manual retry needs the text
-          view = {
-            kind: 'answer',
-            markdown: capped,
-            opts: { ytDraft: { ticket: opts.ytDraftFor, draftId: turnId } },
-            notice: `⚠️ Auto-post failed: ${why.slice(0, 300)} — review and send manually.`,
-          };
-        }
-      }
-      if (opts?.ytDraftFor && !view) drafts.put(project.slug, turnId, capped);
-      view ??= {
+      const view: MessageView = {
         kind: 'answer',
         markdown: capped,
         opts: {
           followUp,
           trail: { turnId, steps: steps.length, elapsedMs },
-          ytReport: inv?.id,
-          ytDraft: opts?.ytDraftFor ? { ticket: opts.ytDraftFor, draftId: turnId } : undefined,
           rate: { turnId, slug: project.slug, key },
         },
       };
@@ -1712,7 +1671,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
   // Replay the journaled turns that were still QUEUED (accepted, never started) at the
   // last stop — the one class of turn that used to vanish silently, leaving its "In
   // queue…" message frozen. Plain turns re-run automatically; turns that carried
-  // attachments or engine-side callbacks (a YT draft's autoPost) can't be reconstructed,
+  // attachments can't be reconstructed,
   // so their status message quotes the question and asks for a resend — visibly lost
   // beats silently lost. Keys are processed sequentially (preserving enqueue order),
   // after any inflight recovery on the same key has settled.
@@ -1887,7 +1846,6 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     sandboxUse,
     sandboxStopped,
     trail: (turnId) => trails.get(turnId),
-    ytDraft: (draftId) => drafts.get(draftId),
     usageReport: (days) => {
       const window = days * 24 * 3600_000;
       const records = usageLog.read(window);

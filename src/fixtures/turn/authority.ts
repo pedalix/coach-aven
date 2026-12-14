@@ -12,7 +12,6 @@ import { createAuthority, type Authority, type Organisations, type RemoteTools }
 import type { ChatDriver, ConvTarget, MsgRef } from '../../chat/driver.js';
 import type { MessageView } from '../../chat/views.js';
 import type { Config } from '../../config.js';
-import { DraftStore } from '../../drafts.js';
 import { avenSessionValue } from '../../gwtoken.js';
 import { FeedbackLog } from '../../feedback.js';
 import type { HostRouter } from '../../hostrouter.js';
@@ -156,7 +155,6 @@ export function testNode(o: NodeOpts): TestNode {
     journal: new QueueJournal(join(dir, 'queue.jsonl')),
     usageLog: new UsageLog(join(dir, 'usage')),
     feedbackLog: new FeedbackLog(join(dir, 'feedback')),
-    drafts: new DraftStore(join(dir, 'drafts')),
     surface: 'slack',
     ...(o.router ? { hostRoutes: o.router(reg) } : {}),
     ...(authority ? { authority } : {}),

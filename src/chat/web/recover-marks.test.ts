@@ -14,7 +14,6 @@ import { Store } from '../../state.js';
 import { QueueJournal } from '../../queuejournal.js';
 import { UsageLog } from '../../metering.js';
 import { FeedbackLog } from '../../feedback.js';
-import { DraftStore } from '../../drafts.js';
 import type { ProjectConfig, RegistryRef } from '../../projects.js';
 import type { ChatSession, openChat } from '../../tasks.js';
 import { createTurnEngine } from '../../turn.js';
@@ -69,7 +68,6 @@ const engineOn = (dir: string, open: typeof openChat) =>
     journal: new QueueJournal(join(dir, 'queue.jsonl')),
     usageLog: new UsageLog(join(dir, 'usage')),
     feedbackLog: new FeedbackLog(join(dir, 'feedback')),
-    drafts: new DraftStore(join(dir, 'drafts')),
   });
 
 test('web: a turn recovered after a restart settles the person’s message (working → done), as a live turn does', async (t) => {

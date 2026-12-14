@@ -173,7 +173,7 @@ function addressOf(url: unknown): { shown: string; query: boolean } | undefined 
   }
 }
 
-// Context a completed answer needs for its follow-up buttons (Report to YouTrack, session
+// Context a completed answer needs for its follow-up buttons (the session
 // panel): which conversation to enqueue a turn under, and where to post it.
 export interface FollowUp {
   key: string;
@@ -191,20 +191,13 @@ export interface TrailMeta {
   elapsedMs: number;
 }
 
-// Everything a finished answer may decorate itself with. `ytReport` (the investigated ticket
-// id) offers the "📝 Report to YouTrack" button; `ytDraft` marks this answer as a report
-// DRAFT — it renders the "✏️ Edit & send" button instead of the usual follow-ups (a draft
-// asking to be PR'd or re-reported would be noise). The draft TEXT lives server-side under
-// `draftId` (turn.ts keeps it): Slack converts `markdown` blocks to `rich_text` on delivery,
-// so the message's own blocks canNOT round-trip the draft — the button only carries the id.
+// Everything a finished answer may decorate itself with.
 export interface AnswerOpts {
   followUp?: FollowUp;
   trail?: TrailMeta;
-  ytReport?: string;
-  ytDraft?: { ticket: string; draftId: string };
   // Present on the messages a person is allowed to rate: a turn's answer, and any
   // background update belonging to it. Everything else a turn posts (status card, skip
-  // notices, agent questions, ticket drafts) deliberately carries no rating control, so a
+  // notices, agent questions) deliberately carries no rating control, so a
   // person has exactly one verdict to give per turn — see feedback.ts.
   rate?: RateMeta;
 }
@@ -250,11 +243,8 @@ export type MessageView =
   | { kind: 'background'; turnId: string; elapsedMs: number }
   // The background card's epitaph once the outcome was posted as a new message.
   | { kind: 'backgroundDone'; label: string; steps: number; elapsedMs: number }
-  // A finished answer (or a 🔔 background update) with its decorations. `notice` is an
-  // extra warning line under it (e.g. a failed YouTrack auto-post).
-  | { kind: 'answer'; markdown: string; opts?: AnswerOpts; notice?: string }
-  // A report the turn already posted to YouTrack on its own.
-  | { kind: 'reported'; markdown: string; ticket: string; url: string; group: string }
+  // A finished answer (or a 🔔 background update) with its decorations.
+  | { kind: 'answer'; markdown: string; opts?: AnswerOpts }
   // A DM with no project hint: pick one of these (`pid` = the parked question).
   | { kind: 'projectPicker'; pid: string; projects: ProjectConfig[] }
   // An agent question with its options; `picks` = chosen option indices per question;
@@ -332,18 +322,7 @@ export type DialogView =
   | { kind: 'ticketLoading'; id: string }
   | { kind: 'ticket'; issue: Ticket; url: string; comments: TicketComment[]; attachmentNames: string[] }
   // No `url`: the installation no longer holds credentials for the ticket's tracker.
-  | { kind: 'ticketUnavailable'; id: string; url?: string }
-  // The report prompt the user may edit before the draft turn runs.
-  | {
-      kind: 'reportPrompt';
-      ticket: string;
-      prompt: string;
-      contract: string;
-      meta: { key: string; channel: string; threadTs?: string };
-    }
-  // A report draft, editable before it is posted to the ticket.
-  | { kind: 'report'; ticket: string; draft: string; meta: { channel: string; ts: string; threadTs?: string } }
-  | { kind: 'reportExpired'; ticket: string };
+  | { kind: 'ticketUnavailable'; id: string; url?: string };
 
 // The per-person home surface (Slack: the App Home tab). `projects` are the viewer tenant's;
 // `prefix` is that tenant's channel-name wildcard. No projects → the onboarding view.

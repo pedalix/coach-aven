@@ -247,7 +247,7 @@ export function usageSummaryText(bySlug: UsageRow[], byTeam: UsageRow[], days: n
 const monthFile = (d: Date): string => `${d.toISOString().slice(0, 7)}.jsonl`;
 
 export class UsageLog {
-  // `dir` is injectable for tests (same pattern as Store/QueueJournal/DraftStore).
+  // `dir` is injectable for tests (same pattern as Store/QueueJournal).
   constructor(private readonly dir: string = usageDir()) {}
 
   // Best-effort: metering must never sink a turn.

@@ -244,17 +244,15 @@
     if (!(form instanceof HTMLFormElement)) return;
     if (form.classList.contains('dialog-form')) {
       e.preventDefault();
-      var multi = (form.getAttribute('data-multi') || '').split(',').filter(Boolean);
       var values = {};
       var fd = new FormData(form);
       fd.forEach(function (v, k) {
         if (typeof v !== 'string') return;
-        if (multi.indexOf(k) >= 0 || form.querySelectorAll('[name="' + k + '"][type="checkbox"]').length) {
+        if (form.querySelectorAll('[name="' + k + '"][type="checkbox"]').length) {
           if (!Array.isArray(values[k])) values[k] = [];
           values[k].push(v);
         } else values[k] = v;
       });
-      multi.forEach(function (k) { if (!values[k]) values[k] = []; });
       post('/dialog', { dialog: openDialogId, values: values, conv: conv, thread: thread })
         .then(function () { closeDialog(); toast('Sent'); })
         .catch(function (err) { toast(err.message); });

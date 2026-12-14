@@ -29,16 +29,12 @@
       "text": "Fixed it in https://github.com/Org/alpha/pull/7 — done. [code]"
     },
     "answerHostile": {
-      "html": "<div class=\"answer md\"><p>&lt;script&gt;alert(1)&lt;/script&gt; [x](javascript:alert(1)) &lt;img src=x onerror=alert(1)&gt;</p>\n</div><div class=\"notice\"><p>⚠️ Auto-post failed: <strong>boom</strong> — review and send manually.</p>\n</div><div class=\"actions\"><button type=\"button\" class=\"btn primary\" data-action=\"yt_edit_send\" data-value=\"{&quot;t&quot;:&quot;ACME-42&quot;,&quot;d&quot;:&quot;t9&quot;}\">✏️ Edit &amp; send</button></div>",
+      "html": "<div class=\"answer md\"><p>&lt;script&gt;alert(1)&lt;/script&gt; [x](javascript:alert(1)) &lt;img src=x onerror=alert(1)&gt;</p>\n</div>",
       "text": "<script>alert(1)</script> x) <img src=x onerror=alert(1)>"
     },
     "answerReport": {
-      "html": "<div class=\"answer md\"><p>Investigated.</p>\n</div><div class=\"actions\"><button type=\"button\" class=\"btn\" data-action=\"yt_report\" data-value=\"{&quot;t&quot;:&quot;ACME-42&quot;,&quot;key&quot;:&quot;web:thread:m1&quot;,&quot;channel&quot;:&quot;room:alpha&quot;,&quot;threadTs&quot;:&quot;m1&quot;}\">📝 Report to YouTrack</button><button type=\"button\" class=\"btn\" data-action=\"session_panel\" data-value=\"{&quot;key&quot;:&quot;web:thread:m1&quot;,&quot;channel&quot;:&quot;room:alpha&quot;,&quot;threadTs&quot;:&quot;m1&quot;}\">⚙️ Session</button></div>",
+      "html": "<div class=\"answer md\"><p>Investigated.</p>\n</div><div class=\"actions\"><button type=\"button\" class=\"btn\" data-action=\"session_panel\" data-value=\"{&quot;key&quot;:&quot;web:thread:m1&quot;,&quot;channel&quot;:&quot;room:alpha&quot;,&quot;threadTs&quot;:&quot;m1&quot;}\">⚙️ Session</button></div>",
       "text": "Investigated."
-    },
-    "reported": {
-      "html": "<p class=\"reported\">✅ Reported to <a href=\"https://yt.example/issue/ACME-42\" target=\"_blank\" rel=\"noopener noreferrer\">ACME-42</a> (Dev team)</p><div class=\"answer md\"><p>Root cause: cookies.</p>\n</div>",
-      "text": "Reported to ACME-42"
     },
     "projectPicker": {
       "html": "<p>Which project should I work on? <em>(this conversation isn't tied to a room)</em></p><div class=\"actions\"><button type=\"button\" class=\"btn\" data-action=\"dm_pick_project\" data-value=\"dp1:alpha\">alpha</button><button type=\"button\" class=\"btn\" data-action=\"dm_pick_project\" data-value=\"dp1:beta\">beta</button></div>",
@@ -151,18 +147,6 @@
     "ticketUnavailable": {
       "title": "ACME-42",
       "html": "<p>Could not load <a href=\"https://yt.example/issue/ACME-42\" target=\"_blank\" rel=\"noopener noreferrer\">ACME-42</a>.</p>"
-    },
-    "reportPrompt": {
-      "title": "📝 Report to ACME-42",
-      "html": "<form class=\"dialog-form\" data-dialog=\"yt_prompt\" data-multi=\"now\"><label><strong>Instructions for the draft</strong> — edit before running:<textarea name=\"instructions\" rows=\"6\" required>Summarize the &lt;root cause&gt; for support</textarea></label><label><input type=\"checkbox\" name=\"now\" value=\"now\"> Post to the ticket immediately (no review)</label><div class=\"meta contract\"><p>Output ONLY the comment text.</p>\n</div><div class=\"actions\"><button type=\"submit\" class=\"btn primary\">Draft the report</button></div></form>"
-    },
-    "report": {
-      "title": "📝 Report to ACME-42",
-      "html": "<form class=\"dialog-form\" data-dialog=\"yt_send\"><p class=\"meta\">Posted as an <strong>internal</strong> comment on the ticket — edit first if needed:</p><textarea name=\"text\" rows=\"12\" required>Root cause: cookies &amp; &quot;quotes&quot;.</textarea><div class=\"actions\"><button type=\"submit\" class=\"btn primary\">Send to YouTrack</button></div></form>"
-    },
-    "reportExpired": {
-      "title": "📝 Report to ACME-42",
-      "html": "<p>⌛ This draft has expired.</p>"
     }
   },
   "orgDialogs": {
