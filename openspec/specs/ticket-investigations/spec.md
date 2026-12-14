@@ -1,0 +1,45 @@
+# ticket-investigations Specification
+
+## Purpose
+A tag on a ticket asks the agent to look into it: how the bot notices the tag in any tracker, whose project takes the ticket, and what the people who read the answer get.
+
+## Requirements
+
+### Requirement: A tag starts one investigation
+A ticket that is open and carries the installation's trigger tag SHALL get one thread in the channel of the project that owns it: the ticket's card, then a read-only investigation. A ticket SHALL be investigated once, also across restarts.
+
+#### Scenario: A tagged task
+- **WHEN** somebody sets the trigger tag on a task of a board that the project `caldora` names
+- **THEN** within a few minutes a thread with the task's card and an investigation opens in caldora's channel
+
+#### Scenario: The tag is still there
+- **WHEN** the poller finds a ticket it has already investigated
+- **THEN** it starts nothing
+
+### Requirement: Trackers are drivers
+The poller SHALL reach every tracker through one interface, and a tracker SHALL be on only when the installation holds its credentials. A tracker that fails SHALL NOT delay another one.
+
+#### Scenario: One tracker is down
+- **WHEN** Asana refuses the token while YouTrack answers
+- **THEN** YouTrack's tickets are investigated as usual and the failure is reported under Asana's name
+
+### Requirement: The project says which tickets are its own
+A project SHALL name its tickets by `youtrackProjects` (id prefixes) and `asanaProjects` (board gids). A tagged ticket that no project names SHALL be left alone.
+
+#### Scenario: A board nobody named
+- **WHEN** a task on a board that no project lists gets the tag
+- **THEN** no thread opens
+
+### Requirement: The write-up fits its readers
+The write-up of a support desk's ticket SHALL use plain words without code. The write-up of a development board's task SHALL give the verdict, the evidence and the smallest fix, and SHALL say which claims of the task were confirmed.
+
+#### Scenario: The task already names a cause
+- **WHEN** a task on a development board describes a cause that another agent wrote
+- **THEN** the investigation checks it in the code and the logs, and says whether it holds
+
+### Requirement: The poller only reads
+A tracker driver SHALL NOT write to the tracker, and a token SHALL NOT be sent to the host that stores a ticket's files.
+
+#### Scenario: A screenshot on a task
+- **WHEN** a tagged Asana task has an image attached
+- **THEN** the agent can read the image, and the file host receives no token

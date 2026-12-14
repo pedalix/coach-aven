@@ -7,6 +7,7 @@
 //
 // Golden-tested: src/chat/web/webviews.test.ts pins every kind (src/fixtures/chat/web/views.json).
 
+import { ticketLabel } from '../../trackers/tracker.js';
 import { decidedAt, proposalWaits, type DialogView, type HomeView, type MessageView, type PrivateView } from '../views.js';
 import type { OrgDialog } from '../../org/webjoin.js';
 import type { ProjectConfig } from '../../projects.js';
@@ -92,13 +93,13 @@ export function renderMessageView(v: MessageView, c: RenderCtx = {}): Rendered {
         text: `${shortRepo(v.watch.repo)}#${v.watch.number}: ${v.notes.join('; ')}`,
       };
     case 'ticketHeader':
-      return { html: h`<p class="ticket-head">🎫 <a href="${v.url}" target="_blank" rel="noopener noreferrer">${v.ticket.id}</a> — ${v.ticket.summary}${v.extras ? h` <span class="meta">· ${v.extras}</span>` : ''}</p>`, text: `${v.ticket.id} — ${v.ticket.summary}` };
+      return { html: h`<p class="ticket-head">🎫 <a href="${v.url}" target="_blank" rel="noopener noreferrer">${ticketLabel(v.ticket)}</a> — ${v.ticket.summary}${v.extras ? h` <span class="meta">· ${v.extras}</span>` : ''}</p>`, text: `${ticketLabel(v.ticket)} — ${v.ticket.summary}` };
     case 'ticketCard': {
       const t = v.ticket;
       const meta = [t.reporter ? `👤 ${t.reporter}` : '', t.createdAt ? `created ${t.createdAt.slice(0, 10)}` : '', v.flaggedBy ? `🏷 flagged by ${v.flaggedBy}` : '', ...t.fields.map((f) => `${f.name}: ${f.value}`)].filter(Boolean);
       return {
-        html: h`<div class="card ticket"><p>🎫 <strong><a href="${v.url}" target="_blank" rel="noopener noreferrer">${t.id}</a></strong> — ${t.summary}</p><div class="md">${md(t.description.trim().slice(0, 1500) || '_(no description)_', c)}</div>${meta.length ? h`<p class="meta">${meta.join('  ·  ')}</p>` : ''}${t.links.length ? h`<ul class="links">${t.links.map((l) => h`<li>🔗 ${l.type} <strong>${l.id}</strong> — ${l.summary}${l.resolved ? ' (resolved)' : ''}</li>`)}</ul>` : ''}${v.attachmentNames.length ? h`<p class="meta">📎 ${v.attachmentNames.join(', ')}</p>` : ''}</div>${actions([btn('🔍 Full ticket', 'ticket_modal', t.id)])}`,
-        text: `${t.id} — ${t.summary}`,
+        html: h`<div class="card ticket"><p>🎫 <strong><a href="${v.url}" target="_blank" rel="noopener noreferrer">${ticketLabel(t)}</a></strong> — ${t.summary}</p><div class="md">${md(t.description.trim().slice(0, 1500) || '_(no description)_', c)}</div>${meta.length ? h`<p class="meta">${meta.join('  ·  ')}</p>` : ''}${t.links.length ? h`<ul class="links">${t.links.map((l) => h`<li>🔗 ${l.type} <strong>${l.id}</strong> — ${l.summary}${l.resolved ? ' (resolved)' : ''}</li>`)}</ul>` : ''}${v.attachmentNames.length ? h`<p class="meta">📎 ${v.attachmentNames.join(', ')}</p>` : ''}</div>${actions([btn('🔍 Full ticket', 'ticket_modal', t.id)])}`,
+        text: `${ticketLabel(t)} — ${t.summary}`,
       };
     }
     case 'question':
@@ -284,12 +285,12 @@ export function renderDialogView(v: DialogView, c: RenderCtx = {}): RenderedDial
     case 'ticket': {
       const t = v.issue;
       return {
-        title: t.id,
-        html: h`<p><strong><a href="${v.url}" target="_blank" rel="noopener noreferrer">${t.id}</a></strong> — ${t.summary}</p>${t.fields.length ? h`<p class="meta">${t.fields.map((f) => `${f.name}: ${f.value}`).join('  ·  ')}</p>` : ''}<div class="md">${md((t.description || '_(no description)_').slice(0, 20_000), c)}</div>${t.links.length ? h`<ul class="links">${t.links.map((l) => h`<li>🔗 ${l.type} <strong>${l.id}</strong> — ${l.summary}${l.resolved ? ' (resolved)' : ''}</li>`)}</ul>` : ''}${v.attachmentNames.length ? h`<p class="meta">📎 ${v.attachmentNames.join(', ')}</p>` : ''}${v.comments.length ? h`<h3>Comments</h3>${v.comments.slice(-30).map((cm) => h`<div class="comment"><p class="meta">${cm.author}${cm.createdAt ? ` · ${cm.createdAt.slice(0, 16).replace('T', ' ')}` : ''}</p><div class="md">${md(cm.text.slice(0, 4000), c)}</div></div>`)}` : ''}`,
+        title: ticketLabel(t),
+        html: h`<p><strong><a href="${v.url}" target="_blank" rel="noopener noreferrer">${ticketLabel(t)}</a></strong> — ${t.summary}</p>${t.fields.length ? h`<p class="meta">${t.fields.map((f) => `${f.name}: ${f.value}`).join('  ·  ')}</p>` : ''}<div class="md">${md((t.description || '_(no description)_').slice(0, 20_000), c)}</div>${t.links.length ? h`<ul class="links">${t.links.map((l) => h`<li>🔗 ${l.type} <strong>${l.id}</strong> — ${l.summary}${l.resolved ? ' (resolved)' : ''}</li>`)}</ul>` : ''}${v.attachmentNames.length ? h`<p class="meta">📎 ${v.attachmentNames.join(', ')}</p>` : ''}${v.comments.length ? h`<h3>Comments</h3>${v.comments.slice(-30).map((cm) => h`<div class="comment"><p class="meta">${cm.author}${cm.createdAt ? ` · ${cm.createdAt.slice(0, 16).replace('T', ' ')}` : ''}</p><div class="md">${md(cm.text.slice(0, 4000), c)}</div></div>`)}` : ''}`,
       };
     }
     case 'ticketUnavailable':
-      return { title: v.id, html: h`<p>Could not load <a href="${v.url}" target="_blank" rel="noopener noreferrer">${v.id}</a>.</p>` };
+      return { title: v.id, html: v.url ? h`<p>Could not load <a href="${v.url}" target="_blank" rel="noopener noreferrer">${v.id}</a>.</p>` : h`<p>Could not load ${v.id}.</p>` };
     case 'reportPrompt':
       return {
         title: `📝 Report to ${v.ticket}`,

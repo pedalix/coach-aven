@@ -296,6 +296,9 @@ export interface Config {
   // `englishTaggers` are YouTrack logins/emails whose tag means "this one's for us, not for
   // support": the writeup comes back in English instead of the ticket's language.
   youtrack?: { baseUrl: string; token: string; label: string; ping: string[]; englishTaggers: string[] };
+  // The same for Asana (trackers/asana.ts); undefined (off) unless ASANA_TOKEN + ASANA_TAG are set. `tag` is the
+  // trigger tag's gid.
+  asana?: { token: string; tag: string; ping: string[] };
   // Channel→project registry: one bot, many channels, one isolated sandbox per project.
   projectsConfigPath: string;
   // Sentry error/perf/log reporting; undefined (off) unless SENTRY_DSN is set. `logs` opt-in
@@ -549,6 +552,17 @@ export function loadConfig(): Config {
               .map((s) => s.trim())
               .filter(Boolean),
             englishTaggers: (process.env.YOUTRACK_ENGLISH_TAGGERS || '')
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean),
+          }
+        : undefined,
+    asana:
+      process.env.ASANA_TOKEN && process.env.ASANA_TAG
+        ? {
+            token: process.env.ASANA_TOKEN,
+            tag: process.env.ASANA_TAG,
+            ping: (process.env.ASANA_PING || '')
               .split(',')
               .map((s) => s.trim())
               .filter(Boolean),

@@ -11,7 +11,7 @@ import type { AskQuestion } from '../claudeSession.js';
 import type { ConfigEdit, ToolDefinition } from '../changes.js';
 import type { ProjectConfig } from '../projects.js';
 import type { ChangeProposal, PrWatch, ProposalState, RoutineRecord } from '../state.js';
-import type { YouTrackComment, YouTrackIssue } from '../youtrack.js';
+import type { Ticket, TicketComment } from '../trackers/tracker.js';
 
 /** What a held-message card shows (agent-messaging D9): the record's id rides on the buttons. */
 export interface HeldCard {
@@ -243,9 +243,9 @@ export type MessageView =
   | { kind: 'proposal'; proposal: ProposalCard; state: ProposalState; by?: string; at?: string; note?: string }
   // PR feedback on a watched PR (CI, reviews) with the 🔧 Fix control.
   | { kind: 'autofixNotice'; watch: PrWatch; notes: string[] }
-  // A support ticket's one-line thread header, and the card that opens its thread.
-  | { kind: 'ticketHeader'; ticket: YouTrackIssue; url: string; extras: string }
-  | { kind: 'ticketCard'; ticket: YouTrackIssue; url: string; attachmentNames: string[]; flaggedBy?: string }
+  // A ticket's one-line thread header, and the card that opens its thread.
+  | { kind: 'ticketHeader'; ticket: Ticket; url: string; extras: string }
+  | { kind: 'ticketCard'; ticket: Ticket; url: string; attachmentNames: string[]; flaggedBy?: string }
   // The soft deadline passed: the status freezes into a static card (controls stay).
   | { kind: 'background'; turnId: string; elapsedMs: number }
   // The background card's epitaph once the outcome was posted as a new message.
@@ -330,8 +330,9 @@ export type DialogView =
   | { kind: 'trail'; trail: { steps: string[]; elapsedMs: number; done: boolean } | undefined }
   | { kind: 'feedback'; meta: { turnId: string; slug: string; key: string; channel?: string; ts?: string } }
   | { kind: 'ticketLoading'; id: string }
-  | { kind: 'ticket'; issue: YouTrackIssue; url: string; comments: YouTrackComment[]; attachmentNames: string[] }
-  | { kind: 'ticketUnavailable'; id: string; url: string }
+  | { kind: 'ticket'; issue: Ticket; url: string; comments: TicketComment[]; attachmentNames: string[] }
+  // No `url`: the installation no longer holds credentials for the ticket's tracker.
+  | { kind: 'ticketUnavailable'; id: string; url?: string }
   // The report prompt the user may edit before the draft turn runs.
   | {
       kind: 'reportPrompt';

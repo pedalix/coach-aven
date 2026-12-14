@@ -1,45 +1,10 @@
-import type { Config } from './config.js';
-import type { AttachmentRef } from './attachments.js';
-import { fmtAge } from './format.js';
+import type { AttachmentRef } from '../attachments.js';
+import type { Config } from '../config.js';
+import type { Ticket, TicketComment, Tracker } from './tracker.js';
 
-// YouTrack integration for the support-ticket investigation pilot: a label on a ticket is
-// the trigger. This module mirrors github.ts — a thin REST client (typed `fetch` against the
-// instance with a permanent token) plus the PURE selection logic (`dueTickets`), which lives
-// here with a test so the poller in slack.ts stays a thin shell. Read-only except ONE write:
-// postInternalComment — the human-approved "📝 Report to YouTrack" flow (see events.ts).
-
-export interface YouTrackIssue {
-  id: string; // human-readable id, e.g. "GLACIER-42" (YouTrack `idReadable`)
-  summary: string;
-  description: string; // markdown body ("" if none)
-  projectShortName: string; // e.g. "GLACIER" — the id prefix
-  tags: string[];
-  createdAt: string; // ISO 8601 ("" if unknown)
-  reporter: string; // login or full name ("" if unknown)
-  fields: TicketField[]; // custom fields that carry a value (Priority, State, Subsystem, …)
-  links: TicketLink[]; // linked issues, one entry per target ("duplicates GLACIER-30 …")
-}
-
-// A custom field flattened to display text ("Priority" → "Critical"). Unset fields dropped.
-export interface TicketField {
-  name: string;
-  value: string;
-}
-
-// One linked issue, labelled direction-aware ("duplicates" vs "is duplicated by"). A resolved
-// link is gold for an investigation — it often already names the cause or the fix.
-export interface TicketLink {
-  type: string;
-  id: string; // idReadable of the linked issue
-  summary: string;
-  resolved: boolean;
-}
-
-export interface YouTrackComment {
-  author: string;
-  createdAt: string;
-  text: string;
-}
+// The YouTrack tracker driver: a thin REST client (typed `fetch` against the instance with a permanent token) plus the
+// pure mapping, tested beside it. Read-only except ONE write outside the interface: postInternalComment — the
+// human-approved "📝 Report to YouTrack" flow (chat/core/interactions.ts).
 
 // Who put the trigger tag on a ticket. The tag itself carries no author — only the issue's
 // ACTIVITY STREAM does — so this comes from a separate read (tagApplier). Used to treat a
@@ -96,12 +61,15 @@ export function linkTypeLabel(direction: string | undefined, lt?: RawLink['linkT
   return label ?? lt?.name ?? 'relates to';
 }
 
+export const issueUrl = (baseUrl: string, id: string): string => `${baseUrl.replace(/\/$/, '')}/issue/${id}`;
+
 // Exported for tests only — pure REST→domain mapping.
-export const mapIssue = (r: RawIssue): YouTrackIssue => ({
+export const mapIssue = (r: RawIssue, baseUrl: string): Ticket => ({
   id: r.idReadable ?? '',
+  url: issueUrl(baseUrl, r.idReadable ?? ''),
   summary: r.summary ?? '',
   description: r.description ?? '',
-  projectShortName: r.project?.shortName ?? '',
+  projects: r.project?.shortName ? [r.project.shortName] : [],
   tags: (r.tags ?? []).map((t) => t.name ?? '').filter(Boolean),
   createdAt: r.created ? new Date(r.created).toISOString() : '',
   reporter: r.reporter?.login ?? r.reporter?.fullName ?? '',
@@ -145,7 +113,7 @@ async function ytGet(yt: NonNullable<Config['youtrack']>, path: string): Promise
 // List every OPEN issue carrying the trigger tag, across all projects (the poller routes
 // each to a project by id prefix). Returns [] on any failure so the poller degrades quietly,
 // exactly like listOpenPRs. The tag query uses YouTrack syntax: `tag: {AI auto review}`.
-export async function listTaggedIssues(cfg: Config, label: string): Promise<YouTrackIssue[]> {
+export async function listTaggedIssues(cfg: Config, label: string): Promise<Ticket[]> {
   const yt = cfg.youtrack;
   if (!yt) return [];
   try {
@@ -154,7 +122,7 @@ export async function listTaggedIssues(cfg: Config, label: string): Promise<YouT
       yt,
       `/issues?query=${encodeURIComponent(query)}&fields=${ISSUE_FIELDS}&$top=200`,
     )) as RawIssue[];
-    return arr.map(mapIssue);
+    return arr.map((r) => mapIssue(r, yt.baseUrl));
   } catch {
     return [];
   }
@@ -163,12 +131,12 @@ export async function listTaggedIssues(cfg: Config, label: string): Promise<YouT
 // Fetch one ticket by id, fresh — the "🔍 Full ticket" modal re-reads YouTrack at click
 // time so it shows the current state (new comments included), not the investigation-time
 // snapshot. null on any failure; the modal degrades to a "couldn't load" note + link.
-export async function getIssue(cfg: Config, id: string): Promise<YouTrackIssue | null> {
+export async function getIssue(cfg: Config, id: string): Promise<Ticket | null> {
   const yt = cfg.youtrack;
   if (!yt) return null;
   try {
     const r = (await ytGet(yt, `/issues/${encodeURIComponent(id)}?fields=${ISSUE_FIELDS}`)) as RawIssue;
-    return r?.idReadable ? mapIssue(r) : null;
+    return r?.idReadable ? mapIssue(r, yt.baseUrl) : null;
   } catch {
     return null;
   }
@@ -176,7 +144,7 @@ export async function getIssue(cfg: Config, id: string): Promise<YouTrackIssue |
 
 // Fetch a ticket's comments (oldest first) to give the agent the full conversation. [] on
 // failure — the investigation can still proceed from the summary + description.
-export async function listComments(cfg: Config, id: string): Promise<YouTrackComment[]> {
+export async function listComments(cfg: Config, id: string): Promise<TicketComment[]> {
   const yt = cfg.youtrack;
   if (!yt) return [];
   try {
@@ -351,22 +319,6 @@ export async function postInternalComment(
   return { commentId: created.id, url: commentUrl(yt.baseUrl, issueId, created.id), group: group.name };
 }
 
-// Compact extras for the ticket's Slack channel header: "🔴 Critical · 2d old". Priority
-// comes from the custom fields (any casing); the red dot only for clearly-urgent names so
-// ordinary tickets stay visually calm. '' when there's nothing worth showing.
-export function headerExtras(issue: YouTrackIssue, nowMs: number): string {
-  const bits: string[] = [];
-  const prio = issue.fields.find((f) => f.name.toLowerCase() === 'priority')?.value;
-  if (prio) bits.push(`${/critical|show-?stopper|blocker|urgent/i.test(prio) ? '🔴 ' : ''}${prio}`);
-  if (issue.createdAt) {
-    const age = nowMs - Date.parse(issue.createdAt);
-    if (Number.isFinite(age) && age >= 0) bits.push(`${fmtAge(age)} old`);
-  }
-  return bits.join(' · ');
-}
-
-// ── pure selection logic (unit-tested in youtrack.test.ts) ───────────────────────
-
 // Does an issue id belong to one of a project's YouTrack prefixes? Ids look like
 // "<PREFIX>-<n>" (idReadable). Case-insensitive so config casing doesn't bite.
 export function matchesPrefix(id: string, prefixes: string[]): boolean {
@@ -377,13 +329,25 @@ export function matchesPrefix(id: string, prefixes: string[]): boolean {
   });
 }
 
-// Which tagged issues are NEW work for a project: id matches one of the project's prefixes
-// and hasn't been seen before. Pure — the caller records the fire (mirrors prsToReview /
-// dueRoutines). `seen` is read, not mutated.
-export function dueTickets(
-  issues: YouTrackIssue[],
-  opts: { seen: Set<string>; prefixes: string[] },
-): YouTrackIssue[] {
-  if (opts.prefixes.length === 0) return [];
-  return issues.filter((i) => i.id && !opts.seen.has(i.id) && matchesPrefix(i.id, opts.prefixes));
+export function youtrackTracker(cfg: Config, yt: NonNullable<Config['youtrack']>): Tracker {
+  return {
+    name: 'youtrack',
+    title: 'YouTrack',
+    audience: 'support',
+    ping: yt.ping,
+    serves: (p) => !!p.youtrackProjects?.length,
+    owns: (p, t) => matchesPrefix(t.id, p.youtrackProjects ?? []),
+    url: (id) => issueUrl(yt.baseUrl, id),
+    flagged: () => listTaggedIssues(cfg, yt.label),
+    ticket: (id) => getIssue(cfg, id),
+    comments: (id) => listComments(cfg, id),
+    attachments: async (id) => ({ refs: await listAttachments(cfg, id), bearer: yt.token }),
+    // A support agent's flag means the write-up gets relayed to the customer, so it stays in the ticket's language; a
+    // teammate on YOUTRACK_ENGLISH_TAGGERS is reading it themselves, so it comes back in English.
+    async flaggedBy(id) {
+      const applier = await tagApplier(cfg, id, yt.label);
+      if (!applier) return undefined;
+      return { name: applierName(applier), ...(taggerMatches(applier, yt.englishTaggers) ? { replyLanguage: 'English' } : {}) };
+    },
+  };
 }

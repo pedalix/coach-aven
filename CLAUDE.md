@@ -87,7 +87,7 @@ process. This is the control plane; the heavy work runs in the sandboxes. See `R
   on the asking node the copy the web chat draws (`copy.ts`, `opened.ts`, `far.ts`). Both keep the web chat's journal
   (`src/chat/journal.ts`).
 - `src/turn.ts` (turn lifecycle: `liveTurn`/`doTurn`, queues, agent questions, restart
-  recovery), `src/pollers.ts` (scheduler + auto-review/autofix/YouTrack pollers),
+  recovery), `src/pollers.ts` (scheduler + auto-review/autofix/ticket pollers; `src/trackers/` — the tracker interface, one driver file per tracker),
   `src/channels.ts` (channel↔project).
 - `src/cli.ts` — the commander CLI (`slack`, `teams`, `sources …`, `routines …`). `src/project.ts` — clone,
   worktrees, auth/MCP seeding into the sandbox, `provisionTooling()`. `src/claudeSession.ts` — the persistent

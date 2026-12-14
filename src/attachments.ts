@@ -4,7 +4,7 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import sharp from 'sharp';
 import { log } from './log.js';
 
-// Attachment ingestion: turn a file that arrived on Slack or a YouTrack ticket into a file
+// Attachment ingestion: turn a file that arrived on Slack or a tracker's ticket into a file
 // the in-sandbox Claude Code can actually Read. The heavy lifting downstream is free — Claude
 // reads images and PDFs natively — so this module is pure plumbing: decide what's safe to take
 // (allowlist + size/count caps + a path-traversal-proof name), download the bytes, and hand
@@ -23,6 +23,8 @@ export interface AttachmentRef {
   // 'none': the URL is pre-authorized (a Teams 1:1 upload, a Graph download URL) and MUST be
   // fetched without the bearer — SharePoint refuses a tempauth URL that also carries one.
   auth?: 'bearer' | 'none';
+  // The address expires within minutes (Asana): asked for again right before the download, once the sandbox is awake.
+  freshUrl?: () => Promise<string | undefined>;
 }
 
 // Caps — deliberately generous but bounded. A per-file byte cap keeps one giant upload from
@@ -239,7 +241,9 @@ function underLocalRoot(path: string): boolean {
   });
 }
 
-export async function downloadAttachment(ref: AttachmentRef, bearer: string): Promise<Buffer | null> {
+export async function downloadAttachment(asked: AttachmentRef, bearer: string): Promise<Buffer | null> {
+  const fresh = await asked.freshUrl?.();
+  const ref = fresh ? { ...asked, url: fresh } : asked;
   // A file the bot already holds (the web chat's uploads, OpenSpec web-chat-driver D7): read it from disk,
   // under the same cap — no HTTP round trip to ourselves — and only from a registered root (allowLocalFiles).
   if (ref.url.startsWith('file:')) {

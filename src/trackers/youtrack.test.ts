@@ -4,29 +4,18 @@ import {
   pickInternalGroup,
   commentUrl,
   matchesPrefix,
-  dueTickets,
   attachmentUrl,
   fieldValueText,
   linkTypeLabel,
   mapIssue,
-  headerExtras,
   pickTagApplier,
   taggerMatches,
   applierName,
-  type YouTrackIssue,
+  youtrackTracker,
 } from './youtrack.js';
-
-const issue = (id: string): YouTrackIssue => ({
-  id,
-  summary: `summary ${id}`,
-  description: '',
-  projectShortName: id.split('-')[0],
-  tags: ['AI auto review'],
-  createdAt: '',
-  reporter: '',
-  fields: [],
-  links: [],
-});
+import type { Config } from '../config.js';
+import type { ProjectConfig } from '../projects.js';
+import { ticketOf } from './fixtures.js';
 
 test('matchesPrefix: exact prefix and id-with-number, case-insensitive', () => {
   assert.equal(matchesPrefix('GLACIER-42', ['GLACIER']), true);
@@ -40,28 +29,6 @@ test('matchesPrefix: rejects non-matching and prefix-collisions', () => {
   // "ENG" must NOT match "GLACIER-1" — we require a full segment, not a substring.
   assert.equal(matchesPrefix('GLACIER-1', ['ENG']), false);
   assert.equal(matchesPrefix('', ['GLACIER']), false);
-});
-
-test('dueTickets: returns only unseen issues matching the project prefixes', () => {
-  const issues = [issue('GLACIER-1'), issue('GLACIER-2'), issue('ALIGRO-9'), issue('OTHER-3')];
-  const due = dueTickets(issues, { seen: new Set(['GLACIER-1']), prefixes: ['GLACIER'] });
-  assert.deepEqual(
-    due.map((i) => i.id),
-    ['GLACIER-2'],
-  );
-});
-
-test('dueTickets: one project can carry several prefixes (caldora help-desks)', () => {
-  const issues = [issue('VALLORA-1'), issue('BRS-2'), issue('LAKORA-3'), issue('GLACIER-4')];
-  const due = dueTickets(issues, { seen: new Set(), prefixes: ['VALLORA', 'BRS', 'LAKORA'] });
-  assert.deepEqual(
-    due.map((i) => i.id),
-    ['VALLORA-1', 'BRS-2', 'LAKORA-3'],
-  );
-});
-
-test('dueTickets: empty prefixes selects nothing', () => {
-  assert.deepEqual(dueTickets([issue('GLACIER-1')], { seen: new Set(), prefixes: [] }), []);
 });
 
 test('fieldValueText: flattens every custom-field value shape', () => {
@@ -105,7 +72,8 @@ test('mapIssue: maps fields (dropping unset), date custom fields, and flattens l
       },
       { direction: 'INWARD', linkType: { name: 'Relates' }, issues: [] }, // empty link group → nothing
     ],
-  });
+  }, 'https://yt.example.com/');
+  assert.equal(mapped.url, 'https://yt.example.com/issue/GLACIER-42');
   assert.deepEqual(mapped.fields, [
     { name: 'Priority', value: 'Critical' },
     { name: 'Due Date', value: '2026-07-15' },
@@ -115,23 +83,6 @@ test('mapIssue: maps fields (dropping unset), date custom fields, and flattens l
   ]);
   assert.equal(mapped.reporter, 'support');
   assert.equal(mapped.createdAt, '2026-07-01T00:00:00.000Z');
-});
-
-test('headerExtras: priority (red-dotted only when urgent) + coarse age', () => {
-  const now = Date.parse('2026-07-07T12:00:00Z');
-  const base = issue('GLACIER-1');
-  assert.equal(headerExtras(base, now), ''); // nothing to show → header stays as-is
-  assert.equal(
-    headerExtras(
-      { ...base, createdAt: '2026-07-05T12:00:00Z', fields: [{ name: 'Priority', value: 'Critical' }] },
-      now,
-    ),
-    '🔴 Critical · 2d old',
-  );
-  assert.equal(
-    headerExtras({ ...base, fields: [{ name: 'priority', value: 'Normal' }] }, now),
-    'Normal', // any casing; calm priorities get no dot
-  );
 });
 
 test('attachmentUrl: prefixes root-relative urls, passes absolute through', () => {
@@ -223,4 +174,18 @@ test('applierName: prefers the full name, falls back to login then email', () =>
   assert.equal(applierName({ login: 'Owen', fullName: 'Owen Hale', email: 'i@x.ch' }), 'Owen Hale');
   assert.equal(applierName({ login: 'Owen', fullName: '', email: 'i@x.ch' }), 'Owen');
   assert.equal(applierName({ login: '', fullName: '', email: 'i@x.ch' }), 'i@x.ch');
+});
+
+test('youtrackTracker: a project owns the tickets of its prefixes, and only those', () => {
+  const yt = { baseUrl: 'https://yt.example.com/', token: 't', label: 'AI auto review', ping: [], englishTaggers: [] };
+  const tracker = youtrackTracker({ youtrack: yt } as unknown as Config, yt);
+  const desk = { slug: 'caldora', youtrackProjects: ['VALLORA', 'BRS'] } as ProjectConfig;
+  assert.equal(tracker.serves(desk), true);
+  assert.equal(tracker.owns(desk, ticketOf('BRS-2')), true);
+  assert.equal(tracker.owns(desk, ticketOf('GLACIER-4')), false);
+  const none = { slug: 'plain' } as ProjectConfig;
+  assert.equal(tracker.serves(none), false);
+  assert.equal(tracker.owns(none, ticketOf('BRS-2')), false);
+  assert.equal(tracker.url('BRS-2'), 'https://yt.example.com/issue/BRS-2');
+  assert.equal(tracker.audience, 'support');
 });
