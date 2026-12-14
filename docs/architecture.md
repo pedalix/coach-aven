@@ -1,9 +1,9 @@
 # Target architecture
 
-**The target, not what runs today** (written 2026-12-10). What runs today is in [`why.md`](why.md)
-and [`security.md`](security.md); why this target, in [`vision.md`](vision.md). Every block below
-has its own OpenSpec change; a block is not approved for building until the maintainer says so for
-that block. Every decision in the table carries its status. Two kinds of operators appear on this
+**The target, not what runs today** (written 2026-12-10). How much of it runs is in
+[What is built](#what-is-built) below (2026-12-14); what ran before it, in [`why.md`](why.md) and
+[`security.md`](security.md); why this target, in [`vision.md`](vision.md). A part that is not built
+is not approved for building until the maintainer says so for that part. Every decision in the table carries its status. Two kinds of operators appear on this
 page: a *node's operators* run that machine, and an *organisation's operators* are a group at its
 identity provider, where it has one. The *maintainer* is neither: whoever decides what CoachAven builds.
 
@@ -211,32 +211,57 @@ sign-in's lifetime, twelve hours unless an organisation's entry says otherwise, 
 | 6 | **Changes from the chat** | `change` | "Add this tool to that project" in the chat: the bot proposes, somebody who may make the change applies it; every change is recorded and can be undone. "Add a project", on this node or another, is a change of the node that will have it, undone only before that node built a sandbox for it; the agent may propose for another project too, and its card then shows only the edits. | `chat-write-path` |
 | 7 | **Shared sessions** | `watch`, `write`, `approve` | A session's owner lets somebody in, from the same node or from another. A session of the node a person runs on their own machine is shared like any other; a coding agent that node did not start cannot be watched, written into or approved for, and its connection to a project's path is a session that only calls tools (block 5). | `shared-sessions` |
 
-All seven are specified: proposal, requirements, design and tasks, in `openspec/changes/`. Most of
-blocks 1 to 6 is built, and runs where its flag is on ([`rollout.md`](rollout.md)); block 7 is not.
-On top of blocks 2 to 4, `node-chat` lets a person use another node's project from their own node's web
-chat ([`web.md`](web.md#projects-of-other-nodes)).
+The table says what each block is for. What of it runs is next.
 
-### Building them in parallel
+## What is built
 
-A task that completes something another block builds on is tagged `[provides: …]` in its
-`tasks.md`. A task that cannot be done without it is tagged `[needs: … (<change> <task>)]`. A task
-without a `needs` tag can be built on one installation today.
-`node openspec/model/check-tasks.mjs` checks that every need has exactly one providing task and
-that the tasks can be put in an order.
+On 2026-12-14 the six blocks that were built were closed as built: each is a spec in `openspec/specs/` that says
+what runs. What their changes specified and nobody built was moved, word for word, to one open change,
+`control-plane-next`; nothing was dropped.
 
-| # | Change | Tasks | Need no other block | Waits for |
+| # | Block | Spec | Runs | Specified, not built (`control-plane-next`) |
 |---|---|---|---|---|
-| 1 | `agent-inventory` | 25 | 25 | nothing |
-| 2 | `organisation-membership` | 52 | 50 | block 4 |
-| 3 | `session-authority` | 30 | 27 | block 1, block 2 |
-| 4 | `node-login` | 47 | 30 | block 1, block 2, block 3 |
-| 5 | `shared-tools` | 30 | 16 | block 1, block 2, block 3, block 4 |
-| 6 | `chat-write-path` | 44 | 23 | block 1, block 2, block 3, block 4, block 5 |
-| 7 | `shared-sessions` | 28 | 19 | block 2, block 3, block 4 |
+| 1 | Picture | `inventory` | `orch inventory` on every installation: one node. | The view across installations, the probe of what a remote tool offers, who can reach a project read from the rules. |
+| 2 | Organisation | `organisation` | Six organisations, each a key on one node; their nodes admitted, joined and removed. A person's sign-in at a provider is built and has run in tests only: no organisation names a provider yet. | — |
+| 3 | Rules | `rules` | With `RULES=1`, on every installation: the table, the journal, the record, `allow`, `revoke`, `rules`, the check of every call the bot serves, approvals. | The chat's gates and the accept lists asking the check; a person signed in on a node covered there by their organisation's rules. |
+| 4 | Node | `node` | `aven`; the nodes of an organisation list themselves, introduce themselves and ask each other. | `aven inventory --org`; `allow`, `revoke` and `rules` about another node's thing; an agent's task between member nodes as an `open`; a sign-in finished on another machine. |
+| 5 | Shared tools | `shared-tools` | A node's tools, plugged into projects, called across nodes, and by a person's own client at `/mcp/<slug>`. | What each node opens, in the picture across the organisation. |
+| 6 | Changes from the chat | `config-writes` | With `CONFIG_WRITES=1`, on two installations: plug, unplug, undo, add a project, here or on another node. | — |
+| 7 | Shared sessions | — | Nothing. | All of it (`shared-sessions`), to be laid over the journal `node-chat` keeps. |
+| | Conversations between nodes | `node-chat` | A person uses another node's project from their own node's web chat ([`web.md`](web.md#projects-of-other-nodes)). Built on blocks 2 to 4, outside the seven. | — |
 
-On 2026-12-12: 256 tasks, 190 of which need no other block. Which task completes which
-interface, and which of the other 66 wait for it, is in
-[`openspec/model/README.md`](../openspec/model/README.md#the-tasks-across-the-blocks).
+Three things run differently from the target above, and the specs say so:
+
+- **Two deciders, not one.** The check decides a session's calls, approvals, the rules' own edits, changes of the
+  configuration and every ask from another node. Who starts a conversation, replies, reads along or runs an operator
+  command in the node's own chat is still the chat's gates' to say, and who gives an agent a task its
+  `messaging.accept`'s. The table derives a rule for each of those answers and `rules` shows it; revoking such a rule
+  changes nothing in the chat ([`rules.md`](rules.md)).
+- **Between nodes a rule names the nodes.** Every rule that opens a thing to another node reads `nodes:<org>`: the
+  member nodes of the organisation, whoever asks there. A rule for a person or a group of the organisation needs its
+  provider, and no organisation has named one.
+- **No picture of more than one node.** Neither across the installations an operator runs nor across an
+  organisation.
+
+### One operation, four ways in
+
+Agreed on 2026-12-14, and a direction: an operation of the control plane is one function that returns data, and the
+command line, a chat command, a page of the web chat and a tool of the node only show or pass on what it returned.
+Where each operation can be asked today:
+
+| Operation | Command line | Chat command | Web chat | Another node | Tool for an agent |
+|---|---|---|---|---|---|
+| The inventory of a node | `orch inventory` (reads files) | — | — | — | — |
+| A node's organisations, nodes and sign-ins | `aven status` (reads files) | — | the sidebar: organisations and their nodes | — | — |
+| Create, join, admit, remove, leave, name a provider | `aven org …` | — | create, join, admit a node, remove one | — | — |
+| Sign in, sign out | `aven login`, `aven logout` | `login`, `logout` | as typed, and from the sidebar | — | — |
+| `allow`, `revoke`, `rules` | through the running bot | yes | as typed | — | — |
+| Plug, unplug, undo, add a project | through the running bot | yes, or a proposal with Apply | as typed, and the card | yes | proposes, never applies |
+| What a node opens | — | — | the other nodes' projects | yes | `agents` |
+
+The rules and the changes of the configuration are one function behind every way in already. The others are the
+command line's own. A page *Node* over JSON routes of the web chat, and the same operations as tools a project can
+plug in, are in `control-plane-next`.
 
 ## Decisions
 
@@ -278,7 +303,7 @@ interface, and which of the other 66 wait for it, is in
 | What a rule read from the configuration gives, it gives in the session's own conversation. A new way into a session needs its owner or a written rule. | Proposed. |
 | An ask between nodes is the ask of the check, field for field: for whom, from which session, the verb, the thing, who spoke, who approved. A risky call that names no approver is refused by the tool's node. An approval shows the tool, the function and the arguments it approves. | Proposed. |
 | On its own node the command line is one of the node's operators. To another node it speaks as the person who signed the node in. It reaches the running bot through a request with a deadline; nothing waits for a bot to start. | Proposed. |
-| Today's gates move to the one check in two steps: first it runs beside them and every difference is logged, then they call it. | Proposed. |
+| Today's gates move to the one check in two steps: first it runs beside them and every difference is logged, then they call it. | Proposed. Neither step is built (`control-plane-next`). |
 | A call is checked per session only where it passes the bot. A tool the sandbox calls directly is plugged in for the whole project. | Proposed. |
 | A project belongs to one organisation's context, or to none. | Proposed. |
 | Each node keeps its own configuration, as files with a local history, and is the authority for it. No central database. | Proposed. |
@@ -295,7 +320,7 @@ interface, and which of the other 66 wait for it, is in
 | Question | Status |
 |---|---|
 | The organisation's key on a second node, so that losing one machine does not freeze the organisation. | Open. Until then its operator backs the file up. |
-| One picture across several organisations. | Open. One picture per organisation for now. |
+| One picture across several organisations. | Open. No picture across nodes is built yet. |
 | Whether the bot also renders a gateway's routes. | Open. |
 
 ## The model

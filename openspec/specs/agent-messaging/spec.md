@@ -436,7 +436,7 @@ Those at warning level or above SHALL be sent to error tracking explicitly, whet
 - **THEN** an error with the task, the session key and the CLI version is logged and sent to error tracking, and the message is delivered again as a turn
 
 ### Requirement: Discovery through agent cards
-`agents(installation?)` SHALL return the agents of that installation that accept the caller. Without an argument, it SHALL return every installation the caller can reach: the caller's own first, then each peer pinned in `hub.peers.json`, each with its cards or `offline`. That way an agent learns its peers' names from the tool rather than having to guess them; the hub tells nobody who is on it.
+`agents(installation?)` SHALL return the agents of that installation that the caller may ask. Without an argument, it SHALL return every installation the caller can reach: the caller's own first, then each peer pinned in `hub.peers.json`, then each member node of its project's organisation (`node`), each with its cards or `offline`. That way an agent learns its peers' names from the tool rather than having to guess them.
 
 #### Scenario: Listing a peer
 - **WHEN** owen-ops calls `agents("bluefin")` while `bluefin` is connected, and `home` and `bluefin` allow each other
@@ -445,6 +445,10 @@ Those at warning level or above SHALL be sent to error tracking explicitly, whet
 #### Scenario: Every reachable installation
 - **WHEN** owen-ops on `home`, which has pinned `bluefin` and `northwind`, calls `agents()` without an argument
 - **THEN** it receives `home` with its own accepting agents first, then `bluefin` and `northwind`, each with its cards or `offline`
+
+#### Scenario: Member nodes of the organisation
+- **WHEN** a conversation of `caldora` on `laptop` calls `agents()`, and `server` is a member node of Bluefin that lets Bluefin's nodes open sessions in `shop`
+- **THEN** it receives `laptop` first, then `server` with a card for `shop` and no card for a project that no rule opens to Bluefin or to a thing of `laptop`
 
 ### Requirement: An agent card gives the agent's facts
 Each card SHALL give:
@@ -583,7 +587,7 @@ An answering agent SHALL accept at most a configurable number of new tasks per s
 - **THEN** caldora starts no turn, and owen-ops' thread is told the task was rejected for budget
 
 ### Requirement: Pinned peers are the installation's allow list at the hub
-An installation connected to the hub SHALL send the hub the list of installations pinned in its `hub.peers.json`, and nothing else. It SHALL send the list after every authentication, and after every `/aven reload` that changes its pinned peers. Which agent of a pinned installation may ask which local agent SHALL stay with the agents' accept lists, which never leave the installation.
+An installation connected to the hub SHALL send the hub, as its allow list, the installations pinned in its `hub.peers.json` and the nodes listed with it under the ids of its organisations (`node`), and nothing else. It SHALL send the list after every authentication, after every `/aven reload` that changes its pinned peers, and, at most once a minute, when its listed nodes change. Which agent of a pinned installation may ask which local agent SHALL stay with the agents' accept lists.
 
 #### Scenario: Peer pinned on reload
 - **WHEN** the operator of `bluefin` pins `home` in `hub.peers.json` and runs `/aven reload`
@@ -592,6 +596,10 @@ An installation connected to the hub SHALL send the hub the list of installation
 #### Scenario: Accept lists stay on the installation
 - **WHEN** caldora accepts only `home/owen-ops`
 - **THEN** the hub learns only that `bluefin` hears from `home`, and never an agent name from caldora's accept list
+
+#### Scenario: A listed node
+- **WHEN** the hub lists `vm` to `server` under Bluefin's id
+- **THEN** `server`'s next allow list names `vm`, and says nothing of Bluefin, its people or its rules
 
 ### Requirement: Addresses on other hubs are refused for now
 An address SHALL be either `<installation>/<agent>` or a bare agent name. An installation name SHALL mean that installation on the hub this installation uses. An installation part of the form `<name>@<host>` SHALL be refused, without contacting the hub, with a reason saying that addresses on other hubs are not supported. `@` and `.` SHALL stay invalid in installation names.

@@ -6,19 +6,19 @@ Tools implemented by the bot and served to the agent over the session's own cont
 ## Requirements
 
 ### Requirement: Served over the session's control channel
-The bot SHALL register its tool servers with the agent's Claude Code process at session start (`initialize`, `sdkMcpServers`). It SHALL answer every `mcp_message` control request for them, handshake and tool calls alike, on the same process channel it drives turns through. The `host` server SHALL be registered when the session's project has a `messaging` configuration.
+The bot SHALL register its tool servers with the agent's Claude Code process at session start (`initialize`, `sdkMcpServers`). It SHALL answer every `mcp_message` control request for them, handshake and tool calls alike, on the same process channel it drives turns through. The `host` server SHALL be registered when it has a tool for the session (`config-writes` adds `propose_change`), and after `host` and `sources` one server per tool the project plugs in (`shared-tools`).
 
 #### Scenario: A host tool call needs no transport
 - **WHEN** the agent calls a `host` or `sources` tool in a sandbox on any driver
 - **THEN** the call reaches the bot over the process channel and the result returns the same way, with no mount, listener or bearer involved
 
 #### Scenario: Nothing is registered without the gate
-- **WHEN** the project has neither a `sources` block nor a `messaging` configuration
-- **THEN** the session registers no in-process server and the sandbox's MCP list is byte-identical to today's
+- **WHEN** a project has no `tools` field and the bot may not write its configuration
+- **THEN** its sessions register no server or tool beyond today's: the servers they register today, byte for byte, whatever its `sources` block and `messaging` configuration, and the sandbox's MCP list is byte-identical to today's
 
 #### Scenario: Messaging without dispatch
 - **WHEN** the project has a `messaging` configuration
-- **THEN** the session's `host` server lists the messaging tools, and no `propose` or `registry` tool exists
+- **THEN** the session's `host` server lists the messaging tools, and the retired `propose` and `registry` tools do not exist
 
 #### Scenario: Shadow conversation
 - **WHEN** a shadow conversation's session opens for a task
@@ -27,6 +27,14 @@ The bot SHALL register its tool servers with the agent's Claude Code process at 
 #### Scenario: Retired flag
 - **WHEN** an installation starts with `DISPATCH=1` in its environment
 - **THEN** the bot logs one warning at boot that the flag is retired, and every session's tools and prompt are the same as without it
+
+#### Scenario: A plugged tool
+- **WHEN** the project plugs in `monitoring`, has no `sources` block and no `messaging` configuration, and the bot may not write its configuration
+- **THEN** the session registers `host`, which lists `brain_history` alone as without the field, and after it one more in-process server, `monitoring`; the sandbox's MCP list is byte-identical to today's
+
+#### Scenario: The proposal tool beside the brain's
+- **WHEN** the bot may write its configuration and the project has no `messaging` configuration
+- **THEN** the session's `host` server lists `brain_history` and `propose_change` and nothing else, and a shadow conversation's lists no `propose_change`
 
 ### Requirement: A pending call survives a bot restart
 A host tool call left unanswered when the bot stops SHALL be answered after reattach by the new bot, so the agent's turn continues. Every unanswered call of the turn SHALL be answered, not only the last one. A call that the old bot already executed SHALL return the same result again, without executing twice.
@@ -53,12 +61,13 @@ The bot SHALL attribute every host tool call to the project and conversation of 
 - **WHEN** a `send_message` input names another project as the sender
 - **THEN** the task is recorded for the session's project and conversation, and the receiving agent sees the session's agent as the sender
 
-### Requirement: Host tools read state or exchange task messages
-Host tools SHALL run deterministic code in the bot. Each host tool SHALL do one of two things:
-- read bot state (`agents`, `get_task`);
-- exchange task messages with another agent (`send_message`, `request_input`, `cancel_task`).
+### Requirement: Host tools run no side effect on their own
+Host tools SHALL run deterministic code in the bot. Each host tool SHALL do one of three things:
+- read bot state (`agents`, `get_task`, `brain_history`);
+- exchange task messages with another agent (`send_message`, `request_input`, `cancel_task`);
+- put a change before a person, who applies it or not (`propose_change`).
 
-The gate for task messages SHALL be the caller's project configuration and the receiving agent's acceptance. When a message would carry data from one domain to another that does not have it, the gate SHALL be a person's Send in a chat conversation, and the message SHALL be refused in a shadow conversation. Task tools SHALL act only on the caller's own tasks: `request_input` on the task of its own shadow conversation, the others on tasks its conversation started. No other host tool SHALL execute a side effect on its own.
+No other host tool SHALL execute a side effect on its own. A plugged tool's server (`shared-tools`) SHALL NOT be a host tool: what its calls do is its holder's.
 
 #### Scenario: Task message without a button
 - **WHEN** an agent configured to send calls `send_message` with a target that accepts it, from a conversation that carries no other domain's data
@@ -67,3 +76,36 @@ The gate for task messages SHALL be the caller's project configuration and the r
 #### Scenario: Someone else's task
 - **WHEN** a session calls `cancel_task` or `get_task` with the id of a task another conversation started, or calls `request_input` outside a shadow conversation
 - **THEN** the call returns an error and the task is unchanged
+
+#### Scenario: A proposal changes nothing
+- **WHEN** a session calls `propose_change`
+- **THEN** a proposal waits in the session's conversation, and no file of the configuration is written until a person who may make the change applies it
+
+### Requirement: The gate for a task message
+The gate for task messages SHALL be the caller's project configuration and the receiving agent's acceptance. When a message would carry data from one domain to another that does not have it, the gate SHALL be a person's Send in a chat conversation, and the message SHALL be refused in a shadow conversation.
+
+#### Scenario: Another domain's data from a chat
+- **WHEN** a conversation that holds northwind's data calls `send_message` to an agent of another domain
+- **THEN** the thread shows the target and the text with Send and Dismiss, and nothing is sent until a person clicks Send
+
+#### Scenario: Another domain's data from a shadow conversation
+- **WHEN** a shadow conversation that holds northwind's data calls `send_message` to an agent of another domain
+- **THEN** the call returns an error and nothing is sent
+
+### Requirement: Task tools act on the caller's own tasks
+Task tools SHALL act only on the caller's own tasks: `request_input` on the task of its own shadow conversation, the others on tasks its conversation started.
+
+#### Scenario: Its own task
+- **WHEN** a conversation calls `cancel_task` with the id of a task it started
+- **THEN** the task is canceled
+
+### Requirement: The agent is told what a proposal is for
+Where a session's `host` server lists `propose_change`, its answer to the session's handshake SHALL carry instructions: a project, or a tool plugged into a project or taken out of it, on this node or on another, is asked for with that tool. A `host` server without the tool SHALL answer the handshake as today.
+
+#### Scenario: Asked in a person's own words
+- **WHEN** the bot may write its configuration, and Owen asks `clientsite`'s agent on `vm` to add a project on `server` with the monitoring tool, naming neither the tool nor a command
+- **THEN** the agent calls `propose_change` with the project's node, and a card waits for a person
+
+#### Scenario: Nothing is said without the tool
+- **WHEN** the bot may not write its configuration, or the conversation is a shadow conversation
+- **THEN** `host` answers the handshake without instructions, byte for byte as today
