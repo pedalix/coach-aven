@@ -6,15 +6,27 @@ A tag on a ticket asks the agent to look into it: how the bot notices the tag in
 ## Requirements
 
 ### Requirement: A tag starts one investigation
-A ticket that is open and carries the installation's trigger tag SHALL get one thread in the channel of the project that owns it: the ticket's card, then a read-only investigation. A ticket SHALL be investigated once, also across restarts.
+A ticket that is open and carries the installation's trigger tag SHALL get one thread in the channel of the project that owns it: the ticket's card, then a read-only investigation. A ticket SHALL be investigated once each time the tag is set, also across restarts; what counts is the time the tracker gives for the tag, not whether the poller saw the ticket without it.
 
 #### Scenario: A tagged task
 - **WHEN** somebody sets the trigger tag on a task of a board that the project `caldora` names
 - **THEN** within a few minutes a thread with the task's card and an investigation opens in caldora's channel
 
 #### Scenario: The tag is still there
-- **WHEN** the poller finds a ticket it has already investigated
+- **WHEN** the poller finds a ticket it has already investigated, and the tag was not set again since that investigation started
 - **THEN** it starts nothing
+
+#### Scenario: The tag is set again
+- **WHEN** somebody takes the tag off an investigated ticket and sets it again, even within seconds
+- **THEN** a new thread with a new investigation opens, and the earlier thread stays as it is
+
+#### Scenario: The ticket is closed and reopened
+- **WHEN** an investigated ticket is closed and opened again with the tag still on it
+- **THEN** it starts nothing
+
+#### Scenario: The history cannot be read
+- **WHEN** the tracker lists the tagged tickets but refuses to say when the tag was set
+- **THEN** new tickets are investigated as usual, no ticket is investigated again, and the failure is reported under the tracker's name
 
 ### Requirement: Trackers are drivers
 The poller SHALL reach every tracker through one interface, and a tracker SHALL be on only when the installation holds its credentials. A tracker that fails SHALL NOT delay another one.

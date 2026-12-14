@@ -64,6 +64,24 @@ test('flagged: a refused token is an error, not an empty list', async () => {
   await assert.rejects(tracker.flagged(), /Asana \/tasks → 401/);
 });
 
+test('taggedSince: the last time our tag was set, read only for tasks that changed', async () => {
+  const story = (subtype: string, at: string, tag = '1200000000000099'): object => ({ resource_subtype: subtype, created_at: at, tag: { gid: tag } });
+  const asked = fakeAsana([
+    ['/tasks/1/stories', { data: [
+      story('added_to_tag', '2026-07-03T08:00:00.000Z'),
+      story('removed_from_tag', '2026-07-03T09:00:00.000Z'),
+      story('added_to_tag', '2026-07-03T09:00:05.000Z'),
+      story('added_to_tag', '2026-07-03T11:00:00.000Z', '1200000000000098'), // another tag
+    ] }],
+    ['/tasks/2/stories', { data: [story('added_to_tag', '2026-07-01T08:00:00.000Z')] }], // changed since, the tag is old
+  ]);
+  const changed = { modified_at: '2026-07-03T12:00:00.000Z' };
+  const tasks = [raw('1', changed), raw('2', changed), raw('3', { modified_at: '2026-07-01T12:00:00.000Z' })].map(mapTask);
+  const at = await tracker.taggedSince(tasks, new Date('2026-07-02T12:00:00Z'));
+  assert.deepEqual([...at], [['1', '2026-07-03T09:00:05.000Z']]);
+  assert.equal(asked.length, 2); // nothing was asked about task 3
+});
+
 test('owns: the boards a project names', () => {
   const mine = { slug: 'shop', asanaProjects: [BOARD] } as ProjectConfig;
   const other = { slug: 'other', asanaProjects: ['1200000000000011'] } as ProjectConfig;

@@ -173,9 +173,13 @@ test('youtrack investigations — record, link, finish, and legacy dedup union',
   const legacy = new Store(path);
   // simulate a state.json written by an older build that only had seenYouTrackTickets
   (legacy as unknown as { data: { seenYouTrackTickets: Record<string, string> } }).data.seenYouTrackTickets = { 'ART-1': '2026-06-30T00:00:00Z' };
-  const ids = legacy.investigatedTicketIds();
-  assert.ok(ids.has('ESET-9')); // from records
-  assert.ok(ids.has('ART-1')); // from legacy seen-set
+  assert.deepEqual(Object.fromEntries(legacy.investigatedTickets()), {
+    'ESET-9': '2026-07-01T10:00:00Z', // from records
+    'ART-1': '2026-06-30T00:00:00Z', // from legacy seen-set
+  });
+  // The tag was set again: the new investigation is the one that counts.
+  store.recordInvestigation('ESET-9', { slug: 'holidayshop-hsx', channel: 'C9', rootTs: '333.444', startedAt: '2026-07-03T10:00:00Z' });
+  assert.equal(store.investigatedTickets().get('ESET-9'), '2026-07-03T10:00:00Z');
 });
 
 test('forgetSessionProcesses — after an idle stop: coordinates of the slug gone in one write; sessionId, ledger, updatedAt and in-flight chats kept', () => {

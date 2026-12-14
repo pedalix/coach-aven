@@ -3,14 +3,25 @@ import assert from 'node:assert/strict';
 import { dueTickets, headerExtras, ticketLabel } from './tracker.js';
 import { ticketOf } from './fixtures.js';
 
-test('dueTickets: only tickets the project owns and that were not seen', () => {
+test('dueTickets: only tickets the project owns and that were not investigated', () => {
   const tickets = [ticketOf('GLACIER-1'), ticketOf('GLACIER-2'), ticketOf('ALIGRO-9'), ticketOf('')];
   const owns = (t: { id: string }): boolean => !t.id.startsWith('ALIGRO');
-  assert.deepEqual(
-    dueTickets(tickets, { seen: new Set(['GLACIER-1']), owns }).map((t) => t.id),
-    ['GLACIER-2'],
-  );
-  assert.deepEqual(dueTickets(tickets, { seen: new Set(), owns: () => false }), []);
+  const investigated = new Map([['GLACIER-1', '2026-07-01T10:00:00.000Z']]);
+  const taggedAt = new Map<string, string>(); // nothing known about the tags: a known ticket stays quiet
+  assert.deepEqual(dueTickets(tickets, { investigated, taggedAt, owns }).map((t) => t.id), ['GLACIER-2']);
+  assert.deepEqual(dueTickets(tickets, { investigated: new Map(), taggedAt, owns: () => false }), []);
+});
+
+test('dueTickets: a tag set after the last investigation started asks for a new one, an older tag does not', () => {
+  const tickets = [ticketOf('GLACIER-1'), ticketOf('GLACIER-2'), ticketOf('ALIGRO-9')];
+  const investigated = new Map(tickets.map((t) => [t.id, '2026-07-01T10:00:00.000Z']));
+  const taggedAt = new Map([
+    ['GLACIER-1', '2026-07-01T10:00:00.001Z'],
+    ['GLACIER-2', '2026-07-01T09:59:00.000Z'],
+    ['ALIGRO-9', '2026-07-02T10:00:00.000Z'],
+  ]);
+  const owns = (t: { id: string }): boolean => !t.id.startsWith('ALIGRO');
+  assert.deepEqual(dueTickets(tickets, { investigated, taggedAt, owns }).map((t) => t.id), ['GLACIER-1']);
 });
 
 test('ticketLabel: the readable name where the id says nothing', () => {

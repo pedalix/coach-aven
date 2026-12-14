@@ -169,6 +169,7 @@ interface RawTagActivity {
   author?: { login?: string; fullName?: string; email?: string };
   added?: Array<{ name?: string }>;
   removed?: Array<{ name?: string }>;
+  target?: { idReadable?: string };
 }
 
 // Who most recently ADDED `label`. Pure so the pick is unit-tested. YouTrack returns the
@@ -188,6 +189,19 @@ export function pickTagApplier(activities: RawTagActivity[], label: string): Tag
     fullName: last.author.fullName ?? '',
     email: last.author.email ?? '',
   };
+}
+
+// The last time `label` was set, by issue id, out of the tag changes of the whole instance. Pure.
+export function lastTagged(activities: RawTagActivity[], label: string): Map<string, string> {
+  const want = label.trim().toLowerCase();
+  const out = new Map<string, string>();
+  for (const a of activities) {
+    const id = a.target?.idReadable;
+    if (!id || !a.timestamp || !(a.added ?? []).some((t) => (t.name ?? '').trim().toLowerCase() === want)) continue;
+    const at = new Date(a.timestamp).toISOString();
+    if (at > (out.get(id) ?? '')) out.set(id, at);
+  }
+  return out;
 }
 
 // Does the tagger appear in a configured list of logins/emails? Case- and whitespace-
@@ -278,6 +292,15 @@ export function youtrackTracker(cfg: Config, yt: NonNullable<Config['youtrack']>
     owns: (p, t) => matchesPrefix(t.id, p.youtrackProjects ?? []),
     url: (id) => issueUrl(yt.baseUrl, id),
     flagged: () => listTaggedIssues(cfg, yt.label),
+    // One question for the whole instance, newest first; a failure is the caller's to report.
+    async taggedSince(_tickets, since) {
+      const rows = (await ytGet(
+        yt,
+        `/activities?categories=TagsCategory&start=${since.getTime()}&reverse=true` +
+          `&fields=timestamp,target(idReadable),added(name)&$top=500`,
+      )) as RawTagActivity[];
+      return lastTagged(rows, yt.label);
+    },
     ticket: (id) => getIssue(cfg, id),
     comments: (id) => listComments(cfg, id),
     attachments: async (id) => ({ refs: await listAttachments(cfg, id), bearer: yt.token }),
