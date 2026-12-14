@@ -59,6 +59,11 @@ test('investigationPrompt: developers get evidence and a fix, not words for a cu
   assert.match(p, /https:\/\/tracker\.example\/1/);
   assert.doesNotMatch(p, /SUPPORT AGENT|YouTrack|no file paths/);
   assert.match(p, /"I did not check" is not a gap in the data/);
+  // What makes "do it" an answer one can give: the fix has its own rating, the next step is one of three, the test comes first.
+  assert.match(p, /two ratings, each High \/ Medium \/ Low/);
+  assert.match(p, /Say \*do it\*.*Decide first.*Not ready/);
+  assert.match(p, /write the test first and see it FAIL/);
+  assert.match(p, /leave the project's own checkouts on the branch they are on/);
 });
 
 test("investigationPrompt: an englishTaggers flag overrides the ticket's language, both places", () => {
