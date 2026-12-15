@@ -105,6 +105,7 @@ export function fleetDeps(o: Pick<ServeOptions, 'root' | 'namesList' | 'log'>): 
     overlays: () => readOverlays(o.root).overlays,
     run: runIn(o.root),
     ships: shipRuns(`${o.root}/infra`, { spawn: startShipIn(o.root, process.execPath), alive, now: () => new Date(), bootedAt: () => new Date(Date.now() - uptime() * 1000) }),
+    now: () => new Date(),
     ...(o.namesList ? { namesList: o.namesList } : {}),
     log: o.log,
   };

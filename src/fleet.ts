@@ -61,6 +61,8 @@ export interface FleetDeps {
   run: (cmd: string, args: string[], o: { timeoutMs: number; input?: string; env?: Record<string, string> }) => Promise<Ran>;
   /** The one ship this checkout runs at a time. */
   ships: ShipRuns;
+  /** The clock: how long a running ship has run so far. */
+  now: () => Date;
   /** The operator's private list of real names (`PUBLIC_GUARD_LIST`), when this machine has one. */
   namesList?: string;
   /** One line per call, for the operator's journal. */
@@ -251,16 +253,41 @@ function startShip(d: FleetDeps, words: string[]): ToolResult {
   };
 }
 
+/** A duration for a reader: `52 s`, `1 min 14 s`, `1 h 3 min`. Under a second, or a clock behind, is `0 s`. */
+export function elapsed(ms: number): string {
+  const t = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
+  if (h) return `${h} h ${m} min`;
+  return m ? `${m} min ${sec} s` : `${sec} s`;
+}
+
+/**
+ * The head of a running ship's answer. It says outright that the ship has not ended, for how long it has run, and
+ * what the end looks like: an agent that read a bare "running since …" over a last line `bot-1 Recreated` called a
+ * ship stuck after a minute (2026-12-15), while that installation took 74 s to restart and the ship ended with 0.
+ * Meanwhile the `status` and `logs` of the installation the ship is on show a bot in the middle of a restart.
+ */
+export function runningHead(run: ShipRun, now: Date): string {
+  const since = Date.parse(run.startedAt);
+  const ran = Number.isNaN(since) ? '' : `, for ${elapsed(now.getTime() - since)} so far`;
+  return (
+    `running since ${run.startedAt}${ran}: \`${shipArgs(run)}\`\n` +
+    'The ship has NOT ended. Its end is only `ended` with an exit status: ask `progress` again, however long it takes ' +
+    '(one installation can take more than a minute between `Recreated` and `Started`). Until then the `status` and ' +
+    '`logs` of the installation it is on (its last line below) prove nothing: do not call it stuck or failed.'
+  );
+}
+
 function progress(d: FleetDeps): ToolResult {
   const s = d.ships.state();
   if (s.state === 'none') return { text: 'no ship was started through these tools in this checkout' };
   const head =
     s.state === 'running'
-      ? `running since ${s.run.startedAt}`
-      : s.exit === undefined
+      ? runningHead(s.run, d.now())
+      : `${s.exit === undefined
         ? `ended without an exit status (started ${s.run.startedAt}; its process is gone: the machine or the ship was stopped)`
-        : `ended with exit status ${s.exit} (started ${s.run.startedAt})`;
-  return { text: `${head}: \`${shipArgs(s.run)}\`\n${shown(s.lines) || '(no lines yet)'}` };
+        : `ended with exit status ${s.exit} (started ${s.run.startedAt})`}: \`${shipArgs(s.run)}\``;
+  return { text: `${head}\n${shown(s.lines) || '(no lines yet)'}` };
 }
 
 /** `logs`' filter as it was asked for: one pattern on one line; absent or empty: none. */
@@ -383,7 +410,9 @@ export function fleetTools(d: FleetDeps): HostToolDef[] {
     f(
       {
         name: 'progress',
-        description: 'The ship these tools started last: whether it still runs, its exit status when it ended, and its lines.',
+        description:
+          'The ship these tools started last: whether it still runs, its exit status when it ended, and its lines. ' +
+          'While it runs it has not ended, however long it takes: ask again until `ended` with an exit status, and judge nothing by the status or logs of the installation it is on.',
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       },
       () => progress(d),

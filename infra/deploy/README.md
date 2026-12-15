@@ -193,7 +193,10 @@ opened from another node is told so.
   checkout, with the server's environment. So the server needs what `ship` needs: ssh to the boxes, `gh`, and for a
   release a git credential that can push the tag. A command that is waited for gets 100 s.
 - **`ship` answers at once** and runs on; `progress` gives its lines and its exit status, kept in
-  `.fleet-ship.{json,log,exit}` in `infra/`. It is the same `ship` under the same lock: one started by hand meanwhile
+  `.fleet-ship.{json,log,exit}` in `infra/`. While the ship runs, `progress` says so outright: that it has not ended,
+  for how long it has run, that only `ended` with an exit status is its end (ask again), and that the `status` and
+  `logs` of the installation it is on prove nothing meanwhile — an installation can take more than a minute between
+  `Recreated` and `Started`. It is the same `ship` under the same lock: one started by hand meanwhile
   makes the other end with the lock's message. Under systemd give the unit `KillMode=process`, or a restart of the
   server ends a ship in progress. A ship whose process died without a status reads as running while another process
   has its number (not after a restart of the machine): remove the three files then.
