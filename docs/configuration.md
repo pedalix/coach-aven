@@ -166,7 +166,8 @@ optionally more beside it. [Chat surfaces](runtime-config.md#chat-surfaces-chat_
 
 The support-ticket investigation poller: on only when both `YOUTRACK_URL` and `YOUTRACK_TOKEN` are set. A ticket is
 investigated once each time the tag is set: take the tag off and set it again for a new thread with a new
-investigation. This works for both trackers, for a tag set within the last 24 hours.
+investigation. This works for both trackers, for a tag set within the last 24 hours; in Asana only for a tag set again
+while the bot was running.
 
 | Variable | Default | What it does |
 |---|---|---|
