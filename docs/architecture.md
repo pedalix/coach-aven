@@ -251,17 +251,20 @@ Where each operation can be asked today:
 
 | Operation | Command line | Chat command | Web chat | Another node | Tool for an agent |
 |---|---|---|---|---|---|
-| The inventory of a node | `orch inventory` (reads files) | — | — | — | — |
-| A node's organisations, nodes and sign-ins | `aven status` (reads files) | — | the sidebar: organisations and their nodes | — | — |
+| The inventory of a node | `orch inventory` (reads files) | — | the page *Node*, `/api/node` | — | — |
+| A node's organisations, nodes and sign-ins | `aven status` (reads files) | — | the sidebar; the page *Node*, `/api/node` | — | — |
 | Create, join, admit, remove, leave, name a provider | `aven org …` | — | create, join, admit a node, remove one | — | — |
 | Sign in, sign out | `aven login`, `aven logout` | `login`, `logout` | as typed, and from the sidebar | — | — |
-| `allow`, `revoke`, `rules` | through the running bot | yes | as typed | — | — |
+| `allow`, `revoke`, `rules` | through the running bot | yes | as typed; the rules also on the page *Node* | — | — |
 | Plug, unplug, undo, add a project | through the running bot | yes, or a proposal with Apply | as typed, and the card | yes | proposes, never applies |
 | What a node opens | — | — | the other nodes' projects | yes | `agents` |
 
-The rules and the changes of the configuration are one function behind every way in already. The others are the
-command line's own. A page *Node* over JSON routes of the web chat, and the same operations as tools a project can
-plug in, are in `control-plane-next`.
+The rules and the changes of the configuration are one function behind every way in. So is the node's picture
+(`src/picture.ts`, OpenSpec `node`): its organisations, its inventory and its rules as one document, decided by one
+check (`see` on the node), drawn by the page *Node* and served as JSON at `/api/node`; `aven status` prints its
+organisations' part and `orch inventory` builds the inventory with the same function, both from files. The `aven
+org` verbs are still the command line's own, and no operation is a tool of the node yet: both are in
+`control-plane-next`.
 
 ## Decisions
 

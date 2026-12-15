@@ -417,3 +417,54 @@ test('a tool an ask defined is called only outside the node\'s own network, noth
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ── the node's picture (OpenSpec node-page) ──
+
+test("Scenarios: An operator reads the picture; Somebody else is refused; A rule lets somebody see the node — one check, one record line each", async () => {
+  const n = node({ rules: true, orgs: true });
+  try {
+    const plane = (await n.make())!;
+    const lines = (): { person?: string; act: string; on: string; answer: string; by?: string }[] =>
+      readdirSync(join(n.dir, 'record')).flatMap((f) => readFileSync(join(n.dir, 'record', f), 'utf8').trim().split('\n').map((l) => JSON.parse(l)));
+    const before = existsSync(join(n.dir, 'record')) ? lines().length : 0;
+
+    const mira = plane.picture('web:mira', 'chat');
+    assert.ok(mira.ok);
+    const pic = mira.picture;
+    assert.equal(pic.node, 'server');
+    assert.deepEqual(pic.organisations.map((o) => [o.name, o.key, o.provider]), [['bluefin', 'elsewhere', 'https://id.bluefin.example']]);
+    assert.deepEqual(pic.inventory.projects.map((p) => p.slug), ['caldora', 'harborsite', 'ops'], 'the registry the bot runs on');
+    assert.equal(pic.inventory.config?.status, 'unknown', 'the bot recorded no load here: never good news, and the picture still comes');
+    assert.ok(pic.rules.some((r) => r.who === 'web:*' && r.may === 'see' && r.on === 'project:caldora' && r.source !== undefined), 'a derived rule, with what it is derived from');
+    assert.equal(lines().length, before + 1, 'one reading, one line');
+    assert.deepEqual(lines().slice(before, before + 1).map((l) => [l.person, l.act, l.on, l.answer, l.by]), [['web:mira', 'see', 'node', 'done', 'owner']]);
+
+    // Scenario: The same rows in the chat and in the picture
+    const typed = plane.authority.rulesText({ kind: 'node', name: '' }, { id: 'r1', from: 'server', person: 'web:mira', speaker: 'web:mira' }, 'chat');
+    assert.ok(typed.ok);
+    assert.ok(pic.rules.length > 0);
+    for (const r of pic.rules) assert.ok(typed.text.includes(`${r.who} ${r.may} ${r.on}`) && (r.source === undefined || typed.text.includes(r.source)), `rules node lists ${r.who} ${r.may} ${r.on}`);
+    assert.equal(typed.text.split('\n').filter((l) => l.startsWith('• ')).length, pic.rules.length + pic.revoked.length, 'and nothing more');
+    // Scenario: A registry reloaded
+    n.reg.current = parseRegistry(JSON.stringify({ projects: [...REGISTRY.projects, { slug: 'booking', repos: ['bluefin/booking'] }] }), join(n.dir, 'registry.json'), {});
+    const reloaded = plane.picture('web:mira', 'chat');
+    assert.ok(reloaded.ok && reloaded.picture.inventory.projects.some((p) => p.slug === 'booking'), 'no restart');
+
+    const count = lines().length;
+    const sam = plane.picture('web:sam', 'chat');
+    assert.ok(!sam.ok);
+    assert.match(sam.why, /you may not see `node`.*operators see it.*`allow <who> see node`/);
+    assert.deepEqual(lines().slice(count).map((l) => [l.person, l.act, l.on, l.answer]), [['web:sam', 'see', 'node', 'refused']], 'one line for the refusal too');
+
+    const rule = parseRule('web:sam see node', Date.parse('2031-03-02T10:00:00Z'), 'UTC');
+    assert.ok(!('error' in rule));
+    assert.ok(plane.authority.change({ id: 'p1', from: 'server', person: 'web:mira', speaker: 'web:mira', act: 'change', on: rule.on, edit: { allow: rule } }, 'chat').ok);
+    const allowed = plane.picture('web:sam', 'chat');
+    assert.ok(allowed.ok, 'the written rule is the whole of his right');
+    const written = allowed.picture.rules.find((r) => r.who === 'web:sam' && r.on === 'node');
+    assert.deepEqual([written?.may, written?.by, written?.source], ['see', 'web:mira', undefined]);
+    plane.stop();
+  } finally {
+    n.done();
+  }
+});

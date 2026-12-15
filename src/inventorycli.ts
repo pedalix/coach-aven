@@ -16,10 +16,10 @@ import type { Command } from 'commander';
 import { parseCatalogue } from './catalogue.js';
 import { endpointEnv } from './messaging/config.js';
 import { configWritesEnv, operatorControlsEnv, rulesEnv, webConfigFrom, type WebConfig } from './config.js';
-import { configFingerprint, inventory, inventoryText, onlyProject, type HasSecret, type InventorySettings, type KeptAnswer } from './inventory.js';
-import { readContexts } from './org/orgs.js';
+import { configFingerprint, inventory, inventoryText, onlyProject, type HasSecret, type InventoryDocument, type InventorySettings, type InventoryState, type KeptAnswer } from './inventory.js';
+import { readContexts, type Context } from './org/orgs.js';
 import { cataloguePath, installDir, projectsConfigDefault, settingPath, statePath } from './paths.js';
-import { loadProjects } from './projects.js';
+import { loadProjects, type ProjectsRegistry } from './projects.js';
 import { secretValue } from './secrets.js';
 import { Store } from './state.js';
 
@@ -120,33 +120,45 @@ export async function runInventory(args: { slug?: string; json?: boolean }, io: 
     io.err(message(e));
     return 1;
   }
-  const has = (name: string) => (io.env[name] ?? '') !== '';
-  let kept: KeptAnswer[];
+  let doc: InventoryDocument;
   try {
-    kept = await keptAnswers(io);
+    const say = (text: string): void => io.err(`${text}\n`);
+    const orgs = existsSync(cataloguePath(io.env)) ? readContexts({ dir: installDir(io.env), rules: rulesEnv(io.env.RULES), log: { info: say, warn: say } }) : [];
+    doc = inventoryOf({ reg, state: store, path, fingerprint, orgs }, io.env, io.now?.() ?? new Date());
   } catch (e) {
     io.err(message(e));
     return 1;
   }
-  // Whether the bot may write its configuration here, judged as the bot judges it (config.ts): then a session's `host` has `propose_change`.
-  const writes = configWritesEnv(io.env, path).on;
-  const doc = inventory(reg, store, has, { ...inventorySettings(io.env), ...(writes ? { writes } : {}) }, io.now?.() ?? new Date(), fingerprint, { hasSecret: secretIsSet(io.env), kept });
   const shown = args.slug !== undefined ? onlyProject(doc, args.slug)! : doc;
   io.out(args.json ? `${JSON.stringify(shown, null, 2)}\n` : `${inventoryText(shown)}\n`);
   return 0;
 }
 
 /**
+ * The inventory of a registry and a state somebody already read: `orch inventory` reads both from the files, the
+ * running bot gives the ones it runs on (picture.ts). `fingerprint`: configFingerprint of the files at `path` (none: no config part);
+ * `orgs`: the organisations the node holds, to name the kept answers by.
+ */
+export function inventoryOf(
+  src: { reg: ProjectsRegistry; state: InventoryState; path: string; fingerprint?: string; orgs: readonly Pick<Context, 'id' | 'name'>[] },
+  env: Env,
+  now: Date,
+): InventoryDocument {
+  const has = (name: string) => (env[name] ?? '') !== '';
+  // Whether the bot may write its configuration here, judged as the bot judges it (config.ts): then a session's `host` has `propose_change`.
+  const writes = configWritesEnv(env, src.path).on;
+  return inventory(src.reg, src.state, has, { ...inventorySettings(env), ...(writes ? { writes } : {}) }, now, src.fingerprint, { hasSecret: secretIsSet(env), kept: keptAnswers(env, src.orgs) });
+}
+
+/**
  * What other nodes open to this one, as the bot last kept it (`catalogue.json`, catalogue.ts): read, never asked
  * afresh. The file keys an answer by the organisation's id, a KeptAnswer by its name (a project's `organisation`):
- * each id is mapped through the organisations the node joined (org/orgs.ts `readContexts`: files only), and an
- * answer of an organisation the node is no longer in is left out.
+ * each id is mapped through the organisations the node holds, and an answer of an organisation the node is no longer
+ * in is left out.
  */
-async function keptAnswers(io: InventoryIo): Promise<KeptAnswer[]> {
-  const path = cataloguePath(io.env);
+function keptAnswers(env: Env, orgs: readonly Pick<Context, 'id' | 'name'>[]): KeptAnswer[] {
+  const path = cataloguePath(env);
   if (!existsSync(path)) return [];
-  const say = (text: string): void => io.err(`${text}\n`);
-  const orgs = readContexts({ dir: installDir(io.env), rules: rulesEnv(io.env.RULES), log: { info: say, warn: say } });
   const names = new Map(orgs.map((o) => [o.id, o.name]));
   return Object.entries(parseCatalogue(readFileSync(path, 'utf8'))).flatMap(([holder, byId]) =>
     Object.entries(byId).flatMap(([id, k]) => (names.has(id) ? [{ holder, organisation: names.get(id)!, at: k.at, tools: k.tools }] : [])),

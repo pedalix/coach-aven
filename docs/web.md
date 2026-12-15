@@ -112,6 +112,29 @@ command line: [`runtime-config.md`](runtime-config.md#organisations-orgsjson-sig
 Who may do it is asked again at every step: a step sent by hand by somebody else is refused with a sentence that says
 who can. Naming the identity provider and leaving an organisation stay at the command line.
 
+### The page *Node*
+
+With `RULES=1` the node's operators have a link **Node** in the navigation. The page `/node` is the node as one
+picture:
+
+- **Organisations**: where each one's key is kept, its nodes (a removed one struck through; where the key is kept
+  elsewhere, the member nodes this one has met), and who is signed in here and until when.
+- **Projects**, one card each: its repositories, what its agent reaches (the MCP entries, the plugged tools, the
+  bot's own servers; a reference the environment does not set is named, never a value) and who reaches the project:
+  the rules on it and on the node.
+- **The node's tools**, and what other nodes open to this one.
+- **Rules in force**, each with what it is derived from or who allowed it, and the derived rules somebody revoked.
+
+It is read from the registry and the state the bot runs on, so it shows a reload at once, and it says when the files
+on disk are newer than what the bot loaded. The page changes nothing: rules and tools are changed with the commands.
+
+The same document is JSON at `/api/node`, behind the same sign-in (401 as JSON without a session), for a script or
+a page of your own. Its inventory part is the document of `orch inventory --json`.
+
+Who may have it is one ask of the node's check, at every reading: `see` on the node, recorded as one line
+([`rules.md`](rules.md)). The operators pass. Somebody else gets a 403 that says so; `/allow web:<id> see node`
+lets them, and then they open `/node` by its address: the link is drawn for the operators only.
+
 ### Projects of other nodes
 
 A project of another node of the organisation is listed here once that node opens it, with the node's name beside it.

@@ -3,6 +3,7 @@
 // per-viewer visibility and reconnect. The core is a recorder here; turn.record.test.ts drives the real one.
 
 import { test, before, after } from 'node:test';
+import type { NodePicture } from '../../picture.js';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -76,7 +77,7 @@ function recorder() {
   return { calls, core, messages: messages as never, commands: commands as never };
 }
 
-function harness(over: Partial<WebConfig> = {}, oidc: Oidc | undefined = fakeOidc(), more: { orgs?: OrgWeb; reg?: RegistryRef } = {}) {
+function harness(over: Partial<WebConfig> = {}, oidc: Oidc | undefined = fakeOidc(), more: { orgs?: OrgWeb; reg?: RegistryRef; node?: NonNullable<Parameters<typeof createWebServer>[0]['node']> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'aven-web-srv-'));
   const store = new Store(join(dir, 'state.json'));
   const history = new History(join(dir, 'web'));
@@ -85,7 +86,7 @@ function harness(over: Partial<WebConfig> = {}, oidc: Oidc | undefined = fakeOid
   const rec = recorder();
   const cfg: WebConfig = { port: 0, bind: '127.0.0.1', baseUrl: 'http://127.0.0.1:0', auth: oidc ? 'oidc' : 'none', org: 'corp.example', operators: [], allow: ['ann@corp.example', 'group:staff'], sessionSecret: SECRET, maxFileMb: 20, ...over };
   allowLocalFiles(join(dir, 'web'));
-  const server = createWebServer({ cfg, store, reg: more.reg ?? reg, ...(more.orgs ? { orgs: more.orgs } : {}), history, driver, core: rec.core, messages: rec.messages, commands: rec.commands, filesRoot: join(dir, 'web'), ...(oidc ? { oidc } : {}), ids: () => `p${++seq}` });
+  const server = createWebServer({ cfg, store, reg: more.reg ?? reg, ...(more.orgs ? { orgs: more.orgs } : {}), ...(more.node ? { node: more.node } : {}), history, driver, core: rec.core, messages: rec.messages, commands: rec.commands, filesRoot: join(dir, 'web'), ...(oidc ? { oidc } : {}), ids: () => `p${++seq}` });
   return { server, store, history, driver, rec, cfg, oidc, dir };
 }
 
@@ -712,11 +713,13 @@ test('Scenarios: An operator, Somebody else, Not signed in there, An organisatio
   await opened({ orgs: orgsOf({ signedIn: ['web:owen'] }), reg: three }, async ({ page }) => {
     assert.deepEqual(offered(navOf(await page('owen'))), [['nodes', 'bluefin'], ['add']], 'Owen is signed in, keeps the key, and may add');
     assert.ok(navOf(await page('owen', '/r/shop')).endsWith('Add organisation</button></nav>'), 'the navigation ends with it, on every page');
+    assert.match(navOf(await page('owen')), /<a class="btn small node-link" href="\/node">Node<\/a>/, 'and the page Node, for an operator');
+    assert.doesNotMatch(navOf(await page('sam')), /node-link/);
     assert.deepEqual(offered(navOf(await page('sam'))), [['signin', 'bluefin']], 'nobody signs in to harbor, and Sam adds nothing');
   });
 });
 
-test('Scenarios: A node that holds no organisation, Rules are off, Rules on, no organisation yet — the pages are what they were, but for an operator\'s "Add organisation"', async () => {
+test('Scenarios: A node that holds no organisation, Rules are off, Rules on, no organisation yet — the pages are what they were, but for an operator\'s "Node" and "Add organisation"', async () => {
   const paths = ['/', '/r/shop', '/p/ops', '/r/none'];
   const before: string[] = [];
   await opened({ reg: three }, async ({ page, step }) => {
@@ -726,7 +729,7 @@ test('Scenarios: A node that holds no organisation, Rules are off, Rules on, no 
     assert.deepEqual([r.status, await r.json()], [404, { error: 'this dialog has expired — open it again' }], 'with the rules off there is no such step');
   });
   await opened({ orgs: orgsOf({ held: false }), reg: three }, async ({ page }) => {
-    const button = '<button type="button" class="btn small add-org" data-org="add">Add organisation</button>';
+    const button = '<a class="btn small node-link" href="/node">Node</a><button type="button" class="btn small add-org" data-org="add">Add organisation</button>';
     for (const [i, p] of paths.entries()) {
       assert.equal(steady(await page('sam', p)).replaceAll('sam', 'owen'), before[i], `${p} for Sam`);
       assert.equal(steady(await page('owen', p)).replace(button, ''), before[i], `${p} for Owen`);
@@ -745,4 +748,78 @@ test('Scenario: Nobody but an operator — a step Sam sends by hand is refused w
     assert.match(dialog.html, /data-org="join".*data-org="create"/s);
     assert.equal((await step('owen', { org: 'join', values: 'x' })).status, 200, 'values of the wrong shape read as none');
   });
+});
+
+// ── the page Node and its JSON (OpenSpec node-page) ──
+
+/** A node's picture as the plane gives it: one organisation, one project with an unset reference, one written rule. */
+const PICTURE: NodePicture = {
+  schema: 1, at: '2031-03-02T10:00:00.000Z', node: 'server', hub: { name: 'server', url: 'wss://hub.example' },
+  organisations: [{ name: 'bluefin', id: 'k1', key: 'here', admitted: '2031-03-01T09:00:00.000Z', entry: 2, provider: 'https://id.bluefin.example', signIns: [{ person: 'owen@bluefin.example', machine: true, for: 'cli', until: '2031-03-02T18:00:00.000Z', state: 'renewing' }], nodes: [{ name: 'server', key: 'k2', at: '2031-03-01T09:00:00.000Z', removed: false }, { name: 'old<box>', key: 'k3', at: '2031-03-01T09:00:00.000Z', removed: true }], met: [] }],
+  inventory: {
+    schema: 1, at: '2031-03-02T10:00:00.000Z', config: { status: 'pending', diskFingerprint: 'f1' }, totals: { projects: 1, mcpEntries: 1, unsetReferences: 1, activeGrants: 0 },
+    tools: [{ name: 'notes', kind: 'remote', url: 'https://notes.example/mcp', risky: true }], kept: [],
+    projects: [{
+      slug: 'shop', repos: ['Bluefin/shop'], gitFlow: 'pr', organisation: 'bluefin', sandbox: { privileged: false, dind: false, mounts: [] },
+      mcp: [{ name: 'tracker', kind: 'remote', url: 'https://tracker.example/mcp', headers: [{ key: 'Authorization', refs: [{ name: 'TRACKER_TOKEN', set: false }] }] }],
+      tools: [{ name: 'notes' }], served: [{ server: 'host' }],
+      reach: { workspaces: [], operators: { named: [], chat: [], everyone: false }, accept: { agents: [], people: [], groups: [] }, endpoint: false },
+      settings: { model: { source: 'default' }, effort: { source: 'default' } }, grants: [], routines: [],
+    }],
+  },
+  rules: [
+    { who: 'web:*', may: 'see', on: 'project:shop', source: 'registry: no workspaces block (the home workspace sees every project)', direct: false },
+    { who: 'web:sam', may: 'see', on: 'node', by: 'web:owen', since: '2031-03-02T09:00:00.000Z', direct: false },
+    { who: 'project:shop', may: 'call', on: 'tool:tracker', source: 'registry: mcp entry of shop', direct: true },
+  ],
+  revoked: [],
+};
+
+test('Scenarios: The page and the JSON are one picture; Somebody the check refuses — the page says why, the JSON answers 403', async () => {
+  const asked: string[] = [];
+  const node = { picture: (user: string) => (asked.push(user), user === 'owen' ? { ok: true as const, picture: PICTURE } : { ok: false as const, why: 'you may not see `node`. The node\'s operators see it, and whoever a rule lets: `allow <who> see node`.' }) };
+  const w = harness({}, fakeOidc(), { node });
+  const at = `http://127.0.0.1:${(await w.server.listen()).port}`;
+  const get = (user: string, path: string) => fetch(`${at}${path}`, { headers: { cookie: sessionCookie(user) } });
+  try {
+    const json = await get('owen', '/api/node');
+    assert.equal(json.status, 200);
+    assert.deepEqual(await json.json(), PICTURE, 'the operation\'s document, as it is');
+    const html = await (await get('owen', '/node')).text();
+    assert.match(html, /<h1>Node server<\/h1>/);
+    assert.match(html, /<strong>bluefin<\/strong><\/td><td>kept on this node<\/td><td>server, <s>old&lt;box&gt;<\/s><\/td>/, 'a name is escaped, a removed node struck');
+    assert.match(html, /<code>tracker<\/code>.*<span class="warn">not set: TRACKER_TOKEN<\/span>/s, 'a reference the environment does not set, by name');
+    assert.match(html, /<code>notes<\/code> <span class="meta">remote · https:\/\/notes\.example\/mcp · risky/);
+    assert.match(html, /The configuration on disk changed after the bot loaded it/);
+    // Who reaches the project: the rules on it and on the node, not the one about what its sessions call.
+    const card = /<details class="node-project">.*?<\/details>/s.exec(html)![0];
+    assert.match(card, /<code>web:\*<\/code><\/td><td>see<\/td>/);
+    assert.match(card, /<code>web:sam<\/code><\/td><td>see<\/td><td><code>node<\/code>.*allowed by web:owen, 2031-03-02 09:00 UTC/s);
+    assert.doesNotMatch(card, /<td><code>tool:tracker<\/code>/);
+    assert.match(html, /<code>tool:tracker<\/code>.*not checked per call/s, 'the whole table has it');
+
+    const refusedJson = await get('sam', '/api/node');
+    assert.equal(refusedJson.status, 403);
+    assert.match(((await refusedJson.json()) as { error: string }).error, /you may not see `node`/);
+    const refused = await get('sam', '/node');
+    assert.equal(refused.status, 403);
+    const text = await refused.text();
+    assert.match(text, /you may not see <code>node<\/code>.*<code>allow &lt;who&gt; see node<\/code>/s, 'why, and the command that changes it');
+    assert.doesNotMatch(/<main id="main">.*<\/main>/s.exec(text)![0], /bluefin|tracker|shop|web:sam/, 'nothing of the picture: the navigation is every page\'s');
+    assert.deepEqual(asked, ['owen', 'owen', 'sam', 'sam'], 'asked at every reading');
+    assert.equal((await fetch(`${at}/api/node`)).status, 401, 'not signed in: JSON, no redirect');
+  } finally {
+    await w.server.close();
+  }
+});
+
+test('without the rules there is no page Node and no JSON of it', async () => {
+  const w = harness();
+  const at = `http://127.0.0.1:${(await w.server.listen()).port}`;
+  try {
+    assert.equal((await fetch(`${at}/node`, { headers: { cookie: sessionCookie('owen') } })).status, 404);
+    assert.equal((await fetch(`${at}/api/node`, { headers: { cookie: sessionCookie('owen') } })).status, 404);
+  } finally {
+    await w.server.close();
+  }
 });
