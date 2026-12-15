@@ -29,6 +29,7 @@ import { memoryFilePath } from '../../memory.js';
 import { snapshotLog, memoryRepoDir, readSnapshotFile } from '../../memjournal.js';
 import { lastPassText } from '../../housekeeping.js';
 import { countOpenPRs, getPrMeta, ciStatusForSha, listReviews } from '../../github.js';
+import { projectGitHub } from '../../githubaccess.js';
 import { githubRepos } from '../../repohost.js';
 import { activeGrants, grantListText, parseGrantCmd } from '../../grants.js';
 import { CMD, MAX_SLACK_TEXT, info, errText, shortRepo, notConfiguredText } from '../slack/blocks.js';
@@ -178,7 +179,14 @@ export function createCommands(deps: CommandDeps) {
 
     const prCounts = await Promise.all(
       // GitHub repos only (bitbucket-repos): a Bitbucket-only project has no PR count, and asks GitHub nothing.
-      myProjects.map((p) => (githubRepos(p.repos).length ? countOpenPRs(cfg, githubRepos(p.repos)).catch(() => undefined) : Promise.resolve(undefined))),
+      // Each through its own GitHub credential (project-github-auth); one the bot lost reads as unknown, like a failure.
+      myProjects.map((p) =>
+        githubRepos(p.repos).length
+          ? Promise.resolve()
+              .then(() => countOpenPRs(projectGitHub(cfg, p.githubAuth), githubRepos(p.repos)))
+              .catch(() => undefined)
+          : Promise.resolve(undefined),
+      ),
     );
     const githubOk = prCounts.some((n) => n !== undefined);
 
@@ -833,8 +841,10 @@ export function createCommands(deps: CommandDeps) {
         return;
       }
 
-      // Subscribe: baseline the cursors off the PR's current CI + reviews so only changes ping.
-      const meta = await getPrMeta(cfg, t.repo, t.number);
+      // Subscribe: baseline the cursors off the PR's current CI + reviews so only changes ping — read with the owning
+      // project's GitHub credential (project-github-auth), as the autofix poller will.
+      const gh = projectGitHub(cfg, myProjects.find((p) => p.slug === t.slug)?.githubAuth);
+      const meta = await getPrMeta(gh, t.repo, t.number);
       if (!meta) {
         await say(`:x: Couldn't read ${shortRepo(t.repo)}#${t.number} — check the number.`);
         return;
@@ -843,8 +853,8 @@ export function createCommands(deps: CommandDeps) {
         await say(`:information_source: ${shortRepo(t.repo)}#${t.number} is already ${meta.merged ? 'merged' : 'closed'}.`);
         return;
       }
-      const ci = await ciStatusForSha(cfg, t.repo, meta.headSha);
-      const reviews = await listReviews(cfg, t.repo, t.number);
+      const ci = await ciStatusForSha(gh, t.repo, meta.headSha);
+      const reviews = await listReviews(gh, t.repo, t.number);
       store.setPrWatch(watchKey, {
         ...(surface ? { surface } : {}),
         repo: t.repo,

@@ -11,6 +11,7 @@ import { normalizeTenant } from '../../teamkeys.js';
 import type { ChatDriverName } from '../drivers.js';
 import { ROUTINE_TZ, type Pollers } from '../../pollers.js';
 import { installationPermissions } from '../../github.js';
+import { projectGitHub } from '../../githubaccess.js';
 import { githubRepos } from '../../repohost.js';
 import { effectNote, grantNotice, isActive, type CapabilityName, type GrantRecord } from '../../grants.js';
 import { errText } from '../slack/blocks.js';
@@ -145,7 +146,15 @@ export function createOperate(deps: OperateDeps): Operate {
         },
       );
       const repo = githubRepos(p.repos)[0];
-      const note = effectNote(cfg.github?.kind, capability, repo ? await installationPermissions(cfg, repo) : undefined);
+      // The project's own credential (project-github-auth): a grant widens an App mint only. One the bot lost since the
+      // load says nothing here (the grant is recorded already); the project's turns name the missing setting.
+      let gh: typeof cfg | undefined;
+      try {
+        gh = projectGitHub(cfg, p.githubAuth);
+      } catch {
+        gh = undefined;
+      }
+      const note = gh ? effectNote(gh.github?.kind, capability, repo ? await installationPermissions(gh, repo) : undefined) : undefined;
       return `:white_check_mark: Granted — it applies from the next message on.${failed}${note ? `\n:warning: ${note}` : ''}`;
     },
 

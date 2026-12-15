@@ -153,11 +153,15 @@ export interface InventoryTotals {
   activeGrants: number;
 }
 
+/** The GitHub credential a project names, in words (the table here, the web chat's Node page). */
+export const githubAuthText = (a: 'app' | 'token'): string => `GitHub through the ${a === 'app' ? 'App' : 'static token'}`;
+
 export interface ProjectInventory {
   slug: string;
   repos: string[];
   gitFlow: GitFlow; // `pr` when the config names none
   githubReadOrg?: string; // the GitHub organisation whose every repository its agent reads; absent: only `repos`
+  githubAuth?: 'app' | 'token'; // the GitHub credential the project names (project-github-auth); absent: the installation's default
   sandbox: { privileged: boolean; dind: boolean; mounts: Mount[]; image?: string }; // no image: the installation's
   cli?: { version: string; source: 'project' | 'installation' }; // absent: no pin, the image's own CLI
   mcp: McpEntry[]; // the project's declared entries, in config order; [] when it declares none
@@ -397,6 +401,7 @@ function projectInventory(reg: ProjectsRegistry, p: ProjectConfig, state: Invent
     repos: [...p.repos],
     gitFlow: p.gitFlow ?? 'pr',
     ...(p.githubReadOrg ? { githubReadOrg: p.githubReadOrg } : {}),
+    ...(p.githubAuth ? { githubAuth: p.githubAuth } : {}),
     sandbox: { privileged: box.privileged, dind: box.dind, mounts: box.mounts, ...(box.image ? { image: box.image } : {}) },
     ...(cli ? { cli } : {}),
     mcp: (p.mcp ?? []).map((m) => mcpEntry(p.slug, m, has)),
@@ -634,7 +639,7 @@ export function inventoryText(doc: InventoryDocument): string {
   }
   for (const p of doc.projects) {
     out.push('', p.slug);
-    row('repos', [`${p.repos.join(', ')} · git flow ${p.gitFlow}`, ...(p.githubReadOrg ? [`reads every repository of ${p.githubReadOrg} on GitHub`] : [])]);
+    row('repos', [`${p.repos.join(', ')} · git flow ${p.gitFlow}`, ...(p.githubReadOrg ? [`reads every repository of ${p.githubReadOrg} on GitHub`] : []), ...(p.githubAuth ? [githubAuthText(p.githubAuth)] : [])]);
     const box = [p.sandbox.dind ? 'docker-in-docker' : p.sandbox.privileged ? 'privileged' : 'plain container', p.sandbox.image ? `image ${p.sandbox.image}` : "the installation's image"];
     row('sandbox', [box.join(' · '), ...p.sandbox.mounts.map((m) => `mount ${m.source} → ${m.target} (${m.mode})`)]);
     if (p.cli) row('cli', [`${p.cli.version} (the ${p.cli.source === 'project' ? "project's" : "installation's"} pin)`]);

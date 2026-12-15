@@ -18,7 +18,7 @@ import { parseRateLimitEvent, type RateLimitInfo } from './ratelimit.js';
 import { CLI_PATH_ENV, PROBED_CLI_VERSIONS } from './cliversion.js';
 import { log } from './log.js';
 import { scrubSummary, scrubText } from './scrub.js';
-import { ATTRIBUTION_SETTINGS, GIT_EMAIL, GIT_NAME, gitIdentityEnv } from './gitidentity.js';
+import { attributionSettings, DEFAULT_GIT_IDENTITY, gitIdentityEnv, type GitIdentity } from './gitidentity.js';
 import type { HostServerRoute, JsonRpc } from './hosttools.js';
 
 // The CLI's command line for one session — the ONE place the bot's flags live. ClaudeSession runs
@@ -42,6 +42,9 @@ export interface ClaudeLaunchOpts {
   // The installation's credit KIND (never its value; api-key-credit D2): which variable the command reads
   // the credit file into. Absent → a subscription token, today's prefix byte for byte.
   credit?: CreditKind;
+  // The project's git identity (gitidentity.ts, github.ts gitIdentityOf): the commit author and the attribution
+  // address. Absent → the default identity, coach-aven[bot] (the probe's launches, a project before its first lookup).
+  identity?: GitIdentity;
 }
 export interface ClaudeLaunch {
   // The variables every spawn sets besides PATH and the token: behaviour + git identity (+ AVEN_SESSION).
@@ -52,7 +55,9 @@ export interface ClaudeLaunch {
   command(cwd: string): string;
 }
 export function claudeLaunch(o: ClaudeLaunchOpts): ClaudeLaunch {
-  const settings = o.settings ? { ...ATTRIBUTION_SETTINGS, ...o.settings } : ATTRIBUTION_SETTINGS;
+  const identity = o.identity ?? DEFAULT_GIT_IDENTITY;
+  const attribution = attributionSettings(identity);
+  const settings = o.settings ? { ...attribution, ...o.settings } : attribution;
   const extra = o.extraArgs ?? [];
   // No positional prompt → persistent mode (turns stream in via stdin). --verbose is
   // mandatory with stream-json. --strict-mcp-config ignores the repo's own .mcp.json;
@@ -74,10 +79,10 @@ export function claudeLaunch(o: ClaudeLaunchOpts): ClaudeLaunch {
     ...extra,
   ];
   const env: Record<string, string> = {
-    GIT_AUTHOR_NAME: GIT_NAME,
-    GIT_AUTHOR_EMAIL: GIT_EMAIL,
-    GIT_COMMITTER_NAME: GIT_NAME,
-    GIT_COMMITTER_EMAIL: GIT_EMAIL,
+    GIT_AUTHOR_NAME: identity.login,
+    GIT_AUTHOR_EMAIL: identity.email,
+    GIT_COMMITTER_NAME: identity.login,
+    GIT_COMMITTER_EMAIL: identity.email,
     IS_SANDBOX: '1',
     DISABLE_AUTOUPDATER: '1',
     ...(o.avenSession ? { AVEN_SESSION: o.avenSession } : {}),
@@ -91,7 +96,7 @@ export function claudeLaunch(o: ClaudeLaunchOpts): ClaudeLaunch {
       // CLI_PATH_ENV: the pinned per-sandbox Claude Code (cliversion.ts) wins over the image's.
       // gitIdentityEnv + --settings attribution: commits are authored by the bot's account and
       // credit CoachAven, whatever identity the agent tries to pass (gitidentity.ts).
-      `cd ${sq(cwd)} && ${CLI_PATH_ENV} ${ccCreditEnv(o.credit ?? 'subscription')} ${gitIdentityEnv()} IS_SANDBOX=1 DISABLE_AUTOUPDATER=1 ` +
+      `cd ${sq(cwd)} && ${CLI_PATH_ENV} ${ccCreditEnv(o.credit ?? 'subscription')} ${gitIdentityEnv(identity)} IS_SANDBOX=1 DISABLE_AUTOUPDATER=1 ` +
       (o.avenSession ? `AVEN_SESSION=${sq(o.avenSession)} ` : '') +
       `claude --output-format stream-json --input-format stream-json --verbose ` +
       `--dangerously-skip-permissions --permission-prompt-tool stdio --strict-mcp-config ` +
@@ -522,6 +527,9 @@ export class ClaudeSession {
       // `system/init`'s apiKeySource is checked against. Absent → today's subscription prefix and usage
       // records without `credit` (which count as subscription).
       credit?: CreditKind;
+      // The project's git identity for this session (claudeLaunch's `identity`): set at spawn, so two projects on
+      // different GitHub credentials commit as different accounts in the same process.
+      identity?: GitIdentity;
     },
   ) {
     this.sessionKey =
@@ -632,8 +640,8 @@ export class ClaudeSession {
     await this.sandbox.createSession(this.sessionKey);
     const { model, effort, mcpConfigPath, resumeSessionId, systemPrompt, avenSession } = this.opts;
     const extraArgs = [...(this.opts.ledger ? LEDGER_ARGS : []), ...addDirArgs(this.opts.addDirs)];
-    const credit = this.opts.credit;
-    const command = claudeLaunch({ model, ...(effort ? { effort } : {}), mcpConfigPath, resumeSessionId, systemPrompt, avenSession, ...(extraArgs.length ? { extraArgs } : {}), ...(credit ? { credit } : {}) }).command(this.opts.cwd);
+    const { credit, identity } = this.opts;
+    const command = claudeLaunch({ model, ...(effort ? { effort } : {}), mcpConfigPath, resumeSessionId, systemPrompt, avenSession, ...(extraArgs.length ? { extraArgs } : {}), ...(credit ? { credit } : {}), ...(identity ? { identity } : {}) }).command(this.opts.cwd);
     const started = await this.sandbox.startSessionCommand(this.sessionKey, command);
     this.cmdId = started.cmdId;
     // Stream stdout until the process exits; resolution/rejection both mean "process gone".

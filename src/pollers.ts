@@ -36,7 +36,8 @@ import { prsToReview, autofixEvents } from './pr.js';
 import { reviewPrompt, routineFraming, investigationPrompt, type ReviewEffort } from './prompts.js';
 import { trackersOf } from './trackers/index.js';
 import { dueTickets, headerExtras, type Ticket, type Tracker } from './trackers/tracker.js';
-import { listOpenPRs, getPrMeta, ciStatusForSha, listReviews } from './github.js';
+import { listOpenPRs, getPrMeta, ciStatusForSha, listReviews, gitIdentityOf } from './github.js';
+import { projectGitHub, type ProjectGitHubAuth } from './githubaccess.js';
 import { createDriver, type SandboxDriver } from './driver.js';
 import type { SandboxDriverKind } from './config.js';
 import { STREAM_HARD_MAX_MS, STREAM_MAX_MS } from './claudeSession.js';
@@ -64,7 +65,6 @@ import { acquireLock, describeLock } from './sources/lock.js';
 import { replicaDir } from './sources/paths.js';
 // The bot's GitHub login (the PRs it opens), so the auto-review skips its own: read at each use, after
 // the PR listing has resolved a token and with it the identity (gitidentity.ts).
-import { GIT_NAME } from './gitidentity.js';
 import { githubRepos } from './repohost.js';
 
 // Timezone the cron schedules are evaluated in. Set AVEN_TZ (IANA, e.g. Europe/Zurich)
@@ -528,6 +528,18 @@ export function createPollers(
   // auto-review enabled (see prsToReview). Posts to the channel auto-review was enabled in.
   // The `since` cursor + reviewedPrs dedup live in state.json, so a restart neither
   // re-reviews the backlog nor floods.
+  // A project's GitHub access (githubaccess.ts) for a poller: one whose credential the bot lost since the load is
+  // skipped with a warning, not allowed to stop the tick for every other project. A watch whose project is gone from
+  // the config reads with the default credential, as every watch did before.
+  function githubAccessOrSkip(project: { slug: string; githubAuth?: ProjectGitHubAuth } | undefined, what: string): Config | undefined {
+    try {
+      return projectGitHub(cfg, project?.githubAuth);
+    } catch (err) {
+      log.warn(`${what} ${project?.slug}: ${err instanceof Error ? err.message : String(err)}`);
+      return undefined;
+    }
+  }
+
   function startAutoReviewPoller(): void {
     const tick = async (): Promise<void> => {
       for (const project of reg.current.projects) {
@@ -539,12 +551,15 @@ export function createPollers(
         const c = driverOrSkip({ ...(asSurface(s.autoReviewSurface) ? { surface: asSurface(s.autoReviewSurface) } : {}), ...(s.autoReviewTeam ? { tenantId: s.autoReviewTeam } : {}) }, `auto-review ${project.slug}`);
         if (!c) continue;
         const reviewed = store.reviewedPrKeys();
+        // The project's GitHub credential (project-github-auth): its reads, and its account as "the bot's own".
+        const gh = githubAccessOrSkip(project, 'auto-review');
+        if (!gh) continue;
         // GitHub repos only (bitbucket-repos): a Bitbucket repo has no pull requests the bot can see.
         for (const repo of githubRepos(project.repos)) {
-          const prs = await listOpenPRs(cfg, repo);
+          const prs = await listOpenPRs(gh, repo);
           const due = prsToReview(
             prs.map((p) => ({ repo, number: p.number, author: p.author, createdAt: p.createdAt, draft: p.draft })),
-            { since: s.autoReviewSince, botLogin: GIT_NAME, reviewed },
+            { since: s.autoReviewSince, botLogin: gitIdentityOf(gh).login, reviewed },
           );
           for (const p of due) {
             const k = `${repo}#${p.number}`;
@@ -572,7 +587,9 @@ export function createPollers(
         if (!tenantHasProject(w.teamId, w.slug)) continue; // revoked tenant — stay silent
         const c = driverOrSkip(refOf(w), `autofix ${w.repo}#${w.number}`);
         if (!c) continue;
-        const meta = await getPrMeta(cfg, w.repo, w.number);
+        const gh = githubAccessOrSkip(reg.current.projects.find((p) => p.slug === w.slug), 'autofix');
+        if (!gh) continue;
+        const meta = await getPrMeta(gh, w.repo, w.number);
         if (!meta) continue; // transient read failure — try again next tick
         if (meta.state === 'closed') {
           store.deletePrWatch(key);
@@ -581,9 +598,9 @@ export function createPollers(
             .catch(() => {});
           continue;
         }
-        const ci = await ciStatusForSha(cfg, w.repo, meta.headSha);
-        const reviews = await listReviews(cfg, w.repo, w.number);
-        const { notes, next } = autofixEvents(w, { sha: meta.headSha, conclusion: ci }, reviews, GIT_NAME);
+        const ci = await ciStatusForSha(gh, w.repo, meta.headSha);
+        const reviews = await listReviews(gh, w.repo, w.number);
+        const { notes, next } = autofixEvents(w, { sha: meta.headSha, conclusion: ci }, reviews, gitIdentityOf(gh).login);
         store.patchPrWatch(key, next);
         if (notes.length) {
           await c.post({ conv: w.channel }, { kind: 'autofixNotice', watch: w, notes }).catch(() => {});

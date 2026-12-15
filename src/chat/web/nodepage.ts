@@ -1,7 +1,7 @@
 // The web chat's page *Node* (OpenSpec node-page), pure: the node's picture (src/picture.ts) drawn as tables. It
 // shows what `/api/node` hands over as JSON and decides nothing: who may have the picture was asked before it was read.
 
-import type { McpEntry, NodeToolEntry, ProjectInventory } from '../../inventory.js';
+import { githubAuthText, type McpEntry, type NodeToolEntry, type ProjectInventory } from '../../inventory.js';
 import { reaching, type NodePicture, type OrgPart, type RuleRow } from '../../picture.js';
 import { Html, h } from './webformat.js';
 
@@ -39,7 +39,7 @@ function projectCard(p: ProjectInventory, rules: readonly RuleRow[]): Html {
   const served = p.served.filter((s) => !s.declared).map((s) => s.server);
   const reach = reaching(rules, p.slug);
   return h`<details class="node-project"><summary><strong>${p.slug}</strong> <span class="meta">${p.organisation ? `${p.organisation} · ` : ''}${p.repos.length} repo(s) · ${p.mcp.length + (p.tools?.length ?? 0) + served.length} tool(s)</span></summary>
-<p class="meta">Repositories: ${list(p.repos, 'none')}${p.githubReadOrg ? ` · reads every repository of ${p.githubReadOrg}` : ''} · git flow ${p.gitFlow}${p.settings.model.value ? ` · model ${p.settings.model.value}` : ''}${p.cli ? ` · CLI ${p.cli.version}` : ''}</p>
+<p class="meta">Repositories: ${list(p.repos, 'none')}${p.githubReadOrg ? ` · reads every repository of ${p.githubReadOrg}` : ''}${p.githubAuth ? ` · ${githubAuthText(p.githubAuth)}` : ''} · git flow ${p.gitFlow}${p.settings.model.value ? ` · model ${p.settings.model.value}` : ''}${p.cli ? ` · CLI ${p.cli.version}` : ''}</p>
 <h4>What its agent reaches</h4>
 <ul>${p.mcp.map(entryLine)}${(p.tools ?? []).map((t) => h`<li>${code(t.name)} <span class="meta">${t.holder ? `a tool of ${t.holder}` : "this node's tool"}</span>${t.kept && !t.kept.lists ? h` <span class="warn">its holder no longer opens it</span>` : ''}</li>`)}${served.map((s) => h`<li>${code(s)} <span class="meta">the bot's own server</span></li>`)}</ul>
 ${p.routines.length ? h`<p class="meta">Routines: ${p.routines.map((r) => `${r.id} (${r.schedule}${r.on ? '' : ', off'})`).join(', ')}</p>` : ''}

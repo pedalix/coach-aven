@@ -129,7 +129,7 @@ test('github-read-org: a refused mint does not stop the turn', async () => {
 
 test('github-read-org: every turn seeds it, beside the project\'s own token', () => {
   const src = readFileSync(new URL('./tasks.ts', import.meta.url), 'utf8');
-  assert.match(src, /async function seedRepoAuth\(\)[^}]*seedGitHubAuth\(sandbox, gh\);\s+await seedOrgRead\(sandbox, cfg, opts\.githubReadOrg\);/);
+  assert.match(src, /async function seedRepoAuth\(\)[^}]*seedGitHubAuth\(sandbox, gh, gitIdentityOf\(cfg\)\);\s+await seedOrgRead\(sandbox, cfg, opts\.githubReadOrg\);/);
   assert.match(readFileSync(new URL('./turn.ts', import.meta.url), 'utf8'), /githubReadOrg: project\.githubReadOrg/);
 });
 

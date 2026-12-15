@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { config as loadDotenv } from 'dotenv';
 import { isValidCliVersion } from './cliversion.js';
 import { gitIdentityOverride, type GitIdentity } from './gitidentity.js';
+import type { GitHubCredentials } from './githubaccess.js';
 import { messagingEnv, type MessagingEnv } from './messaging/config.js';
 import type { Credit } from './credit.js';
 import { dotenvPath, installDir, PACKAGE_ROOT, projectsConfigDefault, settingPath } from './paths.js';
@@ -113,7 +114,8 @@ function githubPrivateKey(): string {
 //     pull requests, the GitHub API unauthenticated (the quickstart's read-only trial, OpenSpec quickstart
 //     D10). Only the explicit value: a missing token still stops the boot, so a forgotten secret can never
 //     turn an installation read-only in silence.
-// The plain token wins if set.
+// The plain token wins if set — for every project that does not name its credential in `githubAuth` (githubaccess.ts,
+// OpenSpec project-github-auth). When both are set, the App is read too and kept in `githubCredentials`.
 export type GitHubAuth =
   | { kind: 'token'; token: string }
   // installationId is optional — if absent it's discovered from the repo owner.
@@ -129,16 +131,35 @@ export function githubAuthNone(env: Record<string, string | undefined>): boolean
   return true;
 }
 
-function githubAuth(): GitHubAuth {
-  if (githubAuthNone(process.env)) return { kind: 'none' };
-  const token = process.env.GITHUB_TOKEN;
-  if (token) return { kind: 'token', token };
+function githubApp(): Extract<GitHubAuth, { kind: 'app' }> {
   return {
     kind: 'app',
     appId: req('GITHUB_APP_ID'),
     installationId: process.env.GITHUB_APP_INSTALLATION_ID,
     privateKey: githubPrivateKey(),
   };
+}
+
+// The default credential and every credential the bot holds. Beside a token, the App's settings are read only when
+// GITHUB_APP_ID is set, and a key that cannot be read leaves the App out with a warning instead of stopping the boot:
+// before projects could name the App, such an installation started, and one without the field still must.
+let warnedAppKey = false; // loadConfig runs more than once in a process (sources, mirror): one warning
+function githubAuth(): { github: GitHubAuth; githubCredentials: GitHubCredentials } {
+  if (githubAuthNone(process.env)) return { github: { kind: 'none' }, githubCredentials: {} };
+  const token = process.env.GITHUB_TOKEN;
+  if (!token) {
+    const app = githubApp();
+    return { github: app, githubCredentials: { app } };
+  }
+  const tokenAuth = { kind: 'token' as const, token };
+  if (!process.env.GITHUB_APP_ID) return { github: tokenAuth, githubCredentials: { token: tokenAuth } };
+  try {
+    return { github: tokenAuth, githubCredentials: { token: tokenAuth, app: githubApp() } };
+  } catch (err) {
+    if (!warnedAppKey) console.warn(`config: GITHUB_APP_ID is set beside GITHUB_TOKEN, and the App's key could not be read (${err instanceof Error ? err.message : String(err)}); no project can use the App`);
+    warnedAppKey = true;
+    return { github: tokenAuth, githubCredentials: { token: tokenAuth } };
+  }
 }
 
 // Bitbucket Cloud (OpenSpec bitbucket-repos): one read-only credential per installation, for the projects that list a
@@ -269,11 +290,16 @@ export interface Config {
   // chat prep / nightly housekeeping; the image build bakes the same pin. Unset → sandboxes
   // keep whatever their image shipped (and the daily drift check nags). See cliversion.ts.
   claudeCliVersion?: string;
+  // The default GitHub credential: what a project without `githubAuth` uses (and the installation-wide jobs).
   github: GitHubAuth;
+  // Every GitHub credential the bot holds, for a project's `githubAuth` (githubaccess.ts). Optional for the tests'
+  // partial configs; loadConfig always sets it.
+  githubCredentials?: GitHubCredentials;
   // BITBUCKET_TOKEN (+ BITBUCKET_EMAIL): absent unless set; only Bitbucket projects use it.
   bitbucket?: BitbucketAuth;
-  // GITHUB_BOT_LOGIN + GITHUB_BOT_USER_ID: the commit identity named by hand. Unset → the bot asks GitHub
-  // who its credential is (github.ts, ensureGitIdentity).
+  // GITHUB_BOT_LOGIN + GITHUB_BOT_USER_ID: the commit identity of the DEFAULT credential, named by hand. Unset → the
+  // bot asks GitHub who its credential is (github.ts, ensureGitIdentity). A project on the other credential
+  // (githubaccess.ts) never takes it.
   gitIdentity?: GitIdentity;
   // Slack is only needed for the `slack` command; undefined otherwise. appToken is always
   // required (Socket Mode); botToken is optional once `oauth` is set — the home workspace's
@@ -534,7 +560,7 @@ export function loadConfig(): Config {
     rules: rulesEnv(process.env.RULES),
     configWrites: configWritesEnv(process.env, projectsConfigPath).on,
     claudeCliVersion: cliVersionEnv(),
-    github: githubAuth(),
+    ...githubAuth(),
     ...(bitbucketAuth(process.env) ? { bitbucket: bitbucketAuth(process.env) } : {}),
     gitIdentity: gitIdentityOverride(process.env),
     slack: slackConfig(),
