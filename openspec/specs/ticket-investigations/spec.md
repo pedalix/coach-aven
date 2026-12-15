@@ -43,11 +43,19 @@ A project SHALL name its tickets by `youtrackProjects` (id prefixes) and `asanaP
 - **THEN** no thread opens
 
 ### Requirement: The write-up fits its readers
-The write-up of a support desk's ticket SHALL use plain words without code. The write-up of a development board's task SHALL give the verdict, the evidence and the smallest fix, and SHALL say which claims of the task were confirmed.
+The write-up of a support desk's ticket SHALL use plain words without code. The write-up of a development board's task SHALL give the verdict, the evidence, the smallest fix, how sure the agent is of the cause and of the fix and on what grounds, and the next step: ready to be done, a question to decide first, or not ready. It SHALL say which claims of the task were confirmed.
 
 #### Scenario: The task already names a cause
 - **WHEN** a task on a development board describes a cause that another agent wrote
 - **THEN** the investigation checks it in the code and the logs, and says whether it holds
+
+#### Scenario: Do it
+- **WHEN** somebody in the thread of a development board's task tells the agent to make the fix
+- **THEN** it first writes a test that fails because of the bug, then the fix, and opens a draft pull request with the test before and after
+
+#### Scenario: The test does not fail
+- **WHEN** the agent cannot make a test fail because of the bug
+- **THEN** it stops and says that the analysis was wrong, and opens no pull request
 
 ### Requirement: The poller only reads
 A tracker driver SHALL NOT write to the tracker, and a token SHALL NOT be sent to the host that stores a ticket's files.
