@@ -308,6 +308,13 @@ test('a project that reads a whole GitHub organisation says so, in the document 
   assert.equal(inventoryText(doc).match(/reads every repository of Harbor on GitHub/g)?.length, 1);
 });
 
+test('a project that names its GitHub credential says which, in the document and in the table (project-github-auth)', () => {
+  const doc = inventory({ projects: [project('desk', { githubAuth: 'app' }), project('shop')] }, stateWith({}), hasOf({}), settings(), NOW);
+  assert.equal(doc.projects[0]!.githubAuth, 'app');
+  assert.equal('githubAuth' in doc.projects[1]!, false);
+  assert.equal(inventoryText(doc).match(/GitHub through the App/g)?.length, 1);
+});
+
 // Task 1.7: the table is pinned byte for byte; re-snapshot on purpose with UPDATE_SNAPSHOTS=1.
 test('the text table — a golden text, ending with the line that says what the inventory does not cover', () => {
   const reg: ProjectsRegistry = {

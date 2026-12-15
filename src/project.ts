@@ -11,7 +11,7 @@ import { alertOps } from './chat/slack/blocks.js';
 import { log } from './log.js';
 import { withGitRetry, type GitRetryOpts } from './gitretry.js';
 import { routineGuard } from './routineguard.js';
-import { GIT_EMAIL, GIT_NAME } from './gitidentity.js';
+import type { GitIdentity } from './gitidentity.js';
 import { parseRepo } from './repohost.js';
 import { composerAuthCopyScript } from './composerauth.js';
 
@@ -110,9 +110,11 @@ export type GhLoginMode = 'strict' | 'tolerant';
 // Write the GitHub installation token into the sandbox WITHOUT it showing up in
 // command logs (fs.uploadFile, not echo). A git credential helper + gh read it.
 // Call this at the start of every task so the (≈1h) token is always fresh.
+// `identity`: the project's account (github.ts gitIdentityOf) — the sandbox's git config, for shells outside claude.
 export async function seedGitHubAuth(
   sandbox: SandboxHandle,
   token: string,
+  identity: GitIdentity,
   ghLogin: GhLoginMode = routineGuard.enabled ? 'tolerant' : 'strict',
   retry: GitRetryOpts = {}, // tests inject the sleep; production uses gitretry's defaults
 ) {
@@ -122,8 +124,8 @@ export async function seedGitHubAuth(
     // the credential helper, gh's login (none of them may exist — no check). The identity still goes in, so a local
     // commit in the sandbox looks like every other one.
     await sandbox.exec(`rm -f /root/.gh-token; git config --global --unset-all credential.helper; gh auth logout --hostname github.com`, { check: false });
-    await sandbox.exec(`git config --global user.name "${GIT_NAME}"`, { check: true });
-    await sandbox.exec(`git config --global user.email "${GIT_EMAIL}"`, { check: true });
+    await sandbox.exec(`git config --global user.name "${identity.login}"`, { check: true });
+    await sandbox.exec(`git config --global user.email "${identity.email}"`, { check: true });
     return;
   }
   await sandbox.uploadFile(Buffer.from(token), '/root/.gh-token');
@@ -133,10 +135,10 @@ export async function seedGitHubAuth(
     `git config --global credential.helper '!f() { echo username=x-access-token; echo "password=$(cat /root/.gh-token)"; }; f'`,
     { check: true },
   );
-  // Committer identity = the GitHub App's own bot user (gitidentity.ts). Kept for
+  // Committer identity = the account of the project's credential (gitidentity.ts). Kept for
   // shells outside the claude process; the process itself also gets GIT_AUTHOR_* env.
-  await sandbox.exec(`git config --global user.name "${GIT_NAME}"`, { check: true });
-  await sandbox.exec(`git config --global user.email "${GIT_EMAIL}"`, { check: true });
+  await sandbox.exec(`git config --global user.name "${identity.login}"`, { check: true });
+  await sandbox.exec(`git config --global user.email "${identity.email}"`, { check: true });
   // gh: authenticate so the agent's `gh pr create` works.
   if (ghLogin === 'strict') {
     await sandbox.exec(`gh auth login --with-token < /root/.gh-token`, { check: true });

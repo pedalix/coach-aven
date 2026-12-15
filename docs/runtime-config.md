@@ -33,6 +33,7 @@ sandbox state.
 | `mcp` | maybe, with session recycle | `--mcp-config` is set at process spawn → needs a restart of the project session |
 | `repos` | no | changes clone layout, cwd, token scope, worktrees → re-prepare the sandbox. A `bitbucket.org/<workspace>/<repo>` entry is a read-only Bitbucket Cloud repo (needs `BITBUCKET_TOKEN`, see configuration.md) |
 | `githubReadOrg` | yes (reload is enough) | the GitHub organisation whose every repository the project's agent may read, with a read-only token of its own — new access for everyone who may talk to the project; new conversations get it |
+| `githubAuth` | yes (reload is enough) | `"app"` or `"token"`: which of the bot's GitHub credentials the project uses — the token minted for its repositories, the account its commits and pull requests carry, the reads of its pull requests and CI. The reload refuses a credential the bot has no settings for. Running conversations keep the account they were opened with; new conversations and the pollers take the new one |
 | `composerAuth` | yes (reload is enough) | composer registries for every checkout's `auth.json`, rewritten each turn |
 | `cliVersion` | no (reload is enough) | the per-project Claude Code CLI pin (canary override of `CLAUDE_CLI_VERSION`) — applied in place at the next chat prep / nightly housekeeping; see `snapshot/README.md` |
 | `slug` / `slackChannel` | no | routing keys (`dm:…:<slug>`, `cmd:…:<slug>`) — changing orphans live sessions |

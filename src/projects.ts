@@ -16,6 +16,7 @@ import {
 } from './gwtoken.js';
 import { log } from './log.js';
 import { bitbucketRepos, repoProblems } from './repohost.js';
+import { githubAuthFieldError, type ProjectGitHubAuth } from './githubaccess.js';
 import { validateComposerAuth, type ComposerAuthConfig } from './composerauth.js';
 import { nodeToolsOf, parseNodeTools, parsePluggedTools, toolTokensInSandboxes, type NodeTool } from './nodetools.js';
 import { orgNameError } from './org/entry.js';
@@ -89,6 +90,11 @@ export interface ProjectConfig {
   // answers across an organisation's repositories without cloning them. It lifts, for reading, the isolation between
   // projects (github.ts, getGitHubToken), so everyone who may talk to this project reads all of that code. App auth only.
   githubReadOrg?: string;
+  // Which of the bot's GitHub credentials this project uses (OpenSpec project-github-auth, githubaccess.ts): "app" —
+  // the GitHub App's tokens minted per turn for `repos` and commits by its bot user; "token" — the static GITHUB_TOKEN
+  // and commits by its owner. Absent → the installation's default (the token when set, else the App). Naming one the
+  // bot has no settings for fails the load.
+  githubAuth?: ProjectGitHubAuth;
   // Composer registries beyond GitHub and Bitbucket (OpenSpec bitbucket-repos D8): host → { username, password },
   // either may hold `${VAR}` refs to the bot's environment (checked at load, resolved when auth.json is written).
   composerAuth?: ComposerAuthConfig;
@@ -279,6 +285,9 @@ export function parseRegistry(json: string, path: string, env: Record<string, st
     if (p.githubReadOrg !== undefined && (typeof p.githubReadOrg !== 'string' || !/^[a-z\d](?:-?[a-z\d]){0,38}$/i.test(p.githubReadOrg))) {
       throw new Error(`${path}: project "${p.slug}" githubReadOrg must be one GitHub organisation's login, got ${JSON.stringify(p.githubReadOrg)}`);
     }
+    // A credential the bot does not hold would fail every turn: fail the load (and `/aven reload`), naming the setting.
+    const authError = githubAuthFieldError(p.githubAuth, env);
+    if (authError) throw new Error(`${path}: project "${p.slug}" ${authError}`);
     // One organisation's name, never a list: a project is held by one context (organisation-membership).
     if (p.organisation !== undefined) {
       const bad = orgNameError(p.organisation);

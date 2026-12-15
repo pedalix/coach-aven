@@ -1,7 +1,8 @@
 import type { Config, SandboxDriverKind } from './config.js';
 import type { Store } from './state.js';
 import { createDriver, type SandboxHandle } from './driver.js';
-import { getGitHubToken, getOrgReadToken, reportGitHubAuthFailure } from './github.js';
+import { getGitHubToken, getOrgReadToken, gitIdentityOf, reportGitHubAuthFailure } from './github.js';
+import { projectGitHub, type ProjectGitHubAuth } from './githubaccess.js';
 import { githubExtras } from './grants.js';
 import {
   seedGitHubAuth,
@@ -254,7 +255,7 @@ async function prepareChat(
 
   const scopeBefore = scopedRepos(slug, repos);
   let ghToken = await githubToken(cfg, store, slug, repos, scopeBefore);
-  await seedGitHubAuth(sandbox, ghToken);
+  await seedGitHubAuth(sandbox, ghToken, gitIdentityOf(cfg));
   await seedBitbucket(sandbox, cfg, repos);
   await seedClaudeAuth(sandbox, cfg.credit);
 
@@ -273,7 +274,7 @@ async function prepareChat(
   const scopeAfter = scopedRepos(slug, repos);
   if (scopeAfter.join() !== scopeBefore.join()) {
     ghToken = await githubToken(cfg, store, slug, repos, scopeAfter);
-    await seedGitHubAuth(sandbox, ghToken);
+    await seedGitHubAuth(sandbox, ghToken, gitIdentityOf(cfg));
   }
   await seedComposer(sandbox, cfg, repos, checkouts.map((c) => c.dir), composerAuth, ghToken);
   // Agents on the `pr` flow work in per-task worktrees (prompt.ts); reap finished/orphaned
@@ -429,8 +430,13 @@ export async function openChat(
     composerAuth?: ComposerAuthConfig;
     // ProjectConfig.githubReadOrg: every turn also gets a read-only token for that organisation (github-read-org).
     githubReadOrg?: string;
+    // ProjectConfig.githubAuth: which of the bot's GitHub credentials the project uses (project-github-auth).
+    githubAuth?: ProjectGitHubAuth;
   },
 ): Promise<ChatSession> {
+  // From here on `cfg.github` (and the hand-named account) is the PROJECT's credential: the mint, the sandbox's git
+  // config, composer, the prompt's flags and the session's identity all read it. No field → `cfg` itself.
+  cfg = projectGitHub(cfg, opts.githubAuth);
   const sourcesEnabled = opts.sources === true;
   // The sandbox's own MCP list is exactly the project's: bot-served servers never appear in it.
   const mcp = opts.mcp;
@@ -482,7 +488,7 @@ export async function openChat(
   // The repo credentials of a turn: the GitHub token, the Bitbucket one (Bitbucket projects), composer's auth.json.
   async function seedRepoAuth(): Promise<void> {
     const gh = await githubToken(cfg, store, opts.slug, opts.repos, scopedRepos(opts.slug, opts.repos));
-    await seedGitHubAuth(sandbox, gh);
+    await seedGitHubAuth(sandbox, gh, gitIdentityOf(cfg));
     await seedOrgRead(sandbox, cfg, opts.githubReadOrg);
     await seedBitbucket(sandbox, cfg, opts.repos);
     await seedComposer(sandbox, cfg, opts.repos, opts.repos.map((r) => repoCheckout(cfg, opts.slug, r)), opts.composerAuth, gh);
@@ -528,6 +534,7 @@ export async function openChat(
             // The kind only: the running process keeps the credit it was started with (api-key-credit D2);
             // this checks its init's apiKeySource and labels its usage.
             credit: cfg.credit.kind,
+            identity: gitIdentityOf(cfg),
             ...(opts.attachLedger ? { ledger: true } : {}),
             ...wiring,
           });
@@ -558,6 +565,8 @@ export async function openChat(
         hostServers: opts.hostServers,
         ...sessionModel(cfg, store, opts.slug),
         credit: cfg.credit.kind, // the command's prefix (ccCreditEnv) + the apiKeySource check
+        // The project's account, known by now: seedRepoAuth resolved its token (github.ts ensureGitIdentity).
+        identity: gitIdentityOf(cfg),
         ...(opts.ledger ? { ledger: true } : {}),
         ...wiring,
       });

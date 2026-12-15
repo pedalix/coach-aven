@@ -230,6 +230,18 @@ test('a project with sources gets the replica mount merged into its sandbox opti
   });
 });
 
+test('githubAuth (project-github-auth): kept when the bot holds it; a missing setting or a typo fails the load, naming both', () => {
+  const load = (githubAuth: unknown, env: Record<string, string>) =>
+    parseRegistry(JSON.stringify({ projects: [{ slug: 'desk', repos: ['Harbor/desk'], githubAuth }] }), 'p.json', env);
+  const both = { GITHUB_TOKEN: 'ghp', GITHUB_APP_ID: '7', GITHUB_APP_PRIVATE_KEY_PATH: 'app.pem' };
+  assert.equal(load('app', both).projects[0]!.githubAuth, 'app');
+  assert.equal(load('token', both).projects[0]!.githubAuth, 'token');
+  assert.equal(load(undefined, {}).projects[0]!.githubAuth, undefined);
+  assert.throws(() => load('app', { GITHUB_TOKEN: 'ghp' }), /p\.json: project "desk" githubAuth "app" needs the GitHub App's settings, and GITHUB_APP_ID/);
+  assert.throws(() => load('token', { GITHUB_APP_ID: '7' }), /project "desk" githubAuth "token" needs GITHUB_TOKEN/);
+  assert.throws(() => load('pat', both), /project "desk" githubAuth must be "app" or "token"/);
+});
+
 test('githubReadOrg: one organisation\'s login is kept as written; a list, a path or a blank fails the load', () => {
   const load = (githubReadOrg: unknown) => parseRegistry(JSON.stringify({ projects: [{ slug: 'desk', repos: ['Harbor/desk'], githubReadOrg }] }), 'p.json', {});
   assert.equal(load('Harbor-Labs').projects[0]!.githubReadOrg, 'Harbor-Labs');

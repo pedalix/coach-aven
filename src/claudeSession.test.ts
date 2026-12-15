@@ -8,7 +8,10 @@ import { log } from './log.js';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 import type { SandboxHandle } from './driver.js';
-import { ATTRIBUTION_SETTINGS, GIT_EMAIL, GIT_NAME, gitIdentityEnv } from './gitidentity.js';
+import { attributionSettings, DEFAULT_GIT_IDENTITY, gitIdentityEnv } from './gitidentity.js';
+
+const ATTRIBUTION_SETTINGS = attributionSettings(DEFAULT_GIT_IDENTITY);
+const { login: GIT_NAME, email: GIT_EMAIL } = DEFAULT_GIT_IDENTITY;
 
 // A fake sandbox driving the persistent-process protocol entirely in memory: `push`
 // feeds a raw NDJSON event straight into ClaudeSession's stdout demux, the same way a
@@ -290,7 +293,7 @@ async function spawnCommand(opts: ConstructorParameters<typeof ClaudeSession>[1]
 }
 
 test('ClaudeSession — the spawn command, byte for byte (no options, all options)', async () => {
-  const env = `PATH=/root/.local/bin:$PATH CLAUDE_CODE_OAUTH_TOKEN=$(cat /root/.cc-token) ${gitIdentityEnv()} IS_SANDBOX=1 DISABLE_AUTOUPDATER=1 `;
+  const env = `PATH=/root/.local/bin:$PATH CLAUDE_CODE_OAUTH_TOKEN=$(cat /root/.cc-token) ${gitIdentityEnv(DEFAULT_GIT_IDENTITY)} IS_SANDBOX=1 DISABLE_AUTOUPDATER=1 `;
   const flags =
     `claude --output-format stream-json --input-format stream-json --verbose ` +
     `--dangerously-skip-permissions --permission-prompt-tool stdio --strict-mcp-config ` +
@@ -734,4 +737,15 @@ test('credit — a session not told its credit (callers before the change) recor
   push(result('ok', { total_cost_usd: 0.1 }));
   assert.equal('credit' in ((await turn).usage ?? {}), false);
   assert.deepEqual(warnings, []);
+});
+
+test('claudeLaunch — a project\'s identity moves the author, the committer and the attribution together (project-github-auth)', () => {
+  const helper = { login: 'example-helper[bot]', email: '123456789+example-helper[bot]@users.noreply.github.com' };
+  const l = claudeLaunch({ identity: helper });
+  assert.equal(l.env.GIT_AUTHOR_NAME, 'example-helper[bot]');
+  assert.equal(l.env.GIT_COMMITTER_EMAIL, helper.email);
+  assert.deepEqual(JSON.parse(l.args[l.args.indexOf('--settings') + 1]!), attributionSettings(helper));
+  assert.ok(l.command('/w').includes(gitIdentityEnv(helper)));
+  // No identity: the default's command, byte for byte.
+  assert.equal(claudeLaunch({}).command('/w'), claudeLaunch({ identity: DEFAULT_GIT_IDENTITY }).command('/w'));
 });

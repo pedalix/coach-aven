@@ -5,6 +5,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { getGitHubToken } from '../github.js';
+import { projectGitHub } from '../githubaccess.js';
 import { loadConfig } from '../config.js';
 import type { ProjectConfig } from '../projects.js';
 import { log } from '../log.js';
@@ -85,7 +86,8 @@ export function fragmentsPath(p: ProjectConfig): string | undefined {
 export async function refreshTenant(p: ProjectConfig, sink: (line: string) => void = log.info.bind(log)): Promise<TenantSync | undefined> {
   const t = p.sources?.tenant;
   if (!t) return undefined;
-  const r = await syncTenant(p.slug, t, async () => getGitHubToken(loadConfig(), [t.repo]));
+  // The project's GitHub credential (project-github-auth) reads its tenant repository too.
+  const r = await syncTenant(p.slug, t, async () => getGitHubToken(projectGitHub(loadConfig(), p.githubAuth), [t.repo]));
   sink(`[sources:${p.slug}/tenant] ${t.repo}${r.head ? `@${r.head.slice(0, 7)}` : ''}${r.changed ? ' (updated)' : ''}${r.error ? ` — FAILED: ${r.error}` : ''}`);
   return r;
 }

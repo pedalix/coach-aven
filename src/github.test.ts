@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { apiHeaders, EXCLUDED_PERMISSIONS, getGitHubToken, getOrgReadToken, isAuthFailure, intersectPermissions, lookupGitIdentity, readOnlyPermissions, requestedPermissions } from './github.js';
+import { apiHeaders, ensureGitIdentity, EXCLUDED_PERMISSIONS, getGitHubToken, getOrgReadToken, gitIdentityOf, isAuthFailure, intersectPermissions, lookupGitIdentity, readOnlyPermissions, requestedPermissions } from './github.js';
 import { DEFAULT_GIT_IDENTITY } from './gitidentity.js';
 import type { Config } from './config.js';
 
@@ -221,4 +221,14 @@ test('lookupGitIdentity: .env wins without a request; no GitHub access keeps the
 test('lookupGitIdentity: GitHub does not answer → an error that names the two settings, not a guess', async () => {
   const { fetchImpl } = answers({});
   await assert.rejects(lookupGitIdentity({ github: { kind: 'token', token: 'tok' } }, 'tok', fetchImpl), /\/user: 404.*GITHUB_BOT_LOGIN and GITHUB_BOT_USER_ID/);
+});
+
+test('project-github-auth: identities are kept per credential — the token\'s account never becomes the App\'s', async () => {
+  const robin = { login: 'robin-example', email: '4242+robin-example@users.noreply.github.com' };
+  const tokenCfg = { github: { kind: 'token' as const, token: 'ghp_x' }, gitIdentity: robin };
+  assert.deepEqual(await ensureGitIdentity(tokenCfg, 'ghp_x'), robin);
+  assert.deepEqual(gitIdentityOf({ github: { kind: 'token', token: 'ghp_x' } }), robin); // looked up once, kept for the credential
+  const app = { kind: 'app' as const, appId: '1', privateKey: 'k' };
+  assert.deepEqual(gitIdentityOf({ github: app }), DEFAULT_GIT_IDENTITY); // not looked up yet: the default, not robin
+  assert.deepEqual(gitIdentityOf({ github: { kind: 'none' } }), DEFAULT_GIT_IDENTITY);
 });

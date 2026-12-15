@@ -1,8 +1,8 @@
 import { createAppAuth } from '@octokit/auth-app';
-import type { Config } from './config.js';
+import type { Config, GitHubAuth } from './config.js';
 import { captureError } from './sentry.js';
 import { log } from './log.js';
-import { checkedIdentity, DEFAULT_GIT_IDENTITY, setGitIdentity, type GitIdentity } from './gitidentity.js';
+import { checkedIdentity, DEFAULT_GIT_IDENTITY, type GitIdentity } from './gitidentity.js';
 
 // ── credential-failure reporting ─────────────────────────────────────────────────
 // A broken GitHub credential (expired/revoked token, misconfigured App key, a repo the App
@@ -255,20 +255,36 @@ export async function lookupGitIdentity(cfg: Pick<Config, 'github' | 'gitIdentit
   return checkedIdentity(bot.login, bot.id, `GET /users/${login}`);
 }
 
-// Once per process, single-flight; a failed lookup is not kept.
-let identityOnce: Promise<void> | undefined;
-export function ensureGitIdentity(cfg: Pick<Config, 'github' | 'gitIdentity'>, token: string): Promise<void> {
-  identityOnce ??= lookupGitIdentity(cfg, token).then(
-    (i) => {
-      setGitIdentity(i);
-      log.info(`git identity: ${i.login} <${i.email}>`);
-    },
-    (err) => {
-      identityOnce = undefined;
-      throw err;
-    },
-  );
-  return identityOnce;
+// Once per credential per process, single-flight; a failed lookup is not kept. Keyed by the credential's kind: an
+// installation holds at most one App and one token (githubaccess.ts), and a config of a given kind always carries the
+// same hand-named account (projectGitHub drops it from the non-default credential).
+const identityOnce = new Map<GitHubAuth['kind'], Promise<GitIdentity>>();
+const identityKnown = new Map<GitHubAuth['kind'], GitIdentity>();
+export function ensureGitIdentity(cfg: Pick<Config, 'github' | 'gitIdentity'>, token: string): Promise<GitIdentity> {
+  const kind = cfg.github.kind;
+  let once = identityOnce.get(kind);
+  if (!once) {
+    once = lookupGitIdentity(cfg, token).then(
+      (i) => {
+        identityKnown.set(kind, i);
+        log.info(`git identity (${kind}): ${i.login} <${i.email}>`);
+        return i;
+      },
+      (err) => {
+        identityOnce.delete(kind);
+        throw err;
+      },
+    );
+    identityOnce.set(kind, once);
+  }
+  return once;
+}
+
+// The identity of a project's credential (`cfg` as projectGitHub gave it): named by hand, else what GitHub answered
+// when a token of that credential was first resolved, else — before that, or with GITHUB_AUTH=none — the default.
+// Read after the turn's token, so a session spawned with it carries the looked-up account.
+export function gitIdentityOf(cfg: Pick<Config, 'github' | 'gitIdentity'>): GitIdentity {
+  return cfg.gitIdentity ?? identityKnown.get(cfg.github.kind) ?? DEFAULT_GIT_IDENTITY;
 }
 
 async function resolveGitHubToken(cfg: Config, repos: string[], extra?: Record<string, string>): Promise<string> {

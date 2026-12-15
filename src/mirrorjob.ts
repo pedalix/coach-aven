@@ -77,8 +77,11 @@ async function mintMirrorToken(appId: string, privateKey: string, dst: string): 
 export async function runMirror(): Promise<number> {
   const cfg = loadConfig();
   initSentry(cfg);
-  if (cfg.github.kind !== 'app') throw new Error('mirror needs GitHub App auth (GITHUB_APP_ID + key)');
-  const { appId, privateKey } = cfg.github;
+  // The bot's App whenever it holds one, whichever credential is the projects' default (project-github-auth): a mirror
+  // writes into the App's installation, and a static token beside it never could.
+  const app = cfg.github.kind === 'app' ? cfg.github : cfg.githubCredentials?.app;
+  if (!app) throw new Error('mirror needs GitHub App auth (GITHUB_APP_ID + key)');
+  const { appId, privateKey } = app;
   let mirrors: Mirror[];
   try {
     mirrors = loadMirrors();

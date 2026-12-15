@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { CC_TOKEN_ENV, ccCreditEnv, cloneRepo, composerAuthScript, repoName, repoSkillDirs, seedBitbucketAuth, seedClaudeAuth, seedComposerAuthFile, seedGatewayAuth, seedGitHubAuth, skillOrigins } from './project.js';
 import type { Config } from './config.js';
 import type { SandboxHandle } from './driver.js';
+import { DEFAULT_GIT_IDENTITY } from './gitidentity.js';
 
 test('composerAuthScript — http-basic + x-access-token (the only form GitHub accepts for ghs_ tokens), token read from file, per-checkout guard', () => {
   const s = composerAuthScript(['/w/p/admin', '/w/p/frontend']);
@@ -104,25 +105,25 @@ function ghSandbox(codes: number[], output = 'error validating token: Get "https
 
 test('seedGitHubAuth strict (prod default): the gh login runs once with check:true and a failure is fatal, as before', async () => {
   const good = ghSandbox([0]);
-  await seedGitHubAuth(good.sandbox, 'ghs_x', 'strict');
+  await seedGitHubAuth(good.sandbox, 'ghs_x', DEFAULT_GIT_IDENTITY, 'strict');
   assert.deepEqual(good.ghCalls(), [{ cmd: 'gh auth login --with-token < /root/.gh-token', check: true }]);
   const bad = ghSandbox([1]);
-  await assert.rejects(seedGitHubAuth(bad.sandbox, 'ghs_x', 'strict'), /error validating token/);
+  await assert.rejects(seedGitHubAuth(bad.sandbox, 'ghs_x', DEFAULT_GIT_IDENTITY, 'strict'), /error validating token/);
   assert.equal(bad.ghCalls().length, 1);
 });
 
 test('seedGitHubAuth tolerant (ROUTINE_GUARD): a transient gh failure is retried, a persistent one is a warning, the git side is seeded either way', async () => {
   const quiet = { sleep: async () => {} };
   const flaky = ghSandbox([1, 1, 0]);
-  await seedGitHubAuth(flaky.sandbox, 'ghs_x', 'tolerant', quiet);
+  await seedGitHubAuth(flaky.sandbox, 'ghs_x', DEFAULT_GIT_IDENTITY, 'tolerant', quiet);
   assert.equal(flaky.ghCalls().length, 3);
   assert.ok(flaky.ghCalls().every((c) => c.check === false)); // never fatal by itself
   const dead = ghSandbox([1]);
-  await seedGitHubAuth(dead.sandbox, 'ghs_x', 'tolerant', quiet); // resolves: warn + continue
+  await seedGitHubAuth(dead.sandbox, 'ghs_x', DEFAULT_GIT_IDENTITY, 'tolerant', quiet); // resolves: warn + continue
   assert.equal(dead.ghCalls().length, 3); // two retries, then gave up
   assert.ok(dead.execs.some((e) => e.cmd.includes('credential.helper'))); // git auth untouched by the gh outcome
   const timeout = ghSandbox([124], '');
-  await seedGitHubAuth(timeout.sandbox, 'ghs_x', 'tolerant', quiet);
+  await seedGitHubAuth(timeout.sandbox, 'ghs_x', DEFAULT_GIT_IDENTITY, 'tolerant', quiet);
   assert.equal(timeout.ghCalls().length, 1); // not transient → no retry, still not fatal
 });
 
@@ -172,7 +173,7 @@ test('seedGitHubAuth without a token (GITHUB_AUTH=none): nothing uploaded, an ea
   const s = ghSandbox([0]);
   let uploads = 0;
   (s.sandbox as unknown as { uploadFile: () => Promise<void> }).uploadFile = async () => void uploads++;
-  await seedGitHubAuth(s.sandbox, '', 'strict');
+  await seedGitHubAuth(s.sandbox, '', DEFAULT_GIT_IDENTITY, 'strict');
   assert.equal(uploads, 0);
   assert.deepEqual(s.execs.map((e) => e.cmd.split(' ').slice(0, 4).join(' ')), ['rm -f /root/.gh-token; git', 'git config --global user.name', 'git config --global user.email']);
   assert.match(s.execs[0]!.cmd, /--unset-all credential\.helper; gh auth logout --hostname github\.com$/);
