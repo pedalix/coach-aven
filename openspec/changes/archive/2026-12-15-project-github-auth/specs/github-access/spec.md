@@ -41,3 +41,18 @@ When `GITHUB_TOKEN` and `GITHUB_APP_ID` are both set, the bot SHALL read the App
 #### Scenario: Mirrors on an installation with both
 - **WHEN** the installation sets `GITHUB_TOKEN` and a readable GitHub App
 - **THEN** `orch mirror` mints its write tokens from the App instead of refusing
+
+### Requirement: A sandbox keeps no token of an earlier credential
+Every turn's seeding SHALL first remove every account `gh` holds in the sandbox and the organisation-wide read token, whatever the login that follows does. After it `gh` SHALL hold at most the current credential's account, and `/root/.gh-read-token` SHALL exist only when that turn minted it.
+
+#### Scenario: A project moved from the token to the App
+- **WHEN** `desk` ran on `GITHUB_TOKEN`, then names `"githubAuth": "app"` and the operator reloads
+- **THEN** after `desk`'s next turn is seeded, `gh auth status` shows one account, the App's bot, and the static token is nowhere in the sandbox
+
+#### Scenario: The tolerant login fails
+- **WHEN** the routine guard is on and `gh auth login` fails after its retries
+- **THEN** `gh` holds no account for that turn, git pushes with the new token through its helper, and the old token is gone
+
+#### Scenario: A project leaves the App
+- **WHEN** a project with `githubReadOrg` moves to `"githubAuth": "token"`
+- **THEN** its next turn removes `/root/.gh-read-token` and writes none

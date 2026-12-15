@@ -9,3 +9,5 @@
 - [x] 7. `orch mirror` uses the App whenever the bot holds one (`src/mirrorjob.ts`); `npm run typecheck`.
 - [x] 8. The field in `orch inventory` (`src/inventory.ts`; `src/inventory.test.ts`).
 - [x] 9. Documents: `docs/configuration.md`, `docs/runtime-config.md`, `docs/security.md` (`src/configdocs.test.ts`). No chat surface changes, so no Home tab change; no flag, so no row in `docs/rollout.md`.
+- [x] 10. After review: every seeding removes gh's accounts and the organisation read token first (`GH_LOGOUT`, `seedGitHubAuth` in `src/project.ts`); `src/project.test.ts` (command order in strict, tolerant and a failed tolerant login; the removal against a two-account `hosts.yml`), and a run of the real `seedGitHubAuth` against gh 2.97.
+- [x] 11. After review: the web chat's Node page shows `githubAuth` (`src/chat/web/nodepage.ts`, wording shared with `src/inventory.ts` `githubAuthText`); `src/inventory.test.ts`.

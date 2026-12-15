@@ -107,6 +107,15 @@ export function skillOrigins(cfg: Config, slug: string, repos: string[]): { orig
 // the historical preflight until the guard is switched on there.
 export type GhLoginMode = 'strict' | 'tolerant';
 
+// gh's login state, removed before every seeding (OpenSpec project-github-auth D6). gh keeps SEVERAL accounts per host
+// (gh ≥ 2.40): a second `gh auth login --with-token` adds an account beside the first instead of replacing it, and
+// `gh auth logout --hostname github.com` with two accounts refuses ("specify --user") and removes nothing. So a project
+// moved to another credential would keep the old token in the sandbox. In the image gh has no keyring and keeps its
+// tokens in this file alone; removing it leaves gh with no account, and the login that follows adds exactly one.
+// The organisation-wide read token goes with it: seedOrgRead writes it again right after, when this turn mints one, so
+// a project that stopped reading an organisation (or left the App) keeps no such token from an earlier turn.
+export const GH_LOGOUT = 'rm -f /root/.gh-read-token "${GH_CONFIG_DIR:-$HOME/.config/gh}/hosts.yml"';
+
 // Write the GitHub installation token into the sandbox WITHOUT it showing up in
 // command logs (fs.uploadFile, not echo). A git credential helper + gh read it.
 // Call this at the start of every task so the (≈1h) token is always fresh.
@@ -119,15 +128,18 @@ export async function seedGitHubAuth(
   retry: GitRetryOpts = {}, // tests inject the sleep; production uses gitretry's defaults
 ) {
   if (!token) {
-    // GITHUB_AUTH=none (config.ts): nothing to seed — git reads public repositories anonymously, and gh stays
-    // logged out. A sandbox that ran with a token before keeps that token until it expires, so take it out: the file,
-    // the credential helper, gh's login (none of them may exist — no check). The identity still goes in, so a local
-    // commit in the sandbox looks like every other one.
-    await sandbox.exec(`rm -f /root/.gh-token; git config --global --unset-all credential.helper; gh auth logout --hostname github.com`, { check: false });
+    // GITHUB_AUTH=none (config.ts), or a project without GitHub repos: nothing to seed — git reads public repositories
+    // anonymously, and gh stays logged out. A sandbox that ran with a token before keeps that token until it expires, so
+    // take it out: the file, the credential helper, every gh account (GH_LOGOUT; none of them may exist — no check).
+    // The identity still goes in, so a local commit in the sandbox looks like every other one.
+    await sandbox.exec(`rm -f /root/.gh-token; git config --global --unset-all credential.helper; ${GH_LOGOUT}`, { check: false });
     await sandbox.exec(`git config --global user.name "${identity.login}"`, { check: true });
     await sandbox.exec(`git config --global user.email "${identity.email}"`, { check: true });
     return;
   }
+  // gh forgets every account first, whatever the login below does: a token of an earlier credential never outlives this
+  // seeding, not even when the tolerant login fails (gh then has no account until the next turn's login).
+  await sandbox.exec(GH_LOGOUT, { check: true });
   await sandbox.uploadFile(Buffer.from(token), '/root/.gh-token');
   await sandbox.exec('chmod 600 /root/.gh-token', { check: true });
   // git: credential helper that emits the token for github.com over https.

@@ -53,6 +53,22 @@ for byte.
   `githubCredentials.app`), instead of refusing when a token is the default.
 - **`githubReadOrg`** follows the project's credential: it mints only when that is the App, as before.
 
+## D6. A seeding starts with no gh account (added after review)
+
+gh ≥ 2.40 keeps several accounts per host: a second `gh auth login --with-token` adds an account beside the first, and
+`gh auth logout --hostname github.com` with two accounts refuses ("specify `--user`") and removes nothing — checked with
+gh 2.97, the image's. So a project moved to another credential kept the old token in `~/.config/gh/hosts.yml`, and the
+`GITHUB_AUTH=none` branch's logout never worked against two accounts either. In the image gh has no keyring and keeps
+its tokens in that file alone, so the seeding removes the file first (`GH_LOGOUT`, `src/project.ts`), with a check,
+before the token is written and before any login; the branch without a token does the same instead of `gh auth logout`.
+The removal does not depend on the login: after a tolerant login that fails, gh holds **no** account for that turn — git
+still pushes with the new token through its helper, and a `gh` call fails visibly inside the turn, as it did before
+when the login failed. The next turn logs in again. The same command removes `/root/.gh-read-token`; `seedOrgRead` runs
+right after the GitHub seeding and writes it again when the turn mints one, so no extra command runs per turn.
+
+Rejected: `gh auth logout --user <old>` — the bot does not know the old login once the project's credential changed, and
+reading it from `gh auth status` is a parse of human output for what one `rm` does.
+
 ## Model
 
 This belongs to the target's *who* (the account a project acts as) and realises no new guard: it narrows what a

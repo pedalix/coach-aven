@@ -1,9 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CC_TOKEN_ENV, ccCreditEnv, cloneRepo, composerAuthScript, repoName, repoSkillDirs, seedBitbucketAuth, seedClaudeAuth, seedComposerAuthFile, seedGatewayAuth, seedGitHubAuth, skillOrigins } from './project.js';
+import { CC_TOKEN_ENV, ccCreditEnv, cloneRepo, composerAuthScript, repoName, repoSkillDirs, seedBitbucketAuth, seedClaudeAuth, seedComposerAuthFile, seedGatewayAuth, seedGitHubAuth, skillOrigins, GH_LOGOUT } from './project.js';
 import type { Config } from './config.js';
 import type { SandboxHandle } from './driver.js';
 import { DEFAULT_GIT_IDENTITY } from './gitidentity.js';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 test('composerAuthScript — http-basic + x-access-token (the only form GitHub accepts for ghs_ tokens), token read from file, per-checkout guard', () => {
   const s = composerAuthScript(['/w/p/admin', '/w/p/frontend']);
@@ -127,6 +131,35 @@ test('seedGitHubAuth tolerant (ROUTINE_GUARD): a transient gh failure is retried
   assert.equal(timeout.ghCalls().length, 1); // not transient → no retry, still not fatal
 });
 
+test('seedGitHubAuth — gh forgets every account before the login, strict or tolerant, and whether or not the login works (project-github-auth D6)', async () => {
+  const quiet = { sleep: async () => {} };
+  for (const [mode, codes] of [['strict', [0]], ['tolerant', [0]], ['tolerant', [1]]] as const) {
+    const s = ghSandbox([...codes]);
+    await seedGitHubAuth(s.sandbox, 'ghs_x', DEFAULT_GIT_IDENTITY, mode, quiet);
+    const cmds = s.execs.map((e) => e.cmd);
+    assert.equal(cmds[0], GH_LOGOUT, `${mode} ${codes}: the logout comes first`);
+    assert.equal(s.execs[0]!.check, true);
+    assert.ok(cmds.indexOf(GH_LOGOUT) < cmds.findIndex((c) => c.startsWith('gh auth login')), `${mode} ${codes}`);
+  }
+});
+
+test('GH_LOGOUT — removes gh\'s file of accounts even when it holds two, where `gh auth logout --hostname` refuses, and the organisation read token', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gh-'));
+  try {
+    const hosts = join(dir, 'hosts.yml');
+    writeFileSync(hosts, 'github.com:\n    users:\n        robin-example:\n            oauth_token: ghp_old\n        example-helper[bot]:\n            oauth_token: ghs_new\n    user: example-helper[bot]\n    oauth_token: ghs_new\n');
+    const readToken = join(dir, '.gh-read-token');
+    writeFileSync(readToken, 'ghs_read');
+    const logout = GH_LOGOUT.replace('/root/', `${dir}/`); // never the real /root of the machine running the tests
+    execFileSync('bash', ['-c', logout], { env: { ...process.env, GH_CONFIG_DIR: dir } });
+    assert.equal(existsSync(hosts), false);
+    assert.equal(existsSync(readToken), false);
+    execFileSync('bash', ['-c', logout], { env: { ...process.env, GH_CONFIG_DIR: dir } }); // nothing there: still exit 0
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // ── repo skills (OpenSpec agent-skills) ────────────────────────────────────────────────────────────
 const skillCfg = (repoSkills: boolean) => ({ sandbox: { workDir: '/root/work' }, repoSkills }) as unknown as Config;
 
@@ -176,7 +209,7 @@ test('seedGitHubAuth without a token (GITHUB_AUTH=none): nothing uploaded, an ea
   await seedGitHubAuth(s.sandbox, '', DEFAULT_GIT_IDENTITY, 'strict');
   assert.equal(uploads, 0);
   assert.deepEqual(s.execs.map((e) => e.cmd.split(' ').slice(0, 4).join(' ')), ['rm -f /root/.gh-token; git', 'git config --global user.name', 'git config --global user.email']);
-  assert.match(s.execs[0]!.cmd, /--unset-all credential\.helper; gh auth logout --hostname github\.com$/);
+  assert.ok(s.execs[0]!.cmd.endsWith(`--unset-all credential.helper; ${GH_LOGOUT}`), s.execs[0]!.cmd);
   assert.equal(s.execs[0]!.check, false, 'a fresh sandbox has nothing to take out');
 });
 

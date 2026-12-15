@@ -153,6 +153,9 @@ export interface InventoryTotals {
   activeGrants: number;
 }
 
+/** The GitHub credential a project names, in words (the table here, the web chat's Node page). */
+export const githubAuthText = (a: 'app' | 'token'): string => `GitHub through the ${a === 'app' ? 'App' : 'static token'}`;
+
 export interface ProjectInventory {
   slug: string;
   repos: string[];
@@ -636,7 +639,7 @@ export function inventoryText(doc: InventoryDocument): string {
   }
   for (const p of doc.projects) {
     out.push('', p.slug);
-    row('repos', [`${p.repos.join(', ')} · git flow ${p.gitFlow}`, ...(p.githubReadOrg ? [`reads every repository of ${p.githubReadOrg} on GitHub`] : []), ...(p.githubAuth ? [`GitHub through the ${p.githubAuth === 'app' ? 'App' : 'static token'}`] : [])]);
+    row('repos', [`${p.repos.join(', ')} · git flow ${p.gitFlow}`, ...(p.githubReadOrg ? [`reads every repository of ${p.githubReadOrg} on GitHub`] : []), ...(p.githubAuth ? [githubAuthText(p.githubAuth)] : [])]);
     const box = [p.sandbox.dind ? 'docker-in-docker' : p.sandbox.privileged ? 'privileged' : 'plain container', p.sandbox.image ? `image ${p.sandbox.image}` : "the installation's image"];
     row('sandbox', [box.join(' · '), ...p.sandbox.mounts.map((m) => `mount ${m.source} → ${m.target} (${m.mode})`)]);
     if (p.cli) row('cli', [`${p.cli.version} (the ${p.cli.source === 'project' ? "project's" : "installation's"} pin)`]);

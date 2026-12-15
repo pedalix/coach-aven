@@ -177,7 +177,10 @@ tools' values again (`aven secret set`). **`org-keys/` is the one of them nothin
 - **A project on `GITHUB_TOKEN` hands its sandbox every repository the token reaches**, and its commits carry the
   token owner's address. On an installation that holds both credentials, give `"githubAuth": "app"` to every project
   the App is installed for: its sandbox then holds a token for its own repositories only, for about an hour, and its
-  commits are the App's bot's. Keep the token for the projects that need it.
+  commits are the App's bot's. Keep the token for the projects that need it. Moving a project between credentials
+  leaves nothing behind: every turn's seeding first removes every account `gh` holds in the sandbox and the
+  organisation read token, then writes the current ones (gh keeps several accounts, and its `logout` removes none of
+  them when it holds two).
 - **No egress filtering.** A sandbox can reach any host, and a prompt-injected agent could send what it can read
   anywhere. CoachAven does not filter outbound traffic and has no plan to yet. Why it is not a quick add: GitHub,
   Anthropic and the registries sit behind rotating CDN addresses, so an IP allow-list (`DOCKER-USER` rules) does not
