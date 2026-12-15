@@ -8,10 +8,11 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 import {
-  CALL_MS, FLEET_PATH, GREP_MS, MAX_TEXT, RELEASE_PATH, elapsed, fleetHttp, fleetTools, handleFleetHttp, releaseTools, runningHead, shipRuns, shown,
+  CALL_MS, FLEET_PATH, GREP_MS, MAX_TEXT, MAX_WAIT_S, WAIT_POLL_MS, RELEASE_PATH, elapsed, fleetHttp, fleetTools, handleFleetHttp, releaseTools, runningHead, shipRuns, shown,
   type FleetDeps, type Ran, type ShipRuns, type ShipState,
 } from './fleet.js';
 import type { HostToolDef, ToolResult } from './hosttools.js';
+import { TOOL_CALL_MS } from './hostrouter.js';
 import { listenHttp } from './mcphttp.js';
 import { callTool, listTools } from './mcpprobe.js';
 import type { Overlay } from './ship.js';
@@ -44,6 +45,8 @@ function stub(answer: (line: string) => Ran = () => ran('ok')) {
     state: () => box.state,
   };
   const logged: string[] = [];
+  // A clock that only the pauses move: a waiting `progress` is a loop over them.
+  const clock = { t: Date.parse('2026-11-02T10:01:14Z'), slept: [] as number[], onSleep: undefined as (() => void) | undefined };
   const d: FleetDeps = {
     node: 'node',
     overlays: () => OVERLAYS,
@@ -53,11 +56,16 @@ function stub(answer: (line: string) => Ran = () => ran('ok')) {
       return answer(line);
     },
     ships,
-    now: () => new Date('2026-11-02T10:01:14Z'),
+    now: () => new Date(clock.t),
+    sleep: async (ms) => {
+      clock.slept.push(ms);
+      clock.t += ms;
+      clock.onSleep?.();
+    },
     namesList: '/private/names.txt',
     log: (l) => logged.push(l),
   };
-  return { d, calls, started, box, logged };
+  return { d, calls, started, box, logged, clock };
 }
 
 const call = (tools: HostToolDef[], name: string, args: Record<string, unknown> = {}): Promise<ToolResult> =>
@@ -291,6 +299,71 @@ test('a running ship says how long it has run, and that its end is still to come
 test('the description of `progress` tells the agent to wait for `ended`', () => {
   const d = fleetTools(stub().d).find((t) => t.name === 'progress')?.description ?? '';
   assert.match(d, /ask again until `ended` with an exit status, and judge nothing by the status or logs of the installation it is on/);
+  assert.match(d, /pass `wait`: the call answers as soon as the ship ends, or after that many seconds \(90 at most; a larger value is cut to 90\)/);
+});
+
+test('the descriptions of both ships and of `progress` teach the order: `progress` with `wait` until `ended`', () => {
+  const { d } = stub();
+  const described = [fleetTools(d).find((t) => t.name === 'ship'), releaseTools(d)[0], fleetTools(d).find((t) => t.name === 'progress')].map((t) => t?.description ?? '');
+  for (const text of described) {
+    assert.match(text, /`progress`.*`wait`.*`ended`/, text);
+    assert.match(text, /do not wait by a version you worked out yourself/, text);
+    assert.match(text, /do not end your turn while the ship runs/, text);
+  }
+});
+
+const RUN = { args: ['home', 'prod'], startedAt: '2026-11-02T10:00:00.000Z', pid: 1 };
+
+test('progress with `wait` answers as soon as the ship ends, with the ended answer', async () => {
+  const s = stub();
+  s.box.state = { state: 'running', run: RUN, lines: ' bot-1 Recreated\n' };
+  let looks = 0;
+  s.clock.onSleep = () => {
+    if (++looks === 3) s.box.state = { state: 'ended', run: RUN, exit: 0, lines: ' bot-1 Started\n✓ home runs sha-1\n' };
+  };
+  const r = await call(fleetTools(s.d), 'progress', { wait: 60 });
+  assert.equal(r.text, 'ended with exit status 0 (started 2026-11-02T10:00:00.000Z): `ship home prod`\n bot-1 Started\n✓ home runs sha-1');
+  assert.deepEqual(s.clock.slept, [WAIT_POLL_MS, WAIT_POLL_MS, WAIT_POLL_MS]);
+});
+
+test('progress with `wait` answers with the running answer when the time is up', async () => {
+  const s = stub();
+  s.box.state = { state: 'running', run: RUN, lines: ' bot-1 Recreated\n' };
+  const r = await call(fleetTools(s.d), 'progress', { wait: 5 });
+  assert.match(r.text, /^running since 2026-11-02T10:00:00\.000Z, for 1 min 19 s so far: `ship home prod`\nThe ship has NOT ended\./);
+  assert.match(r.text, /\n bot-1 Recreated$/);
+  assert.deepEqual(s.clock.slept, [2000, 2000, 1000]);
+});
+
+test('a `wait` above the ceiling is cut to it; none, 0 or no running ship answer at once', async () => {
+  const s = stub();
+  const tools = fleetTools(s.d);
+  assert.equal((await call(tools, 'progress', { wait: 30 })).text, 'no ship was started through these tools in this checkout');
+  s.box.state = { state: 'ended', run: RUN, exit: 1, lines: '✗ prod\n' };
+  assert.match((await call(tools, 'progress', { wait: 30 })).text, /^ended with exit status 1/);
+  s.box.state = { state: 'running', run: RUN, lines: '' };
+  await call(tools, 'progress');
+  await call(tools, 'progress', { wait: 0 });
+  await call(tools, 'progress', { wait: null });
+  assert.deepEqual(s.clock.slept, []);
+  await call(tools, 'progress', { wait: 600 });
+  assert.equal(s.clock.slept.reduce((x, y) => x + y, 0), MAX_WAIT_S * 1000);
+});
+
+test('a `wait` that is not a number of seconds is refused, and nothing waits', async () => {
+  const s = stub();
+  s.box.state = { state: 'running', run: RUN, lines: '' };
+  for (const wait of ['90', -1, Number.NaN, Infinity, true]) {
+    const r = await call(fleetTools(s.d), 'progress', { wait });
+    assert.equal(r.isError, true, String(wait));
+    assert.match(r.text, /`wait` is a number of seconds, 0 to 90/);
+  }
+  assert.deepEqual(s.clock.slept, []);
+});
+
+test("the ceiling of `wait` stays well under the calling node's limit for a tool's call", () => {
+  // The last look and the answer still have to arrive before the node ends the call (shared-tools D9).
+  assert.ok(MAX_WAIT_S * 1000 + 15_000 <= TOOL_CALL_MS, `${MAX_WAIT_S} s against ${TOOL_CALL_MS} ms`);
 });
 
 test('status and logs go through deploy.sh for the one installation', async () => {

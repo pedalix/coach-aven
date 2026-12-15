@@ -22,8 +22,8 @@
 // start from writing over the lines of a running one.
 //
 // What goes back is text for a model: colour codes out, token-shaped strings out (scrub.ts, exact forms only — a
-// commit hash is not a secret), the end kept when it is too long. The process runner, the starter of a ship and the
-// clock come in: fleetcli.ts gives the real ones, the tests fakes.
+// commit hash is not a secret), the end kept when it is too long. The process runner, the starter of a ship, the
+// clock and the pause between two looks at a ship come in: fleetcli.ts gives the real ones, the tests fakes.
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mcpServer, type HostToolDef, type JsonRpc, type ToolResult } from './hosttools.js';
 import { gate, parseRpc, rpcReply, type Headers, type HttpReply } from './mcphttp.js';
@@ -40,6 +40,13 @@ const DEFAULT_LINES = 200;
 const MAX_LINES = 2000;
 /** How far back `logs` reads when it filters: the lines it greps before keeping the last ones. */
 const GREP_SCAN = 20_000;
+/**
+ * The longest `progress` waits for a ship's end within one call. Under the 115 s after which the calling node ends a
+ * tool's call (TOOL_CALL_MS, shared-tools D9) with room for the last look and the answer; a longer `wait` is cut to it.
+ */
+export const MAX_WAIT_S = 90;
+/** How often a waiting `progress` looks at the ship's files. */
+export const WAIT_POLL_MS = 2_000;
 /** The filter's own limit. With CALL_MS it still ends before the calling node gives up. */
 export const GREP_MS = 10_000;
 
@@ -61,8 +68,10 @@ export interface FleetDeps {
   run: (cmd: string, args: string[], o: { timeoutMs: number; input?: string; env?: Record<string, string> }) => Promise<Ran>;
   /** The one ship this checkout runs at a time. */
   ships: ShipRuns;
-  /** The clock: how long a running ship has run so far. */
+  /** The clock: how long a running ship has run so far, and when a waiting `progress` stops waiting. */
   now: () => Date;
+  /** A pause that holds this call alone: other calls are answered meanwhile. */
+  sleep: (ms: number) => Promise<void>;
   /** The operator's private list of real names (`PUBLIC_GUARD_LIST`), when this machine has one. */
   namesList?: string;
   /** One line per call, for the operator's journal. */
@@ -248,7 +257,7 @@ function startShip(d: FleetDeps, words: string[]): ToolResult {
   if (!started.ok) return { text: started.why, isError: true };
   return {
     text:
-      `started at ${started.run.startedAt}: \`${shipArgs(started.run)}\`. It runs on without this call: ask \`progress\` for its lines and its exit status. ` +
+      `started at ${started.run.startedAt}: \`${shipArgs(started.run)}\`. It runs on without this call: ask \`progress\` for its lines and its exit status, with \`wait\` and again until it says \`ended\`. ` +
       `A ship of the installation this conversation runs in restarts its bot under the turn; the ship itself goes on.`,
   };
 }
@@ -278,8 +287,28 @@ export function runningHead(run: ShipRun, now: Date): string {
   );
 }
 
-function progress(d: FleetDeps): ToolResult {
-  const s = d.ships.state();
+/** `progress`' `wait` in whole seconds: absent, null or 0 is none; more than MAX_WAIT_S is MAX_WAIT_S. */
+function waitSeconds(v: unknown): number {
+  if (v === undefined || v === null) return 0;
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) refuse(`\`wait\` is a number of seconds, 0 to ${MAX_WAIT_S}`);
+  return Math.min(Math.floor(v), MAX_WAIT_S);
+}
+
+/**
+ * The ship's state, after waiting up to `waitS` seconds for it to end: it answers as soon as the ship is not running
+ * (ended, or none was started), and with the running answer when the time is up. The tool itself thus gives the way
+ * to wait: three times in two days (2026-12-14/15) an agent waited for a ship's end by other means — a false alarm
+ * over an installation that was only restarting, a turn ended on "I will check in a couple of minutes", ten minutes
+ * of a shell loop on a release number it had worked out itself.
+ */
+async function progress(d: FleetDeps, a: Args): Promise<ToolResult> {
+  const waitS = waitSeconds(a.wait);
+  const until = d.now().getTime() + waitS * 1000;
+  let s = d.ships.state();
+  for (let left = until - d.now().getTime(); s.state === 'running' && left > 0; left = until - d.now().getTime()) {
+    await d.sleep(Math.min(WAIT_POLL_MS, left));
+    s = d.ships.state();
+  }
   if (s.state === 'none') return { text: 'no ship was started through these tools in this checkout' };
   const head =
     s.state === 'running'
@@ -384,6 +413,7 @@ export function fleetTools(d: FleetDeps): HostToolDef[] {
         name: 'ship',
         description:
           'Start a ship of canary installations, in stage order: the lowest stage gets the newest green main, a later one what the stage below runs. It answers at once; `progress` has its lines. ' +
+          `Then call \`progress\` with \`wait\` (${MAX_WAIT_S} s) again and again until it says \`ended\`: do not wait by a version you worked out yourself, and do not end your turn while the ship runs. ` +
           'An installation that is a release stage, and a release version (v1.2.3), are refused here: both go through the release tool.',
         inputSchema: CANARY_SHIP_SCHEMA,
       },
@@ -412,10 +442,16 @@ export function fleetTools(d: FleetDeps): HostToolDef[] {
         name: 'progress',
         description:
           'The ship these tools started last: whether it still runs, its exit status when it ended, and its lines. ' +
-          'While it runs it has not ended, however long it takes: ask again until `ended` with an exit status, and judge nothing by the status or logs of the installation it is on.',
-        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+          'While it runs it has not ended, however long it takes: ask again until `ended` with an exit status, and judge nothing by the status or logs of the installation it is on. ' +
+          `To wait, pass \`wait\`: the call answers as soon as the ship ends, or after that many seconds (${MAX_WAIT_S} at most; a larger value is cut to ${MAX_WAIT_S}). ` +
+          'After a ship, call `progress` with `wait` again and again until it says `ended`; do not wait by a version you worked out yourself, and do not end your turn while the ship runs.',
+        inputSchema: {
+          type: 'object',
+          properties: { wait: { type: 'number', description: `optional: seconds to wait for the ship's end before answering, ${MAX_WAIT_S} at most; absent or 0 answers at once` } },
+          additionalProperties: false,
+        },
       },
-      () => progress(d),
+      (a) => progress(d, a),
     ),
     f(
       {
@@ -466,7 +502,8 @@ export function releaseTools(d: FleetDeps): HostToolDef[] {
         name: 'ship',
         description:
           'Start a ship of any installations, a release stage included, in stage order: a release stage gets a tag this ship creates, once its workflow has built the release. ' +
-          'It answers at once; the fleet tool\'s `progress` has its lines.',
+          'It answers at once; the fleet tool\'s `progress` has its lines. ' +
+          `Then call \`progress\` with \`wait\` (${MAX_WAIT_S} s) again and again until it says \`ended\`: do not wait by a version you worked out yourself (a release's version is in the lines of \`plan\` and \`progress\`), and do not end your turn while the ship runs.`,
         inputSchema: SHIP_SCHEMA,
       },
       (a) => startShip(d, shipWords(d, a).words),

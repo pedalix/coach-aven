@@ -50,8 +50,11 @@ has the tools `fleet` and `release` (`infra/deploy/README.md` → *The same comm
 their functions:
 
 - `where` and `plan` in place of `npm run where` and `ship --plan`;
-- `fleet`'s `ship` for the canary installations, then `progress` until it says `ended`, with the exit status (while
-  it runs, its answer says how long so far; the `status` and `logs` of the installation it is on prove nothing then);
+- `fleet`'s `ship` for the canary installations, then `progress` with `wait: 90`, again and again, until it says
+  `ended`, with the exit status. The call answers as soon as the ship ends; while it runs, its answer says how long so
+  far, and the `status` and `logs` of the installation it is on prove nothing then. Do not wait by a version you
+  worked out yourself (a release's version is in `plan`'s and `progress`'s lines), and do not end the turn while the
+  ship runs;
 - `release`'s `ship` for a release stage, and for any ship that names a release version (`v1.2.3`): the call waits
   for a person's *Approve* in the conversation, so say what ships and why before you call it;
 - `status` and `logs` (with `since` and `grep`) after a ship, and to look into a failure;

@@ -106,6 +106,8 @@ export function fleetDeps(o: Pick<ServeOptions, 'root' | 'namesList' | 'log'>): 
     run: runIn(o.root),
     ships: shipRuns(`${o.root}/infra`, { spawn: startShipIn(o.root, process.execPath), alive, now: () => new Date(), bootedAt: () => new Date(Date.now() - uptime() * 1000) }),
     now: () => new Date(),
+    // A timer, not a busy loop: the listener answers other calls while one `progress` waits.
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     ...(o.namesList ? { namesList: o.namesList } : {}),
     log: o.log,
   };

@@ -156,7 +156,7 @@ Two MCP servers on one listener, because a node marks a whole tool risky and not
 
 | Address | Functions |
 | --- | --- |
-| `/fleet/mcp` | `where`, `plan` (`ship --plan`), `ship` for installations with `CANARY=1` and a `version` only as `sha-<commit>`, `progress`, `status`, `logs` (`since`, `lines`, `grep`), `check_names` |
+| `/fleet/mcp` | `where`, `plan` (`ship --plan`), `ship` for installations with `CANARY=1` and a `version` only as `sha-<commit>`, `progress` (`wait`), `status`, `logs` (`since`, `lines`, `grep`), `check_names` |
 | `/release/mcp` | `ship` for any installation and any version: a release stage, and a release version (`v1.2.3`) |
 
 A node holds them as two of its tools ([Node tools](../../docs/runtime-config.md#node-tools-tools); the registry and
@@ -196,7 +196,11 @@ opened from another node is told so.
   `.fleet-ship.{json,log,exit}` in `infra/`. While the ship runs, `progress` says so outright: that it has not ended,
   for how long it has run, that only `ended` with an exit status is its end (ask again), and that the `status` and
   `logs` of the installation it is on prove nothing meanwhile — an installation can take more than a minute between
-  `Recreated` and `Started`. It is the same `ship` under the same lock: one started by hand meanwhile
+  `Recreated` and `Started`. `progress` with `wait` (seconds, 90 at most: under the 115 s after which a node ends a
+  tool's call) answers as soon as the ship has ended, or with the same running answer when the time is up; meanwhile
+  the server answers every other call. The descriptions of `ship` and `progress` tell the agent to call it so until
+  `ended`, never to wait by a version it worked out itself, and not to end its turn while the ship runs. It is the
+  same `ship` under the same lock: one started by hand meanwhile
   makes the other end with the lock's message. Under systemd give the unit `KillMode=process`, or a restart of the
   server ends a ship in progress. A ship whose process died without a status reads as running while another process
   has its number (not after a restart of the machine): remove the three files then.
