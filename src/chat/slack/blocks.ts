@@ -9,7 +9,7 @@ import { operatorControls, type OperatorPart, type OperatorProject } from '../..
 import { MARKED_EVENT } from '../driver.js';
 import type { ProjectConfig, ProjectsRegistry } from '../../projects.js';
 import type { AskQuestion } from '../../claudeSession.js';
-import type { YouTrackIssue, YouTrackComment } from '../../youtrack.js';
+import { ticketLabel, type Ticket, type TicketComment } from '../../trackers/tracker.js';
 import { prUrls, mdToMrkdwn, fmtElapsed } from '../../format.js';
 import { trailView } from '../../steps.js';
 import { BAD_REASONS, type Tally } from '../../feedback.js';
@@ -76,32 +76,8 @@ export function topicButtons(slug: string, topics: { title: string; file: string
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack 'markdown' block not yet in SDK block union
 export function answerBlocks(answer: string, opts: AnswerOpts = {}): any[] {
-  const { followUp, trail, ytReport, ytDraft, rate } = opts;
+  const { followUp, trail, rate } = opts;
   const blocks = markdownBlocks(answer);
-  if (ytDraft) {
-    // Draft mode: the whole message IS the proposed ticket comment. One button, one job.
-    blocks.push(
-      {
-        type: 'context',
-        elements: [
-          { type: 'mrkdwn', text: `📝 Draft internal comment for *${ytDraft.ticket}* — the customer will NOT see it. Nothing is posted until you send.` },
-        ],
-      },
-      {
-        type: 'actions',
-        elements: [
-          {
-            type: 'button',
-            text: { type: 'plain_text', text: '✏️ Edit & send' },
-            style: 'primary',
-            action_id: 'yt_edit_send',
-            value: JSON.stringify({ t: ytDraft.ticket, d: ytDraft.draftId }),
-          },
-        ],
-      },
-    );
-    return blocks;
-  }
   if (trail && trail.steps > 0) {
     // Quiet transparency line: how much work produced this answer. The full trail is a click away.
     blocks.push({
@@ -123,16 +99,6 @@ export function answerBlocks(answer: string, opts: AnswerOpts = {}): any[] {
         action_id: `pr_link:${i}`,
       })),
     );
-  }
-  if (ytReport && followUp) {
-    // Investigation thread → offer posting the findings back to the ticket. The click starts
-    // a DRAFT turn (nothing reaches YouTrack until a human approves it in the edit modal).
-    actions.push({
-      type: 'button',
-      text: { type: 'plain_text', text: '📝 Report to YouTrack' },
-      action_id: 'yt_report',
-      value: JSON.stringify({ t: ytReport, key: followUp.key, channel: followUp.channel, threadTs: followUp.threadTs }),
-    });
   }
   if (trail && trail.steps > 0) {
     actions.push({
@@ -259,149 +225,6 @@ export function feedbackModalView(
       },
     ],
   };
-}
-
-// Reassemble an answer's full text from its Slack message blocks (the markdown chunks laid
-// down by markdownBlocks). Lets the "✏️ Edit & send" click recover the draft from the message
-// itself — no server-side draft store, so the flow survives bot restarts.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack block union
-export function textFromMarkdownBlocks(blocks: any[]): string {
-  return (blocks ?? [])
-    .filter((b) => b?.type === 'markdown' && typeof b.text === 'string')
-    .map((b) => b.text)
-    .join('');
-}
-
-// The "✏️ Edit & send" modal: the draft in a multiline input, submit posts it to the ticket.
-// `meta` (draft message coordinates + ticket) rides in private_metadata so the view_submission
-// handler can post the comment and rewrite the draft message. Slack caps inputs around 3000
-// chars — the draft prompt demands ≤2500, and we hard-trim here so views.open never 500s.
-export const YT_SEND_CALLBACK = 'yt_send_modal';
-export const YT_SEND_INPUT = { block: 'yt_report_text', action: 'text' } as const;
-export function reportModalView(
-  ticketId: string,
-  draft: string,
-  meta: { channel: string; ts: string; threadTs?: string },
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack view object
-): any {
-  return {
-    type: 'modal',
-    callback_id: YT_SEND_CALLBACK,
-    private_metadata: JSON.stringify({ t: ticketId, ...meta }),
-    title: { type: 'plain_text', text: `Report to ${ticketId}`.slice(0, 24) },
-    submit: { type: 'plain_text', text: 'Post internal comment' },
-    close: { type: 'plain_text', text: 'Cancel' },
-    blocks: [
-      {
-        type: 'input',
-        block_id: YT_SEND_INPUT.block,
-        label: { type: 'plain_text', text: 'Internal comment (Markdown) — visible to the support team only' },
-        element: {
-          type: 'plain_text_input',
-          action_id: YT_SEND_INPUT.action,
-          multiline: true,
-          initial_value: draft.slice(0, 2900),
-        },
-      },
-    ],
-  };
-}
-
-// Shown when an "✏️ Edit & send" click can't find its draft (the bot restarted since the
-// draft was generated — the store is in-memory). Honest dead end with the way out.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack view object
-export function reportExpiredView(ticketId: string): any {
-  return {
-    type: 'modal',
-    title: { type: 'plain_text', text: 'Draft expired' },
-    close: { type: 'plain_text', text: 'Close' },
-    blocks: [
-      {
-        type: 'section',
-        text: {
-          type: 'mrkdwn',
-          text: `This draft for *${ticketId}* is gone (the bot restarted since it was generated). Hit *📝 Report to YouTrack* on the thread again to regenerate it.`,
-        },
-      },
-    ],
-  };
-}
-
-// The "📝 Report to YouTrack" first pop-up: the editable report instructions plus the fixed
-// delivery contract shown read-only underneath — full transparency (the prompt that runs is
-// exactly instructions + contract, nothing hidden), but users rewriting the instructions with
-// a one-liner can no longer delete the rules that keep auto-post safe. An optional checkbox
-// skips the preview and posts the result straight to the ticket (safe to offer only because
-// the comment is internal and the post is fail-closed). Thread coordinates ride in
-// private_metadata; the edited instructions and the checkbox come back through
-// view_submission state — the contract is re-appended server-side, never round-tripped.
-export const YT_PROMPT_CALLBACK = 'yt_prompt_modal';
-export const YT_PROMPT_INPUT = { block: 'yt_prompt_text', action: 'text' } as const;
-export const YT_PROMPT_NOW = { block: 'yt_prompt_now', action: 'now', value: 'now' } as const;
-export function reportPromptModalView(
-  ticketId: string,
-  defaultPrompt: string,
-  deliveryContract: string,
-  meta: { key: string; channel: string; threadTs?: string },
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack view object
-): any {
-  return {
-    type: 'modal',
-    callback_id: YT_PROMPT_CALLBACK,
-    private_metadata: JSON.stringify({ t: ticketId, ...meta }),
-    title: { type: 'plain_text', text: `Report to ${ticketId}`.slice(0, 24) },
-    submit: { type: 'plain_text', text: 'Generate report' },
-    close: { type: 'plain_text', text: 'Cancel' },
-    blocks: [
-      {
-        type: 'input',
-        block_id: YT_PROMPT_INPUT.block,
-        label: { type: 'plain_text', text: 'Instructions for the report (edit freely — even a one-liner works)' },
-        element: {
-          type: 'plain_text_input',
-          action_id: YT_PROMPT_INPUT.action,
-          multiline: true,
-          initial_value: defaultPrompt.slice(0, 2900),
-        },
-      },
-      {
-        type: 'context',
-        elements: [{ type: 'mrkdwn', text: `🔒 Always appended to your instructions:\n${deliveryContract}`.slice(0, 3000) }],
-      },
-      {
-        type: 'input',
-        block_id: YT_PROMPT_NOW.block,
-        optional: true,
-        label: { type: 'plain_text', text: 'Delivery' },
-        element: {
-          type: 'checkboxes',
-          action_id: YT_PROMPT_NOW.action,
-          options: [
-            {
-              text: { type: 'plain_text', text: 'Post to the ticket immediately (skip the preview)' },
-              description: { type: 'plain_text', text: 'Internal comment, team-only — the answer is posted word-for-word.' },
-              value: YT_PROMPT_NOW.value,
-            },
-          ],
-        },
-      },
-    ],
-  };
-}
-
-// The "✅ Posted" rewrite of a draft/answer message once the comment landed on the ticket —
-// shared by the manual send (modal submit) and the skip-preview auto-post.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack block union
-export function reportPostedBlocks(text: string, ticketId: string, url: string, group: string): any[] {
-  return [
-    { type: 'markdown', text: text.slice(0, MAX_SLACK_TEXT) },
-    {
-      type: 'context',
-      elements: [
-        { type: 'mrkdwn', text: `✅ Posted to *${ticketId}* as an internal comment (${group}) — <${url}|open in YouTrack>` },
-      ],
-    },
-  ];
 }
 
 // The two things you can do to a turn that is still running: look at what it's doing, or
@@ -541,14 +364,14 @@ export function questionBlocks(
   return blocks;
 }
 
-// ── YouTrack ticket card ────────────────────────────────────────────────────
+// ── ticket card ────────────────────────────────────────────────────
 // First reply in an investigation thread: the ticket itself — description excerpt, fields,
-// linked issues, attached files — so nobody has to open YouTrack to see what the thread is
+// linked issues, attached files — so nobody has to open the tracker to see what the thread is
 // about. Longer descriptions are cut with a link to the full ticket.
 const TICKET_EXCERPT = 600;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack block union
 export function ticketCardBlocks(
-  t: YouTrackIssue,
+  t: Ticket,
   ticketUrl: string,
   attachmentNames: string[],
   // Who applied the trigger tag, when we could read it — transparency about what started this
@@ -617,23 +440,23 @@ const modalShell = (title: string, blocks: any[]): any => ({
 // are dropped first (the newest carry the state of the conversation).
 
 // Placeholder shown immediately on click: `trigger_id` expires in 3 seconds, so we open
-// first and swap the content in via views.update once YouTrack answers.
+// first and swap the content in via views.update once the tracker answers.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack view union
 export function ticketLoadingView(id: string): any {
   return modalShell(id, [{ type: 'section', text: { type: 'mrkdwn', text: '⏳ Loading the ticket…' } }]);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack view union
-export function ticketUnavailableView(id: string, ticketUrl: string): any {
+export function ticketUnavailableView(id: string, ticketUrl?: string): any {
   return modalShell(id, [
-    { type: 'section', text: { type: 'mrkdwn', text: `⚠️ Couldn't load *${id}* from YouTrack right now — <${ticketUrl}|open it there>.` } },
+    { type: 'section', text: { type: 'mrkdwn', text: `⚠️ Couldn't load *${id}* right now${ticketUrl ? ` — <${ticketUrl}|open it in the tracker>` : ''}.` } },
   ]);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Slack view union
-export function ticketModalView(t: YouTrackIssue, ticketUrl: string, comments: YouTrackComment[], attachmentNames: string[]): any {
+export function ticketModalView(t: Ticket, ticketUrl: string, comments: TicketComment[], attachmentNames: string[]): any {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const blocks: any[] = [{ type: 'section', text: { type: 'mrkdwn', text: `*<${ticketUrl}|${t.id}> — ${t.summary}*`.slice(0, MODAL_TEXT) } }];
+  const blocks: any[] = [{ type: 'section', text: { type: 'mrkdwn', text: `*<${ticketUrl}|${ticketLabel(t)}> — ${t.summary}*`.slice(0, MODAL_TEXT) } }];
   const meta = [
     t.reporter ? `👤 ${t.reporter}` : '',
     t.createdAt ? `created ${t.createdAt.slice(0, 10)}` : '',
@@ -645,18 +468,18 @@ export function ticketModalView(t: YouTrackIssue, ticketUrl: string, comments: Y
   blocks.push({ type: 'divider' });
 
   // Full description — chunked, but still bounded (a pathological ticket shouldn't eat the
-  // whole comment budget). Past 3 chunks we hand over to YouTrack itself.
+  // whole comment budget). Past 3 chunks we hand over to the tracker itself.
   const desc = mdToMrkdwn(t.description.trim()) || '_(no description)_';
   const descChunks = chunkText(desc, MODAL_TEXT);
   for (const c of descChunks.slice(0, 3)) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: c } });
-  if (descChunks.length > 3) blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `… <${ticketUrl}|description continues in YouTrack>` }] });
+  if (descChunks.length > 3) blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `… <${ticketUrl}|description continues in the ticket>` }] });
 
   const links = t.links
     .map((l) => `🔗 ${l.type} *${l.id}* — ${l.summary}${l.resolved ? ' _(resolved)_' : ''}`)
     .join('\n');
   if (links) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: links.slice(0, MODAL_TEXT) } });
   // File names only — we deliberately don't mirror the bytes into Slack (the agent gets
-  // them in its sandbox; humans have the YouTrack link).
+  // them in its sandbox; humans have the ticket's link).
   if (attachmentNames.length) blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `📎 ${attachmentNames.join(', ')}`.slice(0, MODAL_TEXT) }] });
 
   if (comments.length) {
@@ -676,7 +499,7 @@ export function ticketModalView(t: YouTrackIssue, ticketUrl: string, comments: Y
       );
     }
   }
-  return modalShell(t.id, blocks);
+  return modalShell(ticketLabel(t), blocks);
 }
 
 // ── Trail modal ─────────────────────────────────────────────────────────────
@@ -949,7 +772,7 @@ export function homeBullets(opts: { messaging?: boolean; outboundFiles?: boolean
     "• *Long tasks* — if a task runs long I won't cut it off: past ~15 minutes the working message stops ticking and turns into a *🌙 Working in the background* card (*🧭 Show steps* still live, *✖ Cancel* still stops me), and the answer arrives as a *new message* in the thread when it's done.",
     `• *Review a PR* — \`${CMD} review <PR url or #number> [low|med|high]\` posts a read-only review here (works in DMs too). \`${CMD} review auto on|off [effort]\` reviews new PRs automatically _(managed from the project's owner workspace)_.`,
     `• *Watch a PR* — \`${CMD} autofix <PR>\` pings here on CI failures / new reviews with a *Fix* button (\`${CMD} autofix off <PR>\` / \`list\`).`,
-    '• *Auto-investigate support tickets* — tag a YouTrack ticket with the agreed label and I open a thread in the matching project channel: the ticket card (description, priority, links, files — *🔍 Full ticket* pops up the whole thing, comments included) followed by a read-only investigation, then I ping the owners. Reply in that thread to dig deeper (I keep the context) or ask me there to implement the fix and open a pull request, or hit *📝 Report to YouTrack* to post an internal comment back to the ticket — a pop-up takes your instructions (a one-liner is fine; fixed delivery rules are always appended), then the draft comes back for review/edit before posting (or tick _post immediately_ to send the answer word-for-word) (pilot; only for projects with a YouTrack mapping above). The card shows *who* flagged the ticket, and the writeup follows the ticket\'s own language so support can relay it — except when one of the team\'s own accounts applies the tag, which gets you the answer in English.',
+    '• *Auto-investigate tickets* — tag a YouTrack ticket or an Asana task with the agreed tag and I open a thread in the matching project channel: the ticket card (description, priority, links, files — *🔍 Full ticket* pops up the whole thing, comments included) followed by a read-only investigation, then I ping the owners. Reply in that thread to dig deeper (I keep the context) or ask me there to implement the fix and open a pull request, or to comment on the ticket, where the project has a tool for that (only for projects with a tracker mapping above). The card shows *who* flagged the ticket, and the writeup follows the ticket\'s own language so support can relay it — except when one of the team\'s own accounts applies the tag, which gets you the answer in English.',
     `• *What's here* — \`${CMD} access\` shows this channel's repos + tools.`,
     `• *Inspect my context* — \`${CMD} memory\` shows what I've learned, with a button per topic to drill in (\`${CMD} memory <topic>\` also works, \`${CMD} memory live\` reads the sandbox now, \`${CMD} memory log\` shows snapshot history); \`${CMD} prompt\` shows my system prompt.`,
     `• *Memory upkeep* — automatic, nothing to switch on: at night I tidy a project's memory when my own check finds problems in it (records without a kind or status, duplicates for one ticket, personal data).`,
@@ -1016,9 +839,10 @@ export function homeBlocks(projects: ProjectConfig[], prefix: string, opts: { me
     const channel = p.slackChannel ? '_(custom channel)_' : `#${prefix}${p.slug}`;
     const repos = p.repos.map((r) => `\`${shortRepo(r)}\``).join(', ');
     const yt = p.youtrackProjects?.length ? `\n   YouTrack: ${p.youtrackProjects.map((x) => `\`${x}\``).join(', ')}` : '';
+    const asana = p.asanaProjects?.length ? `\n   Asana: ${plural(p.asanaProjects.length, 'board')}` : '';
     blocks.push({
       type: 'section',
-      text: { type: 'mrkdwn', text: `• *${p.slug}* — ${channel}\n   ${plural(p.repos.length, 'repo')}: ${repos}${yt}` },
+      text: { type: 'mrkdwn', text: `• *${p.slug}* — ${channel}\n   ${plural(p.repos.length, 'repo')}: ${repos}${yt}${asana}` },
     });
   }
   // One bullet per line; packSections() lays them out into as many mrkdwn section blocks

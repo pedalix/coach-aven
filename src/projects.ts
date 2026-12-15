@@ -104,8 +104,10 @@ export interface ProjectConfig {
   cliVersion?: string;
   // YouTrack project prefixes that route to this project (the investigation pilot). A tagged
   // ticket whose id is "<PREFIX>-<n>" is investigated in this project's sandbox/channel. One
-  // project may carry several (e.g. caldora ← its several help-desk projects). See youtrack.ts.
+  // project may carry several (e.g. caldora ← its several help-desk projects). See trackers/youtrack.ts.
   youtrackProjects?: string[];
+  // Asana boards (project gids) whose tagged tasks this project investigates. See trackers/asana.ts.
+  asanaProjects?: string[];
   // How this project's container is run (ssh-docker): a plain unprivileged container by default,
   // docker-in-docker with `"dind": true` (Sail), plus read-only host mounts and its own image. See sandboxopts.ts.
   // Applies to NEW containers only — an existing proj-<slug> keeps its flags until recreated

@@ -19,7 +19,7 @@ import { slugOfBase, isThreadKey } from '../../teamkeys.js';
 import { memoryRepoDir } from '../../memjournal.js';
 import type { PendingQuestion, TurnEngine, TurnOpts, TurnTrail } from '../../turn.js';
 import type { SlackChatDriver } from './driver.js';
-import { FB_CALLBACK, FB_NOTE, FB_REASON, YT_PROMPT_CALLBACK, YT_PROMPT_INPUT, YT_PROMPT_NOW, YT_SEND_CALLBACK, YT_SEND_INPUT } from './blocks.js';
+import { FB_CALLBACK, FB_NOTE, FB_REASON } from './blocks.js';
 import { createTwinApp, messageEnvelope, homeOpenedEnvelope, blockActionEnvelope } from './twin.js';
 import type { Messaging } from '../../messaging/service.js';
 
@@ -32,12 +32,11 @@ before(() => mock.timers.enable({ apis: ['Date'], now: 0 }));
 after(() => mock.timers.reset());
 
 // A turn engine that records what the interaction handlers asked of it, with just enough
-// state (busy keys, trails, drafts, a question registry) for every branch to be reachable.
+// state (busy keys, trails, a question registry) for every branch to be reachable.
 function recordingEngine(store: Store) {
   const log: unknown[] = [];
   const busy = new Set<string>();
   const trails = new Map<string, TurnTrail>();
-  const drafts = new Map<string, string>();
   const questions = new Map<string, PendingQuestion>();
   const completed = new Set<string>();
   const ratings: FeedbackRecord[] = [];
@@ -63,8 +62,6 @@ function recordingEngine(store: Store) {
           slug: project.slug,
           question,
           attachments: !!attachments,
-          ytDraftFor: opts?.ytDraftFor,
-          autoPost: !!opts?.autoPost,
         },
       });
     },
@@ -92,7 +89,6 @@ function recordingEngine(store: Store) {
       },
     },
     trail: (id: string) => trails.get(id),
-    ytDraft: (id: string) => drafts.get(id),
     usageReport: () => '',
     recordFeedback: (rec: FeedbackRecord) => {
       ratings.push(rec);
@@ -104,7 +100,7 @@ function recordingEngine(store: Store) {
       };
     },
   } as unknown as TurnEngine;
-  return { engine, log, busy, trails, drafts, questions, completed };
+  return { engine, log, busy, trails, questions, completed };
 }
 
 async function twin(opts: { messaging?: () => Messaging | undefined } = {}) {
@@ -337,46 +333,6 @@ test('events record: session_restart denied', () =>
     t.store.patchChat(`${CLIENT}:thread:9.1`, 'beta', { sessionId: 'sess-1' });
     await t.receiver.send(action(CLIENT, 'session_restart', JSON.stringify({ key: `${CLIENT}:thread:9.1`, channel: 'C_CLIENT' }), 'C_CLIENT'));
   }));
-
-// ── YouTrack report flow ─────────────────────────────────────────────────────
-const ytValue = JSON.stringify({ t: 'SUP-12', key: 'thread:9.1', channel: 'C_HOME', threadTs: '9.1' });
-test('events record: yt_report opens the prompt modal', () => record('yt-report', (t) => t.receiver.send(action(HOME, 'yt_report', ytValue))));
-test('events record: yt_report denied', () =>
-  record('yt-report-denied', async (t) => {
-    restrict(t);
-    await t.receiver.send(action(CLIENT, 'yt_report', ytValue, 'C_CLIENT'));
-  }));
-for (const now of [false, true]) {
-  test(`events record: yt prompt submitted (post immediately: ${now})`, () =>
-    record(now ? 'yt-prompt-now' : 'yt-prompt', async (t) => {
-      t.store.patchChat('thread:9.1', 'alpha', {});
-      await t.receiver.send(
-        submission(HOME, YT_PROMPT_CALLBACK, JSON.stringify({ t: 'SUP-12', key: 'thread:9.1', channel: 'C_HOME', threadTs: '9.1' }), {
-          [YT_PROMPT_INPUT.block]: { [YT_PROMPT_INPUT.action]: { type: 'plain_text_input', value: 'Summarise the fix for support.' } },
-          [YT_PROMPT_NOW.block]: {
-            [YT_PROMPT_NOW.action]: { type: 'checkboxes', selected_options: now ? [{ value: YT_PROMPT_NOW.value }] : [] },
-          },
-        }),
-      );
-    }));
-}
-test('events record: yt_edit_send with a stored draft', () =>
-  record('yt-edit-send', async (t) => {
-    t.drafts.set('t1-5', 'Root cause: X.');
-    await t.receiver.send({ ...action(HOME, 'yt_edit_send', JSON.stringify({ t: 'SUP-12', d: 't1-5' })), message: { ts: '1.0', thread_ts: '9.1', blocks: [] } });
-  }));
-test('events record: yt_edit_send expired', () =>
-  record('yt-edit-send-expired', (t) =>
-    t.receiver.send({ ...action(HOME, 'yt_edit_send', JSON.stringify({ t: 'SUP-12', d: 'tgone' })), message: { ts: '1.0', blocks: [] } }),
-  ));
-test('events record: report modal submitted, YouTrack unreachable', () =>
-  record('yt-send-fail', (t) =>
-    t.receiver.send(
-      submission(HOME, YT_SEND_CALLBACK, JSON.stringify({ t: 'SUP-12', channel: 'C_HOME', ts: '1.0', threadTs: '9.1' }), {
-        [YT_SEND_INPUT.block]: { [YT_SEND_INPUT.action]: { type: 'plain_text_input', value: 'Root cause: X.' } },
-      }),
-    ),
-  ));
 
 // ── autofix ──────────────────────────────────────────────────────────────────
 const fixValue = JSON.stringify({ slug: 'beta', repo: 'Org/beta', number: 7, channel: 'C_CLIENT' });

@@ -11,7 +11,7 @@ import { renderMessageView, slackDriver } from './driver.js';
 import { autofixNotifyBlocks, shortRepo, ticketCardBlocks } from './blocks.js';
 import { CARDS } from '../../fixtures/chat/proposal/cases.js';
 import type { PrWatch } from '../../state.js';
-import type { YouTrackIssue } from '../../youtrack.js';
+import type { Ticket } from '../../trackers/tracker.js';
 
 let api: RecordingApi;
 let d: ReturnType<typeof slackDriver>;
@@ -35,11 +35,12 @@ async function newPayload(run: () => Promise<unknown>): Promise<unknown> {
 }
 
 const watch = { repo: 'Org/alpha', number: 7, slug: 'alpha', channel: 'C1', createdBy: 'U1', createdAt: '2026-10-15T00:00:00.000Z' } as PrWatch;
-const ticket: YouTrackIssue = {
+const ticket: Ticket = {
   id: 'SUP-12',
   summary: 'Checkout fails on Safari',
   description: 'Steps: open checkout, pay.',
-  projectShortName: 'SUP',
+  url: 'https://yt.example/issue/SUP-1',
+  projects: ['SUP'],
   tags: ['aven'],
   createdAt: '2026-10-13T09:00:00.000Z',
   reporter: 'ann',
@@ -169,4 +170,12 @@ test('driver golden: the Home with the rules on and writes let; the Session card
   if (process.env.UPDATE_SNAPSHOTS === '1' || !existsSync(SNAP)) writeFileSync(SNAP, JSON.stringify(got, null, 2) + '\n');
   assert.deepEqual(got, JSON.parse(readFileSync(SNAP, 'utf8')));
   assert.deepEqual(renderHomeView({ ...home, rules: false, writes: false }), renderHomeView(home), 'off: today’s Home');
+});
+
+// An Asana gid says nothing to a reader: where the tracker gives a label, the header and the notification carry it.
+test('a ticket with a label is named by it in the thread header and the card, never by its raw id', () => {
+  const ticket = { id: '1200000000000001', label: 'Asana task', summary: 'Login page fails', description: '', fields: [], links: [] } as never;
+  const url = 'https://app.asana.com/0/0/1200000000000001';
+  assert.equal(renderMessageView({ kind: 'ticketHeader', ticket, url, extras: '2h old' }).text, `:ticket: <${url}|Asana task> — Login page fails  ·  2h old`);
+  assert.equal(renderMessageView({ kind: 'ticketCard', ticket, url, attachmentNames: [] }).text, 'Asana task: Login page fails');
 });

@@ -53,7 +53,6 @@ export interface ChatAction {
   actor: Actor;
   where?: ConvTarget; // the conversation (and thread) the control lives in
   msg?: MsgRef & { thread?: string }; // the message carrying the control, when known
-  msgText?: string; // that message's text as markdown, best-effort (a draft's fallback)
   canDialog: boolean; // whether this click may open a dialog (Slack: a trigger id came along)
   readonly ctx: unknown; // driver-private interaction state (Slack: respond URL, trigger, blocks)
 }
@@ -88,7 +87,7 @@ export interface ChatMessage {
 
 // A submitted dialog, normalized: field name → entered text, or the chosen option values.
 export interface DialogSubmit {
-  id: string; // the dialog family ('feedback', 'yt_prompt', 'yt_send')
+  id: string; // the dialog family ('feedback')
   meta: string; // the private metadata the core put on the dialog
   values: Record<string, string | string[] | undefined>;
   actor: Actor;

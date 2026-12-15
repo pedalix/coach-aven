@@ -45,7 +45,6 @@ import type { MessageView } from '../../chat/views.js';
 import { configWritesEnv, type Config } from '../../config.js';
 import { completeHistory, configText, readHistory } from '../../confighistory.js';
 import { NOT_RUNNING, request } from '../../control.js';
-import { DraftStore } from '../../drafts.js';
 import { FeedbackLog } from '../../feedback.js';
 import { createHostRouter, type HostRouter } from '../../hostrouter.js';
 import type { HostServerRoute } from '../../hosttools.js';
@@ -331,7 +330,7 @@ function recordingChat(): { chat: ChatDriver; posts: Posted[] } {
  * load and its record, the plane, the messaging runtime with the plane's link and member nodes, the catalogue, the
  * requests' answers, the host router, the turn engine over it with the plane's authority, the runtime started with
  * that engine — with the test's seams named where root.ts has none: the local transport and the key file it rides
- * (`localNodes`, `keys`), the shadow, catalogue, queue, usage, feedback and drafts paths in the installation
+ * (`localNodes`, `keys`), the shadow, catalogue, queue, usage and feedback paths in the installation
  * directory (root.ts reads them from the process's environment), the providers' `fetch`, and the engine's sessions
  * and chat (see the head of this file).
  */
@@ -391,7 +390,7 @@ export async function boot(i: Installed, mesh: LocalNodes, fetchFn: typeof fetch
   const engine = createTurnEngine({ sandbox: { namePrefix: 'proj-', workDir: '/w', autoStopMinutes: 30 } } as unknown as Config, store, reg, {
     hostRoutes: routes, shadow: runtime.turnDeps, surface: surface.name, authority: plane.authority,
     openChat: sessions.open,
-    journal: new QueueJournal(pathJoin(dir, 'queue.jsonl')), usageLog: new UsageLog(pathJoin(dir, 'usage')), feedbackLog: new FeedbackLog(pathJoin(dir, 'feedback')), drafts: new DraftStore(pathJoin(dir, 'drafts')),
+    journal: new QueueJournal(pathJoin(dir, 'queue.jsonl')), usageLog: new UsageLog(pathJoin(dir, 'usage')), feedbackLog: new FeedbackLog(pathJoin(dir, 'feedback')),
   });
   runtime.start({ engine, driverFor: () => undefined as never, usageLog: new UsageLog(pathJoin(dir, 'usage')), tz: TZ });
   void catalogue.refresh();

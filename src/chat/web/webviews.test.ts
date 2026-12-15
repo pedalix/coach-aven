@@ -19,9 +19,8 @@ const messages: Record<string, MessageView> = {
   background: { kind: 'background', turnId: 't1', elapsedMs: 930_000 },
   backgroundDone: { kind: 'backgroundDone', label: '🌙 *Finished in the background*', steps: 12, elapsedMs: 1_000_000 },
   answer: { kind: 'answer', markdown: 'Fixed it in https://github.com/Org/alpha/pull/7 — **done**.\n\n```ts\nconst x = "<b>";\n```', opts: { followUp: { key: 'web:thread:m1', channel: 'room:alpha', threadTs: 'm1' }, trail: { turnId: 't1', steps: 3, elapsedMs: 5000 }, rate: { turnId: 't1', slug: 'alpha', key: 'web:thread:m1' } } },
-  answerHostile: { kind: 'answer', markdown: '<script>alert(1)</script> [x](javascript:alert(1)) <img src=x onerror=alert(1)>', notice: '⚠️ Auto-post failed: *boom* — review and send manually.', opts: { ytDraft: { ticket: 'ACME-42', draftId: 't9' } } },
-  answerReport: { kind: 'answer', markdown: 'Investigated.', opts: { followUp: { key: 'web:thread:m1', channel: 'room:alpha', threadTs: 'm1' }, ytReport: 'ACME-42', trail: { turnId: 't1', steps: 0, elapsedMs: 10 } } },
-  reported: { kind: 'reported', markdown: 'Root cause: cookies.', ticket: 'ACME-42', url: 'https://yt.example/issue/ACME-42', group: 'Dev team' },
+  answerHostile: { kind: 'answer', markdown: '<script>alert(1)</script> [x](javascript:alert(1)) <img src=x onerror=alert(1)>' },
+  answerReport: { kind: 'answer', markdown: 'Investigated.', opts: { followUp: { key: 'web:thread:m1', channel: 'room:alpha', threadTs: 'm1' }, trail: { turnId: 't1', steps: 0, elapsedMs: 10 } } },
   projectPicker: { kind: 'projectPicker', pid: 'dp1', projects: [{ slug: 'alpha', repos: ['Org/alpha'] }, { slug: 'beta', repos: ['Org/beta'] }] as never },
   heldPending: { kind: 'heldAsk', held: { id: 'h1', kind: 'task', target: 'bluefin/shop', text: 'Please check the <b>order</b> export', why: 'this thread holds another client\'s data' }, state: 'pending' },
   heldSent: { kind: 'heldAsk', held: { id: 'h1', kind: 'reply', target: 'bluefin/shop', text: 'ok', why: 'x' }, state: 'sent', by: 'Ann', note: 'sent at 10:00' },
@@ -57,9 +56,6 @@ const dialogs: Record<string, DialogView> = {
   ticketLoading: { kind: 'ticketLoading', id: 'ACME-42' },
   ticket: { kind: 'ticket', issue: ticket, url: 'https://yt.example/issue/ACME-42', comments: [{ author: 'Ann', createdAt: '2026-10-21T10:00:00Z', text: 'Reproduced on **Safari 18**.' }] as never, attachmentNames: ['shot.png'] },
   ticketUnavailable: { kind: 'ticketUnavailable', id: 'ACME-42', url: 'https://yt.example/issue/ACME-42' },
-  reportPrompt: { kind: 'reportPrompt', ticket: 'ACME-42', prompt: 'Summarize the <root cause> for support', contract: 'Output ONLY the comment text.', meta: { key: 'web:thread:m1', channel: 'room:alpha', threadTs: 'm1' } },
-  report: { kind: 'report', ticket: 'ACME-42', draft: 'Root cause: cookies & "quotes".', meta: { channel: 'room:alpha', ts: 'm9', threadTs: 'm1' } },
-  reportExpired: { kind: 'reportExpired', ticket: 'ACME-42' },
 };
 const homes: Record<string, HomeView> = {
   home: { kind: 'home', projects: [{ slug: 'alpha', repos: ['Org/alpha'] }, { slug: 'beta', repos: ['Org/beta', 'Org/beta-infra'] }] as never, prefix: 'aven-', messaging: true },
@@ -115,7 +111,6 @@ test('controls carry the core’s action families and values', () => {
   assert.equal(fb.submit?.id, 'feedback');
   assert.equal(JSON.parse(fb.submit!.meta).t, 't1');
   assert.match(d, /name="reason" value="wrong"/);
-  assert.match(renderDialogView(dialogs.reportPrompt).html.html, /data-multi="now"/);
 });
 
 // operator-controls: the read-out an operator gets; nobody else's Home or card changes.

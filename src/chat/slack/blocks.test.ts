@@ -8,10 +8,6 @@ import {
   ticketCardBlocks,
   ticketModalView,
   trailModalView,
-  textFromMarkdownBlocks,
-  reportModalView,
-  reportPromptModalView,
-  reportPostedBlocks,
   feedbackModalView,
   ratingButtons,
   withRatingTally,
@@ -22,16 +18,11 @@ import {
   onboardingHomeBlocks,
   sessionPanelBlocks,
   markedFileBlocks,
-  YT_SEND_CALLBACK,
-  YT_SEND_INPUT,
-  YT_PROMPT_CALLBACK,
-  YT_PROMPT_INPUT,
-  YT_PROMPT_NOW,
   type FollowUp,
   type TrailMeta,
   type SessionPanelInfo,
 } from './blocks.js';
-import type { YouTrackIssue, YouTrackComment } from '../../youtrack.js';
+import type { Ticket, TicketComment } from '../../trackers/tracker.js';
 import type { ProjectConfig } from '../../projects.js';
 
 // The action row is the last block; its button action_ids tell us which affordance rendered.
@@ -83,11 +74,6 @@ test('answerBlocks: a rating button carries the turn, project and conversation k
   const row = answerBlocks('the answer', { rate }).find((b) => b.type === 'actions');
   const good = row.elements.find((e: { action_id: string }) => e.action_id === 'fb_good');
   assert.deepEqual(JSON.parse(good.value), { t: 'tabc123-1', s: 'caldora', k: 'thread:1.2' });
-});
-
-test('answerBlocks: a ticket draft offers Edit & send only — never a rating', () => {
-  const ids = actionIds(answerBlocks('draft text', { followUp, rate: { turnId: 'tabc123-1', slug: 'c', key: 'k' }, ytDraft: { ticket: 'CG-1', draftId: 'tabc123-1' } }));
-  assert.deepEqual(ids, ['yt_edit_send']);
 });
 
 test('ratingButtons: zero votes stay unlabelled, counts ride in the label', () => {
@@ -213,11 +199,12 @@ test('sessionPanelBlocks: reflects turn-in-flight and prCreated in the summary t
 
 // ── ticket card + full-ticket modal ─────────────────────────────────────────
 
-const issue = (over: Partial<YouTrackIssue> = {}): YouTrackIssue => ({
+const issue = (over: Partial<Ticket> = {}): Ticket => ({
   id: 'ENG-1',
   summary: 'Checkout broken',
   description: 'Steps to reproduce…',
-  projectShortName: 'ENG',
+  url: 'https://yt.example/issue/ENG-1',
+  projects: ['ENG'],
   tags: [],
   createdAt: '2026-07-01T10:00:00.000Z',
   reporter: 'jdoe',
@@ -225,7 +212,7 @@ const issue = (over: Partial<YouTrackIssue> = {}): YouTrackIssue => ({
   links: [],
   ...over,
 });
-const comment = (i: number, text = `comment ${i}`): YouTrackComment => ({ author: `u${i}`, createdAt: '2026-07-02T00:00:00.000Z', text });
+const comment = (i: number, text = `comment ${i}`): TicketComment => ({ author: `u${i}`, createdAt: '2026-07-02T00:00:00.000Z', text });
 const URL = 'https://yt.example/issue/ENG-1';
 
 test('ticketCardBlocks: offers the "🔍 Full ticket" modal button carrying the ticket id', () => {
@@ -257,7 +244,7 @@ test('ticketModalView: huge ticket stays under Slack limits, keeps the NEWEST co
   assert.ok(all.includes('comment 199')); // newest kept
   assert.ok(!all.includes('comment 0 ')); // oldest dropped…
   assert.ok(all.includes('earlier comments')); // …and said so
-  assert.ok(all.includes('description continues')); // over-long description hands over to YouTrack
+  assert.ok(all.includes('description continues')); // over-long description hands over to the tracker
 });
 
 // ── App Home tab ─────────────────────────────────────────────────────────────
@@ -311,7 +298,7 @@ test('homeBlocks: "How to use me" bullets survive packing intact, every section 
   // Bluefin-check both ends and the newest bullet.
   assert.ok(bullets[0].startsWith('• *Build / collaborate*'));
   assert.ok(bullets.some((b) => b.startsWith('• *Pasted secrets stay here*')));
-  assert.ok(bullets.some((b) => b.startsWith('• *Auto-investigate support tickets*') && b.includes('English.')));
+  assert.ok(bullets.some((b) => b.startsWith('• *Auto-investigate tickets*') && b.includes('English.')));
 });
 
 test('onboardingHomeBlocks: stays under Slack\'s 3000-char section cap', () => {
@@ -360,75 +347,6 @@ test('trailModalView: a huge trail keeps head + tail and stays under Slack\'s vi
   assert.ok(all.includes('1. 🔧 step 0')); // head kept — how the turn started
   assert.ok(all.includes('20000. 🔧 step 19999')); // tail kept, with its true step number
   assert.match(all, /steps hidden/); // and the cut is announced, not silent
-});
-
-// ── the "📝 Report to YouTrack" flow ─────────────────────────────────────────
-
-test('answerBlocks: investigation thread (ytReport) appends "Report to YouTrack"', () => {
-  assert.deepEqual(actionIds(answerBlocks('findings…', { followUp, ytReport: 'CG-50' })), ['yt_report', 'session_panel']);
-  // …also alongside a PR link, and never without followUp coordinates (nowhere to run the turn).
-  assert.deepEqual(actionIds(answerBlocks(PR, { followUp, ytReport: 'CG-50' })), ['pr_link:0', 'yt_report', 'session_panel']);
-  assert.deepEqual(actionIds(answerBlocks('findings…', { ytReport: 'CG-50' })), []);
-});
-
-test('answerBlocks: draft mode (ytDraft) renders ONLY Edit & send + the privacy note', () => {
-  const blocks = answerBlocks('the draft text', { followUp, trail, ytReport: 'CG-50', ytDraft: { ticket: 'CG-50', draftId: 't42' } });
-  assert.deepEqual(actionIds(blocks), ['yt_edit_send']);
-  const ctx = blocks.find((b) => b.type === 'context');
-  assert.match(ctx.elements[0].text, /internal comment/i);
-  // The button carries ONLY ids (ticket + server-side draft key) — never the text: Slack
-  // rewrites markdown blocks to rich_text, so the message can't round-trip the draft.
-  const btn = blocks.find((b) => b.type === 'actions').elements[0];
-  assert.deepEqual(JSON.parse(btn.value), { t: 'CG-50', d: 't42' });
-});
-
-test('textFromMarkdownBlocks: reassembles chunked markdown, ignores other blocks', () => {
-  const blocks = [
-    { type: 'markdown', text: 'part one ' },
-    { type: 'context', elements: [] },
-    { type: 'markdown', text: 'part two' },
-    { type: 'actions', elements: [] },
-  ];
-  assert.equal(textFromMarkdownBlocks(blocks), 'part one part two');
-  assert.equal(textFromMarkdownBlocks([]), '');
-});
-
-test('answerBlocks draft → textFromMarkdownBlocks recovers the text (pre-delivery fallback)', () => {
-  const draft = 'Conclusion.\n\nWhat was checked:\n- logs\n- metrics';
-  assert.equal(textFromMarkdownBlocks(answerBlocks(draft, { ytDraft: { ticket: 'CG-50', draftId: 't1' } })), draft);
-});
-
-test('reportModalView: meta in private_metadata, pre-filled input, hard length cap', () => {
-  const view = reportModalView('CG-50', 'draft body', { channel: 'C1', ts: '111.222', threadTs: '111.000' });
-  assert.equal(view.callback_id, YT_SEND_CALLBACK);
-  assert.deepEqual(JSON.parse(view.private_metadata), { t: 'CG-50', channel: 'C1', ts: '111.222', threadTs: '111.000' });
-  const input = view.blocks.find((b: { block_id?: string }) => b.block_id === YT_SEND_INPUT.block);
-  assert.equal(input.element.action_id, YT_SEND_INPUT.action);
-  assert.equal(input.element.initial_value, 'draft body');
-  // Slack caps inputs ~3000 chars — the view must survive an oversized draft.
-  const long = reportModalView('CG-50', 'x'.repeat(5000), { channel: 'C1', ts: '1' });
-  assert.equal(long.blocks[0].element.initial_value.length, 2900);
-});
-
-test('reportPromptModalView: editable instructions + read-only contract + the skip-preview checkbox', () => {
-  const view = reportPromptModalView('CG-50', 'the editable instructions', 'the fixed delivery contract', { key: 'thread:1', channel: 'C1', threadTs: '1' });
-  assert.equal(view.callback_id, YT_PROMPT_CALLBACK);
-  assert.deepEqual(JSON.parse(view.private_metadata), { t: 'CG-50', key: 'thread:1', channel: 'C1', threadTs: '1' });
-  const input = view.blocks.find((b: { block_id?: string }) => b.block_id === YT_PROMPT_INPUT.block);
-  assert.equal(input.element.initial_value, 'the editable instructions'); // WYSIWYG: instructions + contract run
-  // The contract is DISPLAYED (transparency) but not editable — it lives in a context block,
-  // not an input, so a user rewriting the instructions can't delete it.
-  const ctx = view.blocks.find((b: { type?: string }) => b.type === 'context');
-  assert.match(ctx.elements[0].text, /the fixed delivery contract/);
-  const now = view.blocks.find((b: { block_id?: string }) => b.block_id === YT_PROMPT_NOW.block);
-  assert.equal(now.optional, true); // unchecked by default → preview flow is the default
-  assert.equal(now.element.options[0].value, YT_PROMPT_NOW.value);
-});
-
-test('reportPostedBlocks: the shared ✅ confirmation keeps the text and deep-links the comment', () => {
-  const blocks = reportPostedBlocks('what was posted', 'CG-50', 'https://yt/issue/CG-50#focus=Comments-4-1.0-0', 'Caldora Team');
-  assert.equal(blocks[0].text, 'what was posted');
-  assert.match(blocks[1].elements[0].text, /Posted to \*CG-50\*.*open in YouTrack/);
 });
 
 import { routineListBlocks as listRoutinesForTask } from './blocks.js';

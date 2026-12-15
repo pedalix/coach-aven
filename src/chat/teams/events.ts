@@ -147,15 +147,12 @@ export function normalizeAction(
     actor: { tenant, user: a.from.id },
     where: { conv, thread: direct ? undefined : root },
     msg: a.replyToId ? { conv, id: a.replyToId, thread: direct ? undefined : root } : undefined,
-    msgText: undefined,
     canDialog: !!dialog,
     ctx,
   };
 }
 
-// A dialog submit → the core's DialogSubmit: the form's data minus the routing fields. A
-// multi-select ChoiceSet arrives as one comma-separated string; the card names those fields
-// in `multi` (cards.ts) and they become the arrays the core's handlers expect. With `key`, the
+// A dialog submit → the core's DialogSubmit: the form's data minus the routing fields. With `key`, the
 // form must carry the signature of its dialog and metadata for THIS person (cardsig.ts).
 export function normalizeSubmit(a: InboundActivity, tenant: string, key?: string): DialogSubmit | undefined {
   const data = (a.value as { data?: Record<string, unknown> } | undefined)?.data;
@@ -165,11 +162,10 @@ export function normalizeSubmit(a: InboundActivity, tenant: string, key?: string
     log.warn(`teams: an unsigned or altered dialog ${id} from ${a.from.id} — ignored`);
     return undefined;
   }
-  const multi = new Set(Array.isArray(data?.multi) ? data.multi.map(String) : []);
   const values: DialogSubmit['values'] = {};
   for (const [k, val] of Object.entries(data ?? {})) {
-    if (k === 'dialog' || k === 'meta' || k === 'msteams' || k === 'multi' || k === 'msig' || k === 'sig') continue;
-    if (typeof val === 'string') values[k] = multi.has(k) ? val.split(',').filter(Boolean) : val;
+    if (k === 'dialog' || k === 'meta' || k === 'msteams' || k === 'msig' || k === 'sig') continue;
+    if (typeof val === 'string') values[k] = val;
     else if (Array.isArray(val)) values[k] = val.map(String);
   }
   return { id, meta: typeof data?.meta === 'string' ? data.meta : '', values, actor: { tenant, user: a.from.id } };

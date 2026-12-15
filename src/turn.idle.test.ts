@@ -12,7 +12,6 @@ import { Store } from './state.js';
 import { QueueJournal } from './queuejournal.js';
 import { UsageLog } from './metering.js';
 import { FeedbackLog } from './feedback.js';
-import { DraftStore } from './drafts.js';
 import type { ProjectConfig, RegistryRef } from './projects.js';
 import { endStoppedSession, type ChatSession, type openChat } from './tasks.js';
 import { ClaudeSession, type SessionIdleState } from './claudeSession.js';
@@ -93,7 +92,6 @@ function harness(o: { ask?: (s: FakeSession, ctx: { onQuestion?: (q: never[]) =>
     journal,
     usageLog: new UsageLog(join(dir, 'usage')),
     feedbackLog: new FeedbackLog(join(dir, 'feedback')),
-    drafts: new DraftStore(join(dir, 'drafts')),
     ...(o.clock ? { clock: o.clock } : {}),
     ...(o.surface ? { surface: o.surface } : {}),
   });
@@ -452,24 +450,20 @@ test('Scenario: Owner and speaker, through the chat core — Owen\'s mention ope
 });
 
 // The turns a person starts with a button or a dialog (chat/core/interactions.ts): the project picker runs the parked
-// direct message as its writer's, 🔧 Fix it as its presser's, the report dialog as its submitter's.
-test('a button or a dialog speaks for whoever used it — the DM project picker, 🔧 Fix it, the report dialog — and a session it opens is theirs', async () => {
-  const INVESTIGATION = 'thread:1733832000.000900'; // a YouTrack investigation the poller opened: nobody's
-  const h = speakers({ seed: (store) => store.patchChat(INVESTIGATION, 'shop', { sessionId: 's9' }) });
+// direct message as its writer's, 🔧 Fix it as its presser's.
+test('a button speaks for whoever used it — the DM project picker, 🔧 Fix it — and a session it opens is theirs', async () => {
+  const h = speakers();
   const core = createInteractions({ cfg, store: h.store, reg, engine: h.engine, homeTeamId: 'T0HOME', servedTenant: () => true, actor: createActorGate(h.store, 'T0HOME'), prefixFor: () => 'aven-' });
   const act = (id: string, value: string, user: string): ChatAction => ({ id, value, actor: { tenant: 'T0HOME', user }, canDialog: false, ctx: undefined });
   const d = chatDriver();
   const pid = core.parkDmPick({ channel: 'D0SAM', user: 'U0SAM', question: 'what changed in checkout?' });
   await core.actions.dm_pick_project!(act('dm_pick_project', `${pid}:shop`, 'U0SAM'), d);
   await core.actions.autofix_apply!(act('autofix_apply', JSON.stringify({ slug: 'shop', repo: 'Harbor/shop', number: 7, channel: 'C0SHOP' }), 'U0OWEN'), d);
-  const meta = JSON.stringify({ t: 'SH-4', key: INVESTIGATION, channel: 'C0SHOP', threadTs: '1733832000.000900' });
-  await core.submits.yt_prompt!({ id: 'yt_prompt', meta, values: { instructions: 'Summarise it for the customer.' }, actor: { tenant: 'T0HOME', user: 'U0MIRA' } }, d);
   assert.deepEqual(h.turns(), [
     { key: 'dm:D0SAM:shop', current: 'U0SAM', inflight: 'U0SAM' },
     { key: 'autofix:Harbor/shop:7:shop', current: 'U0OWEN', inflight: 'U0OWEN' },
-    { key: INVESTIGATION, current: 'U0MIRA', inflight: 'U0MIRA' },
   ]);
-  assert.deepEqual(['dm:D0SAM:shop', 'autofix:Harbor/shop:7:shop', INVESTIGATION].map((k) => h.store.getChat(k)?.owner), ['slack:U0SAM', 'slack:U0OWEN', undefined]);
+  assert.deepEqual(['dm:D0SAM:shop', 'autofix:Harbor/shop:7:shop'].map((k) => h.store.getChat(k)?.owner), ['slack:U0SAM', 'slack:U0OWEN']);
 });
 
 test('a direct message: its person owns the session; another workspace and another surface are part of the owner\'s name', async () => {

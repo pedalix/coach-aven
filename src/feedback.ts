@@ -49,7 +49,7 @@ export interface FeedbackRecord {
 }
 
 // Bot-minted turnIds (`t<boot36>-<seq>`) round-trip through Slack button values, so
-// validate before one is trusted as a join key. Same guard shape as drafts.isDraftId.
+// validate before one is trusted as a join key.
 export function isTurnId(id: string): boolean {
   return /^t[a-z0-9]+-\d+$/.test(id);
 }
@@ -263,7 +263,7 @@ export function parseFeedbackLines(text: string): FeedbackRecord[] {
 }
 
 export class FeedbackLog {
-  // `dir` is injectable for tests (same pattern as UsageLog/Store/DraftStore).
+  // `dir` is injectable for tests (same pattern as UsageLog/Store).
   constructor(private readonly dir: string = feedbackDir()) {}
 
   // Best-effort: a failed write must degrade the button quietly, never surface as an error

@@ -167,12 +167,14 @@ export interface PrWatch {
   lastReviewId?: number;
 }
 
-// One YouTrack ticket's investigation (the pilot poller). The ticket id is the idempotency
+// One ticket's investigation (the ticket poller). The ticket id is the idempotency
 // key; `rootTs` is the Slack thread the investigation runs in, so the ticket is durably linked
 // to the thread and — via chats[`thread:<rootTs>`] — to the Claude session. This replaces the
-// old boolean seen-set: the poller investigates each tagged ticket once, and the record is the
-// hook future two-way sync (pull new comments into the thread / post findings back) will use.
+// old boolean seen-set: the poller investigates a ticket once per time the tag is set (a new
+// investigation replaces the record, the old thread stays), and the record is the hook future
+// two-way sync (pull new comments into the thread / post findings back) will use.
 export interface TicketInvestigation {
+  tracker?: string; // whose ticket it is (absent = youtrack, the only one there was)
   slug: string; // owning project
   teamId?: string; // owning tenant (absent = home) — where the investigation thread lives
   surface?: string; // owning chat surface (absent = the default driver)
@@ -180,7 +182,6 @@ export interface TicketInvestigation {
   rootTs?: string; // thread root ts → session key `thread:<rootTs>` (absent if the header failed)
   startedAt: string; // ISO, when the investigation was dispatched
   finishedAt?: string; // ISO, when the turn settled (step 1 has no failed/retry status yet)
-  reportedAt?: string; // ISO, when a report was last posted back to the ticket (📝 flow)
 }
 
 interface StateShape {
@@ -210,7 +211,7 @@ interface StateShape {
   // "<Org/repo>#<number>" → ISO timestamp it was auto-reviewed (dedup across restarts).
   reviewedPrs?: Record<string, string>;
   prWatches?: Record<string, PrWatch>; // key = "<Org/repo>#<number>"
-  // YouTrack ticket id (e.g. "ESET-42") → its investigation. Supersedes seenYouTrackTickets.
+  // Ticket id of any tracker ("ESET-42", an Asana gid) → its investigation. Supersedes seenYouTrackTickets.
   youtrackInvestigations?: Record<string, TicketInvestigation>;
   // Legacy pre-record dedup (ticket id → ISO). Still READ for dedup back-compat; not written.
   seenYouTrackTickets?: Record<string, string>;
@@ -663,14 +664,14 @@ export class Store {
     this.save();
   }
 
-  // ── YouTrack investigations (the pilot poller) ───────────────────────────
-  // Every ticket id we've already investigated — the union of the new records and the legacy
-  // seen-set — so the poller dedups across both and a state written by an older build still
-  // dedups after upgrade.
-  investigatedTicketIds(): Set<string> {
-    return new Set([
-      ...Object.keys(this.data.youtrackInvestigations ?? {}),
-      ...Object.keys(this.data.seenYouTrackTickets ?? {}),
+  // ── ticket investigations (the ticket poller) ────────────────────────────
+  // Every ticket we've already investigated → when the last investigation started (ISO) — the
+  // union of the new records and the legacy seen-set — so the poller dedups across both and a
+  // state written by an older build still dedups after upgrade.
+  investigatedTickets(): Map<string, string> {
+    return new Map([
+      ...Object.entries(this.data.seenYouTrackTickets ?? {}),
+      ...Object.entries(this.data.youtrackInvestigations ?? {}).map(([id, r]): [string, string] => [id, r.startedAt]),
     ]);
   }
 
@@ -690,24 +691,6 @@ export class Store {
     const rec = this.data.youtrackInvestigations?.[id];
     if (!rec) return;
     rec.finishedAt = new Date().toISOString();
-    this.save();
-  }
-
-  // Reverse lookup: which ticket does this Slack thread investigate? Powers the
-  // "📝 Report to YouTrack" button (thread key → ticket id). Linear scan is fine —
-  // investigations number in the dozens, and this runs once per finished turn.
-  investigationByRoot(rootTs: string): { id: string; rec: TicketInvestigation } | undefined {
-    for (const [id, rec] of Object.entries(this.data.youtrackInvestigations ?? {})) {
-      if (rec.rootTs === rootTs) return { id, rec };
-    }
-    return undefined;
-  }
-
-  // Stamp reportedAt when a report comment lands on the ticket. No-op if the record is gone.
-  markReported(id: string): void {
-    const rec = this.data.youtrackInvestigations?.[id];
-    if (!rec) return;
-    rec.reportedAt = new Date().toISOString();
     this.save();
   }
 
@@ -774,7 +757,7 @@ export class Store {
   }
 
   // Remove every record a tenant owns, INCLUDING its installation (tokens). State.json
-  // only — sandboxes, drafts/<slug>, queue.jsonl entries and usage logs are the caller's
+  // only — sandboxes, queue.jsonl entries and usage logs are the caller's
   // TODO (documented in docs/multitenancy.md offboarding notes). Returns counts by class.
   purgeTenant(tenantId: string): Record<string, number> {
     const counts: Record<string, number> = { chats: 0, routines: 0, prWatches: 0, investigations: 0, installations: 0 };

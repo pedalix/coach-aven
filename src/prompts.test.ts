@@ -3,8 +3,6 @@ import assert from 'node:assert/strict';
 import {
   parseEffort,
   reviewPrompt,
-  reportDraftPrompt,
-  reportDeliveryContract,
   investigationPrompt,
 } from './prompts.js';
 
@@ -37,25 +35,6 @@ test('reviewPrompt — effort tunes cap and precision/recall bias; always read-o
   assert.equal(reviewPrompt('o/r', 1), med); // default effort is med
 });
 
-test('report prompt split — delivery rules live ONLY in the contract, not the editable part', () => {
-  const draft = reportDraftPrompt('CB-250');
-  const contract = reportDeliveryContract('CB-250');
-
-  // The contract must survive the editable instructions being replaced wholesale: it carries
-  // the verbatim-posting warning, the don't-post-it-yourself rule, and the size cap.
-  assert.match(contract, /CB-250/);
-  assert.match(contract, /VERBATIM/);
-  assert.match(contract, /Do NOT try to post it yourself/);
-  assert.match(contract, /ONLY the comment text/);
-  assert.match(contract, /2500 characters/);
-
-  // The editable part is content guidance only — if a delivery rule sneaks back in here,
-  // it's dead weight (users delete this text) and drifts from the contract copy.
-  assert.match(draft, /SUPPORT TEAM/);
-  assert.doesNotMatch(draft, /verbatim/i);
-  assert.doesNotMatch(draft, /2500/);
-});
-
 const ticket = {
   id: 'CB-198',
   summary: 'ÖV Ticket: Datum stimmt nicht',
@@ -68,6 +47,23 @@ test('investigationPrompt: the ticket language is the default reader language', 
   assert.match(p, /in the language the ticket is written in/);
   assert.match(p, /one short line in the ticket's language/);
   assert.doesNotMatch(p, /flagged for AI review by/); // unknown tagger → no attribution
+});
+
+test('investigationPrompt: developers get evidence and a fix, not words for a customer', () => {
+  const p = investigationPrompt({ ...ticket, url: 'https://tracker.example/1' }, '', { tracker: 'Asana', audience: 'developers' });
+  assert.match(p, /This Asana task was flagged for you/);
+  assert.match(p, /Do NOT modify code, create branches, commit, or open PRs/);
+  assert.match(p, /treat it as a claim to verify/);
+  assert.match(p, /the file and line/);
+  assert.match(p, /Do not comment on the task on your own/);
+  assert.match(p, /https:\/\/tracker\.example\/1/);
+  assert.doesNotMatch(p, /SUPPORT AGENT|YouTrack|no file paths/);
+  assert.match(p, /"I did not check" is not a gap in the data/);
+  // What makes "do it" an answer one can give: the fix has its own rating, the next step is one of three, the test comes first.
+  assert.match(p, /two ratings, each High \/ Medium \/ Low/);
+  assert.match(p, /Say \*do it\*.*Decide first.*Not ready/);
+  assert.match(p, /write the test first and see it FAIL/);
+  assert.match(p, /leave the project's own checkouts on the branch they are on/);
 });
 
 test("investigationPrompt: an englishTaggers flag overrides the ticket's language, both places", () => {

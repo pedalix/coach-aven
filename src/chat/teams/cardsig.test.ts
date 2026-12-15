@@ -38,10 +38,10 @@ test('verifyAction / verifyDialog: the issued pair passes; another value, action
   assert.ok(!verifyAction(KEY, { action: 'session_restart', value: 't1-2', sig }));
   assert.ok(!verifyAction(cardKeyOf('another-secret'), { action: 'cancel_turn', value: 't1-2', sig }));
   assert.ok(!verifyAction(KEY, { action: 'cancel_turn', value: 't1-2' }));
-  const msig = dialogSig(KEY, 'yt_prompt', '{"key":"teams:a"}', '29:ann');
-  assert.ok(verifyDialog(KEY, { dialog: 'yt_prompt', meta: '{"key":"teams:a"}', msig }, '29:ann'));
-  assert.ok(!verifyDialog(KEY, { dialog: 'yt_prompt', meta: '{"key":"teams:a"}', msig }, '29:bo'), 'someone else’s dialog');
-  assert.ok(!verifyDialog(KEY, { dialog: 'yt_prompt', meta: '{"key":"teams:victim"}', msig }, '29:ann'), 'metadata of their choosing');
+  const msig = dialogSig(KEY, 'feedback', '{"key":"teams:a"}', '29:ann');
+  assert.ok(verifyDialog(KEY, { dialog: 'feedback', meta: '{"key":"teams:a"}', msig }, '29:ann'));
+  assert.ok(!verifyDialog(KEY, { dialog: 'feedback', meta: '{"key":"teams:a"}', msig }, '29:bo'), 'someone else’s dialog');
+  assert.ok(!verifyDialog(KEY, { dialog: 'feedback', meta: '{"key":"teams:victim"}', msig }, '29:ann'), 'metadata of their choosing');
 });
 
 test('signActivity: only Adaptive Card attachments are signed; an activity without one is returned as is', () => {

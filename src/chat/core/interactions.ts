@@ -20,12 +20,12 @@ import { keyFor } from '../surfaces.js';
 import type { ChatDriverName } from '../drivers.js';
 import type { TurnEngine } from '../../turn.js';
 import { readMemory } from './commands.js';
-import { autofixPrompt, reportDraftPrompt, reportDeliveryContract } from '../../prompts.js';
+import { autofixPrompt } from '../../prompts.js';
 import { projectCwd } from '../../project.js';
 import { memoryFilePath } from '../../memory.js';
 import { memoryRepoDir, readSnapshotFile } from '../../memjournal.js';
 import { captureError } from '../../sentry.js';
-import { getIssue, listComments, listAttachments, postInternalComment } from '../../youtrack.js';
+import { trackersOf } from '../../trackers/index.js';
 import { isBadReason, isTurnId, type Tally } from '../../feedback.js';
 import { errText } from '../slack/blocks.js';
 import { log } from '../../log.js';
@@ -280,19 +280,24 @@ export function createInteractions(deps: InteractionDeps): Interactions {
     ticket_modal: async (a, d) => {
       const id = a.value;
       if (!id || !a.canDialog) return;
+      // The button carries the id alone; the investigation's record says whose it is.
+      const owner = store.getInvestigation(id)?.tracker ?? 'youtrack';
+      const tracker = trackersOf(cfg).find((t) => t.name === owner);
       const opened = await d.openDialog(a, { kind: 'ticketLoading', id }).catch((e) => {
         log.error(`ticket_modal ${id}: open failed: ${e instanceof Error ? e.message : String(e)}`);
         return undefined;
       });
       if (!opened) return;
-      const url = `${(cfg.youtrack?.baseUrl ?? '').replace(/\/$/, '')}/issue/${id}`;
-      const [issue, comments, attachments] = await Promise.all([getIssue(cfg, id), listComments(cfg, id), listAttachments(cfg, id)]);
+      if (!tracker) log.warn(`ticket_modal ${id}: no credentials for ${owner}`);
+      const [issue, comments, attachments] = tracker
+        ? await Promise.all([tracker.ticket(id), tracker.comments(id), tracker.attachments(id)])
+        : [null, [], { refs: [] }];
       await d
         .updateDialog(
           opened,
           issue
-            ? { kind: 'ticket', issue, url, comments, attachmentNames: attachments.map((x) => x.name) }
-            : { kind: 'ticketUnavailable', id, url },
+            ? { kind: 'ticket', issue, url: issue.url, comments, attachmentNames: attachments.refs.map((x) => x.name) }
+            : { kind: 'ticketUnavailable', id, url: tracker?.url(id) },
         )
         .catch((e) => log.error(`ticket_modal ${id}: update failed: ${e instanceof Error ? e.message : String(e)}`));
     },
@@ -362,41 +367,6 @@ export function createInteractions(deps: InteractionDeps): Interactions {
       await d
         .reply(a, { kind: 'text', text: ':white_check_mark: Session restarted — the next message in this thread starts fresh.' }, { replace: true })
         .catch(() => {});
-    },
-
-    // 📝 Report to YouTrack → a dialog with the ACTUAL generation prompt to confirm/edit.
-    yt_report: async (a, d) => {
-      if (!servedTenant(a.actor.tenant)) return;
-      if (!(await cleared(a, d))) return;
-      const v = parse<{ t: string; key: string; channel: string; threadTs?: string }>(a.value);
-      if (!v) return;
-      if (!a.canDialog) return;
-      await d
-        .openDialog(a, {
-          kind: 'reportPrompt',
-          ticket: v.t,
-          prompt: reportDraftPrompt(v.t),
-          contract: reportDeliveryContract(v.t),
-          meta: { key: v.key, channel: v.channel, threadTs: v.threadTs },
-        })
-        .catch((e) => log.error(`yt_report ${v.t}: ${e instanceof Error ? e.message : String(e)}`));
-    },
-
-    // ✏️ Edit & send on a draft → dialog pre-filled with the draft text (from the engine's
-    // draft store; the message's own text is only a best-effort fallback). Gone → "expired".
-    yt_edit_send: async (a, d) => {
-      const v = parse<{ t: string; d: string }>(a.value);
-      if (!v) return;
-      if (!v.t || !a.canDialog || !a.msg) return;
-      const draft = engine.ytDraft(v.d) ?? a.msgText ?? '';
-      await d
-        .openDialog(
-          a,
-          draft.trim()
-            ? { kind: 'report', ticket: v.t, draft, meta: { channel: a.msg.conv, ts: a.msg.id, threadTs: a.msg.thread } }
-            : { kind: 'reportExpired', ticket: v.t },
-        )
-        .catch((e) => log.error(`yt_edit_send ${v.t}: ${e instanceof Error ? e.message : String(e)}`));
     },
 
     // 🔧 Fix it → a WRITE turn addressing the PR feedback.
@@ -509,67 +479,6 @@ export function createInteractions(deps: InteractionDeps): Interactions {
       const reason = typeof s.values.reason === 'string' ? s.values.reason : undefined;
       const note = typeof s.values.note === 'string' ? s.values.note : undefined;
       writeVerdict({ t: meta.t, s: meta.s, k: meta.k }, user, 'bad', { reason, note, channel: meta.c, ts: meta.ts });
-    },
-
-    // Report prompt submitted → run the draft turn. The delivery contract is re-appended HERE,
-    // not trusted from the dialog: the instructions are editable and one-liners would drop
-    // "output ONLY the comment text". "Post immediately" → the answer goes straight to the
-    // ticket; on failure the turn degrades it to the reviewable draft with the error.
-    yt_prompt: async (s, d) => {
-      if (!servedTenant(s.actor.tenant)) return;
-      // Silent re-check (the button already denied loudly; a dialog reaching submit without
-      // clearance is a stale/raced one — just don't run the turn).
-      if (!actor(s.actor.tenant, s.actor.user).ok) return;
-      const meta = parse<{ t: string; key: string; channel: string; threadTs?: string }>(s.meta || '');
-      if (!meta) return;
-      const instructions = (typeof s.values.instructions === 'string' ? s.values.instructions : '').trim();
-      if (!instructions) return;
-      const prompt = `${instructions}\n\n${reportDeliveryContract(meta.t)}`;
-      const now = Array.isArray(s.values.now) && s.values.now.length > 0;
-      const slug = engine.slugForKey(meta.key);
-      const project = slug ? resolveBySlug(reg.current, slug) : undefined;
-      if (!project) return;
-      await engine.liveTurn(d, meta.channel, undefined, meta.threadTs, meta.key, project, prompt, undefined, {
-        asker: s.actor.user, // the person who submitted the dialog speaks the turn
-        ytDraftFor: meta.t,
-        autoPost: now
-          ? async (text) => {
-              const posted = await postInternalComment(cfg, meta.t, text);
-              store.markReported(meta.t);
-              return posted;
-            }
-          : undefined,
-      });
-    },
-
-    // Report dialog submitted → post the (possibly edited) text as an INTERNAL ticket comment.
-    // Success rewrites the draft into a confirmation; failure lands in the thread.
-    yt_send: async (s, d) => {
-      if (!actor(s.actor.tenant, s.actor.user).ok) return; // a write — same silent re-check
-      const meta = parse<{ t: string; channel: string; ts: string; threadTs?: string }>(s.meta || '');
-      if (!meta) return;
-      const text = (typeof s.values.text === 'string' ? s.values.text : '').trim();
-      if (!text) return;
-      try {
-        const posted = await postInternalComment(cfg, meta.t, text);
-        store.markReported(meta.t);
-        await d.update(
-          { conv: meta.channel, id: meta.ts },
-          { kind: 'reported', markdown: text, ticket: meta.t, url: posted.url, group: posted.group },
-        );
-      } catch (e) {
-        const why = e instanceof Error ? e.message : String(e);
-        log.error(`yt_send ${meta.t}: ${why}`);
-        await d
-          .post(
-            { conv: meta.channel, thread: meta.threadTs ?? meta.ts },
-            {
-              kind: 'text',
-              text: `⚠️ Couldn't post the report to ${meta.t}: ${why.slice(0, 500)}\nThe draft above is untouched — fix the cause and hit ✏️ Edit & send again.`,
-            },
-          )
-          .catch(() => {});
-      }
     },
   };
 

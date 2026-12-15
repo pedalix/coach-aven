@@ -9,7 +9,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Authority } from '../../authority.js';
 import type { Config } from '../../config.js';
-import { DraftStore } from '../../drafts.js';
 import { FeedbackLog } from '../../feedback.js';
 import { UsageLog } from '../../metering.js';
 import { Refused, type AskHandler } from '../../messaging/nodelink.js';
@@ -56,7 +55,7 @@ async function server(o: { script?: Script; dir?: string; start?: boolean } = {}
     } as unknown as ChatSession;
   }) as unknown as typeof openChat;
   const engine = createTurnEngine(cfg, store, reg, {
-    openChat: open, surface: 'slack', journal: new QueueJournal(join(dir, 'queue.jsonl')), usageLog: new UsageLog(join(dir, 'usage')), feedbackLog: new FeedbackLog(join(dir, 'feedback')), drafts: new DraftStore(join(dir, 'drafts')),
+    openChat: open, surface: 'slack', journal: new QueueJournal(join(dir, 'queue.jsonl')), usageLog: new UsageLog(join(dir, 'usage')), feedbackLog: new FeedbackLog(join(dir, 'feedback')),
   });
   const surface = nodeChatSurface({ onAsk: (_k, h) => void (handler = h as never), known: () => ({ nodes: Object.fromEntries(Object.entries(keys).map(([n, sign]) => [n, { sign }])) }) as never }, join(dir, 'served'));
   const wired = await surface.wire({ cfg, store, reg, engine } as never);

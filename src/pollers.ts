@@ -1,8 +1,8 @@
 // The bot's background work: the routine scheduler (reports, tasks), the nightly memory tidy, the auto-review
-// and autofix PR pollers, the YouTrack investigation poller and the sources poller (per-project
+// and autofix PR pollers, the ticket pollers (one per tracker, src/trackers/) and the sources poller (per-project
 // mail/chat/calendar pulls, docs/sources.md) — plus the fire*
 // helpers they share with the /aven command router (run a routine/review on demand).
-// Socket Mode has no webhooks, so GitHub/YouTrack state is polled.
+// Socket Mode has no webhooks, so GitHub and tracker state is polled.
 
 import { mkdirSync, watch } from 'node:fs';
 import { consumeRunRequests, controlDir } from './control.js';
@@ -34,17 +34,8 @@ import {
 } from './routineguard.js';
 import { prsToReview, autofixEvents } from './pr.js';
 import { reviewPrompt, routineFraming, investigationPrompt, type ReviewEffort } from './prompts.js';
-import {
-  listTaggedIssues,
-  listComments,
-  listAttachments,
-  dueTickets,
-  headerExtras,
-  tagApplier,
-  taggerMatches,
-  applierName,
-  type YouTrackIssue,
-} from './youtrack.js';
+import { trackersOf } from './trackers/index.js';
+import { dueTickets, headerExtras, type Ticket, type Tracker } from './trackers/tracker.js';
 import { listOpenPRs, getPrMeta, ciStatusForSha, listReviews } from './github.js';
 import { createDriver, type SandboxDriver } from './driver.js';
 import type { SandboxDriverKind } from './config.js';
@@ -83,7 +74,8 @@ export const ROUTINE_TZ = process.env.AVEN_TZ || 'UTC';
 // How often the PR pollers check (Socket Mode → poll, no webhooks).
 const AUTO_REVIEW_POLL_MS = 180_000; // 3 min
 const AUTOFIX_POLL_MS = 120_000; // 2 min
-const YOUTRACK_POLL_MS = 120_000; // 2 min — support-ticket investigation pilot
+const TICKET_POLL_MS = 120_000; // 2 min — ticket investigations
+const RETAG_WINDOW_MS = 24 * 3_600_000; // how far back a tag set again is looked for: longer than a bot is ever down
 const CLI_PIN_POLL_MS = 24 * 3_600_000; // daily — is the Claude Code pin behind npm stable?
 const SOURCES_POLL_MS = 60_000; // 1 min tick; each project's own interval/backoff decides (sources/sync.ts)
 /** SOURCES_DAEMON=1: a sources daemon on this host ingests every project; the bot pulls and builds none (OpenSpec sources-daemon). */
@@ -608,12 +600,12 @@ export function createPollers(
   // longer than the interval) can't start a second investigation for the same ticket. Added
   // before the first await, cleared in finally.
   const investigating = new Set<string>();
-  // Fire a support-ticket investigation (the YouTrack-label pilot). A read-only turn keyed
+  // Fire a ticket investigation (a tag on the ticket asked for it). A read-only turn keyed
   // per ticket, posted as a thread under a compact header in the project's `aven-<slug>`
   // channel. Awaits channel resolution + the ticket's comments, then hands off to the normal
   // turn machinery. Returns false if it can't even start (channel unknown, or already
   // investigating) so the poller leaves the ticket unseen and retries next tick.
-  async function fireInvestigation(project: ProjectConfig, ticket: YouTrackIssue): Promise<boolean> {
+  async function fireInvestigation(project: ProjectConfig, tracker: Tracker, ticket: Ticket): Promise<boolean> {
     if (investigating.has(ticket.id)) return false; // an overlapping tick is already firing this ticket
     investigating.add(ticket.id);
     try {
@@ -629,7 +621,7 @@ export function createPollers(
       let channel: string | undefined;
       let surface: ChatDriverName | undefined;
       for (const s of deliverySurfaces(project)) {
-        const d = driverOrSkip({ ...(s ? { surface: s } : {}), ...(teamId ? { tenantId: teamId } : {}) }, `youtrack ${ticket.id}`);
+        const d = driverOrSkip({ ...(s ? { surface: s } : {}), ...(teamId ? { tenantId: teamId } : {}) }, `${tracker.name} ${ticket.id}`);
         if (!d) continue;
         const dir = channelsOf(s);
         const ch = dir ? await dir.channelIdForSlug(d, project, teamId) : undefined;
@@ -640,39 +632,40 @@ export function createPollers(
         break;
       }
       if (!chat || !channel) {
-        log.error(`youtrack ${ticket.id}: channel ${channels.prefixFor(teamId)}${project.slug} not found on any delivery surface — create it and invite the bot`);
+        log.error(`${tracker.name} ${ticket.id}: channel ${channels.prefixFor(teamId)}${project.slug} not found on any delivery surface — create it and invite the bot`);
         return false;
       }
-      const comments = await listComments(cfg, ticket.id);
+      const comments = await tracker.comments(ticket.id);
       // Keep the comment dates (day precision) — the agent needs the chronology to tell a
       // stale workaround from the latest report.
       const commentsText = comments
         .map((c) => `[${c.author || 'unknown'}${c.createdAt ? `, ${c.createdAt.slice(0, 10)}` : ''}] ${c.text}`)
         .join('\n\n');
       // Ticket file attachments (screenshots/PDFs) — downloaded into the sandbox for the agent to
-      // Read, using the same YouTrack token. [] on any failure; the investigation still proceeds.
-      const attachRefs = await listAttachments(cfg, ticket.id);
-      const attachments = attachRefs.length ? { refs: attachRefs, bearer: cfg.youtrack!.token } : undefined;
-      const mentions = (cfg.youtrack?.ping ?? []).map((u) => `<@${u}>`).join(' ');
-      // WHO flagged the ticket decides the answer's language: a support agent's flag means the
-      // writeup gets relayed to the customer, so it stays in the ticket's language; a teammate
-      // on YOUTRACK_ENGLISH_TAGGERS is reading it themselves, so it comes back in English.
-      // Unknown tagger (activities unreadable / tag older than the stream) → ticket language.
-      const applier = await tagApplier(cfg, ticket.id, cfg.youtrack!.label);
-      const flaggedBy = applier ? applierName(applier) : undefined;
-      const replyLanguage = taggerMatches(applier, cfg.youtrack?.englishTaggers ?? []) ? 'English' : undefined;
-      const prompt = investigationPrompt({ ...ticket, comments: commentsText }, mentions, { flaggedBy, replyLanguage });
+      // Read, with the tracker's own token. None on any failure; the investigation still proceeds.
+      const files = await tracker.attachments(ticket.id);
+      const attachments = files.refs.length ? files : undefined;
+      const mentions = tracker.ping.map((u) => `<@${u}>`).join(' ');
+      // Who flagged the ticket may decide the answer's language (trackers/youtrack.ts); unknown → the ticket's own.
+      const flagger = await tracker.flaggedBy(ticket.id);
+      const flaggedBy = flagger?.name;
+      const prompt = investigationPrompt({ ...ticket, comments: commentsText }, mentions, {
+        tracker: tracker.title,
+        audience: tracker.audience,
+        flaggedBy,
+        replyLanguage: flagger?.replyLanguage,
+      });
       // Post a compact header FIRST, then run the whole investigation as a reply under it, so
       // each ticket is one tidy line in the channel with the live status + findings collapsed in
       // its own thread (unlike the other pollers, which post top-level).
-      const ticketUrl = `${cfg.youtrack!.baseUrl.replace(/\/$/, '')}/issue/${ticket.id}`;
+      const ticketUrl = ticket.url;
       const extras = headerExtras(ticket, Date.now());
       let rootTs: string | undefined;
       try {
         const root = await chat.post({ conv: channel }, { kind: 'ticketHeader', ticket, url: ticketUrl, extras });
         rootTs = root.id;
       } catch (e) {
-        log.error(`youtrack ${ticket.id}: header post failed: ${e instanceof Error ? e.message : String(e)}`);
+        log.error(`${tracker.name} ${ticket.id}: header post failed: ${e instanceof Error ? e.message : String(e)}`);
       }
       // Ticket card as the thread's first reply — description, fields, links, files — so the
       // thread is self-contained. Best-effort: a card failure must not sink the investigation.
@@ -680,10 +673,10 @@ export function createPollers(
         try {
           await chat.post(
             { conv: channel, thread: rootTs },
-            { kind: 'ticketCard', ticket, url: ticketUrl, attachmentNames: attachRefs.map((a) => a.name), flaggedBy },
+            { kind: 'ticketCard', ticket, url: ticketUrl, attachmentNames: files.refs.map((a) => a.name), flaggedBy },
           );
         } catch (e) {
-          log.error(`youtrack ${ticket.id}: card post failed: ${e instanceof Error ? e.message : String(e)}`);
+          log.error(`${tracker.name} ${ticket.id}: card post failed: ${e instanceof Error ? e.message : String(e)}`);
         }
       }
       // Key the turn like a normal channel thread (`thread:<rootTs>`) instead of a one-shot: that
@@ -691,13 +684,13 @@ export function createPollers(
       // session (the bot "owns" the thread via store.getChat) — and gives the finished answer its
       // follow-up buttons (answerBlocks attaches them only for `thread:` keys). Falls
       // back to a ticket-scoped key + top-level post if the header couldn't be sent (no rootTs).
-      const key = keyFor(surface, teamId, home(), rootTs ? `thread:${rootTs}` : `youtrack:${ticket.id}:${project.slug}`);
+      const key = keyFor(surface, teamId, home(), rootTs ? `thread:${rootTs}` : `${tracker.name}:${ticket.id}:${project.slug}`);
       // Persist the investigation BEFORE dispatch so the ticket→thread link and the dedup
       // survive an immediate crash; stamp finishedAt when the turn settles. `rootTs` ties the
       // ticket to `thread:<rootTs>` → chats → the Claude session.
-      store.recordInvestigation(ticket.id, { slug: project.slug, teamId, ...(surface ? { surface } : {}), channel, rootTs, startedAt: new Date().toISOString() });
+      store.recordInvestigation(ticket.id, { tracker: tracker.name, slug: project.slug, teamId, ...(surface ? { surface } : {}), channel, rootTs, startedAt: new Date().toISOString() });
       void engine.liveTurn(chat, channel, undefined, rootTs, key, project, prompt, attachments, { automatic: true }) // a poller's turn (D11)
-        .catch(turnFail(`youtrack ${ticket.id}`))
+        .catch(turnFail(`${tracker.name} ${ticket.id}`))
         .finally(() => store.finishInvestigation(ticket.id));
       return true;
     } finally {
@@ -705,32 +698,38 @@ export function createPollers(
     }
   }
 
-  // YouTrack poller: every couple of minutes, find tickets tagged with the trigger label,
-  // route each to the project owning its id prefix (project.youtrackProjects), and start a
-  // read-only investigation — once per ticket (seen-set in state.json survives restarts).
-  // No-op unless the pilot is configured (cfg.youtrack). See youtrack.ts for the pure parts.
-  function startYouTrackPoller(): void {
-    if (!cfg.youtrack) return;
-    const label = cfg.youtrack.label;
-    const tick = async (): Promise<void> => {
-      // Nothing to route to → don't even hit the API (the common pre-mapping state).
-      const mapped = reg.current.projects.filter((p) => (p.youtrackProjects ?? []).length);
-      if (!mapped.length) return;
-      const issues = await listTaggedIssues(cfg, label);
-      if (!issues.length) return;
-      const seen = store.investigatedTicketIds();
-      for (const project of mapped) {
-        const prefixes = project.youtrackProjects ?? [];
-        for (const t of dueTickets(issues, { seen, prefixes })) {
-          if (await fireInvestigation(project, t)) {
-            seen.add(t.id); // fireInvestigation persisted the record; keep this tick's set current
-            log.info(`youtrack investigate ${t.id} (${project.slug})`);
+  // Ticket poller: every couple of minutes, ask each tracker the installation has credentials for (trackers/) which
+  // tickets carry the trigger tag, and start a read-only investigation in the project that owns each — once each time the
+  // tag is set (the records in state.json survive restarts). One loop per tracker: one that fails never holds up another.
+  function startTicketPollers(): void {
+    for (const tracker of trackersOf(cfg)) {
+      const tick = async (): Promise<void> => {
+        // Nothing to route to → don't even hit the API (the common pre-mapping state).
+        const mapped = reg.current.projects.filter((p) => tracker.serves(p));
+        if (!mapped.length) return;
+        const tickets = await tracker.flagged();
+        if (!tickets.length) return;
+        const investigated = store.investigatedTickets();
+        const known = tickets.filter((t) => investigated.has(t.id));
+        // A history that cannot be read is reported, and holds up no ticket that is new.
+        const taggedAt = known.length
+          ? await tracker.taggedSince(known, new Date(Date.now() - RETAG_WINDOW_MS)).catch((e: unknown) => {
+              pollFail(tracker.name)(e);
+              return new Map<string, string>();
+            })
+          : new Map<string, string>();
+        for (const project of mapped) {
+          for (const t of dueTickets(tickets, { investigated, taggedAt, owns: (x) => tracker.owns(project, x) })) {
+            if (await fireInvestigation(project, tracker, t)) {
+              investigated.set(t.id, new Date().toISOString()); // the record is stored; keep this tick's copy current
+              log.info(`${tracker.name} investigate ${t.id} (${project.slug})`);
+            }
           }
         }
-      }
-    };
-    void tick().catch(pollFail('youtrack'));
-    setInterval(() => void tick().catch(pollFail('youtrack')), YOUTRACK_POLL_MS);
+      };
+      void tick().catch(pollFail(tracker.name));
+      setInterval(() => void tick().catch(pollFail(tracker.name)), TICKET_POLL_MS);
+    }
   }
 
   // Daily: is the Claude Code PIN itself stale against npm's `stable` dist-tag (cliversion.ts)?
@@ -919,7 +918,7 @@ export function createPollers(
       startControlWatcher();
       startAutoReviewPoller();
       startAutofixPoller();
-      startYouTrackPoller();
+      startTicketPollers();
       startCliPinCheck();
       startSourcesPoller();
       startSourcesAuthCheck();

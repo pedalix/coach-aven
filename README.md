@@ -118,10 +118,10 @@ contributor's path, also beside a production bot: [`docs/local-dev.md`](docs/loc
 | File | Who writes | Holds |
 |---|---|---|
 | `.env` | you | secrets + infra endpoints: sandbox driver, Slack tokens, GitHub App, Claude token, optional OAuth / MCP gateway / observability |
-| `projects.config.json` | you | the project registry: `slug`, `repos[]`, `mcp[]`, `gitFlow`, `youtrackProjects[]`, `sources`, optional `workspaces` (tenant → slugs) |
+| `projects.config.json` | you | the project registry: `slug`, `repos[]`, `mcp[]`, `gitFlow`, `youtrackProjects[]`, `asanaProjects[]`, `sources`, optional `workspaces` (tenant → slugs) |
 | `projects.d/<slug>.md` | you | the project's system prompt (wins over the JSON `systemPrompt` field) |
 | `state.json` | the bot | sandboxes, tasks, thread → session bindings, installations, routines — never hand-edited |
-| `queue.jsonl`, `drafts/`, `usage/`, `feedback/`, `facts/`, `memory/`, `data/` | the bot | journals and derived state beside `state.json` (`docs/`) |
+| `queue.jsonl`, `usage/`, `feedback/`, `facts/`, `memory/`, `data/` | the bot | journals and derived state beside `state.json` (`docs/`) |
 
 Rule of thumb: a **secret or endpoint** → `.env`; a **description of a project** →
 `projects.config.json` + `projects.d/`; everything else the bot derives and you may delete.

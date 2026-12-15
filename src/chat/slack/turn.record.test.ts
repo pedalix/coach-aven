@@ -19,7 +19,6 @@ import { Store } from '../../state.js';
 import { QueueJournal } from '../../queuejournal.js';
 import { UsageLog } from '../../metering.js';
 import { FeedbackLog } from '../../feedback.js';
-import { DraftStore } from '../../drafts.js';
 import type { ProjectConfig, RegistryRef } from '../../projects.js';
 import type { ChatSession, openChat } from '../../tasks.js';
 import type { OnQuestion } from '../../claudeSession.js';
@@ -138,7 +137,6 @@ function harness(fake: FakeOpts, seed?: (store: Store, journal: QueueJournal) =>
     journal,
     usageLog: new UsageLog(join(dir, 'usage')),
     feedbackLog: new FeedbackLog(join(dir, 'feedback')),
-    drafts: new DraftStore(join(dir, 'drafts')),
   });
   const client = slackDriver(new bolt.webApi.WebClient('xoxb-home', { slackApiUrl: url, retryConfig: { retries: 0 } }));
   return { engine, store, client };
@@ -443,35 +441,6 @@ test('turn record: attachments with a skipped file, context lost, background upd
   });
 });
 
-test('turn record: YouTrack draft turn', async () => {
-  await record('yt-draft', async () => {
-    const { engine, client } = harness({ ask: async () => 'Internal note: root cause is X.' });
-    await mention(engine, client, 'draft a report', { ytDraftFor: 'SUP-12' });
-  });
-});
-
-test('turn record: YouTrack auto-post succeeds', async () => {
-  await record('yt-autopost-ok', async () => {
-    const { engine, client } = harness({ ask: async () => 'Root cause is X.' });
-    await mention(engine, client, 'report', {
-      ytDraftFor: 'SUP-12',
-      autoPost: async () => ({ url: 'https://yt/issue/SUP-12#c1', group: 'Support' }),
-    });
-  });
-});
-
-test('turn record: YouTrack auto-post fails → reviewable draft with the error', async () => {
-  await record('yt-autopost-fail', async () => {
-    const { engine, client } = harness({ ask: async () => 'Root cause is X.' });
-    await mention(engine, client, 'report', {
-      ytDraftFor: 'SUP-12',
-      autoPost: async () => {
-        throw new Error('403 forbidden');
-      },
-    });
-  });
-});
-
 test('turn record: no free agent slot → waiting status', async () => {
   const prev = process.env.TURN_MAX_CONCURRENT;
   process.env.TURN_MAX_CONCURRENT = '1';
@@ -672,7 +641,6 @@ function ledgerHarness(seed?: (store: Store) => void) {
     journal: new QueueJournal(join(dir, 'queue.jsonl')),
     usageLog: new UsageLog(join(dir, 'usage')),
     feedbackLog: new FeedbackLog(join(dir, 'feedback')),
-    drafts: new DraftStore(join(dir, 'drafts')),
   });
   const client = slackDriver(new bolt.webApi.WebClient('xoxb-home', { slackApiUrl: url, retryConfig: { retries: 0 } }));
   return { engine, store, client, project, seen };
@@ -751,7 +719,6 @@ function shadowEngine(o: { adopt?: () => Promise<{ ok: boolean; status: string; 
     journal,
     usageLog: usage,
     feedbackLog: new FeedbackLog(join(dir, 'feedback')),
-    drafts: new DraftStore(join(dir, 'drafts')),
     shadow: { driver: shadowDriverFake, opts: () => ({ origin: { slug: 'home/owen-ops', taskId: 'a'.repeat(24) } }), recovered: async (key, r) => void recovered.push({ key, r }) },
   });
   return { engine, store, recovered, shadowPosts, usage };

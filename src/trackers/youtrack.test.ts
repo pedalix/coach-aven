@@ -1,32 +1,20 @@
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  pickInternalGroup,
-  commentUrl,
   matchesPrefix,
-  dueTickets,
   attachmentUrl,
   fieldValueText,
   linkTypeLabel,
   mapIssue,
-  headerExtras,
   pickTagApplier,
+  lastTagged,
   taggerMatches,
   applierName,
-  type YouTrackIssue,
+  youtrackTracker,
 } from './youtrack.js';
-
-const issue = (id: string): YouTrackIssue => ({
-  id,
-  summary: `summary ${id}`,
-  description: '',
-  projectShortName: id.split('-')[0],
-  tags: ['AI auto review'],
-  createdAt: '',
-  reporter: '',
-  fields: [],
-  links: [],
-});
+import type { Config } from '../config.js';
+import type { ProjectConfig } from '../projects.js';
+import { ticketOf } from './fixtures.js';
 
 test('matchesPrefix: exact prefix and id-with-number, case-insensitive', () => {
   assert.equal(matchesPrefix('GLACIER-42', ['GLACIER']), true);
@@ -40,28 +28,6 @@ test('matchesPrefix: rejects non-matching and prefix-collisions', () => {
   // "ENG" must NOT match "GLACIER-1" — we require a full segment, not a substring.
   assert.equal(matchesPrefix('GLACIER-1', ['ENG']), false);
   assert.equal(matchesPrefix('', ['GLACIER']), false);
-});
-
-test('dueTickets: returns only unseen issues matching the project prefixes', () => {
-  const issues = [issue('GLACIER-1'), issue('GLACIER-2'), issue('ALIGRO-9'), issue('OTHER-3')];
-  const due = dueTickets(issues, { seen: new Set(['GLACIER-1']), prefixes: ['GLACIER'] });
-  assert.deepEqual(
-    due.map((i) => i.id),
-    ['GLACIER-2'],
-  );
-});
-
-test('dueTickets: one project can carry several prefixes (caldora help-desks)', () => {
-  const issues = [issue('VALLORA-1'), issue('BRS-2'), issue('LAKORA-3'), issue('GLACIER-4')];
-  const due = dueTickets(issues, { seen: new Set(), prefixes: ['VALLORA', 'BRS', 'LAKORA'] });
-  assert.deepEqual(
-    due.map((i) => i.id),
-    ['VALLORA-1', 'BRS-2', 'LAKORA-3'],
-  );
-});
-
-test('dueTickets: empty prefixes selects nothing', () => {
-  assert.deepEqual(dueTickets([issue('GLACIER-1')], { seen: new Set(), prefixes: [] }), []);
 });
 
 test('fieldValueText: flattens every custom-field value shape', () => {
@@ -105,7 +71,8 @@ test('mapIssue: maps fields (dropping unset), date custom fields, and flattens l
       },
       { direction: 'INWARD', linkType: { name: 'Relates' }, issues: [] }, // empty link group → nothing
     ],
-  });
+  }, 'https://yt.example.com/');
+  assert.equal(mapped.url, 'https://yt.example.com/issue/GLACIER-42');
   assert.deepEqual(mapped.fields, [
     { name: 'Priority', value: 'Critical' },
     { name: 'Due Date', value: '2026-07-15' },
@@ -115,23 +82,6 @@ test('mapIssue: maps fields (dropping unset), date custom fields, and flattens l
   ]);
   assert.equal(mapped.reporter, 'support');
   assert.equal(mapped.createdAt, '2026-07-01T00:00:00.000Z');
-});
-
-test('headerExtras: priority (red-dotted only when urgent) + coarse age', () => {
-  const now = Date.parse('2026-07-07T12:00:00Z');
-  const base = issue('GLACIER-1');
-  assert.equal(headerExtras(base, now), ''); // nothing to show → header stays as-is
-  assert.equal(
-    headerExtras(
-      { ...base, createdAt: '2026-07-05T12:00:00Z', fields: [{ name: 'Priority', value: 'Critical' }] },
-      now,
-    ),
-    '🔴 Critical · 2d old',
-  );
-  assert.equal(
-    headerExtras({ ...base, fields: [{ name: 'priority', value: 'Normal' }] }, now),
-    'Normal', // any casing; calm priorities get no dot
-  );
 });
 
 test('attachmentUrl: prefixes root-relative urls, passes absolute through', () => {
@@ -144,28 +94,6 @@ test('attachmentUrl: prefixes root-relative urls, passes absolute through', () =
   assert.equal(
     attachmentUrl('https://yt.example.com', 'https://cdn.other/x.png'),
     'https://cdn.other/x.png',
-  );
-});
-
-test('pickInternalGroup: prefers recommended Team, falls back to a single option, refuses ambiguity', () => {
-  const team = { id: 'g1', name: 'caldora - Hillrail [24.335] Team' };
-  const other = { id: 'g2', name: 'All Users' };
-  // recommended team wins
-  assert.deepEqual(pickInternalGroup([team], [other]), team);
-  // no recommendation but exactly one candidate → take it (the common helpdesk shape)
-  assert.deepEqual(pickInternalGroup([], [team]), team);
-  // several candidates, exactly one "... Team" → take the team
-  assert.deepEqual(pickInternalGroup([], [other, team]), team);
-  // ambiguous (two teams / no team among several) → undefined: caller must FAIL, not post publicly
-  assert.equal(pickInternalGroup([], [team, { id: 'g3', name: 'Another Team' }]), undefined);
-  assert.equal(pickInternalGroup([], [other, { id: 'g4', name: 'Registered Users' }]), undefined);
-  assert.equal(pickInternalGroup([], []), undefined);
-});
-
-test('commentUrl: deep-links the comment on the issue', () => {
-  assert.equal(
-    commentUrl('https://acmeyt.youtrack.cloud/', 'CG-50', '4-321'),
-    'https://acmeyt.youtrack.cloud/issue/CG-50#focus=Comments-4-321.0-0',
   );
 });
 
@@ -208,6 +136,39 @@ test('pickTagApplier: an authorless entry yields undefined, missing name fields 
   );
 });
 
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+test('lastTagged: per issue the latest time OUR tag was set; removals and other tags do not count', () => {
+  const at = (iso: string): number => Date.parse(iso);
+  const rows = [
+    { timestamp: at('2026-07-03T09:00:00Z'), target: { idReadable: 'BRS-1' }, added: [{ name: 'ai auto review' }] },
+    { timestamp: at('2026-07-03T08:30:00Z'), target: { idReadable: 'BRS-1' }, removed: [{ name: 'AI auto review' }], added: [] },
+    { timestamp: at('2026-07-03T08:00:00Z'), target: { idReadable: 'BRS-1' }, added: [{ name: 'AI auto review' }] },
+    { timestamp: at('2026-07-03T10:00:00Z'), target: { idReadable: 'BRS-2' }, added: [{ name: 'Critical' }] },
+    { timestamp: at('2026-07-03T10:00:00Z'), added: [{ name: 'AI auto review' }] }, // of nothing we can name
+  ];
+  assert.deepEqual([...lastTagged(rows, 'AI auto review')], [['BRS-1', '2026-07-03T09:00:00.000Z']]);
+});
+
+test('taggedSince: one question for all tickets, and a refusal is an error, not "nobody set the tag"', async () => {
+  const yt = { baseUrl: 'https://yt.example.com', token: 't', label: 'AI auto review', ping: [], englishTaggers: [] };
+  const tracker = youtrackTracker({ youtrack: yt } as unknown as Config, yt);
+  const since = new Date('2026-07-02T00:00:00Z');
+  const asked: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    asked.push(String(url));
+    return Response.json([{ timestamp: Date.parse('2026-07-03T09:00:00Z'), target: { idReadable: 'BRS-1' }, added: [{ name: 'AI auto review' }] }]);
+  }) as typeof fetch;
+  assert.deepEqual([...(await tracker.taggedSince([ticketOf('BRS-1'), ticketOf('BRS-2')], since))], [['BRS-1', '2026-07-03T09:00:00.000Z']]);
+  assert.equal(asked.length, 1);
+  assert.ok(asked[0].includes(`start=${since.getTime()}`) && asked[0].includes('reverse=true'));
+  globalThis.fetch = (async () => new Response('', { status: 403 })) as typeof fetch;
+  await assert.rejects(tracker.taggedSince([ticketOf('BRS-1')], since), /403/);
+});
+
 test('taggerMatches: matches login OR email, case-insensitively; empty list = feature off', () => {
   const owen = { login: 'Owen', fullName: 'Owen', email: 'owen@home.example' };
   assert.equal(taggerMatches(owen, ['owen']), true); // login, lowercased
@@ -223,4 +184,18 @@ test('applierName: prefers the full name, falls back to login then email', () =>
   assert.equal(applierName({ login: 'Owen', fullName: 'Owen Hale', email: 'i@x.ch' }), 'Owen Hale');
   assert.equal(applierName({ login: 'Owen', fullName: '', email: 'i@x.ch' }), 'Owen');
   assert.equal(applierName({ login: '', fullName: '', email: 'i@x.ch' }), 'i@x.ch');
+});
+
+test('youtrackTracker: a project owns the tickets of its prefixes, and only those', () => {
+  const yt = { baseUrl: 'https://yt.example.com/', token: 't', label: 'AI auto review', ping: [], englishTaggers: [] };
+  const tracker = youtrackTracker({ youtrack: yt } as unknown as Config, yt);
+  const desk = { slug: 'caldora', youtrackProjects: ['VALLORA', 'BRS'] } as ProjectConfig;
+  assert.equal(tracker.serves(desk), true);
+  assert.equal(tracker.owns(desk, ticketOf('BRS-2')), true);
+  assert.equal(tracker.owns(desk, ticketOf('GLACIER-4')), false);
+  const none = { slug: 'plain' } as ProjectConfig;
+  assert.equal(tracker.serves(none), false);
+  assert.equal(tracker.owns(none, ticketOf('BRS-2')), false);
+  assert.equal(tracker.url('BRS-2'), 'https://yt.example.com/issue/BRS-2');
+  assert.equal(tracker.audience, 'support');
 });

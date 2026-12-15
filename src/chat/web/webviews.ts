@@ -7,6 +7,7 @@
 //
 // Golden-tested: src/chat/web/webviews.test.ts pins every kind (src/fixtures/chat/web/views.json).
 
+import { ticketLabel } from '../../trackers/tracker.js';
 import { decidedAt, proposalWaits, type DialogView, type HomeView, type MessageView, type PrivateView } from '../views.js';
 import type { OrgDialog } from '../../org/webjoin.js';
 import type { ProjectConfig } from '../../projects.js';
@@ -66,11 +67,6 @@ export function renderMessageView(v: MessageView, c: RenderCtx = {}): Rendered {
       return { html: h`<div class="text">${mk(v.label, c)}<p class="meta">🧭 ${plural(v.steps, 'step')} · ${fmtElapsed(v.elapsedMs)}</p></div>`, text: plainText(v.label) };
     case 'answer':
       return { html: answerHtml(v, c), text: plainText(v.markdown) };
-    case 'reported':
-      return {
-        html: h`<p class="reported">✅ Reported to <a href="${v.url}" target="_blank" rel="noopener noreferrer">${v.ticket}</a> (${v.group})</p><div class="answer md">${md(v.markdown, c)}</div>`,
-        text: `Reported to ${v.ticket}`,
-      };
     case 'projectPicker':
       return {
         html: h`<p>Which project should I work on? <em>(this conversation isn't tied to a room)</em></p>${actions(v.projects.slice(0, 20).map((p: ProjectConfig) => btn(p.slug, 'dm_pick_project', `${v.pid}:${p.slug}`)))}`,
@@ -92,13 +88,13 @@ export function renderMessageView(v: MessageView, c: RenderCtx = {}): Rendered {
         text: `${shortRepo(v.watch.repo)}#${v.watch.number}: ${v.notes.join('; ')}`,
       };
     case 'ticketHeader':
-      return { html: h`<p class="ticket-head">🎫 <a href="${v.url}" target="_blank" rel="noopener noreferrer">${v.ticket.id}</a> — ${v.ticket.summary}${v.extras ? h` <span class="meta">· ${v.extras}</span>` : ''}</p>`, text: `${v.ticket.id} — ${v.ticket.summary}` };
+      return { html: h`<p class="ticket-head">🎫 <a href="${v.url}" target="_blank" rel="noopener noreferrer">${ticketLabel(v.ticket)}</a> — ${v.ticket.summary}${v.extras ? h` <span class="meta">· ${v.extras}</span>` : ''}</p>`, text: `${ticketLabel(v.ticket)} — ${v.ticket.summary}` };
     case 'ticketCard': {
       const t = v.ticket;
       const meta = [t.reporter ? `👤 ${t.reporter}` : '', t.createdAt ? `created ${t.createdAt.slice(0, 10)}` : '', v.flaggedBy ? `🏷 flagged by ${v.flaggedBy}` : '', ...t.fields.map((f) => `${f.name}: ${f.value}`)].filter(Boolean);
       return {
-        html: h`<div class="card ticket"><p>🎫 <strong><a href="${v.url}" target="_blank" rel="noopener noreferrer">${t.id}</a></strong> — ${t.summary}</p><div class="md">${md(t.description.trim().slice(0, 1500) || '_(no description)_', c)}</div>${meta.length ? h`<p class="meta">${meta.join('  ·  ')}</p>` : ''}${t.links.length ? h`<ul class="links">${t.links.map((l) => h`<li>🔗 ${l.type} <strong>${l.id}</strong> — ${l.summary}${l.resolved ? ' (resolved)' : ''}</li>`)}</ul>` : ''}${v.attachmentNames.length ? h`<p class="meta">📎 ${v.attachmentNames.join(', ')}</p>` : ''}</div>${actions([btn('🔍 Full ticket', 'ticket_modal', t.id)])}`,
-        text: `${t.id} — ${t.summary}`,
+        html: h`<div class="card ticket"><p>🎫 <strong><a href="${v.url}" target="_blank" rel="noopener noreferrer">${ticketLabel(t)}</a></strong> — ${t.summary}</p><div class="md">${md(t.description.trim().slice(0, 1500) || '_(no description)_', c)}</div>${meta.length ? h`<p class="meta">${meta.join('  ·  ')}</p>` : ''}${t.links.length ? h`<ul class="links">${t.links.map((l) => h`<li>🔗 ${l.type} <strong>${l.id}</strong> — ${l.summary}${l.resolved ? ' (resolved)' : ''}</li>`)}</ul>` : ''}${v.attachmentNames.length ? h`<p class="meta">📎 ${v.attachmentNames.join(', ')}</p>` : ''}</div>${actions([btn('🔍 Full ticket', 'ticket_modal', t.id)])}`,
+        text: `${ticketLabel(t)} — ${t.summary}`,
       };
     }
     case 'question':
@@ -146,14 +142,10 @@ function answerHtml(v: Extract<MessageView, { kind: 'answer' }>, c: RenderCtx): 
   const prs = prUrls(v.markdown);
   for (const url of prs.slice(0, 5)) items.push(link(prs.length === 1 ? '🔗 View PR' : `🔗 PR #${url.split('/').pop()}`, url));
   if (o.trail && o.trail.steps > 0) items.push(btn('🧭 Show steps', 'show_trail', o.trail.turnId));
-  if (o.ytDraft) items.push(btn('✏️ Edit & send', 'yt_edit_send', JSON.stringify({ t: o.ytDraft.ticket, d: o.ytDraft.draftId }), 'primary'));
-  else {
-    if (o.ytReport && o.followUp) items.push(btn('📝 Report to YouTrack', 'yt_report', JSON.stringify({ t: o.ytReport, key: o.followUp.key, channel: o.followUp.channel, threadTs: o.followUp.threadTs })));
-    if (o.followUp) items.push(btn('⚙️ Session', 'session_panel', JSON.stringify({ key: o.followUp.key, channel: o.followUp.channel, threadTs: o.followUp.threadTs })));
-    if (o.rate) items.push(...ratingButtons(o.rate, c.tally));
-  }
+  if (o.followUp) items.push(btn('⚙️ Session', 'session_panel', JSON.stringify({ key: o.followUp.key, channel: o.followUp.channel, threadTs: o.followUp.threadTs })));
+  if (o.rate) items.push(...ratingButtons(o.rate, c.tally));
   const meta = o.trail && o.trail.steps > 0 ? h`<p class="meta">🧭 ${plural(o.trail.steps, 'step')} · ${fmtElapsed(o.trail.elapsedMs)}</p>` : raw('');
-  return h`<div class="answer md">${md(v.markdown, c)}</div>${v.notice ? h`<div class="notice">${mk(v.notice, c)}</div>` : ''}${meta}${actions(items)}`;
+  return h`<div class="answer md">${md(v.markdown, c)}</div>${meta}${actions(items)}`;
 }
 
 function renderQuestion(v: Extract<MessageView, { kind: 'question' }>): Rendered {
@@ -235,8 +227,8 @@ export function renderPrivateView(v: PrivateView, c: RenderCtx = {}): Rendered {
 
 // ── dialogs ───────────────────────────────────────────────────────────────────────────────────────
 // A dialog is a titled fragment the client shows in a <dialog>; a form in it posts the dialog's id and its
-// values to the dialog endpoint (data-dialog = the family; checkbox groups and the fields named in
-// data-multi arrive as arrays, as the core's handlers expect). The form's family and private metadata
+// values to the dialog endpoint (data-dialog = the family; checkbox groups arrive as arrays, as the
+// core's handlers expect). The form's family and private metadata
 // (`submit`) stay on the server with the dialog (driver.ts): the browser never carries them, so nobody can
 // submit a dialog with metadata of their choosing (the security review of 2026-10-30).
 
@@ -247,8 +239,8 @@ export interface RenderedDialog {
   submit?: { id: string; meta: string };
 }
 
-const form = (id: string, meta: string, body: Html, submit: string, multi: string[] = []): { html: Html; submit: { id: string; meta: string } } => ({
-  html: h`<form class="dialog-form" data-dialog="${id}"${multi.length ? h` data-multi="${multi.join(',')}"` : ''}>${body}<div class="actions"><button type="submit" class="btn primary">${submit}</button></div></form>`,
+const form = (id: string, meta: string, body: Html, submit: string): { html: Html; submit: { id: string; meta: string } } => ({
+  html: h`<form class="dialog-form" data-dialog="${id}">${body}<div class="actions"><button type="submit" class="btn primary">${submit}</button></div></form>`,
   submit: { id, meta },
 });
 
@@ -284,35 +276,12 @@ export function renderDialogView(v: DialogView, c: RenderCtx = {}): RenderedDial
     case 'ticket': {
       const t = v.issue;
       return {
-        title: t.id,
-        html: h`<p><strong><a href="${v.url}" target="_blank" rel="noopener noreferrer">${t.id}</a></strong> — ${t.summary}</p>${t.fields.length ? h`<p class="meta">${t.fields.map((f) => `${f.name}: ${f.value}`).join('  ·  ')}</p>` : ''}<div class="md">${md((t.description || '_(no description)_').slice(0, 20_000), c)}</div>${t.links.length ? h`<ul class="links">${t.links.map((l) => h`<li>🔗 ${l.type} <strong>${l.id}</strong> — ${l.summary}${l.resolved ? ' (resolved)' : ''}</li>`)}</ul>` : ''}${v.attachmentNames.length ? h`<p class="meta">📎 ${v.attachmentNames.join(', ')}</p>` : ''}${v.comments.length ? h`<h3>Comments</h3>${v.comments.slice(-30).map((cm) => h`<div class="comment"><p class="meta">${cm.author}${cm.createdAt ? ` · ${cm.createdAt.slice(0, 16).replace('T', ' ')}` : ''}</p><div class="md">${md(cm.text.slice(0, 4000), c)}</div></div>`)}` : ''}`,
+        title: ticketLabel(t),
+        html: h`<p><strong><a href="${v.url}" target="_blank" rel="noopener noreferrer">${ticketLabel(t)}</a></strong> — ${t.summary}</p>${t.fields.length ? h`<p class="meta">${t.fields.map((f) => `${f.name}: ${f.value}`).join('  ·  ')}</p>` : ''}<div class="md">${md((t.description || '_(no description)_').slice(0, 20_000), c)}</div>${t.links.length ? h`<ul class="links">${t.links.map((l) => h`<li>🔗 ${l.type} <strong>${l.id}</strong> — ${l.summary}${l.resolved ? ' (resolved)' : ''}</li>`)}</ul>` : ''}${v.attachmentNames.length ? h`<p class="meta">📎 ${v.attachmentNames.join(', ')}</p>` : ''}${v.comments.length ? h`<h3>Comments</h3>${v.comments.slice(-30).map((cm) => h`<div class="comment"><p class="meta">${cm.author}${cm.createdAt ? ` · ${cm.createdAt.slice(0, 16).replace('T', ' ')}` : ''}</p><div class="md">${md(cm.text.slice(0, 4000), c)}</div></div>`)}` : ''}`,
       };
     }
     case 'ticketUnavailable':
-      return { title: v.id, html: h`<p>Could not load <a href="${v.url}" target="_blank" rel="noopener noreferrer">${v.id}</a>.</p>` };
-    case 'reportPrompt':
-      return {
-        title: `📝 Report to ${v.ticket}`,
-        ...form(
-          'yt_prompt',
-          JSON.stringify({ t: v.ticket, key: v.meta.key, channel: v.meta.channel, threadTs: v.meta.threadTs }),
-          h`<label><strong>Instructions for the draft</strong> — edit before running:<textarea name="instructions" rows="6" required>${v.prompt}</textarea></label><label><input type="checkbox" name="now" value="now"> Post to the ticket immediately (no review)</label><div class="meta contract">${mk(v.contract, c)}</div>`,
-          'Draft the report',
-          ['now'],
-        ),
-      };
-    case 'report':
-      return {
-        title: `📝 Report to ${v.ticket}`,
-        ...form(
-          'yt_send',
-          JSON.stringify({ t: v.ticket, channel: v.meta.channel, ts: v.meta.ts, threadTs: v.meta.threadTs }),
-          h`<p class="meta">Posted as an <strong>internal</strong> comment on the ticket — edit first if needed:</p><textarea name="text" rows="12" required>${v.draft.slice(0, 20_000)}</textarea>`,
-          'Send to YouTrack',
-        ),
-      };
-    case 'reportExpired':
-      return { title: `📝 Report to ${v.ticket}`, html: h`<p>⌛ This draft has expired.</p>` };
+      return { title: v.id, html: v.url ? h`<p>Could not load <a href="${v.url}" target="_blank" rel="noopener noreferrer">${v.id}</a>.</p>` : h`<p>Could not load ${v.id}.</p>` };
   }
 }
 

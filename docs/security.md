@@ -142,7 +142,7 @@ A rule `nodes:bluefin open …` lets people of Bluefin's other nodes talk to thi
 | Conversations that people of other nodes hold with this node's agents, one folder per asking node (its name and key) and project | `<data dir>/node-chat/served/` | until you delete them (no policy yet) |
 | This node's copies of its people's conversations in other nodes' projects | `<data dir>/node-chat/copies/` | until you delete them; read again from the other node, while it still opens the project |
 | Chat event metadata | `events/` | only with `AVEN_EVENT_LOG=1` (raw bodies only with `=full`); until you delete them |
-| Queued turns (each with its speaker's user id), report drafts, agent-messaging journals | `queue.jsonl`, `drafts/<slug>/`, `shadow/` | until the turn runs / you delete them |
+| Queued turns (each with its speaker's user id), agent-messaging journals | `queue.jsonl`, `shadow/` | until the turn runs / you delete them |
 | Session transcripts | inside the sandbox (`/root/.claude/projects/`) | until the container is recreated |
 | Project memory | `memory/<slug>/` (a git repository) | until you delete it |
 | Company brain | `brain/<slug>/` — an index and a lint report derived from project memory (no record text), the nightly tidy's counts, a use log (record names per turn, no text) and an answer log: for turns about an investigation, the question as the sandbox received it and the answer as posted, with the asker's user id (never for a direct message). Answers are not scrubbed, so the log can hold what an answer held | until you delete it; the index and lint are rebuilt at the next turn, the logs are not |
