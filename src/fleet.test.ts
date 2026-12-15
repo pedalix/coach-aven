@@ -8,7 +8,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 import {
-  CALL_MS, FLEET_PATH, GREP_MS, MAX_TEXT, RELEASE_PATH, fleetHttp, fleetTools, handleFleetHttp, releaseTools, shipRuns, shown,
+  CALL_MS, FLEET_PATH, GREP_MS, MAX_TEXT, RELEASE_PATH, elapsed, fleetHttp, fleetTools, handleFleetHttp, releaseTools, runningHead, shipRuns, shown,
   type FleetDeps, type Ran, type ShipRuns, type ShipState,
 } from './fleet.js';
 import type { HostToolDef, ToolResult } from './hosttools.js';
@@ -53,6 +53,7 @@ function stub(answer: (line: string) => Ran = () => ran('ok')) {
       return answer(line);
     },
     ships,
+    now: () => new Date('2026-11-02T10:01:14Z'),
     namesList: '/private/names.txt',
     log: (l) => logged.push(l),
   };
@@ -261,12 +262,35 @@ test('progress: nothing yet, a running ship, an ended one with its status, one t
   const tools = fleetTools(s.d);
   assert.equal((await call(tools, 'progress')).text, 'no ship was started through these tools in this checkout');
   const run = { args: ['home', 'prod'], startedAt: '2026-11-02T10:00:00.000Z', pid: 1 };
-  s.box.state = { state: 'running', run, lines: '\x1b[1;36m▶ home (stage 1) → sha-1\x1b[0m\n' };
-  assert.equal((await call(tools, 'progress')).text, 'running since 2026-11-02T10:00:00.000Z: `ship home prod`\n▶ home (stage 1) → sha-1');
+  s.box.state = { state: 'running', run, lines: '\x1b[1;36m▶ home (stage 1) → sha-1\x1b[0m\n bot-1 Recreated\n' };
+  assert.equal(
+    (await call(tools, 'progress')).text,
+    'running since 2026-11-02T10:00:00.000Z, for 1 min 14 s so far: `ship home prod`\n' +
+      'The ship has NOT ended. Its end is only `ended` with an exit status: ask `progress` again, however long it takes ' +
+      '(one installation can take more than a minute between `Recreated` and `Started`). Until then the `status` and ' +
+      '`logs` of the installation it is on (its last line below) prove nothing: do not call it stuck or failed.\n' +
+      '▶ home (stage 1) → sha-1\n bot-1 Recreated',
+  );
   s.box.state = { state: 'ended', run, exit: 0, lines: '✓ home runs sha-1\n✓ prod runs v0.49.0\n' };
   assert.equal((await call(tools, 'progress')).text, 'ended with exit status 0 (started 2026-11-02T10:00:00.000Z): `ship home prod`\n✓ home runs sha-1\n✓ prod runs v0.49.0');
   s.box.state = { state: 'ended', run, lines: '' };
   assert.match((await call(tools, 'progress')).text, /^ended without an exit status \(started 2026-11-02T10:00:00\.000Z; its process is gone: the machine or the ship was stopped\): `ship home prod`\n\(no lines yet\)$/);
+});
+
+test('a running ship says how long it has run, and that its end is still to come', () => {
+  assert.deepEqual([0, 999, 52_000, 74_000, 252_000, 3_780_000, -5_000].map(elapsed), ['0 s', '0 s', '52 s', '1 min 14 s', '4 min 12 s', '1 h 3 min', '0 s']);
+  const run = { args: ['home'], startedAt: '2026-11-02T10:00:00.000Z', pid: 1 };
+  const head = runningHead(run, new Date('2026-11-02T10:00:52Z'));
+  assert.match(head, /^running since 2026-11-02T10:00:00\.000Z, for 52 s so far: `ship home`\nThe ship has NOT ended\./);
+  assert.match(head, /ask `progress` again/);
+  assert.match(head, /`status` and `logs` of the installation it is on .* prove nothing/);
+  // A start time the clock cannot read: no duration rather than a wrong one.
+  assert.match(runningHead({ ...run, startedAt: 'soon' }, new Date()), /^running since soon: `ship home`\n/);
+});
+
+test('the description of `progress` tells the agent to wait for `ended`', () => {
+  const d = fleetTools(stub().d).find((t) => t.name === 'progress')?.description ?? '';
+  assert.match(d, /ask again until `ended` with an exit status, and judge nothing by the status or logs of the installation it is on/);
 });
 
 test('status and logs go through deploy.sh for the one installation', async () => {

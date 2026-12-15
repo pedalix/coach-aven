@@ -145,12 +145,19 @@ exit status SHALL be kept in the checkout, so that they outlive the call and the
 - **THEN** the ship goes on, and `progress` in a later turn says how it ended
 
 ### Requirement: Progress of the last ship
-`progress` SHALL answer for the ship these tools started last: that it is running, that it ended with its exit
-status, or that it ended without one, each time with the ship's lines; and that there is none when none was started.
+`progress` SHALL answer for the ship these tools started last: that it is running, has not ended yet and for how long,
+that it ended with its exit status, or that it ended without one, each time with the ship's lines; and that there is
+none when none was started.
 
 #### Scenario: Running
 - **WHEN** the ship is under way
-- **THEN** the answer says since when it runs, with which arguments, and carries the lines so far
+- **THEN** the answer says since when it runs, for how long so far, with which arguments, and carries the lines so far
+
+#### Scenario: A running ship says its end is still to come
+- **WHEN** the ship is under way, its last line `bot-1 Recreated` for more than a minute
+- **THEN** the answer says that the ship has not ended, that only `ended` with an exit status is its end so the agent
+  asks again, and that the `status` and `logs` of the installation it is on prove nothing meanwhile
+- **AND** the description of `progress` says the same in one sentence
 
 #### Scenario: A failed ship
 - **WHEN** the ship stopped at an installation and exited 1
