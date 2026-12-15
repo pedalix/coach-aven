@@ -15,7 +15,6 @@ export interface Ticket {
   projects: string[]; // the tracker's projects or boards the ticket is in
   tags: string[];
   createdAt: string; // ISO 8601 ("" if unknown)
-  updatedAt?: string; // ISO 8601, where the driver needs it
   reporter: string; // login or full name ("" if unknown)
   fields: TicketField[]; // fields that carry a value (Priority, State, Section, …)
   links: TicketLink[]; // linked issues, one entry per target ("duplicates GLACIER-30 …")

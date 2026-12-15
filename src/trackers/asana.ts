@@ -7,7 +7,7 @@ import type { Ticket, TicketComment, Tracker } from './tracker.js';
 
 const API = 'https://app.asana.com/api/1.0';
 const TASK_FIELDS =
-  'name,notes,completed,created_at,modified_at,permalink_url,created_by.name,assignee.name,tags.name,' +
+  'name,notes,completed,created_at,permalink_url,created_by.name,assignee.name,tags.name,' +
   'memberships.project.gid,memberships.project.name,memberships.section.name,custom_fields.name,custom_fields.display_value';
 
 export interface RawAsanaTask {
@@ -16,7 +16,6 @@ export interface RawAsanaTask {
   notes?: string;
   completed?: boolean;
   created_at?: string;
-  modified_at?: string;
   permalink_url?: string;
   created_by?: { name?: string } | null;
   assignee?: { name?: string } | null;
@@ -26,11 +25,16 @@ export interface RawAsanaTask {
 }
 interface RawStory {
   type?: string;
-  resource_subtype?: string;
-  tag?: { gid?: string } | null;
   text?: string;
   created_at?: string;
   created_by?: { name?: string } | null;
+}
+// One entry of Asana's event stream of the tag: a task added to it or removed from it.
+interface RawTagEvent {
+  action?: string;
+  created_at?: string;
+  resource?: { gid?: string; resource_type?: string } | null;
+  parent?: { gid?: string } | null;
 }
 interface RawAttachment {
   gid?: string;
@@ -51,7 +55,6 @@ export const mapTask = (r: RawAsanaTask): Ticket => ({
   projects: (r.memberships ?? []).map((m) => m.project?.gid ?? '').filter(Boolean),
   tags: (r.tags ?? []).map((t) => t.name ?? '').filter(Boolean),
   createdAt: r.created_at ?? '',
-  updatedAt: r.modified_at ?? '',
   reporter: r.created_by?.name ?? '',
   fields: [
     { name: 'Assignee', value: r.assignee?.name ?? '' },
@@ -80,6 +83,9 @@ export function asanaTracker(asana: NonNullable<Config['asana']>): Tracker {
     }
     return rows;
   };
+  // The position in the tag's event stream, and what the stream said so far: each event comes only once.
+  let tagSync = '';
+  const tagSetAt = new Map<string, string>();
   return {
     name: 'asana',
     title: 'Asana',
@@ -95,23 +101,32 @@ export function asanaTracker(asana: NonNullable<Config['asana']>): Tracker {
       );
       return tasks.filter((t) => !t.completed).map(mapTask);
     },
-    // Only a task's own history says when a tag was set. Setting one counts as a change of the task, so the history of
-    // a task that did not change since then is not read.
-    async taggedSince(tickets, since) {
-      const out = new Map<string, string>();
-      for (const t of tickets) {
-        if (!(Date.parse(t.updatedAt ?? '') > since.getTime())) continue;
-        const stories = await list<RawStory>(
-          `/tasks/${encodeURIComponent(t.id)}/stories?opt_fields=resource_subtype,created_at,tag.gid`,
+    // From the tag's event stream, not from a task's history: a tag taken off and set again restores the old "added to
+    // tag" story with its old time, while the stream reports both steps. The stream starts where the bot first asks
+    // (Asana answers 412 with a position), so a tag set again while the bot was down goes unnoticed.
+    async taggedSince(_tickets, since) {
+      for (let page = 0; page < 10; page++) {
+        const res = await fetch(
+          `${API}/events?resource=${encodeURIComponent(asana.tag)}${tagSync ? `&sync=${encodeURIComponent(tagSync)}` : ''}` +
+            `&opt_fields=action,created_at,resource.gid,resource.resource_type,parent.gid`,
+          { headers: { Authorization: `Bearer ${asana.token}`, Accept: 'application/json' } },
         );
-        const last = stories
-          .filter((s) => s.resource_subtype === 'added_to_tag' && s.tag?.gid === asana.tag)
-          .map((s) => s.created_at ?? '')
-          .sort()
-          .at(-1);
-        if (last && Date.parse(last) > since.getTime()) out.set(t.id, last);
+        const body = (await res.json().catch(() => ({}))) as { data?: RawTagEvent[]; sync?: string; has_more?: boolean };
+        if (res.status === 412) {
+          tagSync = body.sync ?? '';
+          break;
+        }
+        if (!res.ok) throw new Error(`Asana /events → ${res.status}`);
+        for (const e of body.data ?? []) {
+          const gid = e.resource?.gid;
+          if (e.action !== 'added' || e.resource?.resource_type !== 'task' || e.parent?.gid !== asana.tag || !gid || !e.created_at) continue;
+          if (e.created_at > (tagSetAt.get(gid) ?? '')) tagSetAt.set(gid, e.created_at);
+        }
+        tagSync = body.sync ?? tagSync;
+        if (!body.has_more) break;
       }
-      return out;
+      for (const [gid, at] of tagSetAt) if (!(Date.parse(at) > since.getTime())) tagSetAt.delete(gid);
+      return new Map(tagSetAt);
     },
     async ticket(id) {
       try {

@@ -64,22 +64,37 @@ test('flagged: a refused token is an error, not an empty list', async () => {
   await assert.rejects(tracker.flagged(), /Asana \/tasks → 401/);
 });
 
-test('taggedSince: the last time our tag was set, read only for tasks that changed', async () => {
-  const story = (subtype: string, at: string, tag = '1200000000000099'): object => ({ resource_subtype: subtype, created_at: at, tag: { gid: tag } });
-  const asked = fakeAsana([
-    ['/tasks/1/stories', { data: [
-      story('added_to_tag', '2026-07-03T08:00:00.000Z'),
-      story('removed_from_tag', '2026-07-03T09:00:00.000Z'),
-      story('added_to_tag', '2026-07-03T09:00:05.000Z'),
-      story('added_to_tag', '2026-07-03T11:00:00.000Z', '1200000000000098'), // another tag
+test('taggedSince: the tag set again, from the tag\'s event stream; remembered between polls', async () => {
+  const asked: string[] = [];
+  const answers: [number, unknown][] = [
+    [412, { sync: 's1', errors: [{ message: 'Sync token invalid or too old' }] }], // the first question only gets a position
+    [200, { sync: 's2', has_more: true, data: [
+      { action: 'removed', created_at: '2026-07-03T09:00:00.000Z', resource: { gid: '1', resource_type: 'task' }, parent: { gid: '1200000000000099' } },
+      { action: 'added', created_at: '2026-07-03T09:00:01.000Z', resource: { gid: '1', resource_type: 'task' }, parent: { gid: '1200000000000099' } },
     ] }],
-    ['/tasks/2/stories', { data: [story('added_to_tag', '2026-07-01T08:00:00.000Z')] }], // changed since, the tag is old
-  ]);
-  const changed = { modified_at: '2026-07-03T12:00:00.000Z' };
-  const tasks = [raw('1', changed), raw('2', changed), raw('3', { modified_at: '2026-07-01T12:00:00.000Z' })].map(mapTask);
-  const at = await tracker.taggedSince(tasks, new Date('2026-07-02T12:00:00Z'));
-  assert.deepEqual([...at], [['1', '2026-07-03T09:00:05.000Z']]);
-  assert.equal(asked.length, 2); // nothing was asked about task 3
+    [200, { sync: 's3', has_more: false, data: [
+      { action: 'added', created_at: '2026-07-03T09:00:02.000Z', resource: { gid: '7', resource_type: 'story' }, parent: { gid: '1' } }, // a story, not the tag
+      { action: 'added', created_at: '2026-07-03T09:05:00.000Z', resource: { gid: '2', resource_type: 'task' }, parent: { gid: '1200000000000099' } },
+    ] }],
+    [200, { sync: 's4', has_more: false, data: [] }],
+  ];
+  globalThis.fetch = (async (url: string) => {
+    asked.push(String(url));
+    const [status, body] = answers.shift()!;
+    return Response.json(body, { status });
+  }) as typeof fetch;
+  const since = new Date('2026-07-02T12:00:00Z');
+  assert.deepEqual([...(await tracker.taggedSince([], since))], []);
+  assert.deepEqual([...(await tracker.taggedSince([], since))], [['1', '2026-07-03T09:00:01.000Z'], ['2', '2026-07-03T09:05:00.000Z']]);
+  // The stream has nothing new, and what it said before still counts until it is older than `since`.
+  assert.deepEqual([...(await tracker.taggedSince([], since))].length, 2);
+  assert.deepEqual(asked.map((u) => new URL(u).searchParams.get('sync')), [null, 's1', 's2', 's3']);
+  assert.ok(asked.every((u) => u.includes('resource=1200000000000099')));
+});
+
+test('taggedSince: a refused token is an error, not "nobody set the tag"', async () => {
+  globalThis.fetch = (async () => new Response('', { status: 401 })) as typeof fetch;
+  await assert.rejects(asanaTracker({ token: 'tok', tag: '1200000000000099', ping: [] }).taggedSince([], new Date()), /Asana \/events → 401/);
 });
 
 test('owns: the boards a project names', () => {
