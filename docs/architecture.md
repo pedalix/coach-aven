@@ -256,7 +256,7 @@ Where each operation can be asked today:
 | Create, join, admit, remove, leave, name a provider | `aven org …` | — | create, join, admit a node, remove one | — | — |
 | Sign in, sign out | `aven login`, `aven logout` | `login`, `logout` | as typed, and from the sidebar | — | — |
 | `allow`, `revoke`, `rules` | through the running bot | yes | as typed; the rules also on the page *Node* | — | — |
-| Plug, unplug, undo, add a project | through the running bot | yes, or a proposal with Apply | as typed, and the card | yes | proposes, never applies |
+| Plug, unplug, undo, add a project | through the running bot | yes, or refused | as typed; a proposal's card on the page *Node* | yes | proposes for its own project, beyond it by a rule; never applies |
 | What a node opens | — | — | the other nodes' projects | yes | `agents` |
 
 The rules and the changes of the configuration are one function behind every way in. So is the node's picture

@@ -254,6 +254,8 @@ export interface ChangeProposal {
   at: string; // ISO, when it was proposed: it expires seven days later (proposalExpired)
   /** The card that offers Apply and Dismiss, once posted: a driver's message reference, the chain included for Teams. */
   card?: { conv: string; id: string; thread?: string; marked?: true };
+  /** The same card in the direct conversations of the node's operators (the inbox): each is marked when the proposal is decided. */
+  copies?: { conv: string; id: string }[];
   state: ProposalState;
 }
 /** Pending until a person decides it; `expired` once an Apply came too late and marked the card. */
@@ -461,8 +463,13 @@ export class Store {
   getProposal(id: string): ChangeProposal | undefined {
     return this.data.changeProposals?.[id];
   }
+
+  /** Every proposal kept, the oldest first: what waits for a decision is read from them (changecommands.ts `waiting`). */
+  listProposals(): ChangeProposal[] {
+    return Object.values(this.data.changeProposals ?? {}).sort((a, b) => a.at.localeCompare(b.at));
+  }
   /** The card once posted, and the state once decided; a key set to undefined is deleted. What it asks never changes. */
-  patchProposal(id: string, patch: Partial<Pick<ChangeProposal, 'card' | 'state'>>): ChangeProposal | undefined {
+  patchProposal(id: string, patch: Partial<Pick<ChangeProposal, 'card' | 'copies' | 'state'>>): ChangeProposal | undefined {
     const cur = this.data.changeProposals?.[id];
     if (!cur) return undefined;
     const next = Store.patched<ChangeProposal>(cur, patch);

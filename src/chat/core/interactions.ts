@@ -34,7 +34,7 @@ import type { ActorGate } from './gates.js';
 import type { Messaging } from '../../messaging/service.js';
 import type { OrgChat } from '../../org/chat.js';
 import type { HomeView, MessageView, PrivateView } from '../views.js';
-import { applyProposal, CHANGES_OFF, dismissProposal, type ChangesChat, type Decided } from './changecommands.js';
+import { applyProposal, CHANGES_OFF, dismissProposal, showDecision, type ChangesChat, type Decided } from './changecommands.js';
 
 export interface InteractionDeps {
   cfg: Config;
@@ -181,8 +181,8 @@ export function createInteractions(deps: InteractionDeps): Interactions {
             const who = { user, ...(a.actor.tenant ? { tenant: a.actor.tenant } : {}), ...(homeTeamId ? { home: homeTeamId } : {}) };
             return applied ? applyProposal(a.value, who, changes) : dismissProposal(a.value, who, changes);
           })();
-      const at = r.at ?? a.msg;
-      if (r.card && at) await d.update(at, r.card).catch((e) => log.error(`proposal ${a.value}: card update: ${e instanceof Error ? e.message : String(e)}`));
+      // Every card of the proposal: its own, and the operators' copies (the inbox), on the surface they were posted on.
+      await showDecision(r, changes ?? {}, a.msg, (ref, view) => d.update(ref, view));
       if (r.reply) await d.reply(a, { kind: 'text', text: r.reply }, { replace: false }).catch(() => {});
     };
 

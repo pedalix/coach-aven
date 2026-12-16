@@ -5,10 +5,21 @@
 // with CONFIG_WRITES in force: the composition root builds `ChangesChat` then, and nothing else.
 //
 // TYPED (D8). The project is the one the text names, or the conversation's; an add names its own. For this node the
-// change is made at once — the one function, `change(asks, 'chat')` — when the node's authority lets the typist make
-// every ask it needs, and is a proposal otherwise. For another node's project (`project:<node>/<slug>`) it is the
-// typist's own ask to that node (`RemoteChanges`), whose answer, a refusal included, is the typist's, and never a
-// proposal (D10). With nothing to carry it there the answer is `not reachable yet`, and nothing is asked.
+// change is the typist's own ask to the one function, `change(asks, 'chat')`: made at once when the node's authority
+// lets the typist make every ask it needs, refused otherwise, with the ask's record line and who can make it
+// (OpenSpec `proposal-inbox`: a typed change is never a proposal). For another node's project
+// (`project:<node>/<slug>`) it is the typist's own ask to that node (`RemoteChanges`), whose answer, a refusal
+// included, is the typist's (D10). With nothing to carry it there the answer is `not reachable yet`, and nothing is asked.
+//
+// WHO PROPOSES (`proposal-inbox`). Only a project's agent, with `propose_change`: always a change of its own project
+// (its tools plugged, taken out, a change undone, a new tool defined with its plug), and anything beyond it — another
+// project, a project to add, a member node's project — only where a rule lets the project's sessions change that
+// thing (`allow project:ops change node`), asked for a session nobody owns: that an operator opened the session
+// opens nothing here.
+//
+// THE INBOX (`proposal-inbox`). A proposal's card is shown in its conversation and, the same card, in the direct
+// conversation of each of the node's operators on that surface (`copies`), the asker left out; `waiting` lists what
+// one person could decide, for a surface with a page (the web chat's *Node*). A decision marks every card.
 //
 // A PROPOSAL (D8, D19) is kept in state.json as its asks, verbatim, so what it holds is judged BEFORE it is kept: a
 // definition carrying a token leaves no trace in any file. For the conversation's own project the change is judged as
@@ -48,12 +59,11 @@ export const isChangeVerb = (verb: string | undefined): boolean => verb !== unde
 /** What a press of Apply or Dismiss answers where the installation does not let the bot write its configuration. */
 export const CHANGES_OFF = 'Changes of the configuration are off on this installation: nothing was changed.';
 /**
- * What the typist reads once the proposal's card is in the conversation. A typed change is a proposal only when the
- * node's authority does not let the typist make it, so the sentence says that first: why a card came instead of the
- * change, and who presses it.
+ * What a typist the rules refuse reads after the refusal's own sentence (changeconfig.ts `NOT_YOURS`, which says
+ * that they are no operator and no rule lets them): who can make the change, and the other way to ask for it.
  */
-export const PROPOSED =
-  "Proposed, not made: you are not one of this node's operators, and no rule lets you make this change. The card waits in this conversation until one of them, or somebody a rule lets, presses Apply.";
+export const TYPED_REFUSED =
+  "One of them can make it, or write the rule that lets you. A project's agent can propose a change of its own project: ask it in the project's conversation, and the proposal goes to the node's operators.";
 /** What a presser the rules refuse reads after the refusal: the proposal is not lost, and who can apply it. */
 export const CARD_STAYS = 'The card stays: one of them can press Apply.';
 /** What the agent reads once its proposal's card is in the conversation (D9). */
@@ -64,13 +74,31 @@ export interface ChangesChat {
   node: string;
   /** This surface's own name, as the rules name its people (`slack:U0SAM`). */
   surface: ChatDriverName;
+  /**
+   * The installation's default surface: the one a conversation key that names none is on. A proposal is decided on
+   * another surface than its own from the web chat's page *Node*, so its asker is named by the key's surface, never
+   * by the decider's. Absent: this surface (one chat).
+   */
+  defaultSurface?: ChatDriverName;
   /** The check without a record line (who may make every ask at once, who could apply), and the node's operators. */
-  authority: Pick<Authority, 'check' | 'facts'>;
+  authority: Pick<Authority, 'check' | 'facts' | 'projectMay'>;
   /** The one way in (changeconfig.ts `createChange`): it checks, judges, writes and records. */
   change: Change;
   /** The configuration and its history in force: a proposal of the conversation's own project is judged on them. */
   config: Pick<ConfigStore, 'read'>;
-  proposals: Pick<Store, 'addProposal' | 'getProposal' | 'patchProposal'>;
+  proposals: Pick<Store, 'addProposal' | 'getProposal' | 'patchProposal' | 'listProposals'>;
+  /**
+   * The inbox (`proposal-inbox`): where a proposal reaches the node's operators besides its own conversation, and how
+   * a card is rewritten wherever it was posted. Absent: the card waits in its conversation alone.
+   */
+  inbox?: {
+    /** The node's operators on the surface of a conversation, as that surface's user ids; none in a workspace that is not the node's home. */
+    operators(conversationKey: string): readonly string[];
+    /** Shows a card in a person's direct conversation with the bot, on the conversation's surface; undefined: it has none. */
+    direct(conversationKey: string, user: string, view: MessageView): Promise<MsgRef | undefined>;
+    /** Rewrites a card where it was posted, on the surface of the proposal's conversation. */
+    show(conversationKey: string, ref: MsgRef, view: MessageView): Promise<void>;
+  };
   /** The slugs state.json has a sandbox for: the undo of an add is judged knowing them. */
   sandboxes: () => readonly string[];
   /** Whether a tool's secret has a value on this machine, for the card. A yes or a no, never the value. */
@@ -104,9 +132,23 @@ const now = (deps: Pick<ChangesChat, 'clock'>): number => (deps.clock ?? Date.no
 const idOf = (deps: Pick<ChangesChat, 'newId'>): string => (deps.newId ?? randomUUID)();
 
 /** A user of a conversation key as the rules name a chat person: the key's surface, else this one (turn.ts `personOfKey`). */
-function personAt(key: string, user: string, surface: ChatDriverName): string {
+function personAt(key: string, user: string, deps: Pick<ChangesChat, 'surface' | 'defaultSurface'>): string {
   const { surface: s, tenantId } = splitTeam(key); // the key's tenant is already none at home
-  return `${s ?? surface}:${tenantId ? `${tenantId}/` : ''}${user}`;
+  return `${s ?? deps.defaultSurface ?? deps.surface}:${tenantId ? `${tenantId}/` : ''}${user}`;
+}
+
+/** The surface a proposal's conversation is on. */
+const surfaceOf = (p: Pick<ChangeProposal, 'conversation'>, deps: Pick<ChangesChat, 'surface' | 'defaultSurface'>): string => splitTeam(p.conversation).surface ?? deps.defaultSurface ?? deps.surface;
+
+/**
+ * Who decided, as a decided card says it. On the proposal's own surface the presser's id, which the card shows as
+ * that surface shows a person. Pressed on another surface (the page *Node*) the id names nobody there: it is said in
+ * words, before what the change answered.
+ */
+function decidedBy(p: ChangeProposal, presser: Who, deps: ChangesChat, note?: string): { by?: string; note?: string } {
+  if (surfaceOf(p, deps) === deps.surface) return { by: presser.user, ...(note ? { note } : {}) };
+  const said = `by ${presser.user} in the ${deps.surface} chat`;
+  return { note: note ? `${said}. ${note}` : said };
 }
 
 /** The kernel's ask of a config ask, as the check reads it (changeconfig.ts does the same). */
@@ -249,7 +291,30 @@ async function propose(d: Draft, deps: ChangesChat, post: Post): Promise<{ ok: t
     return no('the proposal could not be shown in this conversation, so nothing was proposed');
   }
   deps.proposals.patchProposal(p.id, { card: { conv: ref.conv, id: ref.id, ...(ref.thread ? { thread: ref.thread } : {}), ...(ref.marked ? { marked: true as const } : {}) } });
+  const copies = await delivered(p, deps);
+  if (copies.length) deps.proposals.patchProposal(p.id, { copies });
   return { ok: true, id: p.id };
+}
+
+/**
+ * The inbox's half of a proposal: the same card in the direct conversation of each of the node's operators on the
+ * conversation's surface, the asker left out (their card is in the conversation). One that cannot be reached is
+ * skipped: the card in the conversation and the page that lists what waits still hold the proposal.
+ */
+async function delivered(p: ChangeProposal, deps: ChangesChat): Promise<{ conv: string; id: string }[]> {
+  const inbox = deps.inbox;
+  if (!inbox) return [];
+  const out: { conv: string; id: string }[] = [];
+  for (const user of new Set(inbox.operators(p.conversation))) {
+    if (user === p.asker) continue;
+    try {
+      const ref = await inbox.direct(p.conversation, user, cardView(p, deps, 'pending'));
+      if (ref) out.push({ conv: ref.conv, id: ref.id });
+    } catch (e) {
+      log.warn(`proposal ${p.id}: not shown to an operator: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return out;
 }
 
 // ── typed: `/aven plug|unplug|undo|add …` ────────────────────────────────────────────────────────────────────────
@@ -258,12 +323,12 @@ async function propose(d: Draft, deps: ChangesChat, post: Post): Promise<{ ok: t
 export interface ChangeCaller extends Who {
   /** The conversation's project on this node, when it has one: the project of a change that names none. */
   project?: string;
-  /** The conversation key a proposal waits in (its tenant and surface included). */
+  /** The conversation key the ask is made in (its tenant and surface included). */
   conversation: string;
 }
 
-/** A typed change (see the head of this file): the typist's answer. A proposal's card is shown through `post`. */
-export async function chatChange(text: string, caller: ChangeCaller, deps: ChangesChat, post: Post): Promise<string> {
+/** A typed change (see the head of this file): the typist's answer, a change made or a refusal. */
+export async function chatChange(text: string, caller: ChangeCaller, deps: ChangesChat): Promise<string> {
   const c = parseChange(text);
   if ('error' in c) return c.error;
   const project: Thing | undefined = c.project ?? (caller.project !== undefined ? { kind: 'project', name: caller.project } : undefined);
@@ -279,13 +344,10 @@ export async function chatChange(text: string, caller: ChangeCaller, deps: Chang
   const read = deps.config.read();
   if (!read.ok) return read.why;
   const asks = asksFor({ edit: c.edit, project: here }, who, read.history, deps.newId);
-  if (asks.every((a) => deps.authority.check(kernelAsk(a), 'chat').ok)) {
-    const r = await deps.change(asks, 'chat');
-    return r.ok ? r.text : r.why;
-  }
-  const own = !('add' in c.edit) && here.name === caller.project;
-  const made = await propose({ asks, project: here.name, own, conversation: caller.conversation, asker: caller.user }, deps, post);
-  return made.ok ? PROPOSED : made.why;
+  // The typist's own ask, made or refused: a refusal by the rules has its record line, and says who can make the change.
+  const r = await deps.change(asks, 'chat');
+  if (r.ok) return r.text;
+  return r.why.startsWith(NOT_YOURS) ? `${r.why}. ${TYPED_REFUSED}` : r.why;
 }
 
 // ── a card's Apply and Dismiss ───────────────────────────────────────────────────────────────────────────────────
@@ -295,6 +357,40 @@ export interface Decided {
   reply?: string;
   card?: MessageView;
   at?: MsgRef;
+  /** The card's copies in the operators' direct conversations (the inbox), marked as the card is. */
+  copies?: MsgRef[];
+  /** The proposal's conversation: the surface its cards are on. */
+  conversation?: string;
+}
+
+/** Where a decided proposal's cards are: its own, its copies, and the conversation whose surface they are on. */
+const cardsOf = (p: ChangeProposal): Pick<Decided, 'at' | 'copies' | 'conversation'> => ({
+  ...(p.card ? { at: p.card } : {}),
+  ...(p.copies?.length ? { copies: p.copies } : {}),
+  conversation: p.conversation,
+});
+
+/**
+ * Marks every card of a decided proposal: its own where it was posted (else the message pressed, on the presser's
+ * surface), and each operator's copy. With the inbox the cards are rewritten on the surface of the proposal's
+ * conversation, which a press on another surface's page does not have; without, through `update`, the presser's.
+ */
+export async function showDecision(r: Decided, deps: Pick<ChangesChat, 'inbox'>, pressed: MsgRef | undefined, update: (ref: MsgRef, view: MessageView) => Promise<void>): Promise<void> {
+  const card = r.card;
+  if (!card) return;
+  // A card that cannot be rewritten (a surface that no longer runs, a workspace gone) is logged: the decision stands
+  // and the presser still reads their answer. `async`, so a driver that throws at once is caught like one that rejects.
+  const tried = async (what: () => Promise<void>): Promise<void> => {
+    try {
+      await what();
+    } catch (e) {
+      log.error(`proposal card update: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  const there = (ref: MsgRef) => (): Promise<void> => (deps.inbox && r.conversation !== undefined ? deps.inbox.show(r.conversation, ref, card) : update(ref, card));
+  if (r.at) await tried(there(r.at));
+  else if (pressed) await tried(() => update(pressed, card));
+  for (const c of r.copies ?? []) await tried(there(c));
 }
 
 /** Proposals whose Apply is running: a second press meanwhile does not make the change twice. */
@@ -307,7 +403,7 @@ function undecidable(p: ChangeProposal | undefined, deps: ChangesChat): Decided 
   if (p.state !== 'pending') return { reply: `This proposal was ${p.state === 'applied' ? 'already applied' : p.state}: nothing was changed.` };
   if (!proposalExpired(p, now(deps))) return undefined;
   deps.proposals.patchProposal(p.id, { state: 'expired' });
-  return { reply: 'This proposal has expired: a proposal waits seven days. Nothing was changed; ask again if it is still wanted.', card: cardView(p, deps, 'expired'), ...(p.card ? { at: p.card } : {}) };
+  return { reply: 'This proposal has expired: a proposal waits seven days. Nothing was changed; ask again if it is still wanted.', card: cardView(p, deps, 'expired'), ...cardsOf(p) };
 }
 
 /** Apply (D8, D19): the presser's own asks, the asker as their speaker (see the head of this file). */
@@ -316,7 +412,7 @@ export async function applyProposal(id: string, presser: Who, deps: ChangesChat)
   const stop = undecidable(p, deps);
   if (stop || !p) return stop!;
   const person = personOf(deps.surface, presser.tenant, presser.user, presser.home);
-  const speaker = p.asker ? personAt(p.conversation, p.asker, deps.surface) : undefined;
+  const speaker = p.asker ? personAt(p.conversation, p.asker, deps) : undefined;
   const asks: ConfigAsk[] = p.asks.map((a) => ({ id: idOf(deps), from: deps.node, person, ...(speaker ? { speaker } : {}), conversation: p.conversation, on: a.on, edit: a.edit }));
   const far = p.node !== undefined && p.node !== deps.node ? p.node : undefined;
   applying.add(p.id);
@@ -339,7 +435,8 @@ export async function applyProposal(id: string, presser: Who, deps: ChangesChat)
   // did not fit, and another node's answer, are said as they came.
   if (!out.ok) return { reply: far === undefined && out.why.startsWith(NOT_YOURS) ? `${out.why}. ${CARD_STAYS}` : out.why };
   deps.proposals.patchProposal(p.id, { state: 'applied' });
-  return { card: cardView(p, deps, 'applied', presser.user, out.text), ...(p.card ? { at: p.card } : {}) };
+  const who = decidedBy(p, presser, deps, out.text);
+  return { card: cardView(p, deps, 'applied', who.by, who.note), ...cardsOf(p) };
 }
 
 /** Dismiss (D8): the asker's, or a presser's who could apply it; for another node's proposal, the asker's or an operator's of this node. */
@@ -349,13 +446,35 @@ export function dismissProposal(id: string, presser: Who, deps: ChangesChat): De
   if (stop || !p) return stop!;
   const person = personOf(deps.surface, presser.tenant, presser.user, presser.home);
   const far = p.node !== undefined && p.node !== deps.node;
-  const asked = p.asker !== undefined && personAt(p.conversation, p.asker, deps.surface) === person;
-  const couldApply = (): boolean => p.asks.every((a) => deps.authority.check(kernelAsk({ id: idOf(deps), from: deps.node, person, conversation: p.conversation, on: a.on, edit: a.edit }), 'chat').ok);
-  if (!asked && !(far ? deps.authority.facts(now(deps)).operator(person) : couldApply())) {
+  const asked = p.asker !== undefined && personAt(p.conversation, p.asker, deps) === person;
+  if (!asked && !mayDecide(p, person, deps)) {
     return { reply: far ? "Only the asker, or one of this node's operators, may dismiss a proposal another node decides: it is still waiting." : 'Only the asker, or somebody who could apply it, may dismiss this proposal: it is still waiting.' };
   }
   deps.proposals.patchProposal(p.id, { state: 'dismissed' });
-  return { card: cardView(p, deps, 'dismissed', presser.user), ...(p.card ? { at: p.card } : {}) };
+  const who = decidedBy(p, presser, deps);
+  return { card: cardView(p, deps, 'dismissed', who.by, who.note), ...cardsOf(p) };
+}
+
+/**
+ * Whether a person could decide a proposal, with no record line: every ask of it is theirs to make by this node's
+ * rules; for a proposal another node decides, which this node cannot judge, one of this node's operators.
+ */
+function mayDecide(p: ChangeProposal, person: string, deps: ChangesChat): boolean {
+  if (p.node !== undefined && p.node !== deps.node) return deps.authority.facts(now(deps)).operator(person);
+  return p.asks.every((a) => deps.authority.check(kernelAsk({ id: idOf(deps), from: deps.node, person, conversation: p.conversation, on: a.on, edit: a.edit }), 'chat').ok);
+}
+
+/**
+ * The inbox as data (`proposal-inbox`): the proposals that wait and that this person could decide, the oldest first,
+ * each as its card shows it. Nobody is asked and nothing is recorded: a press is.
+ */
+export function waiting(who: Who, deps: ChangesChat): Extract<MessageView, { kind: 'proposal' }>[] {
+  const person = personOf(deps.surface, who.tenant, who.user, who.home);
+  const t = now(deps);
+  return deps.proposals
+    .listProposals()
+    .filter((p) => p.state === 'pending' && !proposalExpired(p, t) && mayDecide(p, person, deps))
+    .map((p) => ({ kind: 'proposal' as const, proposal: proposalCard(p, deps.node, deps.secretSet), state: 'pending' as const }));
 }
 
 // ── the agent's `propose_change` (D9, D18, D19) ──────────────────────────────────────────────────────────────────
@@ -408,6 +527,16 @@ export interface AgentProposalDeps {
 
 const refused = (text: string): ToolResult => ({ text, isError: true });
 
+/** A thing of this node as a refusal names it. */
+const thingSaid = (t: Thing, project: string): string =>
+  t.kind === 'node' ? `the node (for \`${project}\`: a project to add, a new tool of the node, or another project's last change undone)` : `\`${t.name}\``;
+
+/** What the agent reads when it proposes beyond its own project with no rule that lets its project. */
+export const beyondOwn = (slug: string, what: string, node: string): string =>
+  `not proposed: \`${slug}\`'s agent proposes changes of \`${slug}\` alone, and this one is a change of ${what}. ` +
+  `One of \`${node}\`'s operators can let this project propose more: \`allow project:${slug} change node\` covers every project of \`${node}\`, a project to add and its member nodes' projects; \`allow project:${slug} change project:<slug>\` the tools of one project. ` +
+  'Say so to the person who asked; nothing was put before anybody.';
+
 /**
  * `propose_change`'s seam (hosttools.ts `Propose`): always a proposal, never a change, even when the speaker could
  * make it. The asker is the turn's speaker, or nobody in a session nobody owns. For another project the answer is
@@ -431,6 +560,16 @@ export function agentProposals(deps: ChangesChat, session: AgentProposalDeps): P
     const read = own ? deps.config.read() : undefined;
     if (read && !read.ok) return refused(read.why);
     const asks = asksFor({ edit: c.edit, project }, { from: deps.node }, read?.ok ? read.history : [], deps.newId);
+    // Beyond its own project a project's agent proposes only what a rule lets its sessions change (`proposal-inbox`):
+    // for a member node's project, this node, whose operators answer for what leaves it in its people's names.
+    if (!own) {
+      // An undo of another project may be the undo of its add, a change of the node, which only that project's
+      // history says (changeconfig.ts routes it at Apply); nothing of it is read here (D19), so it needs the node.
+      const NODE: Thing = { kind: 'node', name: '' };
+      const beyond: Thing[] = far !== undefined || 'undo' in c.edit ? [NODE] : asks.map((a) => a.on);
+      const closed = beyond.find((t) => !deps.authority.projectMay(caller.slug, 'change', t));
+      if (closed) return refused(beyondOwn(caller.slug, far !== undefined ? `\`${far}\`'s \`${project.name}\`` : thingSaid(closed, project.name), deps.node));
+    }
     const asker = session.speaker(caller.conversationKey);
     const made = await propose(
       { asks, ...(far !== undefined ? { node: far } : {}), project: project.name, own, conversation: caller.conversationKey, ...(asker ? { asker } : {}) },

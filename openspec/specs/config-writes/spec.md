@@ -39,7 +39,7 @@ A change to a node's projects SHALL be one of four edits: `add` a project, plug 
 
 #### Scenario: A rule on a project is not enough
 - **WHEN** a rule lets Sam change `shop` on `server`, and nothing more, and he types `/aven add project:clientsite in context:bluefin repo:bluefin/clientsite` in `server`'s chat
-- **THEN** it becomes a proposal: an add is a change of the node, and a rule on a project covers that project and its sessions, not the node
+- **THEN** it is refused as a change of `node`, and nothing is proposed: an add is a change of the node, and a rule on a project covers that project and its sessions, not the node
 
 #### Scenario: Changing a context is not adding to it
 - **WHEN** Owen let Bluefin's operators change `context:bluefin` on `laptop`, and Mira asks from `server` to add `clientsite` there in `context:bluefin`
@@ -106,8 +106,8 @@ A tool the node does not have SHALL be defined by a `change` ask on the node, as
 A new tool's header values SHALL name credentials only as `${secret:NAME}`, which is that tool's own secret and no other tool's. The definition SHALL be refused when it names the bot's environment (`${NAME}`), holds a value detected as a secret, carries a gateway's `oauth` object, or has an address that is not `https` or points at the machine itself or a private network.
 
 #### Scenario: A token in the chat
-- **WHEN** Sam proposes a new tool whose `Authorization` header holds a literal bearer token
-- **THEN** the proposal is refused, the answer names the header, says to treat the token as exposed and to name it as `${secret:NAME}` set by `aven secret set`, and the token is in no file the bot writes
+- **WHEN** Mira, an operator, types a new tool whose `Authorization` header holds a literal bearer token
+- **THEN** the change is refused, the answer names the header, says to treat the token as exposed and to name it as `${secret:NAME}` set by `aven secret set`, and the token is in no file the bot writes
 
 #### Scenario: The bot's own settings
 - **WHEN** a new tool's header is `Bearer ${SLACK_BOT_TOKEN}`
@@ -190,7 +190,7 @@ For each change it makes, the bot SHALL append one line to `projects.history.jso
 
 #### Scenario: Asked as a change of the project
 - **WHEN** a rule lets Sam change `clientsite` on `vm`, and nothing more, the project's last line is its add, and Sam types `/aven undo` in the room `#clientsite`
-- **THEN** it becomes a proposal: the undo of an add is a change of the node, not of the project
+- **THEN** it is refused as a change of `node`, and nothing is proposed: the undo of an add is a change of the node, not of the project
 
 #### Scenario: Undo once the add is undone
 - **WHEN** the add of `clientsite` was undone on `vm`, and Owen runs `aven undo project:clientsite` again
@@ -227,25 +227,29 @@ A change SHALL be in force for every session that starts after it, as after `/av
 - **THEN** the bot creates no channel, sandbox or clone; the first message in its conversation opens a session, which builds the sandbox and the clone as for a project its operators added in the files
 
 ### Requirement: A change asked in the chat is made by somebody who may make it
-A change for this node typed in the chat by somebody whom `rules` let make it SHALL be made at once, and any other change for this node asked in the chat SHALL become a proposal; one typed for another node SHALL be the typist's own ask to that node. Apply SHALL be the presser's own asks to the node that decides, made only when that node's `rules` let the presser make every one of them then and they still fit; the record SHALL name the presser and the asker.
+A change for this node typed in the chat SHALL be the typist's own ask: made at once when `rules` let them make it, and otherwise refused, with one record line, saying who can make it; it SHALL NOT become a proposal. One typed for another node SHALL be the typist's own ask to that node. Apply SHALL be the presser's own asks to the node that decides, made only when that node's `rules` let the presser make every one of them then and they still fit; the record SHALL name the presser and the asker.
 
 #### Scenario: Asked by one, applied by another
-- **WHEN** Owen opened `notes` to Bluefin's nodes, Sam types `/aven plug tool:laptop/notes` in a thread of `shop`, and Mira, an operator of `server`, presses Apply
+- **WHEN** Owen opened `notes` to Bluefin's nodes, Sam asks the agent of `shop` for `laptop/notes` in a thread of `shop`, the agent proposes it, and Mira, an operator of `server`, presses Apply
 - **THEN** `notes` is plugged into `shop` and the record line names Mira as the person and Sam as the speaker
 
 #### Scenario: Applying one's own proposal
-- **WHEN** Sam presses Apply on his own proposal
+- **WHEN** Sam presses Apply on the proposal he asked the agent for
 - **THEN** Sam alone is told the change is not his to make, nothing is written, and the proposal keeps waiting
 
 #### Scenario: Typed for another node
 - **WHEN** Sam types `/aven plug tool:laptop/notes into project:vm/clientsite` in a thread of `shop` on `server`, and `vm`'s rules do not let him
 - **THEN** `vm` answers `not allowed`, Sam reads it, and no proposal is made
 
+#### Scenario: Typed by somebody the rules do not let
+- **WHEN** Sam, whom no rule lets change `shop`, types `/aven plug tool:tracker` in shop's channel
+- **THEN** he alone reads that the change is not his to make, that an operator can make it and that the agent can propose it; no card appears, and the record has one refused line
+
 ### Requirement: A proposal waits in its conversation
 A proposal SHALL be shown in its conversation with the node, the project, the edits, the asker and Apply and Dismiss, and SHALL survive a restart. The asker, or anybody who could apply it, SHALL be able to dismiss it; for a proposal another node decides, the asker or one of this node's operators. After seven days it SHALL expire. An expired, dismissed or applied proposal SHALL NOT apply.
 
 #### Scenario: After a restart
-- **WHEN** the bot restarts while Sam's proposal waits, and Mira then presses Apply
+- **WHEN** the bot restarts while the proposal Sam asked for waits, and Mira then presses Apply
 - **THEN** the change is made as if there had been no restart
 
 #### Scenario: Stale
@@ -275,7 +279,7 @@ For a project other than the session's own, on its node or another, the proposal
 - **THEN** Apply is refused, saying the slug `clientsite` is not available on `vm`, and nothing is written
 
 ### Requirement: The agent proposes and never applies
-With writes let, the bot SHALL give a session one tool to propose a change: to its own project, unless the call names another project of its node, a member node's project (`<node>/<slug>`) or a project to add. The proposal SHALL name the turn's speaker as the asker, or nobody in a session nobody owns, and SHALL wait for a person. The tool SHALL NOT be given where no person sees the conversation, and SHALL NOT apply anything.
+With writes let, the bot SHALL give a session one tool to propose a change. A change of the session's own project SHALL always be proposed. A change beyond it SHALL be proposed only where a rule lets that project's sessions change the thing, and otherwise refused with the rule that would. The proposal SHALL name the turn's speaker as the asker, or nobody in a session nobody owns. The tool SHALL NOT be given where no person sees the conversation, and SHALL NOT apply anything.
 
 #### Scenario: "Add it"
 - **WHEN** Sam asks the agent of `shop` to add `notes`, and the agent proposes plugging `laptop/notes`
@@ -286,8 +290,16 @@ With writes let, the bot SHALL give a session one tool to propose a change: to i
 - **THEN** it has no proposal tool
 
 #### Scenario: A project on another node
-- **WHEN** Owen, in a session of `caldora` on `laptop`, asks the agent to add `clientsite` on `vm` with server's monitoring plugged in, and the agent proposes it
+- **WHEN** Owen wrote `allow project:caldora change node` on `laptop`, and in a session of `caldora` asks the agent to add `clientsite` on `vm` with server's monitoring plugged in
 - **THEN** the card in Owen's thread shows `vm`, `clientsite` in Bluefin's context, its repository and `server/monitoring`, and nothing reaches `vm` until a person presses Apply
+
+#### Scenario: Beyond its project without a rule
+- **WHEN** no rule names `shop`'s sessions, and the agent of `shop`, in a thread Mira the operator opened, proposes to add a project `clientsite`
+- **THEN** the call is refused, naming `allow project:shop change node`; no card appears and nothing is kept
+
+#### Scenario: A project that manages the node
+- **WHEN** Mira wrote `allow project:ops change node` on `server`, and the agent of `ops` proposes to plug `tracker` into `shop`
+- **THEN** the card appears, showing `server`, `shop` and `plug tracker`, and `shop` is unchanged until a person presses Apply
 
 ### Requirement: A change from another node is decided where the project is
 A change asked from another node SHALL be decided by the node that has the project, or will have it for an `add`, with its `rules` and the same checks as a local change. The node asking SHALL be taken as the one its name was first proved as (`node`). A leave SHALL NOT undo the changes made from afar: they stay on the record, and `undo` or `unplug` is the remedy.
@@ -336,3 +348,21 @@ Wherever the bot shows a tool's definition, in a proposal or in the node's pictu
 #### Scenario: Today's installation
 - **WHEN** an installation that never let the bot write runs `export`
 - **THEN** the export does exactly what it does today
+
+### Requirement: A proposal reaches the node's operators
+A proposal's card SHALL also be shown to each operator the node names in the chat, in that operator's direct conversation with the bot on the surface the proposal was made on, the asker left out. A press there SHALL decide the proposal as a press in its conversation does, and a decision SHALL mark every card of the proposal. An operator that cannot be reached SHALL NOT stop the proposal.
+
+#### Scenario: Asked by a colleague
+- **WHEN** Mira is the operator of `server` named with `/aven operators`, and the agent of `shop` proposes `tracker` in Sam's thread
+- **THEN** the card is in Sam's thread and in Mira's direct messages from the bot, and Mira's Apply there marks both cards as applied by her
+
+#### Scenario: Asked by the operator
+- **WHEN** the agent proposes in a thread where Mira herself spoke the turn
+- **THEN** Mira gets no second card: hers is the one in the thread
+
+### Requirement: What waits for a person is one list
+The bot SHALL answer, for one person, the proposals that wait and that this person could decide: not expired, and every ask of each theirs to make by the node's rules, or for a proposal another node decides, the person one of this node's operators. Reading the list SHALL ask nobody and record nothing.
+
+#### Scenario: An operator and a colleague
+- **WHEN** two proposals wait on `server`, and Mira is its operator while no rule lets Sam change anything
+- **THEN** Mira's list has both, the older first, and Sam's has none

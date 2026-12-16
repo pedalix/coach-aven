@@ -31,7 +31,7 @@ import type { TurnEngine } from '../../turn.js';
 import type { ChatDriver } from '../driver.js';
 import type { ChatDriverName } from '../drivers.js';
 import type { MessageView } from '../views.js';
-import { PROPOSED, type ChangesChat } from './changecommands.js';
+import { TYPED_REFUSED, type ChangesChat } from './changecommands.js';
 import { createCommands } from './commands.js';
 import { testOrg } from '../../fixtures/org/orgs.js';
 import type { OrgChat } from '../../org/chat.js';
@@ -556,31 +556,22 @@ test('at once for an operator — Mira types `/aven plug tool:tracker` in shop\'
   assert.deepEqual(n.proposals(), []);
 });
 
-test('a proposal for Sam — the same words from Sam: a card in shop\'s channel naming him and shop\'s tools before and after; nothing is changed, asked or recorded', async () => {
+test('a refusal for Sam (proposal-inbox) — the same words from Sam: refused, saying who can make the change and that the agent proposes; no card, nothing changed, one refused record line', async () => {
   const n = writable();
   const before = readFileSync(n.path);
-  assert.equal(await n.type('U0SAM', 'plug tool:tracker'), PROPOSED);
+  assert.equal(await n.type('U0SAM', 'plug tool:tracker'), `not allowed: you are not one of this node's operators, and no rule lets you change \`project:shop\`. ${TYPED_REFUSED}`);
   assert.deepEqual(readFileSync(n.path), before);
-  assert.deepEqual([n.history(), n.records()], [[], []]);
-  const [p] = n.proposals();
-  assert.ok(p);
-  assert.deepEqual(
-    { ...p, id: '', at: '' },
-    { id: '', at: '', project: 'shop', conversation: 'cmd:U0SAM:shop', asks: [{ on: { kind: 'project', name: 'shop' }, edit: { plug: 'tracker' } }], shown: { before: ['monitoring', 'orders'], after: ['monitoring', 'orders', 'tracker'] }, asker: 'U0SAM', state: 'pending', card: { conv: 'C0SHOP', id: 'm1' } },
-  );
-  assert.deepEqual(n.posts, [{ conv: 'C0SHOP', view: { kind: 'proposal', proposal: { id: p.id, node: 'server', project: 'shop', edits: [{ plug: 'tracker' }], tools: { before: ['monitoring', 'orders'], after: ['monitoring', 'orders', 'tracker'] }, asker: 'U0SAM' }, state: 'pending' } }]);
+  assert.deepEqual([n.history(), n.proposals(), n.posts], [[], [], []]);
+  assert.deepEqual(n.records().map((l) => [l.via, l.person, l.act, l.on, l.answer]), [['chat', 'slack:U0SAM', 'change', 'project:shop', 'refused']]);
 });
 
-test('Scenario: A rule on a project is not enough — a rule lets Sam change `shop` and nothing more: his plug into shop is made at once, his `/aven add project:clientsite in context:bluefin repo:bluefin/clientsite` becomes a proposal', async () => {
+test('Scenario: A rule on a project is not enough — a rule lets Sam change `shop` and nothing more: his plug into shop is made at once, his `/aven add project:clientsite in context:bluefin repo:bluefin/clientsite` is refused as a change of the node', async () => {
   const n = writable();
   assert.match(await n.type('U0MIRA', 'allow slack:U0SAM change project:shop'), /^Kept: `slack:U0SAM change project:shop`/);
   assert.match(await n.type('U0SAM', 'plug tool:tracker'), /^Done: plugged `tracker` into `shop`/);
-  assert.equal(await n.type('U0SAM', 'add project:clientsite in context:bluefin repo:bluefin/clientsite'), PROPOSED);
+  assert.match(await n.type('U0SAM', 'add project:clientsite in context:bluefin repo:bluefin/clientsite'), /^not allowed: you are not one of this node's operators, and no rule lets you change `node`\. One of them can make it/);
   assert.ok(!n.reg.current.projects.some((p) => p.slug === 'clientsite'));
-  const card = n.posts.at(-1)!.view;
-  assert.ok(card.kind === 'proposal');
-  assert.deepEqual([card.proposal.node, card.proposal.project, card.proposal.edits, card.proposal.tools], ['server', 'clientsite', [{ add: { slug: 'clientsite', organisation: 'bluefin', repos: ['bluefin/clientsite'], plug: [] } }], undefined]);
-  assert.deepEqual(n.proposals().map((p) => p.asks), [[{ on: { kind: 'node', name: '' }, edit: { add: { slug: 'clientsite', organisation: 'bluefin', repos: ['bluefin/clientsite'] } } }]]);
+  assert.deepEqual([n.proposals(), n.posts], [[], []], 'a typed change is never a proposal');
 });
 
 test('Scenario: Nothing is built when a project is added — Owen adds `clientsite` to `vm` in its web chat: the file has it, and no channel, sandbox, clone or turn; the answer says it is reached in the web room', async () => {
@@ -602,26 +593,26 @@ test('Scenario: The first project — on a node that holds none a question is an
   assert.deepEqual([n.store.projectSlugs(), n.questions], [[], []], 'nothing built, no turn');
 });
 
-test('Scenario: Asked as a change of the project — a rule lets Sam change `clientsite` and nothing more; its last line is its add; his `/aven undo` in the room `#clientsite` becomes a proposal, as the undo of the add, on the node', async () => {
+test('Scenario: Asked as a change of the project — a rule lets Sam change `clientsite` and nothing more; its last line is its add; his `/aven undo` in the room `#clientsite` is the undo of the add, a change of the node, and is refused', async () => {
   const n = writable({ node: 'vm', file: VM_FILE, surface: 'web' });
   assert.match(await n.type('U0OWEN', 'add project:clientsite in context:bluefin repo:bluefin/clientsite', `${ROOM}ops`), /^Done: added/);
   assert.match(await n.type('U0OWEN', 'allow web:U0SAM change project:clientsite', `${ROOM}clientsite`), /^Kept: /);
-  assert.equal(await n.type('U0SAM', 'undo', `${ROOM}clientsite`), PROPOSED);
+  assert.match(await n.type('U0SAM', 'undo', `${ROOM}clientsite`), /^not allowed: you are not one of this node's operators, and no rule lets you change `node`\./);
   assert.ok(n.reg.current.projects.some((p) => p.slug === 'clientsite'), 'still there');
-  assert.deepEqual(n.proposals().map((p) => [p.project, p.asks, p.shown]), [['clientsite', [{ on: { kind: 'node', name: '' }, edit: { undo: true, project: 'clientsite' } }], undefined]]);
-  const card = n.posts.at(-1)!;
-  assert.equal(card.conv, `${ROOM}clientsite`);
-  assert.ok(card.view.kind === 'proposal');
-  assert.deepEqual(card.view.proposal.edits, [{ undo: true, project: 'clientsite' }]);
+  assert.deepEqual([n.proposals(), n.posts], [[], []]);
+  assert.deepEqual(n.records().at(-1) && [n.records().at(-1)!.person, n.records().at(-1)!.on, n.records().at(-1)!.answer], ['web:U0SAM', 'node', 'refused']);
 });
 
-test('Scenario: A token in the chat — Sam proposes a new tool whose `Authorization` holds a literal token: refused, naming the header and how to name it, and the token is in no file the bot writes', async () => {
+test('Scenario: A token in the chat — Mira types a new tool whose `Authorization` holds a literal token: refused, naming the header and how to name it, and the token is in no file the bot writes; from Sam the same words are refused as not his, and leave it in none either', async () => {
   const n = writable();
   const token = `tok_${'Zq8vX2'.repeat(6)}`;
-  const answer = await n.type('U0SAM', `plug {"name":"tracker2","url":"https://tracker2.example/mcp","headers":{"Authorization":"Bearer ${token}"}}`);
+  const words = `plug {"name":"tracker2","url":"https://tracker2.example/mcp","headers":{"Authorization":"Bearer ${token}"}}`;
+  assert.match(await n.type('U0SAM', words), /^not allowed: you are not one of this node's operators/);
+  const answer = await n.type('U0MIRA', words);
   assert.match(answer, /^header `Authorization` holds a credential: treat it as exposed \(revoke or rotate it\), and define the tool with the credential named `\$\{secret:NAME\}`/);
   assert.ok(!answer.includes(token), 'the answer does not repeat it');
-  assert.deepEqual([n.proposals(), n.posts, n.history(), n.records()], [[], [], [], []]);
+  assert.deepEqual([n.proposals(), n.posts, n.history()], [[], [], []]);
+  assert.ok(n.records().every((l) => l.answer === 'refused'));
   for (const f of readdirSync(n.dir, { recursive: true }).map(String)) {
     const p = join(n.dir, f);
     if (statSync(p).isFile()) assert.ok(!readFileSync(p, 'utf8').includes(token), f);

@@ -36,7 +36,9 @@ import { log } from '../log.js';
 import type { ChatDriver } from './driver.js';
 import { NODE_CHAT, type ChatDriverName } from './drivers.js';
 import { nodeChatSurface } from './node/app.js';
-import type { DriverFor } from './surfaces.js';
+import { driverForKey, type DriverFor } from './surfaces.js';
+import { personOf } from '../ruletable.js';
+import { splitTeam } from '../teamkeys.js';
 import { alertOps, setAlertSink, type AlertLevel } from './slack/blocks.js';
 
 /** What the root hands every surface once the shared pieces exist. */
@@ -224,12 +226,32 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
     const changes = plane.changes;
     if (changes) plane.onRequest(CHANGE_OP, (body) => handleChangeRequest(body, { change: changes.change, history: () => changes.store.history(), node: plane.node, remote: changes.remote.cli }));
   }
+  // Where a proposal reaches the node's operators (OpenSpec proposal-inbox): the people `/aven operators` names, each
+  // in their direct conversation with the bot on the surface the proposal was made on, in the node's home workspace.
+  // A surface that names its operators in its settings (the web chat, Teams) lists what waits on a page or not at all.
+  const proposalInbox: NonNullable<ChangesChat['inbox']> = {
+    operators: (key) => {
+      const { surface: named, tenantId } = splitTeam(key);
+      const surface = (named ?? defaultName) as ChatDriverName;
+      const home = surfaces.get(surface)?.homeTenantId();
+      if (!plane || tenantId || home === undefined) return [];
+      const operator = plane.authority.facts(Date.now()).operator;
+      return store.listOperators().map((o) => o.user).filter((u) => operator(personOf(surface, undefined, u, home)));
+    },
+    direct: async (key, user, view) => {
+      const d = driverForKey((ref) => driverFor(ref), key);
+      const conv = await d.openDirect(user);
+      return conv ? d.post({ conv }, view) : undefined;
+    },
+    show: async (key, ref, view) => driverForKey((r) => driverFor(r), key).update(ref, view),
+  };
   // The chat's changes of the configuration (CONFIG_WRITES): one composition per surface over the plane's one way in.
   const changesFor = (surface: ChatDriverName): ChangesChat | undefined =>
     plane?.changes
       ? {
-          node: plane.node, surface, authority: plane.authority, change: plane.changes.change, config: plane.changes.store, proposals: store,
+          node: plane.node, surface, defaultSurface: defaultName, authority: plane.authority, change: plane.changes.change, config: plane.changes.store, proposals: store,
           sandboxes: () => store.projectSlugs(), secretSet: secretIsSet(options.env ?? process.env), remote: plane.changes.remote.chat,
+          inbox: proposalInbox,
           // What the organisation's other nodes open, as kept: no question is asked for it.
           ...(catalogue ? { kept: (org: string) => plane.authority.facts(Date.now()).nodes.flatMap((h) => (catalogue.kept(h, org)?.tools ?? []).map((t) => `${h}/${t.name}`)) } : {}),
         }

@@ -138,3 +138,4 @@ nav.side li a.unread::after { content: ''; display: inline-block; width: 8px; he
 .thread-card.unread { border-left: 3px solid var(--accent); }
 #notify.on { border-color: var(--ok); }
 .thread-card.private { background: var(--private); }
+.node-waiting { margin: 0.5rem 0 1rem; }

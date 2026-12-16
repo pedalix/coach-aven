@@ -30,7 +30,8 @@ import { lastNews, roomNews, sideNews, sidebarThreads } from './unread.js';
 import { newId, parseConv, privateConv, roomConv, userIdOf } from './keys.js';
 import { attachmentDisposition, findUpload, mimeOf, storeUpload, toRef } from './files.js';
 import { MAX_FILES, isSupported } from '../../attachments.js';
-import { renderHomeView, renderOrgDialog } from './webviews.js';
+import { renderHomeView, renderMessageView, renderOrgDialog } from './webviews.js';
+import type { MessageView } from '../views.js';
 import { Html, h, markdownToHtml } from './webformat.js';
 import { nodePage, nodeRefusedPage } from './nodepage.js';
 import type { NodePicture } from '../../picture.js';
@@ -64,7 +65,13 @@ export interface WebServerDeps {
   /** Other nodes' projects in the organisations (OpenSpec node-chat), and the person of a session as this node's rules name them; with `RULES=1` only. */
   far?: FarRooms & { person(user: string): string };
   /** The node's picture for a session's user (src/picture.ts): the page *Node* and `/api/node`; with `RULES=1` only. */
-  node?: { picture(user: string): { ok: true; picture: NodePicture } | { ok: false; why: string } };
+  node?: {
+    picture(user: string): { ok: true; picture: NodePicture } | { ok: false; why: string };
+    /** The proposals that wait and that this user could decide (OpenSpec proposal-inbox; changecommands.ts `waiting`); absent where the bot writes no configuration. */
+    waiting?(user: string): Extract<MessageView, { kind: 'proposal' }>[];
+    /** A press of Apply or Dismiss on the page *Node*: decided as a card's press is, every card of the proposal marked; what the presser is told, if anything. */
+    decide?(user: string, id: string, applied: boolean): Promise<{ reply?: string }>;
+  };
   /** Where uploads live (`<data dir>/web`, the history's root); files.ts lays them out per conversation. */
   filesRoot: string;
 }
@@ -365,14 +372,16 @@ export function createWebServer(deps: WebServerDeps): WebServer {
   // is the node's check (`see` on the node), asked at each reading; a refusal says why and who changes it.
   if (deps.node) {
     const picture = deps.node.picture;
+    const waiting = (user: string) => deps.node?.waiting?.(user) ?? [];
     app.get('/api/node', (req: Req, res) => {
       const r = picture(req.session!.user);
-      res.status(r.ok ? 200 : 403).json(r.ok ? r.picture : { error: r.why });
+      // `waiting` only where the node writes its configuration: elsewhere nothing can wait.
+      res.status(r.ok ? 200 : 403).json(r.ok ? { ...r.picture, ...(deps.node?.waiting ? { waiting: waiting(req.session!.user).map((v) => v.proposal) } : {}) } : { error: r.why });
     });
     app.get('/node', (req: Req, res) => {
       const r = picture(req.session!.user);
       if (!r.ok) return void page(req, res, { title: 'Node' }, nodeRefusedPage(markdownToHtml(r.why)), 403);
-      page(req, res, { title: `Node ${r.picture.node}` }, nodePage(r.picture));
+      page(req, res, { title: `Node ${r.picture.node}` }, nodePage(r.picture, waiting(req.session!.user).map((v) => renderMessageView(v).html)));
     });
   }
 
@@ -655,6 +664,15 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     const s = req.session!;
     const b = (req.body ?? {}) as { action?: unknown; value?: unknown; sig?: unknown; conv?: unknown; thread?: unknown; msg?: unknown };
     const action = typeof b.action === 'string' ? b.action : '';
+    // A proposal decided on the page *Node* (proposal-inbox): no conversation of this chat carries the button, and the
+    // proposal's own may be another surface's. Only a button this server rendered; the answer says what the presser is
+    // told and that the page is stale.
+    const decide = deps.node?.decide;
+    if (decide && !b.conv && (action === 'proposal_apply' || action === 'proposal_dismiss')) {
+      const id = typeof b.value === 'string' ? b.value : '';
+      if (!verifyButton(cfg.sessionSecret, action, id, b.sig)) return void res.status(403).json({ error: 'unknown button — reload the page' });
+      return void decide(s.user, id, action === 'proposal_apply').then((r) => res.status(200).json({ ok: true, reload: true, ...(r.reply ? { reply: r.reply } : {}) }), next);
+    }
     const h = core.actions[action];
     if (!h) return void res.status(400).json({ error: `unknown action ${action}` });
     const value = typeof b.value === 'string' ? b.value : '';
