@@ -455,8 +455,11 @@ export async function applyProposal(id: string, presser: Who, deps: ChangesChat)
       // node whose name they happen to carry (authority.ts `heard`). The link wrote its line for the press, an ask to
       // open the project; the change's own lines are written here, one for each ask, as changeconfig.ts writes them
       // for a change made in the chat. (The undo of an add is recorded on the project: remotechange.ts' gap.)
-      const r = await deps.change(asks, from ? 'link' : 'chat', from?.authority, expect);
-      if (from) {
+      // Only what was put to the rules is an ask: a file not in force, or a project changed since the card, is nobody's (changeconfig.ts).
+      let checked = false;
+      const by = from && { check: (a: Ask, via: 'link') => ((checked = true), from.authority.check(a, via)), record: (...x: Parameters<Authority['record']>) => from.authority.record(...x) };
+      const r = await deps.change(asks, from ? 'link' : 'chat', by, expect);
+      if (from && checked) {
         const byRules = !r.ok && r.why.startsWith(NOT_YOURS);
         for (const a of asks) {
           const k = kernelAsk(a);
@@ -484,6 +487,8 @@ export function dismissProposal(id: string, presser: Who, deps: ChangesChat): De
   if (stop || !p) return stop!;
   const person = personOf(deps.surface, presser.tenant, presser.user, presser.home);
   const far = p.node !== undefined && p.node !== deps.node;
+  // Where the organisation names a provider, a press from another node that proved nobody decides nothing, the asker's too.
+  if (presser.far?.signIn) return { reply: farRefused(deps.node, presser.far, formatThing(p.asks[0]!.on)) };
   const asked = p.asker !== undefined && personAt(p.conversation, p.asker, deps) === person;
   if (!asked && !(presser.far ? farMay(p, presser.far, deps) : mayDecide(p, person, deps))) {
     return { reply: far ? "Only the asker, or one of this node's operators, may dismiss a proposal another node decides: it is still waiting." : 'Only the asker, or somebody who could apply it, may dismiss this proposal: it is still waiting.' };

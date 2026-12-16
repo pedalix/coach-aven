@@ -405,8 +405,10 @@ function organisation(out: Outgoing, to: string, node: LinkNode): string | Unsen
   const shared = Object.keys(node.orgs).filter((name) => knows(node, to, node.orgs[name]!.id));
   if (!shared.length) return unsent('not a member', `${to} is in no organisation with this node`);
   let signed = shared.filter((name) => signInFor(node, node.orgs[name]!));
-  // Signed in nowhere the two share: a change goes as this node's word, where an organisation of theirs takes it so.
-  if (!signed.length) signed = shared.filter((name) => nodesWord(out, node, name));
+  // Signed in nowhere the two share: a change goes as this node's word, where every organisation of theirs takes it
+  // so. With one that names a provider among them the thing may be that one's, which nothing here says: the asker
+  // signs in, or names the organisation.
+  if (!signed.length && shared.every((name) => nodesWord(out, node, name))) signed = shared;
   if (!signed.length) return signedOut(node, shared.find((name) => hasProvider(node.orgs[name]!.entry)) ?? shared[0]!);
   if (signed.length > 1) return unsent('which organisation', `name one with --org: ${signed.join(', ')}`);
   return signed[0]!;

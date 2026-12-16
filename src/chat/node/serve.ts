@@ -72,8 +72,8 @@ export interface ServeDeps {
   keyOf(node: string): string | undefined;
   /** What the buttons do: the core's own handlers. */
   actions: Interactions['actions'];
-  /** Whether the organisation this node holds under that name names an identity provider; absent: none does. */
-  provider?(org: string): boolean;
+  /** Whether the organisation this node holds under that name names an identity provider: where it does, a node's word changes nothing. */
+  provider(org: string): boolean;
   ids?: () => string;
   now?: () => number;
 }
@@ -188,7 +188,7 @@ export function serveNodeChat(d: ServeDeps): AskHandler<'open project'> {
     if (obj(i.press)) {
       // Whose the click is for a change: the person the ask's proof proves; with no provider, whom the node names.
       const org = ask.org ?? '';
-      const provided = d.provider?.(org) ?? false;
+      const provided = d.provider(org);
       const person = proven.signIn?.person ?? (provided ? undefined : str(i.press.as) || undefined);
       return press(c, ask.from, i.press, { node: ask.from, org, authority, ...(person ? { person } : {}), ...(provided && !proven.signIn ? { signIn: true as const } : {}) });
     }

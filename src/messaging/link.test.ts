@@ -659,6 +659,14 @@ describe('the sending side', () => {
     assert.ok('send' in agents, "a session's ask goes as before: the other node's handler refuses an agent's change");
     const rule = sends(laptop, { ask: { act: 'change', on: 'project:server/shop', person: 'web:local', edit: { allow: { rule: 'nodes:bluefin open project:shop' } } }, org: 'bluefin' }, { online: ['server'], now: NOW });
     assert.ok('unsent' in rule && rule.unsent === 'signed out', "a rule of another node is not asked on a node's word");
+    // Sharing an organisation with a provider too, the thing may be that one's: nothing goes on a guess.
+    const harbor = orgFor('harbor', 'idpHarbor');
+    const [both, other] = [machine('laptop'), machine('server')];
+    for (const m of [both, other]) (join(m, nodesOnly), join(m, harbor));
+    hubLists(nodesOnly.id, [listing(both, T0), listing(other, T0 + MIN)], both, other);
+    hubLists(harbor.id, [listing(both, T0), listing(other, T0 + MIN)], both, other);
+    const guess = sends(both, { ask: { act: 'change', on: 'project:server/shop', person: 'web:local', edit: { undoLast: true } } }, { online: ['server'], now: NOW });
+    assert.ok('unsent' in guess && guess.unsent === 'signed out' && /aven login harbor/.test(guess.why), JSON.stringify(guess));
     // Every other ask of a person still needs the sign-in.
     for (const act of ['see', 'watch'] as const) {
       const r = sends(laptop, { ask: { act, on: 'project:server/shop', person: 'web:local' }, org: 'bluefin' }, { online: ['server'], now: NOW });

@@ -329,6 +329,7 @@ test('Scenario: Applied from the other node (node-word-changes) — the agent pr
   assert.match((await applyProposal(p.id, owen({ person: 'slack:U0MIRA' }), served)).reply ?? '', /^not allowed: no rule of `server` lets `laptop`/, "an operator's id, named from afar");
   n.allow('nodes:bluefin change project:shop');
   // Where the organisation names a provider and the press proved nobody, the node's word is not enough.
+  assert.match(dismissProposal(p.id, owen({ signIn: true }), served).reply ?? '', /^not allowed: `bluefin` names an identity provider/, 'nor dismissed');
   assert.match((await applyProposal(p.id, owen({ signIn: true }), served)).reply ?? '', /^not allowed: `bluefin` names an identity provider, so a change is a signed-in person's\. Sign in on `laptop` \(`aven login bluefin`\)/);
   const done = await applyProposal(p.id, owen(), served);
   assert.ok(done.card?.kind === 'proposal', done.reply);

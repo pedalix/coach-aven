@@ -845,8 +845,10 @@ describe('node-word-changes: in an organisation with no identity provider a pers
     assert.deepEqual([line.from, line.person, line.on, line.answer], ['server', 'slack:U0MIRA', 'node', 'done']);
     assert.match(JSON.stringify(line.by), /nodes:quay/);
     assert.deepEqual(sentLines(w.server, 'vm').map((l) => [l.person, l.on, l.answer]), [['slack:U0MIRA', 'node:vm', 'done']]);
-    // No organisation named: the one the two nodes share where nobody can sign in.
-    const undone = await remote(w.server, 'slack:U0MIRA', 'vm', 'quaysite', { undo: true });
+    // No organisation named, and the two share Bluefin too, which names a provider: nothing goes on a guess.
+    const guess = await remote(w.server, 'slack:U0MIRA', 'vm', 'quaysite', { undo: true });
+    assert.deepEqual(guess, { ok: false, why: 'nothing was sent to `vm`: you are not signed in on this node (run `aven login bluefin`)' });
+    const undone = await w.server.remote.change('vm', { ...asked(w.server, { person: 'slack:U0MIRA', speaker: 'slack:U0MIRA' }, project('quaysite', 'vm'), { undo: true })[0]!, org: 'quay' });
     assert.ok(undone.ok, undone.ok ? '' : undone.why);
     assert.equal(w.vm.reg.current.projects.some((p) => p.slug === 'quaysite'), false);
   });

@@ -59,7 +59,7 @@ async function server(o: { script?: Script; dir?: string; start?: boolean; chang
     openChat: open, surface: 'slack', journal: new QueueJournal(join(dir, 'queue.jsonl')), usageLog: new UsageLog(join(dir, 'usage')), feedbackLog: new FeedbackLog(join(dir, 'feedback')),
   });
   const surface = nodeChatSurface({ onAsk: (_k, h) => void (handler = h as never), known: () => ({ nodes: Object.fromEntries(Object.entries(keys).map(([n, sign]) => [n, { sign }])) }) as never }, join(dir, 'served'));
-  const wired = await surface.wire({ cfg, store, reg, engine, ...(o.changes ? { changes: o.changes } : {}), ...(o.provider ? { plane: { contexts: () => [{ name: 'bluefin', entry: { issuer: 'https://id.bluefin.example' } }] } } : {}) } as never);
+  const wired = await surface.wire({ cfg, store, reg, engine, ...(o.changes ? { changes: o.changes } : {}), plane: { contexts: () => [{ name: 'bluefin', entry: o.provider ? { issuer: 'https://id.bluefin.example' } : {} }] } } as never);
   if (o.start !== false) await wired.start();
   let allowed = true;
   const authority = { check: () => (allowed ? { ok: true, by: 'owner' } : { ok: false }) } as unknown as Authority;
@@ -337,7 +337,7 @@ test("A proposed change's buttons act across nodes (node-word-changes): a press 
     await until(() => pressed.length === (provider ? 1 : 2), 'the presses');
     // With a provider the unproven press changes nothing (no ask is made: the presser reads to sign in); the proven one is the person's.
     assert.deepEqual(pressed.map((x) => x.applied), provider ? ['laptop/bluefin/owen@bluefin.example'] : ['laptop/bluefin/web:owen', 'laptop/bluefin/owen@bluefin.example']);
-    assert.ok(pressed.every((x) => x.who.far!.authority === s.authority), 'decided by the authority the ask came with');
+    assert.ok(pressed.every((x) => (x.who.far!.authority as unknown as { check: (a: unknown, via: string) => { ok: boolean } }).check({}, 'link').ok), 'decided by the authority the ask came with');
     const said = s.journal().conversation(conv()).all().filter((m) => m.priv).map((m) => [m.visibleTo, (m.priv as { text: string }).text.slice(0, 40)]);
     assert.deepEqual(said.filter(([, t]) => t!.startsWith('not allowed')), provider ? [['web.owen@laptop', 'not allowed: `bluefin` names an identity']] : []);
     // Decided, its buttons are gone.

@@ -1247,7 +1247,9 @@ by one of its operators:
 
 The first lets any Bluefin node add a project there and change every project's tools; the second, the tools of
 `shop`. Such a rule trusts every node the organisation admitted, and whoever those nodes let into their chats
-([`security.md`](security.md#conversations-between-nodes)). A rule of another node is never changed this way.
+([`security.md`](security.md#conversations-between-nodes)). A rule of another node is never changed this way. Two
+nodes that also share an organisation with a provider send nothing on a guess: an add names its organisation
+(`in context:<org>`) and goes; a plug, an unplug or an undo is then asked on the project's node, or after a sign-in.
 
 **A proposal in a conversation from another node.** A project's agent proposes there as in any conversation
 ([`web.md`](web.md#projects-of-other-nodes)): the card is in the room the other node's people read, with Apply and

@@ -34,7 +34,7 @@ export function nodeChatSurface(link: Pick<NodeLink, 'onAsk' | 'known'>, dir: st
     async wire({ cfg, store, reg, engine, changes, plane }) {
       // The rule was asked already, at the ask: nobody here is asked again whether they may drive.
       const core = createInteractions({ cfg, store, reg, engine, surface: NODE_CHAT, servedTenant: (t) => t === undefined, actor: () => ({ ok: true, denial: '' }), prefixFor: () => '', ...(changes ? { changes } : {}) });
-      const serve = serveNodeChat({ journals, driver, engine, reg, keyOf: (node) => link.known().nodes[node]?.sign, actions: core.actions, provider: (org) => plane?.contexts().some((c) => c.name === org && hasProvider(c.entry)) ?? false });
+      const serve = serveNodeChat({ journals, driver, engine, reg, keyOf: (node) => link.known().nodes[node]?.sign, actions: core.actions, provider: (org) => !plane || !plane.contexts().some((c) => c.name === org && !hasProvider(c.entry)) });
       return {
         start: async () => open(serve),
         stop: async () => {},
