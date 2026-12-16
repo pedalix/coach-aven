@@ -62,6 +62,21 @@ md.renderer.rules.image = (tokens, idx) => {
   return src ? `<a class="img-link" href="${escapeHtml(src)}" target="_blank" rel="noopener noreferrer">🖼 ${escapeHtml(alt)}</a>` : `<span class="img-link">🖼 ${escapeHtml(alt)}</span>`;
 };
 
+// A copy icon on every block worth taking whole (a code block, a quote; the cards of webviews.ts take the same
+// button). The icon is CSS (`.copy-btn::before`), never text in the button: the page copies the block's `innerText`,
+// which leaves a pseudo-element out, so the copied text is the block's alone. One delegated click handler in
+// app.js does the copying — the CSP allows no inline script — and a plugin (markdown-it-code-copy) was not taken:
+// it wants an icon font and inline styles the CSP refuses, and covers code blocks only.
+export const COPY_BUTTON = '<button type="button" class="copy-btn" data-copy-block aria-label="Copy" title="Copy"></button>';
+for (const rule of ['fence', 'code_block'] as const) {
+  const render = md.renderer.rules[rule]!;
+  md.renderer.rules[rule] = (tokens, idx, options, env, self) => `<div class="copyable">${COPY_BUTTON}${render(tokens, idx, options, env, self)}</div>\n`;
+}
+md.renderer.rules.blockquote_open = (tokens, idx, options, _env, self) => {
+  tokens[idx].attrJoin('class', 'copyable');
+  return `${self.renderToken(tokens, idx, options)}${COPY_BUTTON}`;
+};
+
 // No `<` inside: without it each `<@` of a long run of them would scan to the end of the text (the same in mrkdwnToTeams).
 const MENTION = /<@([^<>|\s]+)(?:\|[^<>]*)?>/g;
 /** `<@id>` → `@Name` (or `@id` for a person never seen), before the markdown pass. */

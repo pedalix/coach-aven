@@ -379,6 +379,14 @@
       if (navigator.clipboard) navigator.clipboard.writeText(field.value).then(function () { toast('Copied'); }, function () {});
       return;
     }
+    // The copy icon of a code block, a quote or a card (webformat.ts COPY_BUTTON): its block's text as shown — the
+    // icon itself is CSS, so innerText leaves it out.
+    var block = e.target instanceof Element ? e.target.closest('button[data-copy-block]') : null;
+    if (block) {
+      var text = block.parentElement.innerText.replace(/\n+$/, '');
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { toast('Copied'); }, function () { toast('Could not copy'); });
+      return;
+    }
     var btn = e.target instanceof Element ? e.target.closest('button[data-action]') : null;
     if (!btn) return;
     e.preventDefault();
