@@ -36,13 +36,15 @@ import { historyPath } from './paths.js';
 import { organisationsOf } from './plane.js';
 import { loadProjects, type ProjectsRegistry } from './projects.js';
 import type { RecordLine } from './record.js';
-import { DEFINED_HERE, createRemoteChanges, receiveChanges, wireOf } from './remotechange.js';
+import { DEFINED_HERE, farAsker, rulesDecide, createRemoteChanges, receiveChanges, wireOf } from './remotechange.js';
 import { CLI_PERSON, rulesAtBoot, staysOf, type NodeSettings } from './ruletable.js';
 import { orgsNamed, parseRule, type Ask, type Thing, type Who } from './rules.js';
 import { runSecretSet } from './secretscli.js';
 import { Store } from './state.js';
 import { MIN, T0, orgFor, join as joinOrg, leave as leaveOrg, listing, machine, providers, signIn, take, type Machine } from './fixtures/messaging/nodes.js';
 import { contextsOf, machineKeys, proofOfMachine, takeEntryOf } from './fixtures/messaging/nodelinks.js';
+import { testOrg } from './fixtures/org/orgs.js';
+import { hasProvider } from './org/entry.js';
 
 let t = T0 + 5 * MIN;
 const OWEN = 'owen@bluefin.example';
@@ -174,7 +176,7 @@ function node(name: string, config: ConfigJson, nodes: LocalNodes, operator: str
     facts: () => ({ node: name, held: contexts().map((c) => c.name), sandboxes: state.projectSlugs() }),
     opens: (holder, org) => (n.asked.push(`${holder} ${org}`), n.answers(holder, org)),
   });
-  receiveChanges(link, { change: n.change, registry: () => reg.current, env });
+  receiveChanges(link, { change: n.change, registry: () => reg.current, env, provider: (org) => contexts().some((c) => c.name === org && hasProvider(c.entry)) });
   n.lt.onWire((w) => link.inbound(w).then(() => undefined));
   link.attach({ keys: m.keys, peers: () => ({}), transport: { sendWire: (w) => (n.wires.push(w), n.lt.sendWire(w)), presence: () => n.lt.presence() } });
   holders.set(name, n);
@@ -376,7 +378,7 @@ describe('6.2 the receiving side: a plug, an unplug or an undo from another node
     const w = await world();
     // askAs(server, mira, bluefin, Change, AProject(caldora), RemoveTool(notes)), delivered: no rule lets her yet
     const first = await remote(w.server, MIRA, 'laptop', 'caldora', { unplug: 'notes' });
-    assert.deepEqual(first, { ok: false, why: 'not allowed on `laptop`' });
+    assert.deepEqual(first, { ok: false, why: `not allowed on \`laptop\`${rulesDecide('laptop')}` });
     assert.deepEqual(w.laptop.tools('caldora'), ['notes', 'server/monitoring']);
     // askAs(laptop, owen, "", Change, AContext((laptop, bluefin)), Allow(bluefinOps change context:bluefin))
     allow(w.laptop, 'bluefin:group:operators change context:bluefin');
@@ -394,7 +396,7 @@ describe('6.2 the receiving side: a plug, an unplug or an undo from another node
     assert.deepEqual(sentLines(w.server, 'laptop').slice(linesBefore.server).map((l) => [l.on, l.person, l.answer]), [['project:laptop/caldora', MIRA, 'done']]);
     // askAs(server, mira, bluefin, Change, AProject(harborsite), AddTool(notes)), delivered: never a project of another organisation
     const third = await remote(w.server, MIRA, 'laptop', 'harborsite', { plug: 'notes' });
-    assert.deepEqual(third, { ok: false, why: 'not allowed on `laptop`' });
+    assert.deepEqual(third, { ok: false, why: `not allowed on \`laptop\`${rulesDecide('laptop')}` });
     assert.equal(w.laptop.tools('harborsite'), undefined);
     // safe: laptop's history is exactly its `done` lines; every ask it decided and every ask server sent has one line
     assert.deepEqual(linkLines(w.laptop).filter((l) => l.answer === 'done').map((l) => l.ask), w.laptop.history().map((l) => l.ask));
@@ -415,7 +417,7 @@ describe('6.2 the receiving side: a plug, an unplug or an undo from another node
     assert.deepEqual(w.laptop.tools('caldora'), ['server/monitoring']);
     // askAs(server, mira, bluefin, Change, AProject(harborsite), AddTool(notes)), delivered: nothing of Harbor's
     const harbor = await remote(w.server, MIRA, 'laptop', 'harborsite', { plug: 'notes' });
-    assert.deepEqual(harbor, { ok: false, why: 'not allowed on `laptop`' });
+    assert.deepEqual(harbor, { ok: false, why: `not allowed on \`laptop\`${rulesDecide('laptop')}` });
     assert.equal(w.laptop.tools('harborsite'), undefined);
     assert.deepEqual(linkLines(w.laptop).map((l) => [l.on, l.answer]), [['project:caldora', 'done'], ['project:harborsite', 'refused']]);
     assert.equal(w.laptop.history().length, 1);
@@ -444,7 +446,7 @@ describe('6.2 the receiving side: a plug, an unplug or an undo from another node
     await listed(now(), [w.laptop, stray]);
     // rogueSend(change project:harborsite AddTool(notes)) in Harbor's name, delivered
     const r = await remote(stray, EVE, 'laptop', 'harborsite', { plug: 'notes' });
-    assert.deepEqual(r, { ok: false, why: 'not allowed on `laptop`' });
+    assert.deepEqual(r, { ok: false, why: `not allowed on \`laptop\`${rulesDecide('laptop')}` });
     assert.equal(w.laptop.tools('harborsite'), undefined, 'plugged(harborsite) == Set()');
     assert.deepEqual(w.laptop.history(), []);
     assert.deepEqual(linkLines(w.laptop).map((l) => [l.from, l.person, l.answer]), [['stray', EVE, 'refused']]);
@@ -473,7 +475,7 @@ describe('6.2 the receiving side: a plug, an unplug or an undo from another node
     t += MIN;
     await joined(w.laptop, 'harbor', 'idpHarbor', [['owen', OPERATORS]], t);
     const next = await remote(w.vm, OWEN_HARBOR, 'laptop', 'harborsite', { plug: 'notes' });
-    assert.deepEqual(next, { ok: false, why: 'not allowed on `laptop`' });
+    assert.deepEqual(next, { ok: false, why: `not allowed on \`laptop\`${rulesDecide('laptop')}` });
     assert.deepEqual(w.laptop.tools('harborsite'), ['wiki']);
     assert.deepEqual(w.laptop.history(), history);
     assert.deepEqual(linkLines(w.laptop).map((l) => [l.from, l.person, l.on, l.answer]), [
@@ -511,7 +513,7 @@ describe('6.2 the receiving side: a plug, an unplug or an undo from another node
     assert.deepEqual(linkLines(w.laptop).map((l) => [l.person, l.session, l.answer, l.why]), [['ceo@bluefin.example', 'thread:s9', 'refused', undefined], [MIRA, 'thread:s9', 'refused', undefined]]);
     // a person's ask whose person is not the one its proof proves (the handler as the link calls it, after its check)
     const handlers = new Map<string, AskHandler>();
-    receiveChanges({ onAsk: (k, h) => void handlers.set(k, h as AskHandler) }, { change: w.laptop.change, registry: () => w.laptop.reg.current, env: w.laptop.env });
+    receiveChanges({ onAsk: (k, h) => void handlers.set(k, h as AskHandler) }, { change: w.laptop.change, registry: () => w.laptop.reg.current, env: w.laptop.env, provider: () => true });
     const proven: Proven = { org: 'bluefin', signIn: { person: MIRA, groups: OPERATORS } };
     const unplug: Ask = { id: 'x-1', from: 'server', org: 'bluefin', person: 'ceo@bluefin.example', act: 'change', on: { kind: 'project', name: 'caldora', node: 'laptop' }, edit: { removeTool: { kind: 'tool', name: 'notes' } } };
     assert.ok(w.laptop.authority.proving(proven, 'server').check(unplug, 'link').ok, 'the rule lets it through: the person is the handler\'s to refuse');
@@ -533,7 +535,7 @@ describe('6.2 the receiving side: a plug, an unplug or an undo from another node
     allow(w.laptop, 'nodes:bluefin change context:bluefin');
     const file = readFileSync(w.laptop.path);
     const handlers = new Map<string, AskHandler>();
-    receiveChanges({ onAsk: (k, h) => void handlers.set(k, h as AskHandler) }, { change: w.laptop.change, registry: () => w.laptop.reg.current, env: w.laptop.env });
+    receiveChanges({ onAsk: (k, h) => void handlers.set(k, h as AskHandler) }, { change: w.laptop.change, registry: () => w.laptop.reg.current, env: w.laptop.env, provider: () => true });
     const proven: Proven = { org: 'bluefin' }; // server is a member node, and the ask shows no sign-in
     const unplug: Ask = { id: 'x-2', from: 'server', org: 'bluefin', act: 'change', on: { kind: 'project', name: 'caldora', node: 'laptop' }, edit: { removeTool: { kind: 'tool', name: 'notes' } } };
     const view = w.laptop.authority.proving(proven, 'server');
@@ -566,7 +568,7 @@ describe('6.4 an add, or its undo, goes through changeConfig with `via: link` on
     allow(w.laptop, 'bluefin:group:operators change context:bluefin');
     const before = readFileSync(w.laptop.path);
     const r = await add(w.server, MIRA, 'laptop', CLIENTSITE);
-    assert.deepEqual(r, { ok: false, why: 'not allowed on `laptop`' });
+    assert.deepEqual(r, { ok: false, why: `not allowed on \`laptop\`${rulesDecide('laptop')}` });
     assert.deepEqual(readFileSync(w.laptop.path), before);
     assert.deepEqual(w.laptop.history(), []);
     assert.deepEqual(linkLines(w.laptop).map((l) => [l.on, l.answer, l.why]), [['node', 'refused', undefined]]);
@@ -599,7 +601,7 @@ describe('6.4 an add, or its undo, goes through changeConfig with `via: link` on
     for (const edit of [{ undo: true }, { plug: 'notes' }, { unplug: 'notes' }] as ConfigEdit[]) {
       const harbor = await remote(w.server, MIRA, 'laptop', 'harborsite', edit);
       const none = await remote(w.server, MIRA, 'laptop', 'nosuch', edit);
-      assert.deepEqual([harbor, none], [{ ok: false, why: 'not allowed on `laptop`' }, { ok: false, why: 'not allowed on `laptop`' }], JSON.stringify(edit));
+      assert.deepEqual([harbor, none], [{ ok: false, why: `not allowed on \`laptop\`${rulesDecide('laptop')}` }, { ok: false, why: `not allowed on \`laptop\`${rulesDecide('laptop')}` }], JSON.stringify(edit));
     }
     assert.deepEqual(readFileSync(w.laptop.path), file);
     assert.deepEqual(w.laptop.history(), history, 'Owen\'s add, and nothing more');
@@ -613,7 +615,7 @@ describe('6.4 an add, or its undo, goes through changeConfig with `via: link` on
   test('an add made once a rule lets the asker change vm\'s node, and never in Harbor\'s context; a slug or a repository vm refuses is said to the asker who may change it, and to nobody else', async () => {
     const w = await world();
     const before = readFileSync(w.vm.path);
-    assert.deepEqual(await add(w.server, MIRA, 'vm', CLIENTSITE), { ok: false, why: 'not allowed on `vm`' });
+    assert.deepEqual(await add(w.server, MIRA, 'vm', CLIENTSITE), { ok: false, why: `not allowed on \`vm\`${rulesDecide('vm')}` });
     assert.deepEqual(readFileSync(w.vm.path), before);
     // Owen, on vm: Bluefin's operators may change the node
     allow(w.vm, 'bluefin:group:operators change node');
@@ -630,7 +632,7 @@ describe('6.4 an add, or its undo, goes through changeConfig with `via: link` on
     assert.deepEqual(harbor, { ok: false, why: "not allowed on `vm`: an ask from another node made in bluefin's name adds a project of bluefin or of none, not of `harbor`" });
     // the slug vm has: Mira is told it is not available; Sam, whom no rule lets change vm, reads `not allowed` and nothing more
     assert.deepEqual(await add(w.server, MIRA, 'vm', CLIENTSITE), { ok: false, why: 'not allowed on `vm`: the slug `clientsite` is not available on `vm`' });
-    assert.deepEqual(await add(w.server, SAM, 'vm', CLIENTSITE), { ok: false, why: 'not allowed on `vm`' });
+    assert.deepEqual(await add(w.server, SAM, 'vm', CLIENTSITE), { ok: false, why: `not allowed on \`vm\`${rulesDecide('vm')}` });
     const repo = await add(w.server, MIRA, 'vm', { slug: 'docs', organisation: 'bluefin', repos: ['../etc'] });
     assert.match(repo.ok ? '' : repo.why, /^not allowed on `vm`: `\.\.\/etc` is not a repository/);
     assert.deepEqual(w.vm.history().map((l) => [l.on, l.project]), [['node', 'clientsite']], 'one change made');
@@ -781,7 +783,7 @@ describe('the sending side: one `change` ask over the link, the asker\'s own', (
     const w = await world({ ...VM, projects: [...VM.projects, { slug: 'clientsite', organisation: 'bluefin', repos: ['Bluefin/clientsite'] }] });
     allow(w.laptop, 'bluefin:group:staff call tool:notes');
     const r = await remote(w.server, SAM, 'vm', 'clientsite', { plug: 'laptop/notes' });
-    assert.deepEqual(r, { ok: false, why: 'not allowed on `vm`' });
+    assert.deepEqual(r, { ok: false, why: `not allowed on \`vm\`${rulesDecide('vm')}` });
     assert.equal(w.vm.tools('clientsite'), undefined);
     assert.deepEqual(w.vm.asked, [], 'refused by the rules before anything was asked of laptop');
     assert.deepEqual(linkLines(w.vm).map((l) => [l.from, l.person, l.on, l.answer]), [['server', SAM, 'project:clientsite', 'refused']]);
@@ -805,5 +807,60 @@ describe('the sending side: one `change` ask over the link, the asker\'s own', (
     const taken = await add(w.laptop, OWEN, 'vm', { slug: 'docs', organisation: 'bluefin', repos: ['Bluefin/docs'] });
     assert.deepEqual(taken, { ok: false, why: 'not allowed on `vm`: the slug `docs` is not available on `vm`' });
     assert.deepEqual(w.vm.history().map((l) => l.edit), [{ plug: 'server/orders' }], 'only the change vm\'s own command line made');
+  });
+});
+
+// ── node-word-changes: an organisation that names no identity provider ───────────────────────────
+
+describe('node-word-changes: in an organisation with no identity provider a person\'s change is their node\'s word', () => {
+  const QUAYSITE: AddProject = { slug: 'quaysite', organisation: 'quay', repos: ['Quay/site'] };
+  /** The world, and Quay: an organisation that names no provider, held by server and vm; nobody signs in there. */
+  async function quayWorld(): Promise<World> {
+    const w = await world();
+    const quay = testOrg('quay');
+    for (const n of [w.server, w.vm]) {
+      joinOrg(n.m, quay);
+      n.since.set('quay', T0);
+    }
+    await listed(w.server.m.orgs.quay!, [w.server, w.vm]);
+    return w;
+  }
+
+  test('Scenario: No rule for the organisation\'s nodes — Mira, signed in nowhere in Quay, adds a project to vm from server: it is sent, vm\'s rules refuse it, and she reads who writes which rule', async () => {
+    const w = await quayWorld();
+    const out = await add(w.server, 'slack:U0MIRA', 'vm', QUAYSITE);
+    assert.deepEqual(out, { ok: false, why: `not allowed on \`vm\`${rulesDecide('vm')}` });
+    assert.match(rulesDecide('vm'), /One of `vm`'s operators writes the rule there; .* `allow nodes:<organisation> change node`/);
+    assert.equal(w.vm.reg.current.projects.some((p) => p.slug === 'quaysite'), false);
+    assert.deepEqual(linkLines(w.vm).map((l) => [l.from, l.on, l.answer]), [['server', 'node', 'refused']]);
+  });
+
+  test('Scenario: A project added on the node\'s word — with `allow nodes:quay change node` on vm, Mira\'s add from server is made: vm\'s record names server, the rule and whom server says asked; her undo takes it out again', async () => {
+    const w = await quayWorld();
+    allow(w.vm, 'nodes:quay change node');
+    const out = await add(w.server, 'slack:U0MIRA', 'vm', QUAYSITE);
+    assert.ok(out.ok, out.ok ? '' : out.why);
+    assert.equal(w.vm.reg.current.projects.find((p) => p.slug === 'quaysite')?.organisation, 'quay');
+    const line = linkLines(w.vm).at(-1)!;
+    assert.deepEqual([line.from, line.person, line.on, line.answer], ['server', 'slack:U0MIRA', 'node', 'done']);
+    assert.match(JSON.stringify(line.by), /nodes:quay/);
+    assert.deepEqual(sentLines(w.server, 'vm').map((l) => [l.person, l.on, l.answer]), [['slack:U0MIRA', 'node:vm', 'done']]);
+    // No organisation named, and the two share Bluefin too, which names a provider: nothing goes on a guess.
+    const guess = await remote(w.server, 'slack:U0MIRA', 'vm', 'quaysite', { undo: true });
+    assert.deepEqual(guess, { ok: false, why: 'nothing was sent to `vm`: you are not signed in on this node (run `aven login bluefin`)' });
+    const undone = await w.server.remote.change('vm', { ...asked(w.server, { person: 'slack:U0MIRA', speaker: 'slack:U0MIRA' }, project('quaysite', 'vm'), { undo: true })[0]!, org: 'quay' });
+    assert.ok(undone.ok, undone.ok ? '' : undone.why);
+    assert.equal(w.vm.reg.current.projects.some((p) => p.slug === 'quaysite'), false);
+  });
+
+  test('the node\'s word is for its own organisation: the rule for Quay\'s nodes adds nothing to Bluefin, where a person signs in, and a session\'s ask is no person\'s', async () => {
+    const w = await quayWorld();
+    allow(w.vm, 'nodes:quay change node');
+    const inBluefin = await add(w.server, 'slack:U0MIRA', 'vm', CLIENTSITE);
+    assert.deepEqual(inBluefin, { ok: false, why: 'nothing was sent to `vm`: you are not signed in on this node (run `aven login bluefin`)' });
+    assert.equal(farAsker({ person: 'slack:U0MIRA' }, {}, false), true);
+    assert.equal(farAsker({ person: 'slack:U0MIRA' }, {}, true), false, 'with a provider, a proven person');
+    assert.equal(farAsker({ person: 'slack:U0MIRA', session: { id: 's1', project: 'shop' } }, {}, false), false, 'an agent never changes another node');
+    assert.equal(farAsker({ person: MIRA }, { signIn: { person: SAM } }, false), false, 'never a person named beside another\'s proof');
   });
 });

@@ -157,8 +157,12 @@ the project's node, with its sandbox, credentials and tools, and is told who wro
 
 - **No files, and no commands.** A `/` message is answered with the node where commands are typed. Steps, 👍 / 👎 and
   ⚙️ Session are not offered.
-- **No approvals.** A risky call, and a change the agent would propose, are refused there: only people of the project's
-  node may allow one.
+- **No approvals.** A risky call is refused there: only people of the project's node may allow one.
+- **A proposed change has its buttons.** The agent's *🛠 Proposed change* card carries Apply and Dismiss here too. A
+  press is decided on the project's node: as this node's word where the organisation names no identity provider (a
+  rule `nodes:<org> change …` there lets it), as your own where a provider signed you in. Refused, you read which
+  rule to ask that node's operators for, and the card stays for them
+  ([`runtime-config.md`](runtime-config.md#changes-from-the-chat-config_writes)).
 - **The other node is offline:** the threads can still be read, a message is not sent and stays in the composer. An
   answer that was on its way arrives when the node is back.
 - **The rule is taken back:** nothing more arrives, and what was read stays here ([`security.md`](security.md#conversations-between-nodes)).

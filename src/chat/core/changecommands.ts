@@ -44,10 +44,10 @@ import { NOT_REACHABLE, type HostCaller, type Propose, type ToolResult } from '.
 import { log } from '../../log.js';
 import { TOOL_NAME } from '../../nodetools.js';
 import { personOf } from '../../ruletable.js';
-import { parseThing, type Ask, type Thing } from '../../rules.js';
+import { formatThing, parseThing, type Ask, type Thing } from '../../rules.js';
 import { proposalExpired, type ChangeProposal, type ProposalState, type Store } from '../../state.js';
-import { isNodeChatKey, splitTeam } from '../../teamkeys.js';
-import type { MsgRef } from '../driver.js';
+import { splitTeam } from '../../teamkeys.js';
+import type { FarActor, MsgRef } from '../driver.js';
 import type { ChatDriverName } from '../drivers.js';
 import { driverForKey, type DriverFor } from '../surfaces.js';
 import { proposalCard, type MessageView, type SecretSet } from '../views.js';
@@ -66,6 +66,24 @@ export const TYPED_REFUSED =
   "One of them can make it, or write the rule that lets you. A project's agent can propose a change of its own project: ask it in the project's conversation, and the proposal goes to the node's operators.";
 /** What a presser the rules refuse reads after the refusal: the proposal is not lost, and who can apply it. */
 export const CARD_STAYS = 'The card stays: one of them can press Apply.';
+/** What a presser on another node reads when this node's rules do not let their node, or them, make the change. */
+export const farRefused = (here: string, far: FarActor, on: string): string =>
+  far.signIn
+    ? `not allowed: \`${far.org}\` names an identity provider, so a change is a signed-in person's. Sign in on \`${far.node}\` (\`aven login ${far.org}\`) and press again, or one of \`${here}\`'s operators applies it there. The card stays.`
+    : `not allowed: no rule of \`${here}\` lets \`${far.node}\` change \`${on}\`. One of \`${here}\`'s operators can apply it there, or write the rule: \`allow nodes:${far.org || '<organisation>'} change ${on}\`. The card stays.`;
+/** A proposal this node does not decide, pressed from another node: it is sent in a person's name, which is this node's people's. */
+const FAR_THIRD = (here: string, node: string): string => `This proposal is decided by \`${node}\`, and \`${here}\` sends it there in the name of one of its own people: one of them presses Apply. The card stays.`;
+
+/**
+ * Whether a presser on another node could make every ask of a proposal: the authority their press came with (the
+ * asking node as a member node of the organisation, its person where a proof proves one), and no record line.
+ */
+function farMay(p: ChangeProposal, far: FarActor, deps: ChangesChat): boolean {
+  if (far.signIn || (p.node !== undefined && p.node !== deps.node)) return false;
+  return p.asks.every((a) => far.authority.check(kernelAsk({ id: idOf(deps), ...farWho(far), conversation: p.conversation, on: a.on, edit: a.edit }), 'link').ok);
+}
+/** Whose asks a far presser's are: their node's, in the organisation the press came in. */
+const farWho = (far: FarActor): Pick<ConfigAsk, 'from' | 'org' | 'person'> => ({ from: far.node, ...(far.org ? { org: far.org } : {}), ...(far.person ? { person: far.person } : {}) });
 /** What the agent reads once its proposal's card is in the conversation (D9). */
 export const AGENT_PROPOSED = 'proposed: it waits for a person';
 
@@ -119,6 +137,8 @@ export interface Who {
   user: string;
   tenant?: string;
   home?: string;
+  /** The press came from another node, in the conversation it holds with a project here (`node-word-changes`). */
+  far?: FarActor;
 }
 
 /** Shows a proposal's card; the reference kept to mark it later, or undefined when it could not be shown. */
@@ -413,8 +433,14 @@ export async function applyProposal(id: string, presser: Who, deps: ChangesChat)
   if (stop || !p) return stop!;
   const person = personOf(deps.surface, presser.tenant, presser.user, presser.home);
   const speaker = p.asker ? personAt(p.conversation, p.asker, deps) : undefined;
-  const asks: ConfigAsk[] = p.asks.map((a) => ({ id: idOf(deps), from: deps.node, person, ...(speaker ? { speaker } : {}), conversation: p.conversation, on: a.on, edit: a.edit }));
   const far = p.node !== undefined && p.node !== deps.node ? p.node : undefined;
+  // Pressed on another node (`node-word-changes`): the asks are that node's, decided by the authority its press came
+  // with, and written into this node's record by it. Nothing is asked of a third node in that node's name.
+  const from = presser.far;
+  if (from && far !== undefined) return { reply: FAR_THIRD(deps.node, far) };
+  if (from?.signIn) return { reply: farRefused(deps.node, from, formatThing(p.asks[0]!.on)) };
+  const asking = from ? farWho(from) : { from: deps.node, person };
+  const asks: ConfigAsk[] = p.asks.map((a) => ({ id: idOf(deps), ...asking, ...(speaker ? { speaker } : {}), conversation: p.conversation, on: a.on, edit: a.edit }));
   applying.add(p.id);
   let out: Out;
   try {
@@ -425,7 +451,21 @@ export async function applyProposal(id: string, presser: Who, deps: ChangesChat)
       const shown = p.shown;
       const changed = `\`${p.project}\` changed since this proposal: its tools are not what the card shows, so nothing was written. Ask again.`;
       const expect = shown ? (c: ConfigJson) => (sameTools(shown.before, c.projects.find((x) => x.slug === p.project)?.tools ?? []) ? undefined : changed) : undefined;
-      const r = await deps.change(asks, 'chat', undefined, expect);
+      // Another node's asks come in as the link's (`via: link`): heard as that node's, never as a person's of this
+      // node whose name they happen to carry (authority.ts `heard`). The link wrote its line for the press, an ask to
+      // open the project; the change's own lines are written here, one for each ask, as changeconfig.ts writes them
+      // for a change made in the chat. (The undo of an add is recorded on the project: remotechange.ts' gap.)
+      // Only what was put to the rules is an ask: a file not in force, or a project changed since the card, is nobody's (changeconfig.ts).
+      let checked = false;
+      const by = from && { check: (a: Ask, via: 'link') => ((checked = true), from.authority.check(a, via)), record: (...x: Parameters<Authority['record']>) => from.authority.record(...x) };
+      const r = await deps.change(asks, from ? 'link' : 'chat', by, expect);
+      if (from && checked) {
+        const byRules = !r.ok && r.why.startsWith(NOT_YOURS);
+        for (const a of asks) {
+          const k = kernelAsk(a);
+          from.authority.record(k, r.ok ? from.authority.check(k, 'link') : { ok: false }, 'link', r.ok || byRules ? undefined : r.why);
+        }
+      }
       out = r.ok ? { ok: true, text: r.text } : r;
     }
   } finally {
@@ -433,6 +473,7 @@ export async function applyProposal(id: string, presser: Who, deps: ChangesChat)
   }
   // A refusal by this node's rules (changeconfig.ts `NOT_YOURS`) also says what happens to the card; a change that
   // did not fit, and another node's answer, are said as they came.
+  if (!out.ok && from && out.why.startsWith(NOT_YOURS)) return { reply: farRefused(deps.node, from, out.why.match(/`([^`]+)`/)?.[1] ?? 'node') };
   if (!out.ok) return { reply: far === undefined && out.why.startsWith(NOT_YOURS) ? `${out.why}. ${CARD_STAYS}` : out.why };
   deps.proposals.patchProposal(p.id, { state: 'applied' });
   const who = decidedBy(p, presser, deps, out.text);
@@ -446,8 +487,10 @@ export function dismissProposal(id: string, presser: Who, deps: ChangesChat): De
   if (stop || !p) return stop!;
   const person = personOf(deps.surface, presser.tenant, presser.user, presser.home);
   const far = p.node !== undefined && p.node !== deps.node;
+  // Where the organisation names a provider, a press from another node that proved nobody decides nothing, the asker's too.
+  if (presser.far?.signIn) return { reply: farRefused(deps.node, presser.far, formatThing(p.asks[0]!.on)) };
   const asked = p.asker !== undefined && personAt(p.conversation, p.asker, deps) === person;
-  if (!asked && !mayDecide(p, person, deps)) {
+  if (!asked && !(presser.far ? farMay(p, presser.far, deps) : mayDecide(p, person, deps))) {
     return { reply: far ? "Only the asker, or one of this node's operators, may dismiss a proposal another node decides: it is still waiting." : 'Only the asker, or somebody who could apply it, may dismiss this proposal: it is still waiting.' };
   }
   deps.proposals.patchProposal(p.id, { state: 'dismissed' });
@@ -546,8 +589,8 @@ export function agentProposals(deps: ChangesChat, session: AgentProposalDeps): P
   return async (caller: HostCaller, args) => {
     const c = agentChange(args);
     if ('error' in c) return refused(c.error);
-    // Its card would wait where nobody can press Apply: the conversation is read on another node (node-chat D8).
-    if (isNodeChatKey(caller.conversationKey)) return refused(`this conversation is with somebody on another node, and a change is applied by a person of \`${deps.node}\`: say what to change, and who asks for it in a conversation on \`${deps.node}\` can have it proposed there`);
+    // In a conversation another node holds with this project the card is that conversation's, where the people of
+    // that node press it as their node's word (`node-word-changes`), and the page Node's here, for this node's own.
     const far = farNode(c.project, deps.node);
     if (far !== undefined && 'define' in c.edit) return refused(DEFINED_THERE);
     if (far !== undefined && !deps.authority.facts(now(deps)).nodes.includes(far)) {

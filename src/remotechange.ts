@@ -27,7 +27,12 @@
 // it, says who may change the thing) and writes this node's one record line after it. Two things the check does not
 // say are refused first, with no sentence. The ask must be the person's own, the one its proof proves (D19: Apply is
 // the presser's own asks, and an agent never applies), for a rule that binds no person (`nodes:<org>`, `from`) lets
-// an ask through whatever person or session it names. And a project this node does not have is refused as Harbor's is,
+// an ask through whatever person or session it names. THE NODE'S WORD (`node-word-changes`): in an organisation that
+// names no identity provider nobody can be proven, so a person's ask there counts for the node that sent it, as a
+// conversation's does (node-chat): the kernel covers it by a rule that names nodes and by no other (`covers`: a
+// local rule, the owner and the operator are this node's own; a member and a group need a proof), and the person it
+// names is that node's word for who asked, kept in the record. Still never a session's.
+// And a project this node does not have is refused as Harbor's is,
 // by the rules (D17, `organisationsDoNotMix`): under a rule on the whole node a missing project passes the check, and
 // its misfit sentence would tell an asker in Bluefin's name which projects of Harbor's exist here. What is left is
 // whether the edit fits, and the write: `change` (createChange), with `via: link` and the authority the handler was
@@ -97,6 +102,10 @@ export interface RemoteChangesDeps {
   clock?: () => number;
 }
 
+/** What an asker reads after another node's rules refused their change: whose rule it takes. */
+export const rulesDecide = (node: string): string =>
+  `: its rules let no such change through. One of \`${node}\`'s operators writes the rule there; where the organisation names no identity provider, a rule for its nodes, as \`allow nodes:<organisation> change node\``;
+
 /** The asker's answer to what the link said, and the outcome this node records (none when nothing was sent). */
 function told(node: string, s: Sent): { answer: { ok: true; answer: string } | { ok: false; why: string }; line?: { done: boolean; why?: string } } {
   if ('here' in s) return { answer: { ok: false, why: `\`${node}\` is this node: its changes are made here, not over the link` } };
@@ -112,7 +121,11 @@ function told(node: string, s: Sent): { answer: { ok: true; answer: string } | {
   }
   if (s.ended === 'no answer') return refused(`no answer from \`${node}\` by the deadline: the change may have been made there or not`);
   if (s.ended === 'not a member') return refused(`\`${node}\` is no member node of the organisation the change was asked in, so its answer is not used`);
-  return refused(`${s.ended.slice('refused: '.length)} on \`${node}\`${s.why ? `: ${s.why}` : ''}`);
+  // A refusal by the other node's rules comes with no sentence (D11): the asker also reads who decides, and how;
+  // this node's record line keeps the answer as it came.
+  const bare = `${s.ended.slice('refused: '.length)} on \`${node}\`${s.why ? `: ${s.why}` : ''}`;
+  const byRules = s.ended === 'refused: not allowed' && !s.why;
+  return { answer: { ok: false, why: byRules ? bare + rulesDecide(node) : bare }, line: { done: false, why: bare } };
 }
 
 /** The chat's seam for another node's project (`RemoteChanges`): one `change` ask over the link, the asker's own. */
@@ -161,6 +174,17 @@ export interface ReceiveChangesDeps {
   registry: () => Pick<ProjectsRegistry, 'tools' | 'projects'>;
   /** The environment that names the installation directory: where `secrets/` is. */
   env: Env;
+  /** Whether the organisation this node holds under that name names an identity provider: where it does, a change is a proven person's. */
+  provider(org: string): boolean;
+}
+
+/**
+ * Whose a change from another node is, or that it is nobody's to make (see the head of this file). With an identity
+ * provider: the person the proof proves, and the ask must name them. Without: the asking node's, whoever it names.
+ */
+export function farAsker(ask: Pick<Ask, 'person' | 'session'>, proven: { signIn?: { person: string } }, provider: boolean): boolean {
+  if (ask.session) return false;
+  return provider ? proven.signIn !== undefined && ask.person === proven.signIn.person : proven.signIn === undefined || ask.person === proven.signIn.person;
 }
 
 const SECRET_REF = /\$\{secret:([A-Z0-9_]+)\}/g;
@@ -209,7 +233,8 @@ export function receiveChanges(link: Pick<NodeLink, 'onAsk'>, deps: ReceiveChang
   };
   const handle: AskHandler<'change project' | 'change node'> = async (ask, authority, proven, input) => {
     // The person's own ask, as its proof proves them: never a session's, never a person named beside another's proof.
-    if (ask.session || !proven.signIn || ask.person !== proven.signIn.person) throw new Refused('not allowed');
+    // Where the organisation has no provider, the asking node's word (the head of this file).
+    if (!farAsker(ask, proven, deps.provider(proven.org))) throw new Refused('not allowed');
     // A project this node does not have, refused as one of another organisation is: by the rules, with nothing said.
     if (ask.on.kind === 'project' && !deps.registry().projects.some((p) => p.slug === ask.on.name)) throw new Refused('not allowed');
     const edit = editOf(ask, input);

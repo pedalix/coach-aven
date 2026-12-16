@@ -206,7 +206,7 @@ test('`server` goes offline while a page is open — the page says so and says n
   await until(() => states().at(-1) === '', 'back');
 });
 
-test('Only the buttons that act there — Stop goes to `server`; another button, signed or not, reaches neither node', async (t) => {
+test('Only the buttons that act there — Stop and a proposed change\'s Apply go to `server`; another button, signed or not, reaches neither node', async (t) => {
   const l = await laptop(t);
   const owen = l.as('owen', 'Owen');
   const conv = convOf((await owen.page(ROOM)).html);
@@ -225,10 +225,13 @@ test('Only the buttons that act there — Stop goes to `server`; another button,
     assert.equal((await owen.post('/action', { action: 'cancel_turn', value: 'a-turn-of-laptop', sig, conv: 'room:shop' })).status, 403);
   }
   assert.equal((await click('cancel_turn', 't1', buttonSig(SECRET, 'cancel_turn', 't1'))).status, 403);
-  assert.equal((await click('proposal_apply', 'p1')).status, 400);
+  assert.equal((await click('held_apply', 'h1')).status, 400);
+  // A proposed change's Apply acts there (node-word-changes): `server` decides it, as this node's word or the person's.
+  assert.equal((await click('proposal_apply', 'p1')).status, 202);
+  assert.deepEqual(l.asked.filter((a) => 'press' in a.input).at(-1)!.input, { press: { as: 'web:owen', name: 'Owen', msg: 's1', action: 'proposal_apply', value: 'p1' } });
   l.w.fails = { ended: 'refused: not allowed', why: 'that button is not there any more' } as Sent;
   assert.deepEqual(await click('cancel_turn', 't1'), { status: 409, body: { error: 'server refused: that button is not there any more.' } });
-  assert.deepEqual([l.core, l.asked.filter((a) => 'press' in a.input).length], [[], 2]);
+  assert.deepEqual([l.core, l.asked.filter((a) => 'press' in a.input).length], [[], 3]);
 });
 
 test('A conversation too long to draw — the page shows its newest messages and says so', async (t) => {

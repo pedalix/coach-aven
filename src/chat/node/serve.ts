@@ -2,7 +2,9 @@
 // ask to `open` the project, which the link put to this node's rules before it came here and answers for (nodelink.ts).
 //
 //   say    a message, in a thread or starting one: it is written into the journal and runs a turn;
-//   press  a button of a message: Stop, or an answer to an agent's question, and only where that message shows it;
+//   press  a button of a message: Stop, an answer to an agent's question, or a proposed change's Apply and Dismiss,
+//          and only where that message shows it. A proposal's press decides a change of this node: it is taken as
+//          the asking node's (`FarActor`), and the authority that ask came with says whether a rule lets it;
 //   read   what the journal holds after line N: at once, or as soon as there is something, or nothing near the
 //          ask's deadline. A status line that only ticks is held back, so a turn costs few asks.
 //
@@ -19,7 +21,7 @@ import { captureError } from '../../sentry.js';
 import { errText } from '../slack/blocks.js';
 import { keyFor } from '../surfaces.js';
 import { NODE_CHAT } from '../drivers.js';
-import type { ChatDriver } from '../driver.js';
+import type { ChatDriver, FarActor } from '../driver.js';
 import type { Interactions } from '../core/interactions.js';
 import type { Conversation, Journals, Stored, StoredView } from '../journal.js';
 import { newId } from '../web/keys.js';
@@ -68,8 +70,10 @@ export interface ServeDeps {
   reg: RegistryRef;
   /** The signing key a member node is heard by (the link's table of nodes). */
   keyOf(node: string): string | undefined;
-  /** What the two buttons do: the core's own handlers. */
+  /** What the buttons do: the core's own handlers. */
   actions: Interactions['actions'];
+  /** Whether the organisation this node holds under that name names an identity provider: where it does, a node's word changes nothing. */
+  provider(org: string): boolean;
   ids?: () => string;
   now?: () => number;
 }
@@ -84,6 +88,7 @@ const malformed = (what: string): Refused => new Refused('not allowed', `${what}
 export function shows(view: StoredView | undefined, action: string, value: string): boolean {
   if (!PRESSES.has(action)) return false;
   if (action === 'cancel_turn') return (view?.kind === 'status' || view?.kind === 'background') && view.turnId === value;
+  if (action === 'proposal_apply' || action === 'proposal_dismiss') return view?.kind === 'proposal' && view.state === 'pending' && view.proposal.id === value;
   let qid: unknown;
   try {
     qid = (JSON.parse(value) as { qid?: unknown }).qid;
@@ -146,7 +151,7 @@ export function serveNodeChat(d: ServeDeps): AskHandler<'open project'> {
     return { id, thread: where.thread };
   }
 
-  function press(c: Conversation, from: string, p: Record<string, unknown>): void {
+  function press(c: Conversation, from: string, p: Record<string, unknown>, far: FarActor): void {
     const m = c.message(str(p.msg));
     const action = str(p.action);
     const value = str(p.value);
@@ -154,7 +159,7 @@ export function serveNodeChat(d: ServeDeps): AskHandler<'open project'> {
     const user = farUser(str(p.as), from);
     const where = { conv: c.conv, ...(m.thread ? { thread: m.thread } : {}) };
     const ctx: NodeCtx = { ...where, user };
-    void d.actions[action]!({ id: action, value, actor: { user }, where, msg: { conv: c.conv, id: m.id, ...(m.thread ? { thread: m.thread } : {}) }, canDialog: false, ctx }, d.driver).catch((e: unknown) => {
+    void d.actions[action]!({ id: action, value, actor: { user, far }, where, msg: { conv: c.conv, id: m.id, ...(m.thread ? { thread: m.thread } : {}) }, canDialog: false, ctx }, d.driver).catch((e: unknown) => {
       log.error(`node-chat ${action}: ${e instanceof Error ? e.message : String(e)}`);
       captureError(e, { subsystem: 'node-chat' });
     });
@@ -171,7 +176,7 @@ export function serveNodeChat(d: ServeDeps): AskHandler<'open project'> {
   /** The read that waits in a conversation: one, as its node asks one at a time; a newer one ends it. */
   const waiting = new Map<string, AbortController>();
 
-  return async (ask, authority, _proven, input, deadline) => {
+  return async (ask, authority, proven, input, deadline) => {
     const key = d.keyOf(ask.from);
     const project = resolveBySlug(d.reg.current, ask.on.name);
     // A rule on the whole node opens every name, a project's or not: nothing is said of which exist.
@@ -180,7 +185,13 @@ export function serveNodeChat(d: ServeDeps): AskHandler<'open project'> {
     const c = d.journals.conversation(servedConv(ask.from, key, project.slug));
     if (obj(i.say) || obj(i.press)) count(ask.from);
     if (obj(i.say)) return say(c, project, ask.from, i.say);
-    if (obj(i.press)) return press(c, ask.from, i.press);
+    if (obj(i.press)) {
+      // Whose the click is for a change: the person the ask's proof proves; with no provider, whom the node names.
+      const org = ask.org ?? '';
+      const provided = d.provider(org);
+      const person = proven.signIn?.person ?? (provided ? undefined : str(i.press.as) || undefined);
+      return press(c, ask.from, i.press, { node: ask.from, org, authority, ...(person ? { person } : {}), ...(provided && !proven.signIn ? { signIn: true as const } : {}) });
+    }
     if (!obj(i.read) || !Number.isSafeInteger(i.read.after) || (i.read.after as number) < 0) throw malformed('the ask says nothing this node knows');
     const after = i.read.after as number;
     if (after > c.seq) return { lines: [], again: true } satisfies ReadAnswer;

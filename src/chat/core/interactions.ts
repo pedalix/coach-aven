@@ -178,7 +178,7 @@ export function createInteractions(deps: InteractionDeps): Interactions {
       const r: Decided = !changes
         ? { reply: CHANGES_OFF }
         : await (async () => {
-            const who = { user, ...(a.actor.tenant ? { tenant: a.actor.tenant } : {}), ...(homeTeamId ? { home: homeTeamId } : {}) };
+            const who = { user, ...(a.actor.tenant ? { tenant: a.actor.tenant } : {}), ...(homeTeamId ? { home: homeTeamId } : {}), ...(a.actor.far ? { far: a.actor.far } : {}) };
             return applied ? applyProposal(a.value, who, changes) : dismissProposal(a.value, who, changes);
           })();
       // Every card of the proposal: its own, and the operators' copies (the inbox), on the surface they were posted on.

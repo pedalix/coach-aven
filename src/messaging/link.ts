@@ -385,13 +385,30 @@ const signedOut = (node: LinkNode, name: string): Unsent => unsent('signed out',
 
 const signInFor = (node: LinkNode, org: HeldOrg): OwnSignIn | undefined => node.signIns.find((s) => s.org === org.id);
 
+/**
+ * A person's change of the configuration in an organisation that names no identity provider is this node's word: nobody signs in there, so
+ * it goes without a sign-in, and the other node lets it in only by a rule that names nodes (`nodes:<org>`). Where the
+ * organisation names a provider, a person's change is theirs alone, proven.
+ */
+const nodesWord = (out: Outgoing, node: LinkNode, name: string): boolean => {
+  const e = out.ask.edit;
+  // The configuration alone: a tool plugged in or taken out, an undo, a project to add (its edit is the input). A
+  // rule of another node is not written on a node's word.
+  const config = e === undefined || 'addTool' in e || 'removeTool' in e || 'undoLast' in e;
+  return out.ask.act === 'change' && config && !out.ask.session && !hasProvider(node.orgs[name]!.entry);
+};
+
 /** The organisation an ask is made in, by name, or why there is none. */
 function organisation(out: Outgoing, to: string, node: LinkNode): string | Unsent {
   if (out.org === '') return unsent('no organisation', "the session's project is in no organisation, so it asks no other node anything");
   if (out.org !== undefined) return Object.hasOwn(node.orgs, out.org) ? out.org : unsent('no organisation', `this node does not hold ${out.org}`);
   const shared = Object.keys(node.orgs).filter((name) => knows(node, to, node.orgs[name]!.id));
   if (!shared.length) return unsent('not a member', `${to} is in no organisation with this node`);
-  const signed = shared.filter((name) => signInFor(node, node.orgs[name]!));
+  let signed = shared.filter((name) => signInFor(node, node.orgs[name]!));
+  // Signed in nowhere the two share: a change goes as this node's word, where every organisation of theirs takes it
+  // so. With one that names a provider among them the thing may be that one's, which nothing here says: the asker
+  // signs in, or names the organisation.
+  if (!signed.length && shared.every((name) => nodesWord(out, node, name))) signed = shared;
   if (!signed.length) return signedOut(node, shared.find((name) => hasProvider(node.orgs[name]!.entry)) ?? shared[0]!);
   if (signed.length > 1) return unsent('which organisation', `name one with --org: ${signed.join(', ')}`);
   return signed[0]!;
@@ -429,7 +446,7 @@ export function toMember(to: string, name: string, node: LinkNode, now: number):
 /**
  * The sending side (D7 to D10). An ask about a thing of this node is decided here and never sent. Otherwise it is made
  * in one organisation and goes as `toMember` says, a person's ask only while that person is signed in here, but for a
- * conversation's (`open project`). On the wire whom it is for is their proven e-mail where they are signed in here, else
+ * conversation's (`open project`) and for a change in an organisation without an identity provider (`nodesWord`). On the wire whom it is for is their proven e-mail where they are signed in here, else
  * a session's owner, or who writes in the conversation, as this node names them.
  * Never over 256 KiB, and, unless it is an agent message, never to a node the hub shows offline: that one ends at once
  * as `no answer`. Its deadline stays `SKEW_MS` inside the task expiry, which the
@@ -447,7 +464,7 @@ export function prepare(out: Outgoing, node: LinkNode, o: { online: readonly str
   // A conversation's ask (node-chat D5) counts for this node, whoever writes: it goes without a sign-in, and the other
   // node lets it in only by a rule that names nodes.
   const conversation = out.ask.act === 'open' && thing.kind === 'project';
-  if (!out.ask.session && !signIn && !conversation) return signedOut(node, name);
+  if (!out.ask.session && !signIn && !conversation && !nodesWord(out, node, name)) return signedOut(node, name);
   const m = toMember(to, name, node, o.now);
   if ('unsent' in m) return m;
   if (!out.message && !o.online.includes(to)) return unsent('no answer', `${to} is offline`);

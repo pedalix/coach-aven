@@ -13,6 +13,7 @@ import type { Tally } from '../feedback.js';
 import type { AttachmentRef } from '../attachments.js';
 import type { OutboundFile } from '../outbox.js';
 import type { DialogView, HomeView, MessageView, PrivateView } from './views.js';
+import type { Authority } from '../authority.js';
 
 // Where to post: a conversation (Slack channel/DM id) and, optionally, the thread in it.
 export interface ConvTarget {
@@ -44,6 +45,23 @@ export const MARKED_EVENT = 'aven_marked';
 export interface Actor {
   tenant?: string;
   user?: string;
+  /** The click was made on another node, in a conversation that node holds with a project here (node-chat). */
+  far?: FarActor;
+}
+
+/**
+ * Whoever clicked on another node, as this node may take them (OpenSpec `node-word-changes`): the node, the
+ * organisation its ask came in, and the authority as that one ask sees it (`Authority.proving`). `person` is whom the
+ * ask's proof proves, or, in an organisation with no identity provider, whom that node names: its word, which only a
+ * rule that names nodes covers. `signIn`: the organisation names a provider and the ask proved nobody, so the click
+ * decides nothing a person must answer for.
+ */
+export interface FarActor {
+  node: string;
+  org: string;
+  person?: string;
+  signIn?: true;
+  authority: Pick<Authority, 'check' | 'record'>;
 }
 
 // A click on a control the core rendered, normalized by the driver.

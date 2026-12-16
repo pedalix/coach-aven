@@ -25,6 +25,7 @@
 //     and the running bot is told through control.ts' own `request` — but for a command run before the node's bot
 //     starts, which gets at once what that request answers after its five seconds when no bot takes it
 //     (`the bot is not running`, as aven.test.ts' `noBot`).
+import { agentProposals, sessionCardPoster, type ChangesChat } from '../../chat/core/changecommands.js';
 import { readdirSync, readFileSync, statSync, writeFileSync, existsSync, mkdtempSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -381,8 +382,17 @@ export async function boot(i: Installed, mesh: LocalNodes, fetchFn: typeof fetch
   plane.onRequest(RULES_OP, (body) => handleRulesRequest(body, plane.authority, { tz: TZ, tasks: openTasksOf(runtime.messaging, store) }));
   const changes = plane.changes;
   if (changes) plane.onRequest(CHANGE_OP, (body) => handleChangeRequest(body, { change: changes.change, history: () => changes.store.history(), node: plane.node, remote: changes.remote.cli }));
-  // root.ts' router, without the agent's proposals (they post cards to a chat) and with no sources worker or usage log.
-  const routes = createHostRouter({ tz: TZ, messaging: runtime.messaging, tools: plane.tools, sources: async () => undefined, laterTurns: () => ({ count: 0 }) });
+  // root.ts' composition of the chat's changes, for the conversations other nodes hold here and the agent's proposals.
+  const chatChanges: ChangesChat | undefined = changes && {
+    node: plane.node, surface: nodeChat.name, defaultSurface: surface.name, authority: plane.authority, change: changes.change, config: changes.store, proposals: store,
+    sandboxes: () => store.projectSlugs(), secretSet: () => false, remote: changes.remote.chat,
+  };
+  const turns: { engine?: TurnEngine } = {};
+  // root.ts' router, with no sources worker or usage log.
+  const routes = createHostRouter({
+    tz: TZ, messaging: runtime.messaging, tools: plane.tools, sources: async () => undefined, laterTurns: () => ({ count: 0 }),
+    ...(chatChanges ? { proposals: agentProposals(chatChanges, { speaker: (key) => turns.engine?.turnOn(key)?.speaker, post: sessionCardPoster(store, (ref) => (ref.surface === nodeChat.name ? nodeChat.driverFor() : chat)) }) } : {}),
+  });
   // root.ts: the engine, with the router, the shadow conversations' hooks, the surface that names a session's owner
   // and the plane's authority, which every call a session makes on a served route is put to first.
   const sessions = scriptedSessions();
@@ -392,11 +402,12 @@ export async function boot(i: Installed, mesh: LocalNodes, fetchFn: typeof fetch
     openChat: sessions.open,
     journal: new QueueJournal(pathJoin(dir, 'queue.jsonl')), usageLog: new UsageLog(pathJoin(dir, 'usage')), feedbackLog: new FeedbackLog(pathJoin(dir, 'feedback')),
   });
+  turns.engine = engine;
   runtime.start({ engine, driverFor: () => undefined as never, usageLog: new UsageLog(pathJoin(dir, 'usage')), tz: TZ });
   void catalogue.refresh();
   // root.ts: what ran when the bot stopped is recovered, then the surface starts. web/app.ts: the other nodes' projects.
   const chatCfg = { sandbox: { namePrefix: 'proj-', workDir: '/w', autoStopMinutes: 30 } } as unknown as Config;
-  const served = await nodeChat.wire({ cfg: chatCfg, store, reg, engine } as unknown as Parameters<PreparedSurface['wire']>[0]);
+  const served = await nodeChat.wire({ cfg: chatCfg, store, reg, engine, plane, ...(chatChanges ? { changes: chatChanges } : {}) } as unknown as Parameters<PreparedSurface['wire']>[0]);
   engine.resumeInflightTurns((ref) => (ref.surface === nodeChat.name ? nodeChat.driverFor() : chat));
   await served.start();
   const far = farRooms({

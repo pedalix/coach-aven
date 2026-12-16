@@ -20,9 +20,9 @@ import { rulesAtBoot, type NodeSettings } from '../../ruletable.js';
 import { Store, type ChangeProposal } from '../../state.js';
 import type { Config } from '../../config.js';
 import type { PendingQuestion, TurnEngine } from '../../turn.js';
-import type { ChatAction, ChatDriver } from '../driver.js';
+import type { ChatAction, ChatDriver, FarActor } from '../driver.js';
 import type { MessageView } from '../views.js';
-import { AGENT_PROPOSED, agentProposals, applyProposal, CHANGES_OFF, chatChange, showDecision, waiting, type ChangesChat } from './changecommands.js';
+import { AGENT_PROPOSED, agentProposals, applyProposal, CHANGES_OFF, chatChange, dismissProposal, showDecision, waiting, type ChangesChat } from './changecommands.js';
 import { createActorGate } from './gates.js';
 import { createInteractions } from './interactions.js';
 
@@ -216,20 +216,23 @@ const SESSION = 'thread:1733832000.0006';
 const MIRA_SESSION = 'thread:1733832000.0007';
 
 /** `server` with CONFIG_WRITES in force, booted from the files in `dir` (a fresh one: written first). */
-function boot(dir = mkdtempSync(join(tmpdir(), 'aven-proposals-')), o: { remote?: RemoteChanges; clock?: { now: number }; opens?: Opens; inbox?: boolean } = {}) {
+function boot(dir = mkdtempSync(join(tmpdir(), 'aven-proposals-')), o: { remote?: RemoteChanges; clock?: { now: number }; opens?: Opens; inbox?: boolean; orgs?: boolean } = {}) {
   const path = join(dir, 'projects.config.json');
   if (!existsSync(path)) {
     writeFileSync(path, configText(SERVER_FILE));
     writeFileSync(join(dir, 'state.json'), JSON.stringify({ projects: {}, operators: ['U0MIRA', 'U0OWEN'].map((user) => ({ user, by: user, at: '2026-12-01T10:00:00.000Z' })) }));
   }
   const env = { AVEN_DIR: dir, RULES: '1', CONFIG_WRITES: '1' };
-  const settings: NodeSettings = { installation: 'server', surfaces: [{ name: 'slack', home: H }], operatorControls: true };
+  // `orgs`: the node holds Bluefin, an organisation that names no identity provider, and shop is its project.
+  const settings: NodeSettings = { installation: 'server', surfaces: [{ name: 'slack', home: H }], operatorControls: true, ...(o.orgs ? { contexts: [{ org: 'bluefin', since: T0 - 86_400_000 }] } : {}) };
   const store = new Store(join(dir, 'state.json'));
   const reg = { current: loadProjects(path, env) };
   store.setConfigLoaded({ fingerprint: configFingerprint(path), at: new Date(T0).toISOString() });
   const rules = rulesAtBoot(true, store, settings, env)!;
   const clock = o.clock ?? { now: T0 };
-  const authority = createAuthority({ settings, registry: () => reg.current, state: store, journal: rules.journal, record: rules.record, clock: () => clock.now, tz: 'UTC' });
+  const authority = createAuthority({ settings, registry: () => reg.current, state: store, journal: rules.journal, record: rules.record, clock: () => clock.now, tz: 'UTC',
+    ...(o.orgs ? { organisations: { holds: (org: string) => org === 'bluefin', member: () => false, validSignIns: () => [], projectOrg: () => 'bluefin' } } : {}),
+  });
   const config = createConfigStore({ path, env, registry: reg, state: store });
   const change = createChange({ authority, store: config, env, clock: () => clock.now, facts: () => ({ node: 'server', held: ['bluefin'], sandboxes: store.projectSlugs() }), ...(o.opens ? { opens: o.opens } : {}) });
   // `vm` is a member node: one of the organisation's nodes the link knows.
@@ -269,7 +272,7 @@ function boot(dir = mkdtempSync(join(tmpdir(), 'aven-proposals-')), o: { remote?
   };
   const read = (p: string): string[] => (existsSync(p) ? readFileSync(p, 'utf8').split('\n').filter(Boolean) : []);
   return {
-    dir, path, store, reg, clock, calls, type, press, allow, direct, shown, changes,
+    dir, path, store, reg, clock, calls, type, press, allow, direct, shown, changes, authority,
     propose: (args: Record<string, unknown>, conversationKey = SESSION) => agent({ slug: 'shop', conversationKey }, args),
     tools: (slug: string) => reg.current.projects.find((p) => p.slug === slug)?.tools,
     /** The latest proposal, as state.json keeps it. */
@@ -307,12 +310,59 @@ test('writeAndUndoTest (its chat half) — Sam asks for `tracker` in shop and Mi
   ]);
 });
 
-test('propose_change in a conversation with somebody of another node (node-chat D6) — refused with where a change is asked for, and no card waits where nobody can press Apply', async () => {
-  const n = boot();
-  const r = await n.propose({ plug: 'tracker' }, 'node-chat:thread:m1');
-  assert.equal(r.isError, true);
-  assert.match(r.text, /^this conversation is with somebody on another node, and a change is applied by a person of `server`/);
-  assert.equal(n.only(), undefined);
+test('Scenario: Applied from the other node (node-word-changes) — the agent proposes in a conversation laptop holds with shop; Owen presses Apply there: refused with the rule to write until server lets Bluefin\'s nodes, then made as laptop\'s word, and the record says so', async () => {
+  const n = boot(undefined, { orgs: true });
+  assert.deepEqual(await n.propose({ plug: 'tracker' }, 'node-chat:thread:m1'), { text: AGENT_PROPOSED });
+  const p = n.only();
+  assert.deepEqual([p.conversation, p.state], ['node-chat:thread:m1', 'pending']);
+  // The surface `node-chat`'s composition, and Owen's press as serve.ts hands it over: laptop's, in Bluefin.
+  const served: ChangesChat = { ...n.changes, surface: 'node-chat', defaultSurface: 'slack' };
+  const owen = (over: Partial<FarActor> = {}) => ({ user: 'web.owen@laptop', far: { node: 'laptop', org: 'bluefin', person: 'web:owen', authority: n.authority.proving({ org: 'bluefin' }, 'laptop'), ...over } });
+  const refused = await applyProposal(p.id, owen(), served);
+  assert.equal(refused.reply, "not allowed: no rule of `server` lets `laptop` change `project:shop`. One of `server`'s operators can apply it there, or write the rule: `allow nodes:bluefin change project:shop`. The card stays.");
+  assert.deepEqual([refused.card, n.only().state, n.tools('shop')], [undefined, 'pending', ['monitoring', 'orders']]);
+  // Owen may not dismiss what he could not apply, and did not ask for.
+  assert.match(dismissProposal(p.id, owen(), served).reply ?? '', /^Only the asker, or somebody who could apply it/);
+  // A name laptop gives is nobody of server's: a rule for server's own `web:owen`, or an operator of that name, lets nothing through.
+  n.allow('web:owen change project:shop');
+  assert.match((await applyProposal(p.id, owen(), served)).reply ?? '', /^not allowed: no rule of `server` lets `laptop`/);
+  assert.match((await applyProposal(p.id, owen({ person: 'slack:U0MIRA' }), served)).reply ?? '', /^not allowed: no rule of `server` lets `laptop`/, "an operator's id, named from afar");
+  n.allow('nodes:bluefin change project:shop');
+  // Where the organisation names a provider and the press proved nobody, the node's word is not enough.
+  assert.match(dismissProposal(p.id, owen({ signIn: true }), served).reply ?? '', /^not allowed: `bluefin` names an identity provider/, 'nor dismissed');
+  assert.match((await applyProposal(p.id, owen({ signIn: true }), served)).reply ?? '', /^not allowed: `bluefin` names an identity provider, so a change is a signed-in person's\. Sign in on `laptop` \(`aven login bluefin`\)/);
+  const done = await applyProposal(p.id, owen(), served);
+  assert.ok(done.card?.kind === 'proposal', done.reply);
+  assert.deepEqual([done.reply, done.card.state, done.card.by], [undefined, 'applied', 'web.owen@laptop']);
+  assert.deepEqual(n.tools('shop'), ['monitoring', 'orders', 'tracker']);
+  assert.deepEqual(n.records().map((l) => [l.via, l.from, l.org, l.person, l.on, l.answer]), [
+    ['link', 'laptop', 'bluefin', 'web:owen', 'project:shop', 'refused'],
+    ['link', 'laptop', 'bluefin', 'web:owen', 'project:shop', 'refused'],
+    ['link', 'laptop', 'bluefin', 'slack:U0MIRA', 'project:shop', 'refused'],
+    ['link', 'laptop', 'bluefin', 'web:owen', 'project:shop', 'done'],
+  ]);
+  assert.match(JSON.stringify(n.records().at(-1)!.by), /nodes:bluefin/);
+});
+
+test('Scenario: Decided on the project\'s node (node-word-changes) — Mira applies on server what the agent proposed in laptop\'s conversation: made as hers, and the card in that conversation is rewritten on its own surface', async () => {
+  const n = boot(undefined, { inbox: true });
+  assert.deepEqual(await n.propose({ plug: 'tracker' }, 'node-chat:thread:m1'), { text: AGENT_PROPOSED });
+  const p = n.only();
+  const r = await applyProposal(p.id, { user: 'U0MIRA', home: H }, n.changes);
+  await showDecision(r, n.changes, undefined, async () => assert.fail('rewritten through the inbox, on the conversation\'s surface'));
+  assert.deepEqual(n.shown.filter((x) => x.ref.id === p.card!.id).map((x) => [x.key, x.state]), [['node-chat:thread:m1', 'applied']]);
+  assert.deepEqual(n.records().map((l) => [l.via, l.from, l.person, l.on, l.answer]), [['chat', 'server', 'slack:U0MIRA', 'project:shop', 'done']]);
+});
+
+test('a proposal another node decides is not sent there on a third node\'s word (node-word-changes): pressed from laptop, vm\'s proposal stays for one of server\'s people', async () => {
+  const sent: ConfigAsk[] = [];
+  const n = boot(undefined, { orgs: true, remote: { change: async (_node, ask) => (sent.push(ask), { ok: true, answer: 'Done on `vm`.' }) } });
+  n.allow('project:shop change node');
+  assert.deepEqual(await n.propose({ project: 'vm/clientsite', plug: 'orders' }, 'node-chat:thread:m1'), { text: AGENT_PROPOSED });
+  const far = { user: 'web.owen@laptop', far: { node: 'laptop', org: 'bluefin', person: 'web:owen', authority: n.authority.proving({ org: 'bluefin' }, 'laptop') } };
+  const r = await applyProposal(n.only().id, far, { ...n.changes, surface: 'node-chat', defaultSurface: 'slack' });
+  assert.match(r.reply ?? '', /^This proposal is decided by `vm`, and `server` sends it there in the name of one of its own people/);
+  assert.deepEqual([sent, n.only().state], [[], 'pending']);
 });
 
 test('addNeedsAnApplierTest (Scenario: Applying one\'s own proposal) — Sam presses Apply on his own proposal: he alone is told it is not his to make, nothing is written, and the proposal keeps waiting', async () => {

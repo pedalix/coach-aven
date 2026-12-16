@@ -265,6 +265,11 @@ Their people then see the projects in their web chat and talk to the agents ther
 ([`web.md`](web.md#projects-of-other-nodes)). `aven allow nodes:bluefin open project:shop` opens one project,
 `aven revoke …` takes it back: the next message, and the next read of an answer, is refused.
 
+`aven allow nodes:bluefin change node` lets those nodes add projects here and change their tools: from their chat,
+or with Apply on a proposal this node's agent makes in such a conversation
+([`runtime-config.md`](runtime-config.md#changes-from-the-chat-config_writes)). It counts as the node's word only
+while the organisation names no identity provider; with one, a change from afar needs the person's sign-in.
+
 `nodes:bluefin` takes the word of any Bluefin node for who is asking. A rule for one person
 (`bluefin:mira@bluefin.example`) counts only where the organisation names an identity provider and that person signed in
 ([`security.md`](security.md#conversations-between-nodes)). Such a person is `node-chat:<id>@<node>` here: the owner of
