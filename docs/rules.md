@@ -222,6 +222,20 @@ reaches ([`security.md`](security.md#accepted-risks)).
 `messaging.accept`. The rules decide the calls above, approvals, their own commands, changes of the configuration
 (`CONFIG_WRITES`), and what another node may ask of this one.
 
+## What a project's agent may propose
+
+Where the node writes its configuration, a project's agent proposes a change of its own project without any rule:
+the proposal changes nothing, and reaches the node's operators
+([`runtime-config.md`](runtime-config.md#changes-from-the-chat-config_writes)). To let one project's agent propose
+changes of the node — other projects' tools, a project to add — write a rule for its sessions:
+
+```
+/aven allow project:ops change node
+```
+
+`rules node` lists it. The rule is asked for a session nobody owns, so a conversation one of the node's operators
+opened in another project proposes no more than its project. A person still presses Apply.
+
 ## `/aven users allow` is not a rule
 
 `/aven users allow @Sam` adds Sam to a workspace's own list of who may drive. That list is not a rule: it is changed

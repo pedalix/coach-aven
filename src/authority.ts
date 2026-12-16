@@ -49,6 +49,7 @@ import { recordLine, type Outcome, type RecordLog, type Via } from './record.js'
 import {
   allowed, beforeAsking, fits, formatRule, formatThing, maySession, orgsNamed, projectOf, sameThing, stamp, thingOrg, withDefaultEnd,
   LONGEST_GRANT_MS, type Ask, type Facts, type Rule, type RuleText, type SignIn, type Thing, type Verdict,
+  type Verb,
 } from './rules.js';
 import {
   NO_SUCH_SESSION, UNKNOWN_OWNER, calledDirectly, derive, fold, isOwnerPerson, listRules, listingText, nodeOperator, pluggedInto, staysOf, whoProject,
@@ -149,6 +150,12 @@ export interface Authority {
    * plugging a tool in lets nobody call it. Nobody asked, so no record line is written.
    */
   projectCalls(project: string, tool: string): boolean;
+  /**
+   * Whether a rule lets every session of `project` do `act` on a thing of this node, asked as `projectCalls` asks: for
+   * a session of the project that nobody owns. False where only a session one of the node's operators owns may. What
+   * a project's agent may propose beyond its own project (src/chat/core/changecommands.ts). No record line.
+   */
+  projectMay(project: string, act: Verb, on: Thing): boolean;
   /** `rules <what>` as data: a `see` ask on the thing (one record line), and the listing when it is allowed, with the facts it was read at. */
   rules(what: Thing, asker: Asker, via: Via): { ok: true; listing: RulesListing; facts: Facts } | { ok: false; why: string };
   /** The same ask, answered as the text the chat and the command line print. */
@@ -415,12 +422,16 @@ export function createAuthority(deps: AuthorityDeps): Authority {
     },
 
     projectCalls(project, tool) {
+      return api.projectMay(project, 'call', { kind: 'tool', name: tool });
+    },
+
+    projectMay(project, act, on) {
       const { f, rules } = snapshot(clock());
       // A session id nothing has (no key holds a NUL): the facts answer for it alone, as a session of `project` that
       // nobody owns; every other session keeps its own answer.
       const probe = '\u0000any';
       const g: Facts = { ...f, sessionProject: (s) => (s.name === probe ? project : f.sessionProject(s)), owner: (s) => (s.name === probe ? '' : f.owner(s)) };
-      return allowed({ id: probe, from: f.node, act: 'call', on: { kind: 'tool', name: tool }, session: { id: probe, project } }, rules, g).ok;
+      return allowed({ id: probe, from: f.node, act, on, session: { id: probe, project } }, rules, g).ok;
     },
 
     check(asked, via) {

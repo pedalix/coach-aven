@@ -388,7 +388,12 @@
     // A click inside a dialog (a ticket's buttons) has no message element; the dialog is the context.
     btn.disabled = true;
     post('/action', body)
-      .then(function () { btn.disabled = false; })
+      .then(function (r) {
+        btn.disabled = false;
+        // A press on a page with no stream (a proposal on the page Node): what it answered, then the page as it now is.
+        if (r && r.reply) toast(r.reply, 6000);
+        if (r && r.reload) setTimeout(function () { location.reload(); }, r.reply ? 4000 : 0);
+      })
       .catch(function (err) { btn.disabled = false; toast(err.message, 5000); });
   });
 

@@ -48,13 +48,21 @@ ${reach.length ? rulesTable(reach) : h`<p class="meta">No rule in force is on it
 </details>`;
 }
 
-export function nodePage(pic: NodePicture): Html {
+/**
+ * What waits for this reader's decision (OpenSpec proposal-inbox): each proposal as its card, with Apply and Dismiss.
+ * Only what the reader could decide is given, so a reader with nothing to decide has no such section.
+ */
+const waitingSection = (cards: readonly Html[]): Html | '' =>
+  cards.length ? h`<h2>Waiting for your decision</h2><p class="meta">Changes a project's agent proposed. Nothing changes until somebody who may make a change presses Apply.</p>${cards.map((c) => h`<div class="node-waiting">${c}</div>`)}` : '';
+
+export function nodePage(pic: NodePicture, waiting: readonly Html[] = []): Html {
   const inv = pic.inventory;
   const config = inv.config?.status === 'pending' ? h` <span class="warn">The configuration on disk changed after the bot loaded it: a reload applies it.</span>` : '';
   const hub = pic.hub.url ? h`on the hub ${code(pic.hub.url)}` : pic.hub.problem ? h`on no hub (${pic.hub.problem})` : 'on no hub';
   return h`<section class="node-page">
 <h1>Node ${pic.node}</h1>
 <p class="meta">${hub} · as of ${when(pic.at)} · the same as JSON: <a href="/api/node">/api/node</a>.${config}</p>
+${waitingSection(waiting)}
 <h2>Organisations</h2>
 ${pic.organisations.length ? h`<table class="node"><thead><tr><th>Organisation</th><th>Its key</th><th>Nodes</th><th>People signed in here</th></tr></thead><tbody>${pic.organisations.map(orgRow)}</tbody></table>` : h`<p class="meta">This node holds no organisation.</p>`}
 <h2>Projects</h2>
@@ -65,7 +73,7 @@ ${inv.kept?.length ? h`<h3>What other nodes open to it</h3><ul>${inv.kept.map((k
 <h2>Rules in force</h2>
 ${pic.rules.length ? rulesTable(pic.rules) : h`<p class="meta">None.</p>`}
 ${pic.revoked.length ? h`<h3>Revoked derived rules</h3><ul>${pic.revoked.map((r) => h`<li>${code(`${r.who} ${r.may} ${r.on}`)} <span class="meta">${r.source}; revoked by ${r.by || 'nobody'}, ${when(r.at)}</span></li>`)}</ul>` : ''}
-<p class="meta">This page only shows. A rule is written and taken out with <code>/allow</code> and <code>/revoke</code>, typed in a room.</p>
+<p class="meta">Apart from a proposal's Apply and Dismiss this page only shows. A rule is written and taken out with <code>/allow</code> and <code>/revoke</code>, typed in a room.</p>
 </section>`;
 }
 

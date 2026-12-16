@@ -126,7 +126,13 @@ picture:
 - **Rules in force**, each with what it is derived from or who allowed it, and the derived rules somebody revoked.
 
 It is read from the registry and the state the bot runs on, so it shows a reload at once, and it says when the files
-on disk are newer than what the bot loaded. The page changes nothing: rules and tools are changed with the commands.
+on disk are newer than what the bot loaded.
+
+Where the node writes its configuration (`CONFIG_WRITES`), the page starts with **Waiting for your decision**: every
+change a project's agent proposed that its reader could apply, as the card with *Apply* and *Dismiss*, whatever chat
+it was proposed in ([`runtime-config.md`](runtime-config.md#changes-from-the-chat-config_writes)). A press decides
+it as the card's press in the conversation does and marks that card too. Apart from that the page changes nothing:
+rules and tools are changed with the commands.
 
 The same document is JSON at `/api/node`, behind the same sign-in (401 as JSON without a session), for a script or
 a page of your own. Its inventory part is the document of `orch inventory --json`.

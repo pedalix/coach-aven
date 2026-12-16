@@ -1177,15 +1177,24 @@ written into the history; a definition that carries one is refused, saying to tr
 **In the chat.** `/aven plug tool:<name> [into project:<slug>]`, `/aven unplug tool:<name> [from project:<slug>]`,
 `/aven undo [project:<slug>]` (the project is the conversation's unless named), `/aven add project:<slug> [in
 context:<org>] repo:<owner>/<name> … [plug tool:<name> …]`, and a new tool with its plug as `/aven plug {…}` (the
-JSON object of the command line's `--define`). A change the typist may make is made at once and answered to them
-alone. Otherwise it becomes a *Proposed change* card in the conversation: what is asked, the project's tools before
-and after, who asked, and who can make it happen: one of the node's operators or somebody a rule lets, and for a
-change of another node whoever that node lets. Nothing changes until somebody presses **Apply**; the change is then
-that person's own ask, decided and recorded like any other, with the asker as its speaker. A refusal goes to the
-presser alone. **Dismiss** is the asker's, or anybody's who could apply it. A card waits seven days. A card somebody
-applied or dismissed says who and when (`Applied by @Mira, 2026-12-10 14:05 UTC`): it states what was done then, and
-nothing rewrites it when the project changes later, by an undo for one. With the switch off the four verbs are
-unknown commands, as today.
+JSON object of the command line's `--define`). A typed change is the typist's own ask: made at once when the rules
+let them, and otherwise refused, with its record line, saying that one of the node's operators can make it or write
+the rule that lets them. It is never a proposal. With the switch off the four verbs are unknown commands, as today.
+
+**A proposal** comes from a project's agent alone (below). Its *Proposed change* card shows what is asked, the
+project's tools before and after, who asked, and who can make it happen: one of the node's operators or somebody a
+rule lets, and for a change of another node whoever that node lets. Nothing changes until somebody presses
+**Apply**; the change is then that person's own ask, decided and recorded like any other, with the asker as its
+speaker. A refusal goes to the presser alone. **Dismiss** is the asker's, or anybody's who could apply it. A card
+waits seven days. A card somebody applied or dismissed says who and when (`Applied by @Mira, 2026-12-10 14:05 UTC`):
+it states what was done then, and nothing rewrites it when the project changes later, by an undo for one.
+
+**The inbox.** A proposal does not wait in its conversation alone (OpenSpec `proposal-inbox`). The same card goes to
+each operator the node names in the chat (`/aven operators`), in their direct conversation with the bot on the
+surface the proposal was made on; whoever spoke the turn gets none, theirs is in the conversation. The web chat's
+page *Node* lists, above the picture, every proposal its reader could decide, whatever surface it was made on, with
+the same buttons; `/api/node` has them as `waiting`. A decision marks every card. Operators a surface names in its
+settings (`TEAMS_OPERATORS`, `WEB_OPERATORS`) get no direct message; an operator who cannot be reached stops nothing.
 
 **Plugged is not allowed.** The answer to a plug of one of the node's own tools, and to an add that plugs one in, ends
 with who may call the tool while no rule opens it to the project's sessions: a session one of the node's operators
@@ -1194,7 +1203,21 @@ such a rule is in force the answer says no more. See [`rules.md`](rules.md).
 
 **The agent proposes.** Where the switch is on, a session's `host` server has `propose_change`: the same edits, in
 the name of whoever spoke the turn. It only ever makes a card, even when the speaker could make the change, and the
-agent reads only that the proposal waits for a person. A shadow conversation has no such tool.
+agent reads only that the proposal waits for a person. A change of the session's own project — a tool plugged in or
+taken out, its last change undone, a new tool with its plug — is always proposed. A change beyond it (another
+project, a project to add, a member node's project) is proposed only where a rule lets that project's sessions
+change the thing, and is otherwise refused with the rule that would:
+
+```
+/aven allow project:ops change node
+/aven allow project:ops change project:shop
+```
+
+The first lets the agent of `ops` propose for every project of the node and propose a project to add; the second,
+for `shop` alone.
+
+The rule is asked for a session nobody owns: that one of the node's operators opened the conversation opens
+nothing. It lets the agent propose and nothing more; a person still applies. A shadow conversation has no such tool.
 
 **An added project** is a new entry of `projects.config.json` and nothing else: no sandbox, no clone, no channel.
 Its first message builds the sandbox and clones the repositories. The answer says where that message can be

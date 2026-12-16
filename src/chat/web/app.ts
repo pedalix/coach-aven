@@ -10,6 +10,7 @@
 // operators (`WEB_OPERATORS`) get the operator verbs. Rooms and private conversations bind by
 // construction (keys.ts): the channel directory of this surface maps them to their project.
 
+import { applyProposal, dismissProposal, showDecision, waiting } from '../core/changecommands.js';
 import { createOperate } from '../core/operate.js';
 import { join } from 'node:path';
 import type { Config, WebConfig } from '../../config.js';
@@ -109,9 +110,25 @@ export const webSurface: SurfacePlugin = {
         const core = createInteractions({ cfg, store, reg, engine, homeTeamId: org, servedTenant, actor, prefixFor: () => '', messaging: messaging.messaging, operate, projectConv: (d, project, tenant) => channels.channelIdForSlug(d, project, tenant), ...(surface ? { surface } : {}), ...(rules ? { rules } : {}), ...(changes ? { changes } : {}) });
         const messages = createMessages({ store, reg, engine, channels, homeTeamId: org, actor, parkDmPick: core.parkDmPick, ...(surface ? { surface } : {}) });
         const commands = createCommands({ cfg, store, reg, engine, channels, pollers, homeTeamId: org, isOperator, configuredOperators, operate, home: core.home, onReload: () => messaging.reload(), asks: messaging.asks, ...(surface ? { surface } : {}), ...(rules ? { rules } : {}), ...(changes ? { changes } : {}) });
+        // The page *Node*: the node's picture, and where the bot writes its configuration the proposals its reader could
+        // decide (OpenSpec proposal-inbox), pressed there as a card is pressed, for a proposal of any surface.
+        const presser = (user: string) => ({ user, tenant: org, home: org });
+        const nodeOf = (p: NonNullable<typeof plane>): NonNullable<Parameters<typeof createWebServer>[0]['node']> => ({
+          picture: (user) => p.picture(person(user), 'chat'),
+          ...(changes
+            ? {
+                waiting: (user) => waiting(presser(user), changes),
+                decide: async (user, id, applied) => {
+                  const r = applied ? await applyProposal(id, presser(user), changes) : dismissProposal(id, presser(user), changes);
+                  await showDecision(r, changes, undefined, async () => {});
+                  return r.reply ? { reply: r.reply } : {};
+                },
+              }
+            : {}),
+        });
         // `link`: a fresh key per boot, so a link in an old log line is dead (sessions survive: the cookie's secret persists).
         const loginKey = web.auth === 'link' ? randomBytes(32).toString('base64url') : undefined;
-        const server = createWebServer({ cfg: web, store, reg, history, driver, core, messages, commands, filesRoot, ...(oidc ? { oidc } : {}), ...(loginKey ? { loginKey } : {}), ...(orgs ? { orgs } : {}), ...(far ? { far } : {}), ...(plane ? { node: { picture: (user: string) => plane.picture(person(user), 'chat') } } : {}) });
+        const server = createWebServer({ cfg: web, store, reg, history, driver, core, messages, commands, filesRoot, ...(oidc ? { oidc } : {}), ...(loginKey ? { loginKey } : {}), ...(orgs ? { orgs } : {}), ...(far ? { far } : {}), ...(plane ? { node: nodeOf(plane) } : {}) });
         return {
           async start() {
             if (oidc) await oidc.warmup(); // a wrong issuer or an unreachable one fails the boot here, by name

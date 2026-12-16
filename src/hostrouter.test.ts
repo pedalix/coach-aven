@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { parseRule } from './rules.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -571,7 +572,7 @@ const LAPTOP_FILE: ConfigJson = {
 const OWEN_THREAD = 'thread:1733832000.0001';
 const ROUTINE = 'cron:r1:caldora';
 
-function writesOn(o: { remote?: RemoteChanges; kept?: (org: string) => readonly string[] } = {}) {
+function writesOn(o: { remote?: RemoteChanges; kept?: (org: string) => readonly string[]; manages?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'hostrouter-writes-'));
   const path = join(dir, 'projects.config.json');
   writeFileSync(path, configText(LAPTOP_FILE));
@@ -582,10 +583,16 @@ function writesOn(o: { remote?: RemoteChanges; kept?: (org: string) => readonly 
   state.setConfigLoaded({ fingerprint: configFingerprint(path), at: '2026-12-10T08:00:00.000Z' });
   const booted = rulesAtBoot(true, state, LAPTOP, env)!;
   const authority = createAuthority({ settings: LAPTOP, registry: () => reg.current, state, journal: booted.journal, record: booted.record, clock: Date.now, tz: 'UTC' });
+  // `manages`: Owen, the operator, let caldora's sessions change the node (proposal-inbox): its agent proposes beyond caldora.
+  if (o.manages) {
+    const r = parseRule('project:caldora change node', Date.now(), 'UTC');
+    assert.ok(!('error' in r));
+    assert.ok(authority.change({ id: 'rule-manages', from: 'laptop', person: 'slack:U0OWEN', speaker: 'slack:U0OWEN', act: 'change', on: r.on, edit: { allow: r } }, 'chat').ok);
+  }
   const config = createConfigStore({ path, env, registry: reg, state });
   const change = createChange({ authority, store: config, env, facts: () => ({ node: 'laptop', held: ['bluefin', 'harbor'], sandboxes: state.projectSlugs() }) });
   // `vm` is a member node: one of Bluefin's nodes, as the link knows them.
-  const members = { check: authority.check, facts: (t: number) => ({ ...authority.facts(t), nodes: [...authority.facts(t).nodes, 'vm'] }) };
+  const members = { check: authority.check, projectMay: authority.projectMay, facts: (t: number) => ({ ...authority.facts(t), nodes: [...authority.facts(t).nodes, 'vm'] }) };
   const changes: ChangesChat = { node: 'laptop', surface: 'slack', authority: members, change, config, proposals: state, sandboxes: () => state.projectSlugs(), secretSet: () => false, ...(o.remote ? { remote: o.remote } : {}), ...(o.kept ? { kept: o.kept } : {}) };
   const cards: { key: string; view: MessageView }[] = [];
   const proposals = agentProposals(changes, {
@@ -633,9 +640,9 @@ test('Scenario: Asked in a person\'s own words (host-tools) — where a session 
   const w = writesOn();
   const told = (await opened(w.router, { slug: 'caldora', conversationKey: OWEN_THREAD }, w.caldora)).instructions;
   assert.equal(told, PROPOSE_INSTRUCTIONS);
-  assert.match(String(told), /add a project/);
-  assert.match(String(told), /plug a tool into a project or take one out/);
-  assert.match(String(told), /on another node they name/);
+  assert.match(String(told), /When this project lacks a tool, or one of its tools should go/);
+  assert.match(String(told), /A change beyond this project \(another project, a project to add, on this node or on another\)/);
+  assert.match(String(told), /only where the node's operators let this project propose it/);
   assert.match(String(told), /`propose_change`/);
   const withMessaging = createHostRouter({ replicaPath: () => missing, sources: noSources, messaging: () => fakeMessaging, proposals: async () => PROPOSED_ANSWER });
   const shadow: HostCaller = { slug: 'caldora', conversationKey: `a2a:home:${'a'.repeat(24)}:caldora` };
@@ -662,7 +669,7 @@ test('an agent\'s proposal names the turn\'s speaker as the asker, and nobody in
 });
 
 test('Scenario: Another organisation\'s project on the same node — caldora\'s agent proposes plugging `notes` into Harbor\'s `harborsite`: the card shows `laptop`, `harborsite` and `plug notes`, and neither the card nor the answer names a tool harborsite has or could plug in', async () => {
-  const w = writesOn();
+  const w = writesOn({ manages: true });
   assert.deepEqual(await w.propose({ project: 'harborsite', plug: 'notes' }), PROPOSED_ANSWER);
   const card = w.cards[0]!.view;
   assert.ok(card.kind === 'proposal');
@@ -678,7 +685,7 @@ test('Scenario: Another organisation\'s project on the same node — caldora\'s 
 
 test('D9 — an unknown name for the session\'s own project also lists what the kept catalogue says other nodes open to its organisation, read here with no question; another project\'s proposal reads none of it', async () => {
   const asked: string[] = [];
-  const w = writesOn({ kept: (org) => (asked.push(org), org === 'bluefin' ? ['vm/monitoring', 'server/orders'] : ['vm/secret-harbor-tool']) });
+  const w = writesOn({ manages: true, kept: (org) => (asked.push(org), org === 'bluefin' ? ['vm/monitoring', 'server/orders'] : ['vm/secret-harbor-tool']) });
   const own = await w.propose({ plug: 'nope' });
   assert.equal(own.isError, true);
   assert.match(own.text, /`caldora` can plug in `notes`, `tickets`, `memory-caldora`, `vm\/monitoring`, `server\/orders`, or `<node>\/<name>`: a tool another node opens to its organisation$/);
@@ -689,7 +696,7 @@ test('D9 — an unknown name for the session\'s own project also lists what the 
 
 test('Scenario: A project on another node — Owen asks caldora\'s agent to add `clientsite` on `vm` with server\'s monitoring: the card in his thread shows `vm`, `clientsite` in Bluefin\'s context, its repository and `server/monitoring`, and nothing reaches `vm` until a person presses Apply', async () => {
   const sent: unknown[] = [];
-  const w = writesOn({ remote: { change: async (...a) => (sent.push(a), { ok: true, answer: '' }) } });
+  const w = writesOn({ manages: true, remote: { change: async (...a) => (sent.push(a), { ok: true, answer: '' }) } });
   assert.deepEqual(await w.propose({ add: { node: 'vm', slug: 'clientsite', organisation: 'bluefin', repos: ['bluefin/clientsite'], plug: ['server/monitoring'] } }), PROPOSED_ANSWER);
   const [c] = w.cards;
   assert.equal(c!.key, OWEN_THREAD);
@@ -699,8 +706,21 @@ test('Scenario: A project on another node — Owen asks caldora\'s agent to add 
   assert.deepEqual(w.stored().map((p) => [p.node, p.project, p.shown]), [['vm', 'clientsite', undefined]]);
 });
 
-test('a call wrong in itself is refused saying what is wrong, and nothing is kept: a malformed slug, a node that is no member node, a definition for another node, two edits at once', async () => {
+test('Scenario: Beyond its project without a rule (proposal-inbox) — caldora\'s agent, in a thread Owen the operator opened, proposes for another project, a project to add and a member node\'s: each refused naming the rule, nothing kept; its own project is always proposed', async () => {
   const w = writesOn();
+  const beyond = /^not proposed: `caldora`'s agent proposes changes of `caldora` alone, and this one is a change of .*`allow project:caldora change node`/;
+  for (const args of [{ project: 'harborsite', plug: 'notes' }, { add: { slug: 'clientsite', repos: ['bluefin/clientsite'] } }, { project: 'vm/clientsite', plug: 'notes' }, { add: { node: 'vm', slug: 'clientsite', repos: ['bluefin/clientsite'] } }]) {
+    const r = await w.propose(args);
+    assert.equal(r.isError, true, JSON.stringify(args));
+    assert.match(r.text, beyond, JSON.stringify(args));
+  }
+  assert.deepEqual([w.stored(), w.cards], [[], []]);
+  assert.deepEqual(await w.propose({ plug: 'notes' }), PROPOSED_ANSWER, 'its own project: always');
+  assert.equal(w.stored().length, 1);
+});
+
+test('a call wrong in itself is refused saying what is wrong, and nothing is kept: a malformed slug, a node that is no member node, a definition for another node, two edits at once', async () => {
+  const w = writesOn({ manages: true });
   const add = { slug: 'Client Site', organisation: 'bluefin', repos: ['bluefin/clientsite'] };
   assert.deepEqual(await w.propose({ add }), { text: "`Client Site` is not a slug: a project's slug is 1 to 63 of a-z, 0-9 and -, the first a letter or a digit", isError: true });
   assert.deepEqual(await w.propose({ add: { ...add, node: 'vm' } }), { text: "`Client Site` is not a slug: a project's slug is 1 to 63 of a-z, 0-9 and -, the first a letter or a digit", isError: true });

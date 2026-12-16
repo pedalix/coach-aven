@@ -813,6 +813,40 @@ test('Scenarios: The page and the JSON are one picture; Somebody the check refus
   }
 });
 
+test('Scenarios: A proposal made in Slack, decided on the page; Nothing to decide (proposal-inbox) — the page lists what its viewer could decide, as cards with signed buttons, the JSON has it as `waiting`; a press decides it and tells the page to show itself again; a viewer with nothing to decide sees no section', async () => {
+  const card = { kind: 'proposal' as const, proposal: { id: 'p1', node: 'server', project: 'shop', edits: [{ plug: 'tracker' }], asker: 'U0SAM' }, state: 'pending' as const };
+  const pressed: [string, string, boolean][] = [];
+  const node = {
+    picture: () => ({ ok: true as const, picture: PICTURE }),
+    waiting: (user: string) => (user === 'owen' ? [card] : []),
+    decide: async (user: string, id: string, applied: boolean) => (pressed.push([user, id, applied]), applied ? {} : { reply: 'Only the asker, or somebody who could apply it, may dismiss this proposal: it is still waiting.' }),
+  };
+  const w = harness({}, fakeOidc(), { node });
+  const at = `http://127.0.0.1:${(await w.server.listen()).port}`;
+  const get = (user: string, path: string) => fetch(`${at}${path}`, { headers: { cookie: sessionCookie(user) } });
+  try {
+    const html = await (await get('owen', '/node')).text();
+    assert.match(html, /<h2>Waiting for your decision<\/h2>.*Proposed change: <code>shop<\/code> on <code>server<\/code>.*plug <code>tracker<\/code>.*<h2>Organisations<\/h2>/s, 'above the picture');
+    const sig = /data-action="proposal_apply" data-value="p1" data-sig="([^"]+)"/.exec(html)?.[1];
+    assert.equal(sig, buttonSig(SECRET, 'proposal_apply', 'p1'), 'a button this server signed');
+    assert.deepEqual(((await (await get('owen', '/api/node')).json()) as { waiting: unknown }).waiting, [card.proposal]);
+    assert.doesNotMatch(await (await get('sam', '/node')).text(), /Waiting for your decision|proposal_apply/);
+    assert.deepEqual(((await (await get('sam', '/api/node')).json()) as { waiting: unknown }).waiting, []);
+
+    const cookie = sessionCookie('owen');
+    const press = (body: unknown) => fetch(`${at}/action`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', cookie, 'x-csrf': csrf('owen', cookie) } });
+    assert.equal((await press({ action: 'proposal_apply', value: 'p1' })).status, 403, 'unsigned');
+    assert.equal((await press({ action: 'proposal_apply', value: 'p2', sig })).status, 403, 'another proposal under this one\'s signature');
+    const applied = await press({ action: 'proposal_apply', value: 'p1', sig });
+    assert.deepEqual([applied.status, await applied.json()], [200, { ok: true, reload: true }]);
+    const dismissed = await press({ action: 'proposal_dismiss', value: 'p1', sig: buttonSig(SECRET, 'proposal_dismiss', 'p1') });
+    assert.deepEqual(await dismissed.json(), { ok: true, reload: true, reply: 'Only the asker, or somebody who could apply it, may dismiss this proposal: it is still waiting.' });
+    assert.deepEqual(pressed, [['owen', 'p1', true], ['owen', 'p1', false]]);
+  } finally {
+    await w.server.close();
+  }
+});
+
 test('without the rules there is no page Node and no JSON of it', async () => {
   const w = harness();
   const at = `http://127.0.0.1:${(await w.server.listen()).port}`;

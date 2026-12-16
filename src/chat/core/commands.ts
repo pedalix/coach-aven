@@ -417,13 +417,14 @@ export function createCommands(deps: CommandDeps) {
     }
 
     // `/aven plug|unplug|undo|add` (chat-write-path 4.1, 4.8; changecommands.ts): with CONFIG_WRITES in force only. Made
-    // at once for somebody the node's rules let make it, else a proposal card in this conversation; the answer is the
-    // typist's alone. As for the rules' verbs, who may is the authority's to decide, not the drive gate's.
+    // at once for somebody the node's rules let make it, else refused with who can (proposal-inbox: only a project's
+    // agent proposes); the answer is the typist's alone. As for the rules' verbs, who may is the authority's to decide,
+    // not the drive gate's.
     if (deps.changes && isChangeVerb(verb)) {
       const { project } = await channels.pickProject(d, cmd.conv, '', tenant);
       const conversation = keyFor(surface, tenant, homeTeamId, `cmd:${cmd.actor.user}:${project?.slug ?? ''}`);
       const caller = { user: cmd.actor.user, ...(tenant ? { tenant } : {}), home: homeTeamId, ...(project ? { project: project.slug } : {}), conversation };
-      await say(await chatChange(cmdText, caller, deps.changes, (view) => d.post({ conv: cmd.conv }, view)));
+      await say(await chatChange(cmdText, caller, deps.changes));
       return;
     }
 

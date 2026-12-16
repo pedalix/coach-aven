@@ -50,7 +50,7 @@ test('the rules line only with the rules, the changes line only with writes; off
   assert.match(added({ rules: true })[0], /⚙️ Session\* card/, 'where a session\'s id and owner are');
   // A typed change's card is posted to the room the command came from, top level (commands.ts posts it with
   // `{ conv }` only; ChatCommand carries no thread) — the router's own answer says "in this conversation".
-  assert.match(added({ writes: true })[0], /🛠 Proposed change\* card in the room until/);
+  assert.match(added({ writes: true })[0], /🛠 Proposed change\* card waits in the room, and on the page Node for whoever may decide it, until/);
   assert.doesNotMatch(added({ writes: true })[0], /card in the thread/);
   assert.doesNotMatch(webHomeBullets({ messaging: true, operatorControls: true, outboundFiles: true }).join('\n'), /`\/(allow|revoke|rules|plug|unplug|undo|add)\b/);
   // The new lines come with the rest unchanged, whatever else is on.

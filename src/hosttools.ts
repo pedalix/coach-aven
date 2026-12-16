@@ -250,8 +250,8 @@ const TOOL_ENTRY = { type: 'string', description: "A tool as a project's `tools`
  */
 export const PROPOSE_INSTRUCTIONS =
   'Projects, the tools plugged into them and the nodes that hold them are the configuration of the bot this session runs in (a node), not files of a repository. ' +
-  'When a person asks to add a project, or to plug a tool into a project or take one out, on this node or on another node they name, call this server\'s `propose_change`: ' +
-  'nothing in the sandbox can make such a change, and the call only puts a card before a person who may apply it.';
+  'When this project lacks a tool, or one of its tools should go, call this server\'s `propose_change`: nothing in the sandbox can make such a change, and the call only puts a card before the node\'s operators, who apply it or not. ' +
+  'A change beyond this project (another project, a project to add, on this node or on another) is proposed the same way only where the node\'s operators let this project propose it; where they do not, the call says so and what would let it.';
 
 /**
  * `propose_change` on `host` (D9): always a proposal, which waits in this conversation for a person who may make the
@@ -263,7 +263,8 @@ export function proposeChangeTool(caller: HostCaller, propose: Propose): HostToo
     name: PROPOSE_CHANGE,
     description:
       "Propose a change of this node's configuration: a tool plugged into a project or taken out of it, a project's last change undone, a new tool of this node defined with its plug, or a project added. " +
-      'It changes nothing: a card waits in this conversation until somebody who may make the change presses Apply. ' +
+      "It changes nothing: a card waits in this conversation and with the node's operators until somebody who may make the change presses Apply. " +
+      "A change of this session's own project is always proposed; one beyond it only where a rule of the node lets this project's sessions change that thing. " +
       'Give exactly one of `plug`, `unplug`, `undo`, `define` and `add`. The project is this session\'s own unless `project` names another of this node (`<slug>`) or a member node\'s (`<node>/<slug>`). ' +
       'An add names its own project in `add`: for a project on ANOTHER node give `add.node`, or it is added to this node.',
     instructions: PROPOSE_INSTRUCTIONS,

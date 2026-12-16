@@ -2,6 +2,7 @@
 // asked for. (The Slack rendering of the same flows is pinned in
 // src/chat/slack/events.record.test.ts.)
 
+import { parseRule } from '../../rules.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -21,7 +22,7 @@ import type { Config } from '../../config.js';
 import type { PendingQuestion, TurnEngine } from '../../turn.js';
 import type { ChatAction, ChatDriver } from '../driver.js';
 import type { MessageView } from '../views.js';
-import { AGENT_PROPOSED, agentProposals, CHANGES_OFF, chatChange, PROPOSED, type ChangesChat } from './changecommands.js';
+import { AGENT_PROPOSED, agentProposals, CHANGES_OFF, chatChange, waiting, type ChangesChat } from './changecommands.js';
 import { createActorGate } from './gates.js';
 import { createInteractions } from './interactions.js';
 
@@ -212,9 +213,10 @@ const SERVER_FILE: ConfigJson = {
 const T0 = Date.parse('2026-12-10T14:00:00Z');
 const DAY = 24 * 60 * 60_000;
 const SESSION = 'thread:1733832000.0006';
+const MIRA_SESSION = 'thread:1733832000.0007';
 
 /** `server` with CONFIG_WRITES in force, booted from the files in `dir` (a fresh one: written first). */
-function boot(dir = mkdtempSync(join(tmpdir(), 'aven-proposals-')), o: { remote?: RemoteChanges; clock?: { now: number }; opens?: Opens } = {}) {
+function boot(dir = mkdtempSync(join(tmpdir(), 'aven-proposals-')), o: { remote?: RemoteChanges; clock?: { now: number }; opens?: Opens; inbox?: boolean } = {}) {
   const path = join(dir, 'projects.config.json');
   if (!existsSync(path)) {
     writeFileSync(path, configText(SERVER_FILE));
@@ -231,17 +233,24 @@ function boot(dir = mkdtempSync(join(tmpdir(), 'aven-proposals-')), o: { remote?
   const config = createConfigStore({ path, env, registry: reg, state: store });
   const change = createChange({ authority, store: config, env, clock: () => clock.now, facts: () => ({ node: 'server', held: ['bluefin'], sandboxes: store.projectSlugs() }), ...(o.opens ? { opens: o.opens } : {}) });
   // `vm` is a member node: one of the organisation's nodes the link knows.
-  const members = { check: authority.check, facts: (t: number) => ({ ...authority.facts(t), nodes: [...authority.facts(t).nodes, 'vm'] }) };
-  const changes: ChangesChat = { node: 'server', surface: 'slack', authority: members, change, config, proposals: store, sandboxes: () => store.projectSlugs(), secretSet: () => false, clock: () => clock.now, ...(o.remote ? { remote: o.remote } : {}) };
+  const members = { check: authority.check, projectMay: authority.projectMay, facts: (t: number) => ({ ...authority.facts(t), nodes: [...authority.facts(t).nodes, 'vm'] }) };
+  // The inbox (proposal-inbox): the operators' direct conversations `D<user>`, and every card rewritten through it.
+  const direct: { user: string; view: MessageView }[] = [];
+  const shown: { key: string; ref: { conv: string; id: string }; state: string }[] = [];
+  const inbox: NonNullable<ChangesChat['inbox']> = {
+    operators: () => ['U0MIRA', 'U0OWEN'],
+    direct: async (_key, user, view) => (user === 'U0OWEN' ? undefined : (direct.push({ user, view }), { conv: `D${user}`, id: `d${direct.length}` })),
+    show: async (key, ref, view) => void shown.push({ key, ref: { conv: ref.conv, id: ref.id }, state: (view as { state: string }).state }),
+  };
+  const changes: ChangesChat = { node: 'server', surface: 'slack', authority: members, change, config, proposals: store, sandboxes: () => store.projectSlugs(), secretSet: () => false, clock: () => clock.now, ...(o.remote ? { remote: o.remote } : {}), ...(o.inbox ? { inbox } : {}) };
   const core = createInteractions({
     cfg: {} as Config, store, reg: reg as never, engine: {} as TurnEngine, homeTeamId: H, servedTenant: (t) => t === H,
     actor: createActorGate(store, H), prefixFor: () => 'aven-', rules: { surface: 'slack' }, changes,
   });
   const { d, calls } = fakeDriver();
-  let cards = 0;
   /** `who` types `/aven <text>` in shop's channel: the answer. */
   const type = (who: string, text: string): Promise<string> =>
-    chatChange(text, { user: who, home: H, project: 'shop', conversation: `cmd:${who}:shop` }, changes, async () => ({ conv: 'C0SHOP', id: `m${++cards}` }));
+    chatChange(text, { user: who, home: H, project: 'shop', conversation: `cmd:${who}:shop` }, changes);
   /** `who` presses Apply or Dismiss on the card of proposal `id` (in `msg`: the first card, unless said): what they alone are told. */
   const press = async (which: 'proposal_apply' | 'proposal_dismiss', id: string, who: string, msg = { conv: 'C0SHOP', id: 'm1' }): Promise<string[]> => {
     const before = calls.length;
@@ -249,10 +258,18 @@ function boot(dir = mkdtempSync(join(tmpdir(), 'aven-proposals-')), o: { remote?
     return calls.slice(before).filter((c) => c.op === 'reply').map((c) => (c.args[1] as { text: string }).text);
   };
   /** The agent of shop proposes in Sam's thread (`propose_change`), Sam having spoken the turn. */
-  const agent = agentProposals(changes, { speaker: (key) => (key === SESSION ? 'U0SAM' : undefined), post: async () => ({ conv: 'C0SHOP', id: 'm1', thread: '1733832000.0006' }) });
+  let cards = 0;
+  const agent = agentProposals(changes, { speaker: (key) => (key === SESSION ? 'U0SAM' : key === MIRA_SESSION ? 'U0MIRA' : undefined), post: async () => ({ conv: 'C0SHOP', id: `m${++cards}`, thread: '1733832000.0006' }) });
+  /** Mira, an operator, writes a rule (`<who> <may> <on>`). */
+  const allow = (text: string): void => {
+    const r = parseRule(text, clock.now, 'UTC');
+    assert.ok(!('error' in r), text);
+    const done = authority.change({ id: `rule-${text}`, from: 'server', person: 'slack:U0MIRA', speaker: 'slack:U0MIRA', act: 'change', on: r.on, edit: { allow: r } }, 'chat');
+    assert.ok(done.ok, text);
+  };
   const read = (p: string): string[] => (existsSync(p) ? readFileSync(p, 'utf8').split('\n').filter(Boolean) : []);
   return {
-    dir, path, store, reg, clock, calls, type, press,
+    dir, path, store, reg, clock, calls, type, press, allow, direct, shown, changes,
     propose: (args: Record<string, unknown>, conversationKey = SESSION) => agent({ slug: 'shop', conversationKey }, args),
     tools: (slug: string) => reg.current.projects.find((p) => p.slug === slug)?.tools,
     /** The latest proposal, as state.json keeps it. */
@@ -261,14 +278,15 @@ function boot(dir = mkdtempSync(join(tmpdir(), 'aven-proposals-')), o: { remote?
     history: () => read(historyPath(path)),
     records: (): RecordLine[] => {
       const r = join(dir, 'record');
-      return existsSync(r) ? readdirSync(r).sort().flatMap((f) => read(join(r, f)).map((l) => JSON.parse(l) as RecordLine)) : [];
+      // The lines of the changes: a rule the test wrote with `allow` has its own, left out.
+      return existsSync(r) ? readdirSync(r).sort().flatMap((f) => read(join(r, f)).map((l) => JSON.parse(l) as RecordLine)).filter((l) => !l.ask.startsWith('rule-')) : [];
     },
   };
 }
 
 test('writeAndUndoTest (its chat half) — Sam asks for `tracker` in shop and Mira applies after a restart; Sam asks to undo it and Mira applies: shop is as it was, each change one history line, each record line naming Mira and Sam', async () => {
   const n = boot();
-  assert.equal(await n.type('U0SAM', 'plug tool:tracker'), PROPOSED);
+  assert.deepEqual(await n.propose({ plug: 'tracker' }), { text: AGENT_PROPOSED });
   const first = n.only().id;
   const m = boot(n.dir); // the bot restarts while the proposal waits
   assert.deepEqual(await m.press('proposal_apply', first, 'U0MIRA'), [], 'nothing said: the card says it');
@@ -279,7 +297,7 @@ test('writeAndUndoTest (its chat half) — Sam asks for `tracker` in shop and Mi
   assert.match(applied.at!, /^2026-12-10T14:\d\d:\d\d\.\d{3}Z$/, 'a decided card says when: nothing rewrites it when the project changes later');
   assert.match(applied.note!, /^Done: plugged `tracker` into `shop`/);
   assert.equal(m.store.getProposal(first)?.state, 'applied');
-  assert.equal(await m.type('U0SAM', 'undo'), PROPOSED);
+  assert.deepEqual(await m.propose({ undo: true }), { text: AGENT_PROPOSED });
   assert.deepEqual(await m.press('proposal_apply', m.only().id, 'U0MIRA'), []);
   assert.deepEqual(m.tools('shop'), ['monitoring', 'orders']);
   assert.equal(m.history().length, 2);
@@ -299,7 +317,7 @@ test('propose_change in a conversation with somebody of another node (node-chat 
 
 test('addNeedsAnApplierTest (Scenario: Applying one\'s own proposal) — Sam presses Apply on his own proposal: he alone is told it is not his to make, nothing is written, and the proposal keeps waiting', async () => {
   const n = boot();
-  await n.type('U0SAM', 'plug tool:tracker');
+  await n.propose({ plug: 'tracker' });
   const before = readFileSync(n.path);
   assert.deepEqual(await n.press('proposal_apply', n.only().id, 'U0SAM'), ["not allowed: you are not one of this node's operators, and no rule lets you change `project:shop`. The card stays: one of them can press Apply."]);
   assert.deepEqual(n.calls.map((c) => c.op), ['reply'], 'told to the presser alone: nothing posted or updated in the conversation');
@@ -311,7 +329,7 @@ test('addNeedsAnApplierTest (Scenario: Applying one\'s own proposal) — Sam pre
 
 test('Scenario: Stale — Mira presses Apply eight days after the proposal: she is told it has expired, the card says so, and it never applies', async () => {
   const n = boot();
-  await n.type('U0SAM', 'plug tool:tracker');
+  await n.propose({ plug: 'tracker' });
   const id = n.only().id;
   n.clock.now = T0 + 8 * DAY;
   const before = readFileSync(n.path);
@@ -326,7 +344,7 @@ test('Scenario: Stale — Mira presses Apply eight days after the proposal: she 
 
 test('Scenario: Changed in between — Sam\'s proposal showed shop going from `monitoring`, `orders` to those and `tracker`; Mira takes `orders` out; Owen\'s Apply writes nothing and he is told shop changed since and to ask again', async () => {
   const n = boot();
-  await n.type('U0SAM', 'plug tool:tracker');
+  await n.propose({ plug: 'tracker' });
   const id = n.only().id;
   assert.deepEqual(n.only().shown, { before: ['monitoring', 'orders'], after: ['monitoring', 'orders', 'tracker'] });
   assert.match(await n.type('U0MIRA', 'unplug tool:orders'), /^Done: took `orders` out of `shop`/);
@@ -338,7 +356,7 @@ test('Scenario: Changed in between — Sam\'s proposal showed shop going from `m
 
 test('an applied proposal never applies again: Owen\'s Apply after Mira\'s is told so, and the history and the record keep one line', async () => {
   const n = boot();
-  await n.type('U0SAM', 'plug tool:tracker');
+  await n.propose({ plug: 'tracker' });
   const id = n.only().id;
   assert.deepEqual(await n.press('proposal_apply', id, 'U0MIRA'), []);
   const before = readFileSync(n.path);
@@ -360,7 +378,7 @@ function holdingAnswer() {
 test('two presses of Apply at once make one change: one write, one history line, one record line; the second presser is told it is being applied', async () => {
   const held = holdingAnswer();
   const n = boot(undefined, { opens: held.opens });
-  assert.equal(await n.type('U0SAM', 'plug tool:laptop/notes'), PROPOSED);
+  assert.deepEqual(await n.propose({ plug: 'laptop/notes' }), { text: AGENT_PROPOSED });
   const id = n.only().id;
   const both = Promise.all([n.press('proposal_apply', id, 'U0MIRA'), n.press('proposal_apply', id, 'U0OWEN')]);
   held.release();
@@ -379,7 +397,7 @@ test('two presses of Apply at once make one change: one write, one history line,
 test('Changed in between, while the holder answers — Owen presses Apply on Sam\'s `laptop/notes` for shop; before laptop answers, Mira takes `orders` out: nothing of Owen\'s is written, he is told shop changed since, and the proposal waits', async () => {
   const held = holdingAnswer();
   const n = boot(undefined, { opens: held.opens });
-  await n.type('U0SAM', 'plug tool:laptop/notes');
+  await n.propose({ plug: 'laptop/notes' });
   const id = n.only().id;
   assert.deepEqual(n.only().shown, { before: ['monitoring', 'orders'], after: ['monitoring', 'orders', 'laptop/notes'] });
   const owen = n.press('proposal_apply', id, 'U0OWEN');
@@ -394,24 +412,26 @@ test('Changed in between, while the holder answers — Owen presses Apply on Sam
 
 test('a press marks the proposal\'s own card, wherever the button pressed was: Apply and an expired press alike', async () => {
   const n = boot();
-  await n.type('U0SAM', 'plug tool:tracker');
+  await n.propose({ plug: 'tracker' });
   const first = n.only();
-  await n.type('U0SAM', 'plug tool:orders into project:ops');
+  n.allow('project:shop change project:ops');
+  await n.propose({ project: 'ops', plug: 'orders' });
   const second = n.only();
-  assert.deepEqual([first.card, second.card], [{ conv: 'C0SHOP', id: 'm1' }, { conv: 'C0SHOP', id: 'm2' }]);
+  const T = '1733832000.0006';
+  assert.deepEqual([first.card, second.card], [{ conv: 'C0SHOP', id: 'm1', thread: T }, { conv: 'C0SHOP', id: 'm2', thread: T }]);
   const elsewhere = { conv: 'C0ELSEWHERE', id: 'x9' };
   assert.deepEqual(await n.press('proposal_apply', first.id, 'U0MIRA', elsewhere), []);
   n.clock.now = T0 + 8 * DAY;
   assert.match((await n.press('proposal_apply', second.id, 'U0SAM', elsewhere))[0]!, /^This proposal has expired/);
   assert.deepEqual(n.calls.filter((c) => c.op === 'update').map((c) => [c.args[0], (c.args[1] as { state: string }).state]), [
-    [{ conv: 'C0SHOP', id: 'm1' }, 'applied'],
-    [{ conv: 'C0SHOP', id: 'm2' }, 'expired'],
+    [{ conv: 'C0SHOP', id: 'm1', thread: T }, 'applied'],
+    [{ conv: 'C0SHOP', id: 'm2', thread: T }, 'expired'],
   ]);
 });
 
 test('Dismiss — by the asker, by somebody who could apply it, and refused for anyone else; a dismissed proposal never applies', async () => {
   const n = boot();
-  await n.type('U0SAM', 'plug tool:tracker');
+  await n.propose({ plug: 'tracker' });
   const own = n.only().id;
   assert.deepEqual(await n.press('proposal_dismiss', own, 'U0NORA'), ['Only the asker, or somebody who could apply it, may dismiss this proposal: it is still waiting.']);
   assert.equal(n.store.getProposal(own)?.state, 'pending');
@@ -419,7 +439,7 @@ test('Dismiss — by the asker, by somebody who could apply it, and refused for 
   const dismissed = n.updates()[0]!;
   assert.ok(dismissed.kind === 'proposal');
   assert.deepEqual([dismissed.state, dismissed.by], ['dismissed', 'U0SAM']);
-  await n.type('U0SAM', 'plug tool:tracker');
+  await n.propose({ plug: 'tracker' });
   const other = n.only().id;
   assert.deepEqual(await n.press('proposal_dismiss', other, 'U0MIRA'), [], 'Mira could apply it');
   assert.equal(n.store.getProposal(other)?.state, 'dismissed');
@@ -429,7 +449,7 @@ test('Dismiss — by the asker, by somebody who could apply it, and refused for 
 
 test('an expired proposal is dismissed by nobody either: the press says it expired and marks the card', async () => {
   const n = boot();
-  await n.type('U0SAM', 'plug tool:tracker');
+  await n.propose({ plug: 'tracker' });
   n.clock.now = T0 + 7 * DAY + 1;
   assert.match((await n.press('proposal_dismiss', n.only().id, 'U0SAM'))[0]!, /^This proposal has expired/);
   assert.equal(n.only().state, 'expired');
@@ -449,6 +469,7 @@ test('without CONFIG_WRITES the card\'s buttons answer that changes are off, and
 test('Scenario: Another node\'s project changed in between — a proposal to plug `server/orders` into `vm/clientsite` waits; vm refuses it as already plugged in: Owen alone reads that, nothing is written, the card waits', async () => {
   const sent: [string, ConfigAsk][] = [];
   const n = boot(undefined, { remote: { change: async (node, ask) => (sent.push([node, ask]), { ok: false, why: '`server/orders` is already plugged into `clientsite`' }) } });
+  n.allow('project:shop change node');
   assert.deepEqual(await n.propose({ project: 'vm/clientsite', plug: 'server/orders' }), { text: AGENT_PROPOSED });
   assert.equal(sent.length, 0, 'nothing reaches vm until a person presses Apply');
   const p = n.only();
@@ -461,6 +482,7 @@ test('Scenario: Another node\'s project changed in between — a proposal to plu
 
 test('Scenario: The slug taken in between — a proposal to add `clientsite` to `vm` waits; vm\'s operators add one in the files; Apply is refused saying the slug is not available on vm', async () => {
   const n = boot(undefined, { remote: { change: async () => ({ ok: false, why: 'the slug `clientsite` is not available on `vm`' }) } });
+  n.allow('project:shop change node');
   assert.deepEqual(await n.propose({ add: { node: 'vm', slug: 'clientsite', organisation: 'bluefin', repos: ['bluefin/clientsite'], plug: ['server/monitoring'] } }), { text: AGENT_PROPOSED });
   assert.deepEqual(n.only().asks, [{ on: { kind: 'node', name: '', node: 'vm' }, edit: { add: { slug: 'clientsite', organisation: 'bluefin', repos: ['bluefin/clientsite'], plug: ['server/monitoring'] } } }]);
   assert.deepEqual(await n.press('proposal_apply', n.only().id, 'U0OWEN'), ['the slug `clientsite` is not available on `vm`']);
@@ -470,6 +492,7 @@ test('Scenario: The slug taken in between — a proposal to add `clientsite` to 
 test('another node\'s proposal: no answer by the deadline is the presser\'s to read and the card waits; an answer marks the card; with nothing to carry it, `not reachable yet`', async () => {
   const answers: ({ ok: true; answer: string } | { ok: false; why: string })[] = [{ ok: false, why: 'no answer from `vm` by the deadline' }, { ok: true, answer: 'Done: plugged `server/orders` into `clientsite`.' }];
   const n = boot(undefined, { remote: { change: async () => answers.shift()! } });
+  n.allow('project:shop change node');
   await n.propose({ project: 'vm/clientsite', plug: 'server/orders' });
   const id = n.only().id;
   assert.deepEqual(await n.press('proposal_apply', id, 'U0OWEN'), ['no answer from `vm` by the deadline']);
@@ -479,6 +502,7 @@ test('another node\'s proposal: no answer by the deadline is the presser\'s to r
   assert.ok(card.kind === 'proposal');
   assert.deepEqual([card.state, card.by, card.note, card.proposal.node], ['applied', 'U0OWEN', 'Done: plugged `server/orders` into `clientsite`.', 'vm']);
   const alone = boot();
+  alone.allow('project:shop change node');
   await alone.propose({ project: 'vm/clientsite', plug: 'server/orders' });
   assert.deepEqual(await alone.press('proposal_apply', alone.only().id, 'U0OWEN'), ['not reachable yet: nothing was asked of `vm`']);
   assert.equal(alone.only().state, 'pending');
@@ -486,6 +510,7 @@ test('another node\'s proposal: no answer by the deadline is the presser\'s to r
 
 test('another node\'s seam failing is no answer: the presser alone is told and the card waits; a typist is told the same', async () => {
   const n = boot(undefined, { remote: { change: async () => { throw new Error('the link broke'); } } });
+  n.allow('project:shop change node');
   await n.propose({ project: 'vm/clientsite', plug: 'server/orders' });
   const no = 'no answer from `vm`: nothing was changed there that this node knows of';
   assert.deepEqual(await n.press('proposal_apply', n.only().id, 'U0OWEN'), [no]);
@@ -495,9 +520,47 @@ test('another node\'s seam failing is no answer: the presser alone is told and t
 
 test('another node\'s proposal is dismissed by its asker or one of this node\'s operators, which this node can judge; nobody else', async () => {
   const n = boot();
+  n.allow('project:shop change node');
   await n.propose({ project: 'vm/clientsite', plug: 'server/orders' });
   const id = n.only().id;
   assert.deepEqual(await n.press('proposal_dismiss', id, 'U0NORA'), ["Only the asker, or one of this node's operators, may dismiss a proposal another node decides: it is still waiting."]);
   assert.deepEqual(await n.press('proposal_dismiss', id, 'U0OWEN'), []);
   assert.equal(n.only().state, 'dismissed');
+});
+
+test('Scenario: Asked by a colleague (proposal-inbox) — the agent\'s card is in Sam\'s thread and in the direct conversation of each operator who has one; Mira\'s Apply there marks both cards as applied by her; an operator who cannot be reached stops nothing', async () => {
+  const n = boot(undefined, { inbox: true });
+  assert.deepEqual(await n.propose({ plug: 'tracker' }), { text: AGENT_PROPOSED });
+  const p = n.only();
+  assert.deepEqual(n.direct.map((d) => [d.user, d.view.kind, (d.view as { state: string }).state]), [['U0MIRA', 'proposal', 'pending']], 'Owen has no direct conversation: skipped');
+  assert.deepEqual(p.copies, [{ conv: 'DU0MIRA', id: 'd1' }]);
+  // Mira presses the copy in her direct conversation.
+  assert.deepEqual(await n.press('proposal_apply', p.id, 'U0MIRA', { conv: 'DU0MIRA', id: 'd1' }), []);
+  assert.deepEqual(n.tools('shop'), ['monitoring', 'orders', 'tracker']);
+  assert.deepEqual(n.shown, [
+    { key: SESSION, ref: { conv: 'C0SHOP', id: 'm1' }, state: 'applied' },
+    { key: SESSION, ref: { conv: 'DU0MIRA', id: 'd1' }, state: 'applied' },
+  ]);
+});
+
+test('Scenario: Asked by the operator (proposal-inbox) — in a thread where Mira herself spoke the turn she gets no second card', async () => {
+  const n = boot(undefined, { inbox: true });
+  assert.deepEqual(await n.propose({ plug: 'tracker' }, MIRA_SESSION), { text: AGENT_PROPOSED });
+  assert.deepEqual([n.direct, n.only().copies], [[], undefined]);
+});
+
+test('Scenario: An operator and a colleague (proposal-inbox) — what waits is one list: Mira\'s has every proposal she could decide, the older first, Sam\'s has none; a decided or expired one is in nobody\'s; reading it records nothing', async () => {
+  const n = boot();
+  await n.propose({ plug: 'tracker' });
+  n.clock.now = T0 + 60_000;
+  n.allow('project:shop change project:ops');
+  await n.propose({ project: 'ops', plug: 'orders' });
+  const list = (user: string) => waiting({ user, home: H }, n.changes).map((v) => [v.proposal.project, v.proposal.edits, v.state]);
+  assert.deepEqual(list('U0MIRA'), [['shop', [{ plug: 'tracker' }], 'pending'], ['ops', [{ plug: 'orders' }], 'pending']]);
+  assert.deepEqual(list('U0SAM'), []);
+  assert.deepEqual(n.records(), []);
+  await n.press('proposal_dismiss', n.only().id, 'U0MIRA');
+  assert.deepEqual(list('U0MIRA').map((r) => r[0]), ['shop']);
+  n.clock.now = T0 + 8 * DAY;
+  assert.deepEqual(list('U0MIRA'), []);
 });
