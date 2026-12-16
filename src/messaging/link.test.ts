@@ -639,7 +639,7 @@ describe('the sending side', () => {
     assert.ok('unsent' in r && r.unsent === 'signed out' && /names no identity provider/.test(r.why) && !/aven login/.test(r.why), JSON.stringify(r));
   });
 
-  test("node-chat: a conversation's ask needs no sign-in — An organisation without a provider; Another command; and the name an ask gives itself is nobody's to a rule", async () => {
+  test("node-chat: a conversation's ask needs no sign-in — An organisation without a provider; Another command; a change is the node's word there (node-word-changes); and the name an ask gives itself is nobody's to a rule", async () => {
     const nodesOnly = testOrg('bluefin');
     const [laptop, server] = [machine('laptop'), machine('server')];
     for (const m of [laptop, server]) join(m, nodesOnly);
@@ -651,8 +651,16 @@ describe('the sending side', () => {
     assert.equal(open.send.payload.proof, undefined);
     assert.equal(open.send.payload.ask!.person, 'web:local');
     assert.deepEqual(open.send.payload.ask!.input, say);
-    // Every other ask of a person still needs the sign-in, a change of the same project included.
-    for (const act of ['see', 'change', 'watch'] as const) {
+    // A change there is this node's word too (node-word-changes): sent with no proof, in the name this node gives.
+    const change = sends(laptop, { ask: { act: 'change', on: 'project:server/shop', person: 'web:local', edit: { undoLast: true } } }, { online: ['server'], now: NOW });
+    assert.ok('send' in change, 'no organisation named: the one the two share where nobody can sign in');
+    assert.deepEqual([change.send.payload.org, change.send.payload.proof, change.send.payload.ask!.person], [nodesOnly.id, undefined, 'web:local']);
+    const agents = sends(laptop, { ask: { act: 'change', on: 'project:server/shop', person: 'web:local', session: { id: 's1', project: 'caldora' }, edit: { undoLast: true } }, org: 'bluefin' }, { online: ['server'], now: NOW });
+    assert.ok('send' in agents, "a session's ask goes as before: the other node's handler refuses an agent's change");
+    const rule = sends(laptop, { ask: { act: 'change', on: 'project:server/shop', person: 'web:local', edit: { allow: { rule: 'nodes:bluefin open project:shop' } } }, org: 'bluefin' }, { online: ['server'], now: NOW });
+    assert.ok('unsent' in rule && rule.unsent === 'signed out', "a rule of another node is not asked on a node's word");
+    // Every other ask of a person still needs the sign-in.
+    for (const act of ['see', 'watch'] as const) {
       const r = sends(laptop, { ask: { act, on: 'project:server/shop', person: 'web:local' }, org: 'bluefin' }, { online: ['server'], now: NOW });
       assert.ok('unsent' in r && r.unsent === 'signed out', act);
     }

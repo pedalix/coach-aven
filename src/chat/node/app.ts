@@ -11,6 +11,7 @@ import { NODE_CHAT } from '../drivers.js';
 import type { PreparedSurface } from '../root.js';
 import { nodeChatDriver, servedJournals } from './driver.js';
 import { parseServed } from './keys.js';
+import { hasProvider } from '../../org/entry.js';
 import { serveNodeChat } from './serve.js';
 
 /** Where the conversations served to other nodes are kept. */
@@ -30,10 +31,10 @@ export function nodeChatSurface(link: Pick<NodeLink, 'onAsk' | 'known'>, dir: st
     driverFor: () => driver,
     channelsOptions: { projectOf: (conv) => parseServed(conv)?.slug, conversationFor: () => undefined, boundOnly: () => true },
     hasHome: true,
-    async wire({ cfg, store, reg, engine }) {
+    async wire({ cfg, store, reg, engine, changes, plane }) {
       // The rule was asked already, at the ask: nobody here is asked again whether they may drive.
-      const core = createInteractions({ cfg, store, reg, engine, surface: NODE_CHAT, servedTenant: (t) => t === undefined, actor: () => ({ ok: true, denial: '' }), prefixFor: () => '' });
-      const serve = serveNodeChat({ journals, driver, engine, reg, keyOf: (node) => link.known().nodes[node]?.sign, actions: core.actions });
+      const core = createInteractions({ cfg, store, reg, engine, surface: NODE_CHAT, servedTenant: (t) => t === undefined, actor: () => ({ ok: true, denial: '' }), prefixFor: () => '', ...(changes ? { changes } : {}) });
+      const serve = serveNodeChat({ journals, driver, engine, reg, keyOf: (node) => link.known().nodes[node]?.sign, actions: core.actions, provider: (org) => plane?.contexts().some((c) => c.name === org && hasProvider(c.entry)) ?? false });
       return {
         start: async () => open(serve),
         stop: async () => {},

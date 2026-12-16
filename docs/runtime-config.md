@@ -1228,11 +1228,32 @@ project is listed there. Adding is a change of `node`, never of a project: a rul
 
 **Another node's project** is written `project:<node>/<slug>`, in each verb and in an add (`aven add
 project:server/caldora in context:bluefin repo:bluefin/caldora plug tool:monitoring`). The ask goes to that node
-over the link between member nodes, in the asker's name as the organisation's provider signed them in; that node's
-rules decide, its history and record keep the change, and this node records one line with the answer. A refusal
-reads `not allowed on <node>`. A typed change of another node's project is never a proposal here; an agent's
-`propose_change` for one is, and Apply sends the presser's own ask. A new tool is never defined from afar: its
-credential is put on the machine that will hold it, by somebody there.
+over the link between member nodes; that node's rules decide, its history and record keep the change, and this node
+records one line with the answer. A refusal reads `not allowed on <node>`, with who writes which rule. A typed
+change of another node's project is never a proposal here; an agent's `propose_change` for one is, and Apply sends
+the presser's own ask. A new tool is never defined from afar: its credential is put on the machine that will hold
+it, by somebody there.
+
+**In whose name it goes.** Where the organisation names an identity provider, in the asker's own, as the provider
+signed them in on this node: without a sign-in nothing is sent, and the other node's rule names the person or a
+group. Where it names none, nobody can sign in, and the change is **this node's word**: it is sent with the name
+this node gives the asker, and the other node takes it only under a rule for the organisation's nodes, written there
+by one of its operators:
+
+```
+/aven allow nodes:bluefin change node
+/aven allow nodes:bluefin change project:shop
+```
+
+The first lets any Bluefin node add a project there and change every project's tools; the second, the tools of
+`shop`. Such a rule trusts every node the organisation admitted, and whoever those nodes let into their chats
+([`security.md`](security.md#conversations-between-nodes)). A rule of another node is never changed this way.
+
+**A proposal in a conversation from another node.** A project's agent proposes there as in any conversation
+([`web.md`](web.md#projects-of-other-nodes)): the card is in the room the other node's people read, with Apply and
+Dismiss. A press there is decided like a change typed there: that node's word under a rule for the organisation's
+nodes, or the person's own where a provider signed them in. This node's operators find the same proposal on their
+page *Node*. Without a rule the presser reads which one to ask for, and the card stays.
 
 **A node with no project.** Where the bot writes its configuration, `{"projects": []}` loads: the node starts
 with no project and gets its first from `add project:<slug> repo:<owner>/<name>` — `/aven add …` in any Slack

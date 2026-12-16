@@ -315,7 +315,7 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
     const listed = <O>(outcome: O): O => (void tools.refresh(), outcome);
     const made: Change = async (asks, via, by, expect) => listed(await change(asks, via, by, expect));
     // A change asked by a member node is decided here, through the same way in (chat-write-path D17).
-    receiveChanges(link, { change: made, registry: () => reg.current, env });
+    receiveChanges(link, { change: made, registry: () => reg.current, env, provider: (org) => contexts.some((c) => c.name === org && hasProvider(c.entry)) });
     return {
       store: configStore,
       changeConfig: (asks, via, expect) => listed(changeConfig(asks, via, expect)),

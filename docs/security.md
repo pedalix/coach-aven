@@ -123,6 +123,12 @@ A rule `nodes:bluefin open …` lets people of Bluefin's other nodes talk to thi
   chat. Such a person gets what the project's agent can do with the project's credentials, as a person in this node's
   own chat does, less approvals and changes of the configuration. Name a project instead of the whole organisation to
   open less; with an identity provider, name people.
+- **Changes of the configuration need a rule of their own.** `nodes:bluefin change node` (or `change project:<slug>`)
+  lets every node of Bluefin add projects here and change their tools, from its chat or by Apply on a proposal in
+  such a conversation. Where the organisation names no identity provider that is the only way from afar, and it
+  trusts the same as above: every admitted node, and whoever it lets in. The record names the node and whom it says
+  asked. A name another node gives is never one of this node's people: its operators and its own rules for people
+  do not count. With a provider, a change from afar is a signed-in person's, never a node's word.
 - **Checked at every step.** Each message, button and read is an ask of its own, decided here by the rules of that
   moment and left in the record with the node and the person, never with the text.
 - **Limits.** A node sends at most 60 messages and clicks a minute, all its people together, and one read waits per

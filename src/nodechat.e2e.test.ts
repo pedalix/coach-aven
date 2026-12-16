@@ -13,7 +13,7 @@ import type { Message } from './chat/journal.js';
 import type { LocalNodes } from './messaging/local.js';
 import { formatNodeThing, type WireEnvelope } from './messaging/protocol.js';
 import {
-  LOCAL_PERSON, MARKER, aven, avenOrg, boot, everythingIn, install, listed, startProviders, startUpstream, tap, until,
+  LOCAL_PERSON, MARKER, aven, avenOrg, boot, change, everythingIn, install, listed, startProviders, startUpstream, tap, until,
   type Installed, type Node, type NodeSpec, type Providers, type ScriptedTurn, type Upstream,
 } from './fixtures/controlplane/nodes.js';
 
@@ -271,4 +271,52 @@ test('A risky call — nobody can approve it in this conversation: it is refused
   assert.match(read, /waits for an approval, which only people of `server` give, and this conversation is with somebody on another node/);
   assert.deepEqual(up.calls('orders'), []);
   assert.equal(last(w.laptop, r, 'question'), undefined);
+});
+
+test("node-word-changes — Bluefin names no identity provider: Owen adds a project to `server` from `laptop`, and applies there what `shop`'s agent proposes in his conversation, once `server` lets Bluefin's nodes; before that both are refused with the rule to ask for", async (t) => {
+  const w = await world(t);
+  const r = await shopOn(w.laptop);
+  const docs = 'add project:server/docs in context:bluefin repo:Bluefin/docs';
+  // A command on laptop: sent with no sign-in, and server's rules refuse it.
+  const refused = await change(w.laptop, docs);
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.text, /not allowed on `server`: its rules let no such change through\. One of `server`'s operators writes the rule there; .*`allow nodes:<organisation> change node`/);
+  assert.equal(w.server.reg.current.projects.some((x) => x.slug === 'docs'), false);
+  // The agent of shop proposes in Owen's conversation: the card is in laptop's copy, with its buttons.
+  let read = '';
+  w.server.script(async (routes) => {
+    const reply = await routes.find((x) => x.name === 'host')!.handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'propose_change', arguments: { unplug: 'orders' } } }, { requestId: 'req-p1' });
+    read = JSON.stringify(reply?.result);
+    return 'I proposed it.';
+  });
+  const thread = await say(w.laptop, r, 'take the orders tool out');
+  await until(() => answers(w.laptop, r).length === 1, 'the answer');
+  assert.match(read, /proposed: it waits for a person/);
+  const card = last(w.laptop, r, 'proposal')!;
+  const view = (): { state: string; proposal: { id: string }; by?: string } => last(w.laptop, r, 'proposal')!.view as never;
+  assert.deepEqual([card.thread, view().state], [thread, 'pending']);
+  const press = (action: string) => w.laptop.far.copies.press(r.conv, OWEN, { msg: card.id, action, value: view().proposal.id });
+  // No rule yet: Owen alone reads why, and the card stays.
+  assert.deepEqual(await press('proposal_apply'), { ok: true });
+  const told = (): string[] => copy(w.laptop, r).all().flatMap((m) => (m.priv?.kind === 'text' ? [m.priv.text] : []));
+  await until(() => told().length === 1, 'the refusal');
+  assert.match(told()[0]!, /^not allowed: no rule of `server` lets `laptop` change `project:shop`\. .* `allow nodes:bluefin change project:shop`\. The card stays\.$/);
+  assert.deepEqual([view().state, w.server.tools('shop')], ['pending', ['orders']]);
+  // Mira lets Bluefin's nodes change server.
+  await w.rule('allow', 'nodes:bluefin change node');
+  assert.deepEqual(await press('proposal_apply'), { ok: true });
+  await until(() => view().state === 'applied', 'the card says applied');
+  assert.equal(w.server.tools('shop'), undefined, 'orders is out');
+  const done = await change(w.laptop, docs);
+  assert.equal(done.status, 0, done.text);
+  assert.equal(w.server.reg.current.projects.find((x) => x.slug === 'docs')?.organisation, 'bluefin');
+  // server's record: each change as laptop's, under the rule for the nodes, with whom laptop names; nobody of server's.
+  const changes = w.server.records().filter((l) => l.act === 'change' && l.from === 'laptop').map((l) => [l.on, l.answer, l.person, l.by]);
+  assert.deepEqual(changes, [
+    ['node', 'refused', 'cli', undefined],
+    ['project:shop', 'refused', LOCAL_PERSON, undefined],
+    ['project:shop', 'done', LOCAL_PERSON, 'nodes:bluefin change node'],
+    ['node', 'done', 'cli', 'nodes:bluefin change node'],
+  ]);
+  assert.deepEqual(await press('proposal_apply'), { why: 'server refused: that button is not there any more.' }, 'decided: its buttons are gone');
 });

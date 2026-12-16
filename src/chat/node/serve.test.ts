@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { FarActor } from '../driver.js';
 import type { Authority } from '../../authority.js';
 import type { Config } from '../../config.js';
 import { FeedbackLog } from '../../feedback.js';
@@ -36,7 +37,7 @@ const KEYS: Record<string, string> = { laptop: 'key-of-laptop', vm: 'key-of-vm' 
 const cfg = { sandbox: { namePrefix: 'proj-', workDir: '/w', autoStopMinutes: 30 } } as unknown as Config;
 const reg: RegistryRef = { current: { projects: [{ slug: 'shop', repos: ['Bluefin/shop'] }, { slug: 'clientsite', repos: ['Bluefin/clientsite'] }] } };
 
-async function server(o: { script?: Script; dir?: string; start?: boolean } = {}) {
+async function server(o: { script?: Script; dir?: string; start?: boolean; changes?: unknown; provider?: boolean } = {}) {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), 'aven-nodechat-'));
   const keys = { ...KEYS };
   let script: Script = o.script ?? (async () => 'Done.');
@@ -58,19 +59,19 @@ async function server(o: { script?: Script; dir?: string; start?: boolean } = {}
     openChat: open, surface: 'slack', journal: new QueueJournal(join(dir, 'queue.jsonl')), usageLog: new UsageLog(join(dir, 'usage')), feedbackLog: new FeedbackLog(join(dir, 'feedback')),
   });
   const surface = nodeChatSurface({ onAsk: (_k, h) => void (handler = h as never), known: () => ({ nodes: Object.fromEntries(Object.entries(keys).map(([n, sign]) => [n, { sign }])) }) as never }, join(dir, 'served'));
-  const wired = await surface.wire({ cfg, store, reg, engine } as never);
+  const wired = await surface.wire({ cfg, store, reg, engine, ...(o.changes ? { changes: o.changes } : {}), ...(o.provider ? { plane: { contexts: () => [{ name: 'bluefin', entry: { issuer: 'https://id.bluefin.example' } }] } } : {}) } as never);
   if (o.start !== false) await wired.start();
   let allowed = true;
   const authority = { check: () => (allowed ? { ok: true, by: 'owner' } : { ok: false }) } as unknown as Authority;
   /** An ask as the link hands it over, its answer as it comes back over the wire. */
-  const ask = async <T>(from: string, input: unknown, x: { slug?: string; ms?: number } = {}): Promise<T> => {
+  const ask = async <T>(from: string, input: unknown, x: { slug?: string; ms?: number; signIn?: string } = {}): Promise<T> => {
     const a: Ask = { id: 'a', from, org: 'bluefin', act: 'open', on: { kind: 'project', name: x.slug ?? 'shop', node: 'server' } };
-    const r = await handler!(a, authority, { org: 'bluefin' }, input, Date.now() + (x.ms ?? 60_000));
+    const r = await handler!(a, authority, { org: 'bluefin', ...(x.signIn ? { signIn: { person: x.signIn } as never } : {}) }, input, Date.now() + (x.ms ?? 60_000));
     return (r === undefined ? undefined : JSON.parse(JSON.stringify(r))) as T;
   };
   const owen = { as: 'web:owen', name: 'Owen' };
   return {
-    dir, store, engine, surface, wired, sessions, keys, ask, owen,
+    dir, store, engine, surface, wired, sessions, keys, ask, owen, authority,
     script: (s: Script) => void (script = s),
     allow: (x: boolean) => void (allowed = x),
     say: (text: string, thread?: string, who = owen, from = 'laptop') => ask<Said>(from, { say: { ...who, text, ...(thread ? { thread } : {}) } }),
@@ -315,4 +316,32 @@ test('The names of conversations and people: plain parts only, and nobody of ano
   assert.deepEqual({ ...parseFar(far), folder: '' }, { org: 'bluefin', node: 'server', slug: 'shop', folder: '' });
   for (const bad of ['far:bluefin:server:shop', 'far:..:server.0123456789abcdef:shop', 'far:bluefin:server.0123456789abcdef:..', 'far:bluefin:../server.0123456789abcdef:shop']) assert.equal(parseFar(bad), undefined, bad);
   assert.equal(shows(undefined, 'cancel_turn', 't1'), false);
+});
+
+test("A proposed change's buttons act across nodes (node-word-changes): a press on a waiting proposal's own card is handed over as laptop's, with whom laptop names; with an identity provider, as whom the proof proves, or as nobody's", async () => {
+  const pressed: { applied: string; who: { user: string; far?: FarActor } }[] = [];
+  const proposal = { id: 'p1', state: 'pending', at: new Date().toISOString(), conversation: 'node-chat:thread:m1', project: 'shop', own: true, asks: [{ on: { kind: 'project', name: 'shop' }, edit: { plug: 'tracker' } }] };
+  // What decides is changecommands.ts: here only what reaches it. A change that is refused leaves the card as it is.
+  const changes = {
+    node: 'server', surface: 'node-chat', proposals: { getProposal: () => proposal, patchProposal: () => {} },
+    change: async (asks: { from: string; org?: string; person?: string }[], _via: string, by: unknown) => (pressed.push({ applied: `${asks[0]!.from}/${asks[0]!.org}/${asks[0]!.person}`, who: { user: '', far: { authority: by } as never } }), { ok: false, why: 'stopped by the test' }),
+  };
+  for (const provider of [false, true]) {
+    pressed.length = 0;
+    const s = await server({ changes, provider });
+    const card = await s.surface.driverFor(undefined as never).post({ conv: conv() }, { kind: 'proposal', proposal: { id: 'p1', node: 'server', project: 'shop', edits: [] }, state: 'pending' } as never);
+    const press = (b: object, signIn?: string) => s.ask('laptop', { press: { ...s.owen, msg: card.id, action: 'proposal_apply', value: 'p1', ...b } }, signIn ? { signIn } : {});
+    await assert.rejects(press({ value: 'p2' }), refused(/button/), "another proposal's id");
+    await press({});
+    await press({}, 'owen@bluefin.example');
+    await until(() => pressed.length === (provider ? 1 : 2), 'the presses');
+    // With a provider the unproven press changes nothing (no ask is made: the presser reads to sign in); the proven one is the person's.
+    assert.deepEqual(pressed.map((x) => x.applied), provider ? ['laptop/bluefin/owen@bluefin.example'] : ['laptop/bluefin/web:owen', 'laptop/bluefin/owen@bluefin.example']);
+    assert.ok(pressed.every((x) => x.who.far!.authority === s.authority), 'decided by the authority the ask came with');
+    const said = s.journal().conversation(conv()).all().filter((m) => m.priv).map((m) => [m.visibleTo, (m.priv as { text: string }).text.slice(0, 40)]);
+    assert.deepEqual(said.filter(([, t]) => t!.startsWith('not allowed')), provider ? [['web.owen@laptop', 'not allowed: `bluefin` names an identity']] : []);
+    // Decided, its buttons are gone.
+    await s.surface.driverFor(undefined as never).update(card, { kind: 'proposal', proposal: { id: 'p1', node: 'server', project: 'shop', edits: [] }, state: 'applied' } as never);
+    await assert.rejects(press({}), refused(/button/));
+  }
 });
