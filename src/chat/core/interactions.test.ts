@@ -22,7 +22,7 @@ import type { Config } from '../../config.js';
 import type { PendingQuestion, TurnEngine } from '../../turn.js';
 import type { ChatAction, ChatDriver } from '../driver.js';
 import type { MessageView } from '../views.js';
-import { AGENT_PROPOSED, agentProposals, CHANGES_OFF, chatChange, waiting, type ChangesChat } from './changecommands.js';
+import { AGENT_PROPOSED, agentProposals, applyProposal, CHANGES_OFF, chatChange, showDecision, waiting, type ChangesChat } from './changecommands.js';
 import { createActorGate } from './gates.js';
 import { createInteractions } from './interactions.js';
 
@@ -563,4 +563,32 @@ test('Scenario: An operator and a colleague (proposal-inbox) — what waits is o
   assert.deepEqual(list('U0MIRA').map((r) => r[0]), ['shop']);
   n.clock.now = T0 + 8 * DAY;
   assert.deepEqual(list('U0MIRA'), []);
+});
+
+test('Scenario: A proposal made in Slack, decided on the page (proposal-inbox) — decided from the web chat, the record names the asker as the Slack person they are, the Slack card says who applied it in words, and a card that cannot be rewritten loses nothing', async () => {
+  const n = boot(undefined, { inbox: true });
+  await n.propose({ plug: 'tracker' });
+  const p = n.only();
+  n.allow('web:owen change project:shop');
+  // The web chat's composition over the same node, as the page Node presses: Slack is the installation's default surface.
+  const web: ChangesChat = { ...n.changes, surface: 'web', defaultSurface: 'slack' };
+  const r = await applyProposal(p.id, { user: 'owen' }, web);
+  assert.ok(r.card?.kind === 'proposal');
+  assert.deepEqual([r.card.state, r.card.by, r.card.note?.slice(0, 60)], ['applied', undefined, 'by owen in the web chat. Done: plugged `tracker` into `shop`']);
+  assert.deepEqual(n.records().map((l) => [l.person, l.speaker, l.on, l.answer]), [['web:owen', 'slack:U0SAM', 'project:shop', 'done']]);
+  // The surface of the proposal's cards is gone: the driver throws at once. The decision stands, and nothing is thrown.
+  const gone: ChangesChat = { ...web, inbox: { ...web.inbox!, show: () => { throw new Error('surface slack is not available on this installation'); } } };
+  await showDecision(r, gone, undefined, async () => {});
+  assert.equal(n.store.getProposal(p.id)?.state, 'applied');
+});
+
+test('an undo proposed for another project needs the node (proposal-inbox): a rule on that project lets its tools be proposed, not its last change undone, which may be its add', async () => {
+  const n = boot();
+  n.allow('project:shop change project:ops');
+  assert.deepEqual(await n.propose({ project: 'ops', plug: 'orders' }), { text: AGENT_PROPOSED });
+  const r = await n.propose({ project: 'ops', undo: true });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /this one is a change of the node .*another project's last change undone/);
+  n.allow('project:shop change node');
+  assert.deepEqual(await n.propose({ project: 'ops', undo: true }), { text: AGENT_PROPOSED });
 });

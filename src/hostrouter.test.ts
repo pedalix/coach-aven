@@ -709,7 +709,7 @@ test('Scenario: A project on another node — Owen asks caldora\'s agent to add 
 test('Scenario: Beyond its project without a rule (proposal-inbox) — caldora\'s agent, in a thread Owen the operator opened, proposes for another project, a project to add and a member node\'s: each refused naming the rule, nothing kept; its own project is always proposed', async () => {
   const w = writesOn();
   const beyond = /^not proposed: `caldora`'s agent proposes changes of `caldora` alone, and this one is a change of .*`allow project:caldora change node`/;
-  for (const args of [{ project: 'harborsite', plug: 'notes' }, { add: { slug: 'clientsite', repos: ['bluefin/clientsite'] } }, { project: 'vm/clientsite', plug: 'notes' }, { add: { node: 'vm', slug: 'clientsite', repos: ['bluefin/clientsite'] } }]) {
+  for (const args of [{ project: 'harborsite', plug: 'notes' }, { project: 'harborsite', undo: true }, { add: { slug: 'clientsite', repos: ['bluefin/clientsite'] } }, { project: 'vm/clientsite', plug: 'notes' }, { add: { node: 'vm', slug: 'clientsite', repos: ['bluefin/clientsite'] } }]) {
     const r = await w.propose(args);
     assert.equal(r.isError, true, JSON.stringify(args));
     assert.match(r.text, beyond, JSON.stringify(args));

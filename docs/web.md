@@ -131,7 +131,9 @@ on disk are newer than what the bot loaded.
 Where the node writes its configuration (`CONFIG_WRITES`), the page starts with **Waiting for your decision**: every
 change a project's agent proposed that its reader could apply, as the card with *Apply* and *Dismiss*, whatever chat
 it was proposed in ([`runtime-config.md`](runtime-config.md#changes-from-the-chat-config_writes)). A press decides
-it as the card's press in the conversation does and marks that card too. Apart from that the page changes nothing:
+it as the card's press in the conversation does and marks that card too; pressed here, a card of another chat says
+so in words (`by owen in the web chat`). The page is for whoever may see the node: somebody a rule lets change one
+project, and not see the node, decides its proposals on their cards. Apart from that the page changes nothing:
 rules and tools are changed with the commands.
 
 The same document is JSON at `/api/node`, behind the same sign-in (401 as JSON without a session), for a script or

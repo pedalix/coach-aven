@@ -1192,7 +1192,7 @@ it states what was done then, and nothing rewrites it when the project changes l
 **The inbox.** A proposal does not wait in its conversation alone (OpenSpec `proposal-inbox`). The same card goes to
 each operator the node names in the chat (`/aven operators`), in their direct conversation with the bot on the
 surface the proposal was made on; whoever spoke the turn gets none, theirs is in the conversation. The web chat's
-page *Node* lists, above the picture, every proposal its reader could decide, whatever surface it was made on, with
+page *Node* lists, above the picture, for whoever may see the node, every proposal they could decide, whatever surface it was made on, with
 the same buttons; `/api/node` has them as `waiting`. A decision marks every card. Operators a surface names in its
 settings (`TEAMS_OPERATORS`, `WEB_OPERATORS`) get no direct message; an operator who cannot be reached stops nothing.
 
@@ -1213,8 +1213,8 @@ change the thing, and is otherwise refused with the rule that would:
 /aven allow project:ops change project:shop
 ```
 
-The first lets the agent of `ops` propose for every project of the node and propose a project to add; the second,
-for `shop` alone.
+The first lets the agent of `ops` propose for every project of the node, propose a project to add and propose the
+undo of another project's last change; the second, tools plugged into `shop` and taken out of it.
 
 The rule is asked for a session nobody owns: that one of the node's operators opened the conversation opens
 nothing. It lets the agent propose and nothing more; a person still applies. A shadow conversation has no such tool.

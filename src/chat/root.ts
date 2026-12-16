@@ -243,13 +243,13 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
       const conv = await d.openDirect(user);
       return conv ? d.post({ conv }, view) : undefined;
     },
-    show: (key, ref, view) => driverForKey((r) => driverFor(r), key).update(ref, view),
+    show: async (key, ref, view) => driverForKey((r) => driverFor(r), key).update(ref, view),
   };
   // The chat's changes of the configuration (CONFIG_WRITES): one composition per surface over the plane's one way in.
   const changesFor = (surface: ChatDriverName): ChangesChat | undefined =>
     plane?.changes
       ? {
-          node: plane.node, surface, authority: plane.authority, change: plane.changes.change, config: plane.changes.store, proposals: store,
+          node: plane.node, surface, defaultSurface: defaultName, authority: plane.authority, change: plane.changes.change, config: plane.changes.store, proposals: store,
           sandboxes: () => store.projectSlugs(), secretSet: secretIsSet(options.env ?? process.env), remote: plane.changes.remote.chat,
           inbox: proposalInbox,
           // What the organisation's other nodes open, as kept: no question is asked for it.
