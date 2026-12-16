@@ -15,7 +15,7 @@ import { fmtElapsed, prUrls } from '../../format.js';
 import { plural, shortRepo } from '../slack/blocks.js';
 import { webHomeBullets } from './webhome.js';
 import { BAD_REASONS, type Tally } from '../../feedback.js';
-import { Html, h, markdownToHtml, mentionsToText, mrkdwnToHtml, plainText, raw } from './webformat.js';
+import { COPY_BUTTON, Html, h, markdownToHtml, mentionsToText, mrkdwnToHtml, plainText, raw } from './webformat.js';
 
 export type NameOf = (id: string) => string | undefined;
 
@@ -33,6 +33,9 @@ export interface Rendered {
 const btn = (label: string, action: string, value: string, cls = ''): Html =>
   h`<button type="button" class="btn${cls ? ` ${cls}` : ''}" data-action="${action}" data-value="${value}">${label}</button>`;
 const link = (label: string, url: string): Html => h`<a class="btn" href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+// A card with content takes the copy icon of the code blocks (webformat.ts, COPY_BUTTON) and copies as its text shows;
+// the background notice has nothing worth taking and goes without.
+const COPY = raw(COPY_BUTTON);
 const actions = (items: Html[]): Html => (items.length ? h`<div class="actions">${items}</div>` : raw(''));
 const md = (s: string, c?: RenderCtx): Html => markdownToHtml(s, c?.nameOf);
 const mk = (s: string, c?: RenderCtx): Html => mrkdwnToHtml(s, c?.nameOf);
@@ -78,7 +81,7 @@ export function renderMessageView(v: MessageView, c: RenderCtx = {}): Rendered {
       const head = v.state === 'pending' ? h`✋ <strong>Held for your Send:</strong> ${what}` : v.state === 'sent' ? h`✅ <strong>Sent:</strong> ${what}` : h`🚫 <strong>Dismissed:</strong> ${what}`;
       const foot = v.state === 'pending' ? h`Held because ${v.held.why}. Anyone who may drive this thread can send it.` : h`${v.state === 'sent' ? 'Sent' : 'Dismissed'}${v.note ? ` — ${v.note}` : ''}`;
       return {
-        html: h`<div class="card held"><p>${head}</p><blockquote>${v.held.text.slice(0, 2500)}</blockquote><p class="meta">${foot}</p></div>${v.state === 'pending' ? actions([btn('Send', 'held_send', v.held.id, 'primary'), btn('Dismiss', 'held_dismiss', v.held.id)]) : raw('')}`,
+        html: h`<div class="card held">${COPY}<p>${head}</p><blockquote>${v.held.text.slice(0, 2500)}</blockquote><p class="meta">${foot}</p></div>${v.state === 'pending' ? actions([btn('Send', 'held_send', v.held.id, 'primary'), btn('Dismiss', 'held_dismiss', v.held.id)]) : raw('')}`,
         text: `Held: ${v.held.kind} for ${v.held.target}`,
       };
     }
@@ -93,7 +96,7 @@ export function renderMessageView(v: MessageView, c: RenderCtx = {}): Rendered {
       const t = v.ticket;
       const meta = [t.reporter ? `👤 ${t.reporter}` : '', t.createdAt ? `created ${t.createdAt.slice(0, 10)}` : '', v.flaggedBy ? `🏷 flagged by ${v.flaggedBy}` : '', ...t.fields.map((f) => `${f.name}: ${f.value}`)].filter(Boolean);
       return {
-        html: h`<div class="card ticket"><p>🎫 <strong><a href="${v.url}" target="_blank" rel="noopener noreferrer">${ticketLabel(t)}</a></strong> — ${t.summary}</p><div class="md">${md(t.description.trim().slice(0, 1500) || '_(no description)_', c)}</div>${meta.length ? h`<p class="meta">${meta.join('  ·  ')}</p>` : ''}${t.links.length ? h`<ul class="links">${t.links.map((l) => h`<li>🔗 ${l.type} <strong>${l.id}</strong> — ${l.summary}${l.resolved ? ' (resolved)' : ''}</li>`)}</ul>` : ''}${v.attachmentNames.length ? h`<p class="meta">📎 ${v.attachmentNames.join(', ')}</p>` : ''}</div>${actions([btn('🔍 Full ticket', 'ticket_modal', t.id)])}`,
+        html: h`<div class="card ticket">${COPY}<p>🎫 <strong><a href="${v.url}" target="_blank" rel="noopener noreferrer">${ticketLabel(t)}</a></strong> — ${t.summary}</p><div class="md">${md(t.description.trim().slice(0, 1500) || '_(no description)_', c)}</div>${meta.length ? h`<p class="meta">${meta.join('  ·  ')}</p>` : ''}${t.links.length ? h`<ul class="links">${t.links.map((l) => h`<li>🔗 ${l.type} <strong>${l.id}</strong> — ${l.summary}${l.resolved ? ' (resolved)' : ''}</li>`)}</ul>` : ''}${v.attachmentNames.length ? h`<p class="meta">📎 ${v.attachmentNames.join(', ')}</p>` : ''}</div>${actions([btn('🔍 Full ticket', 'ticket_modal', t.id)])}`,
         text: `${ticketLabel(t)} — ${t.summary}`,
       };
     }
@@ -131,7 +134,7 @@ function renderProposal(v: Extract<MessageView, { kind: 'proposal' }>, c: Render
   const outcome = v.state === 'expired' ? 'Expired after seven days — nothing was changed' : `${v.state === 'applied' ? 'Applied' : 'Dismissed'}${v.by ? ` by ${person(v.by)}` : ''}`;
   const foot = v.state === 'pending' ? h`${asked}. ${proposalWaits(p, code)}` : `${asked} · ${outcome}${v.at ? `, ${decidedAt(v.at)}` : ''}${v.note ? ` — ${v.note}` : ''}`;
   return {
-    html: h`<div class="card proposal"><p>${PROPOSAL_HEAD[v.state]}: ${code(p.project)} on ${code(p.node)}</p><ul class="edits">${edits}</ul>${p.tools ? h`<p>Tools of ${code(p.project)}: ${codes(p.tools.before)} → ${codes(p.tools.after)}</p>` : ''}<p class="meta">${foot}</p></div>${v.state === 'pending' ? actions([btn('Apply', 'proposal_apply', p.id, 'primary'), btn('Dismiss', 'proposal_dismiss', p.id)]) : raw('')}`,
+    html: h`<div class="card proposal">${COPY}<p>${PROPOSAL_HEAD[v.state]}: ${code(p.project)} on ${code(p.node)}</p><ul class="edits">${edits}</ul>${p.tools ? h`<p>Tools of ${code(p.project)}: ${codes(p.tools.before)} → ${codes(p.tools.after)}</p>` : ''}<p class="meta">${foot}</p></div>${v.state === 'pending' ? actions([btn('Apply', 'proposal_apply', p.id, 'primary'), btn('Dismiss', 'proposal_dismiss', p.id)]) : raw('')}`,
     text: `${PROPOSAL_HEAD[v.state]}: ${p.project} on ${p.node}`,
   };
 }
@@ -156,7 +159,7 @@ function renderQuestion(v: Extract<MessageView, { kind: 'question' }>): Rendered
     return h`<div class="question"><p><strong>${q.header ? `${q.header}: ` : ''}${q.question}</strong></p><ul class="options">${shown.map((o, oi) => h`<li>${btn(`${set.has(oi) ? '✅ ' : ''}${o.label.slice(0, 60)}`, 'answer_q', JSON.stringify({ qid: v.qid, qi, oi }), set.has(oi) ? 'picked' : '')}${o.description ? h` <span class="meta">— ${o.description}</span>` : ''}</li>`)}</ul></div>`;
   });
   return {
-    html: h`<div class="card ask"><p>❓ <strong>The agent needs your input</strong>${v.multi ? h` <em>(pick one or more, then Submit)</em>` : ''}</p>${blocks}</div>${v.multi ? actions([btn('Submit', 'submit_q', JSON.stringify({ qid: v.qid }), 'primary')]) : raw('')}`,
+    html: h`<div class="card ask">${COPY}<p>❓ <strong>The agent needs your input</strong>${v.multi ? h` <em>(pick one or more, then Submit)</em>` : ''}</p>${blocks}</div>${v.multi ? actions([btn('Submit', 'submit_q', JSON.stringify({ qid: v.qid }), 'primary')]) : raw('')}`,
     text: `The agent needs your input: ${plainText(v.questions[0]?.question ?? '', 100)}`,
   };
 }
@@ -218,7 +221,7 @@ export function renderPrivateView(v: PrivateView, c: RenderCtx = {}): Rendered {
       const session = i.hasSession ? h`active${i.sessionSince ? h` <em>(since ${i.sessionSince.slice(0, 16).replace('T', ' ')})</em>` : ''}` : h`<em>none yet — the next message starts one</em>`;
       // With RULES=1 only (`i.session`): the id a rule names the session by (`session:<id>`) and its owner.
       return {
-        html: h`${i.note ? h`<div class="note">${mrkdwnToHtml(i.note)}</div>` : ''}<div class="card session"><p>⚙️ <strong>${i.slug}</strong> — this thread's session</p><ul><li><strong>Repos:</strong> ${i.repos.map((r) => h`<code>${shortRepo(r)}</code>`).map((x, n) => (n ? h`, ${x}` : x))}</li><li><strong>Tools (MCP):</strong> ${i.mcp?.length ? i.mcp.map((m) => h`<code>${m}</code>`).map((x, n) => (n ? h`, ${x}` : x)) : h`<em>none</em>`}</li><li><strong>Session:</strong> ${session}</li>${i.session ? h`<li><strong>Session id:</strong> <code>${i.session.id}</code></li><li><strong>Owner:</strong> ${i.session.owner !== undefined ? h`<code>${i.session.owner}</code>` : h`<em>nobody</em>`}</li>` : ''}<li><strong>Turn running:</strong> ${i.turnInFlight ? 'yes' : 'no'}</li>${i.prCreated ? h`<li><strong>PR:</strong> opened from this thread</li>` : ''}${i.operator ? h`<li>🛠 <strong>Operator</strong> — ${mrkdwnToHtml(i.operator.line)} <em>(change with <code>/model</code>, <code>/effort</code>, <code>/grant</code> in the room)</em></li>` : ''}</ul></div>${i.hasSession ? actions([btn('🔄 Restart session', 'session_restart', v.value, 'danger confirm')]) : raw('')}`,
+        html: h`${i.note ? h`<div class="note">${mrkdwnToHtml(i.note)}</div>` : ''}<div class="card session">${COPY}<p>⚙️ <strong>${i.slug}</strong> — this thread's session</p><ul><li><strong>Repos:</strong> ${i.repos.map((r) => h`<code>${shortRepo(r)}</code>`).map((x, n) => (n ? h`, ${x}` : x))}</li><li><strong>Tools (MCP):</strong> ${i.mcp?.length ? i.mcp.map((m) => h`<code>${m}</code>`).map((x, n) => (n ? h`, ${x}` : x)) : h`<em>none</em>`}</li><li><strong>Session:</strong> ${session}</li>${i.session ? h`<li><strong>Session id:</strong> <code>${i.session.id}</code></li><li><strong>Owner:</strong> ${i.session.owner !== undefined ? h`<code>${i.session.owner}</code>` : h`<em>nobody</em>`}</li>` : ''}<li><strong>Turn running:</strong> ${i.turnInFlight ? 'yes' : 'no'}</li>${i.prCreated ? h`<li><strong>PR:</strong> opened from this thread</li>` : ''}${i.operator ? h`<li>🛠 <strong>Operator</strong> — ${mrkdwnToHtml(i.operator.line)} <em>(change with <code>/model</code>, <code>/effort</code>, <code>/grant</code> in the room)</em></li>` : ''}</ul></div>${i.hasSession ? actions([btn('🔄 Restart session', 'session_restart', v.value, 'danger confirm')]) : raw('')}`,
         text: `Session — ${i.slug}`,
       };
     }

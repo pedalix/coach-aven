@@ -198,6 +198,10 @@ session's CSRF token and must be a same-origin fetch; bodies are capped (an uplo
 posting is rate-limited per person, live streams are capped at ten per person. Hostile inputs are a test suite
 (`src/chat/web/webformat.test.ts`).
 
+Every code block and quote of rendered markdown, and every card with content, carries a copy icon in its top right
+corner: a click copies the block's text as shown. The icon is CSS (`::before`) and the copying is `app.js`'s one click
+handler, so nothing inline loosens the CSP and the copied text never holds the icon.
+
 The core's action and dialog handlers trust what they are handed, as Slack's platform guarantees it there; on the
 web the server does: a button is accepted only with the signature the server put on it when it rendered it
 (`buttons.ts`), and a dialog's handler and metadata never leave the server — the browser sends the dialog's id and

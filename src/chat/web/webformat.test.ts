@@ -1,7 +1,7 @@
 // The hostile-input suite (web-chat-driver D4): what an answer may carry and what reaches the page.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { escapeHtml, h, markdownToHtml, mentionsToText, mrkdwnToHtml, plainText, raw } from './webformat.js';
+import { COPY_BUTTON, escapeHtml, h, markdownToHtml, mentionsToText, mrkdwnToHtml, plainText, raw } from './webformat.js';
 
 test('raw HTML in an answer is text: script tags, event handlers, iframes, svg', () => {
   const out = markdownToHtml('hi <script>alert(1)</script> <img src=x onerror=alert(1)> <iframe src="https://e.example"></iframe> <svg onload=alert(1)>').html;
@@ -37,6 +37,15 @@ test('code keeps nested HTML as text; attributes in link titles are escaped', ()
   assert.match(out, /<pre><code class="language-html">&lt;div onclick=&quot;x\(\)&quot;&gt;\n<\/code><\/pre>/);
   assert.match(out, /<code>&lt;b&gt;<\/code>/);
   assert.ok(!/onmouseover=\\?"y/.test(out.replace(/&quot;/g, '')) || !out.includes(' onmouseover='), out);
+});
+
+test('a code block and a quote carry the copy icon, the icon itself without text; inline code does not', () => {
+  const out = markdownToHtml('```ts\nconst a = 1;\n```\n\n    indented\n\n> quoted\n\n`inline`').html;
+  assert.equal(out.split(COPY_BUTTON).length - 1, 3, out);
+  assert.match(out, /<div class="copyable"><button type="button" class="copy-btn" data-copy-block aria-label="Copy" title="Copy"><\/button><pre><code class="language-ts">const a = 1;\n<\/code><\/pre>\n<\/div>/);
+  assert.match(out, /<div class="copyable"><button[^>]*><\/button><pre><code>indented\n/);
+  assert.match(out, /<blockquote class="copyable">\n<button[^>]*><\/button><p>quoted<\/p>/);
+  assert.match(out, /<p><code>inline<\/code><\/p>/);
 });
 
 test('markdown constructs the agent uses render: headings, lists, tables, emphasis, task lists as text', () => {
