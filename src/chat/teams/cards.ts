@@ -183,9 +183,9 @@ function renderProposal(v: Extract<MessageView, { kind: 'proposal' }>, nameOf?: 
 }
 
 function renderQuestion(v: Extract<MessageView, { kind: 'question' }>): TeamsMessage {
-  if (v.done) return { text: '✅ Answered' };
+  // Answered: the same card without its buttons, the picked options marked — what was asked and chosen stays readable.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const body: any[] = [text(`❓ **The agent needs your input**${v.multi ? '  _(pick one or more, then Submit)_' : ''}`)];
+  const body: any[] = [text(v.done ? '✅ **Answered**' : `❓ **The agent needs your input**${v.multi ? '  _(pick one or more, then Submit)_' : ''}`)];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const actions: any[] = [];
   v.questions.forEach((q, qi) => {
@@ -196,12 +196,12 @@ function renderQuestion(v: Extract<MessageView, { kind: 'question' }>): TeamsMes
       text(shown.map((o, oi) => `${set.has(oi) ? '✅' : '•'} **${o.label}**${o.description ? ` — ${o.description}` : ''}`).join('\n\n')),
     );
     // Every option is a button of the `answer_q` family, value = indices only (label-length-safe).
-    body.push({
+    if (!v.done) body.push({
       type: 'ActionSet',
       actions: shown.map((o, oi) => execute(o.label.slice(0, 40), 'answer_q', JSON.stringify({ qid: v.qid, qi, oi }))),
     });
   });
-  if (v.multi) actions.push(execute('Submit', 'submit_q', v.qid));
+  if (v.multi && !v.done) actions.push(execute('Submit', 'submit_q', v.qid));
   return { card: card(body, actions) };
 }
 

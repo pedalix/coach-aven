@@ -213,7 +213,28 @@
       }
     },
     "questionDone": {
-      "text": "✅ Answered"
+      "card": {
+        "type": "AdaptiveCard",
+        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+        "version": "1.5",
+        "body": [
+          {
+            "type": "TextBlock",
+            "text": "✅ **Answered**",
+            "wrap": true
+          },
+          {
+            "type": "TextBlock",
+            "text": "**Storage: Which database?**",
+            "wrap": true
+          },
+          {
+            "type": "TextBlock",
+            "text": "• **Postgres** — managed\n\n✅ **SQLite**",
+            "wrap": true
+          }
+        ]
+      }
     },
     "heldAsk": {
       "card": {

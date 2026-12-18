@@ -37,7 +37,7 @@ const messages: Record<string, MessageView> = {
     qid: 'q1',
     done: false,
   },
-  questionDone: { kind: 'question', questions: [] as never, picks: new Map(), multi: false, qid: 'q1', done: true },
+  questionDone: { kind: 'question', questions: [{ question: 'Which database?', header: 'Storage', options: [{ label: 'Postgres', description: 'managed' }, { label: 'SQLite' }] }] as never, picks: new Map([[0, new Set([1])]]), multi: false, qid: 'q1', done: true },
   heldAsk: { kind: 'heldAsk', held: { id: 'a'.repeat(24), kind: 'task', target: 'northwind/ledger', text: 'Which orders failed today?', why: 'this conversation holds data from bluefin, and northwind does not have it' }, state: 'pending' },
   heldAskSent: { kind: 'heldAsk', held: { id: 'a'.repeat(24), kind: 'reply', target: 'northwind/ledger', text: 'B2C.', why: 'w' }, state: 'sent', by: 'U_HUMAN' },
   autofix: { kind: 'autofixNotice', watch: { repo: 'Org/alpha', number: 7 } as never, notes: ['CI failed', 'review requested changes'] },
