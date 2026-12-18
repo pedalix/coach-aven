@@ -5,8 +5,12 @@
 // - text only: no buttons, so the driver keeps, per chat, what a button would have carried — the running turn (for
 //   `/cancel`, `/steps`) and the open question with its picks (for an answer
 //   by number) — and app.ts turns those words into the same control families the core handles;
-// - edits: a working message is edited in place, at most once per `statusMinMs`, the last view always landing; an
-//   answer is a new message (an edit notifies nobody) and the working message becomes a one-line receipt;
+// - nothing of the machinery shows: a turn's working message is never sent. While it works, the chat shows WhatsApp's
+//   own "typing…" (renewed every TYPING_MS) and 👀 on the person's message; its end is the answer itself, sent as a
+//   new message, or "canceled", or an error. No ✅ either: the answer is the sign. The turn is remembered all the same,
+//   so `/cancel` and `/steps` reach it;
+// - edits: a message the bot did send (a question with its picks, a decided card) is edited in place, at most once per
+//   `statusMinMs`, the last view always landing;
 // - private replies go to the chat the person asked in; dialogs are messages; the 👎 form is not offered;
 // - one reaction per message from the bot: a mark replaces the previous one, and a stale remove leaves the newer.
 
@@ -28,12 +32,18 @@ export interface WaClient {
   react(chat: string, msg: { id: string; fromMe: boolean; participant?: string }, emoji: string): Promise<void>;
   /** Send a file: an image as a photo, anything else as a document. */
   sendFile(chat: string, file: OutboundFile): Promise<void>;
+  /** Show or stop WhatsApp's "typing…" in a chat. Best-effort: never throws. */
+  typing(chat: string, on: boolean): Promise<void>;
 }
 
-const REACTION: Record<Mark, string> = { working: '👀', done: '✅', failed: '❌', note: '🤫' };
+// `done` shows nothing: the answer is the sign a turn ended well, and a ✅ beside it is machinery.
+const REACTION: Record<Mark, string | undefined> = { working: '👀', done: undefined, failed: '❌', note: '🤫' };
 /** A text holds far more, but a phone reads better in parts. */
 export const MAX_PART = 4000;
-const DONE_RECEIPT = '✅ Done — answer below';
+/** WhatsApp drops "typing…" after some seconds of silence: it is renewed this often while a turn works. */
+export const TYPING_MS = 10_000;
+/** However a turn ends (or its end is lost to a restart), its "typing…" stops after this long. */
+const TYPING_MAX_MS = 2 * 60 * 60_000;
 
 /**
  * What WhatsApp does for people (docs/chat-drivers.md is rendered from these): reactions; a reply only the person
@@ -49,11 +59,13 @@ export interface WhatsAppDriverOpts {
   now?: () => number;
   setTimeout?: typeof setTimeout;
   clearTimeout?: typeof clearTimeout;
+  setInterval?: typeof setInterval;
+  clearInterval?: typeof clearInterval;
 }
 
 /** What a chat's words stand for: the controls a button would have carried. */
 export interface ChatState {
-  /** The turn whose working message is live here; cleared when that message turns into anything else. */
+  /** The turn working here (its working message is not shown); cleared when the turn ends. */
   turnId?: string;
   /** The agent's open question: cleared when it is answered or withdrawn, or the turn ends. `picks`: 0-based, per question. */
   question?: { qid: string; questions: number; multi: boolean; picks: number[][]; msgId?: string };
@@ -79,12 +91,13 @@ export function whatsappDriver(client: WaClient, opts: WhatsAppDriverOpts): What
   const now = opts.now ?? Date.now;
   const schedule = opts.setTimeout ?? setTimeout;
   const unschedule = opts.clearTimeout ?? clearTimeout;
+  const every = opts.setInterval ?? setInterval;
+  const unevery = opts.clearInterval ?? clearInterval;
   const people = new Map<string, string>();
   const nameOf = (id: string) => people.get(id);
   const senders = new Map<string, string>(); // `${chat}#${id}` → the sender's jid (a group message)
   const shown = new Map<string, Mark>(); // `${chat}#${id}` → the bot's reaction on it
   const states = new Map<string, ChatState>();
-  const statusIds = new Set<string>(); // working messages: an answer turns them into a receipt
   const held = new Map<string, string>(); // a dialog waiting for its content → its chat
   let seq = 0;
   const keyOf = (m: MsgRef) => `${m.conv}#${m.id}`;
@@ -108,22 +121,43 @@ export function whatsappDriver(client: WaClient, opts: WhatsAppDriverOpts): What
     return { conv: chat, id: first ?? '' };
   }
 
-  // The working messages and the turn each stands for: when one turns into anything else (an answer, "canceled",
-  // the background epitaph) its turn is over, and `/cancel` has nothing to stop.
-  const statusTurn = new Map<string, string>();
+  // The working messages never sent: their reference → the chat, the turn, and its "typing…". When the reference turns
+  // into anything else (the answer, "canceled", an error, the background epitaph) the turn is over.
+  let quietSeq = 0;
+  const boot = Math.random().toString(36).slice(2, 8); // a reference kept across a restart never names a new turn's
+  const quiet = new Map<string, { chat: string; turnId: string; stop: () => void }>();
+  const isQuiet = (m: MsgRef) => quiet.has(m.id);
+  function startTyping(chat: string): () => void {
+    void client.typing(chat, true);
+    const since = now();
+    const timer = every(() => {
+      if (now() - since > TYPING_MAX_MS) return stop();
+      void client.typing(chat, true);
+    }, TYPING_MS);
+    let stopped = false;
+    function stop(): void {
+      if (stopped) return;
+      stopped = true;
+      unevery(timer);
+      void client.typing(chat, false);
+    }
+    return stop;
+  }
+  /** The turn behind a never-sent working message ended: its typing stops, and `/cancel` has nothing to stop. */
+  function ended(ref: MsgRef): void {
+    const q = quiet.get(ref.id);
+    if (!q) return;
+    quiet.delete(ref.id);
+    q.stop();
+    const s = stateOf(q.chat);
+    if (s.turnId === q.turnId) delete s.turnId;
+  }
   /** What a view sent into a chat (as a new message, or over `msgId`) tells the chat's words. */
   function note(chat: string, view: MessageView, msgId?: string): void {
     const s = stateOf(chat);
     const live = view.kind === 'status' || view.kind === 'background';
-    if (msgId !== undefined) {
-      const turn = statusTurn.get(`${chat}#${msgId}`);
-      if (turn !== undefined && !live) {
-        statusTurn.delete(`${chat}#${msgId}`);
-        if (s.turnId === turn) delete s.turnId;
-      }
-      // The question's own message turned into something else: withdrawn, canceled, closed.
-      if (s.question?.msgId === msgId && view.kind !== 'question') delete s.question;
-    }
+    // The question's own message turned into something else: withdrawn, canceled, closed.
+    if (msgId !== undefined && s.question?.msgId === msgId && view.kind !== 'question') delete s.question;
     if (live) s.turnId = view.turnId;
     if (view.kind === 'answer') delete s.question; // the turn answered: no question of it is open any more
     if (view.kind === 'question') {
@@ -134,7 +168,6 @@ export function whatsappDriver(client: WaClient, opts: WhatsAppDriverOpts): What
       }
     }
     trim(states);
-    trim(statusTurn);
   }
 
   // Edits of one message: one per window, the newest view wins, the last always lands.
@@ -187,29 +220,43 @@ export function whatsappDriver(client: WaClient, opts: WhatsAppDriverOpts): What
     chatState: (chat) => stateOf(chat),
 
     async post(to: ConvTarget, view: MessageView): Promise<MsgRef> {
+      // A working message is not sent: "typing…" stands for it, and its reference is the turn's.
+      if (view.kind === 'status' || view.kind === 'background') {
+        const ref = { conv: to.conv, id: `quiet:${boot}:${++quietSeq}` };
+        note(to.conv, view);
+        quiet.set(ref.id, { chat: to.conv, turnId: view.turnId, stop: startTyping(to.conv) });
+        if (quiet.size > 500) for (const id of [...quiet.keys()].slice(0, 100)) ended({ conv: '', id });
+        return ref;
+      }
       const ref = await send(to.conv, renderMessageView(view, nameOf));
       note(to.conv, view);
       if (view.kind === 'question' && !view.done && stateOf(to.conv).question) stateOf(to.conv).question!.msgId = ref.id;
-      if (view.kind === 'status' || view.kind === 'background') statusTurn.set(keyOf(ref), view.turnId);
-      if (view.kind === 'status') statusIds.add(keyOf(ref));
-      trim(statusIds);
       return ref;
     },
 
     async update(msg: MsgRef, view: MessageView): Promise<void> {
-      note(msg.conv, view, msg.id);
-      // An answer pings as a new message; the working message it replaces says where it went.
-      if (view.kind === 'answer') {
-        // A tick still waiting for its window must not land after the receipt.
-        const pending = edits.get(keyOf(msg));
-        if (pending?.timer !== undefined) {
-          unschedule(pending.timer);
-          pending.timer = undefined;
-          pending.waiters.splice(0).forEach((r) => r());
-        }
-        edits.delete(keyOf(msg));
-        if (statusIds.delete(keyOf(msg))) await edit(msg, { kind: 'text', text: DONE_RECEIPT }).catch(() => {});
+      // A working message this process does not know: it ended, or a restart came between (a recovered turn delivers
+      // its answer over the reference it kept). Ticks show nothing; what ends the turn is sent, as below.
+      if (msg.id.startsWith('quiet:') && !isQuiet(msg)) {
+        if (view.kind === 'status' || view.kind === 'background' || view.kind === 'backgroundDone' || view.kind === 'line') return;
+        note(msg.conv, view);
         await send(msg.conv, renderMessageView(view, nameOf));
+        return;
+      }
+      if (isQuiet(msg)) {
+        // The never-sent working message: its ticks and the background notice show nothing; anything else ends the
+        // turn — the answer, "canceled" or an error goes out as a new message, the background epitaph as nothing.
+        if (view.kind === 'status' || view.kind === 'background') return;
+        const chat = quiet.get(msg.id)!.chat;
+        ended(msg);
+        note(chat, view);
+        if (view.kind === 'backgroundDone' || view.kind === 'line') return;
+        await send(chat, renderMessageView(view, nameOf));
+        return;
+      }
+      note(msg.conv, view, msg.id);
+      if (view.kind === 'answer') {
+        await send(msg.conv, renderMessageView(view, nameOf)); // an answer pings: a new message, never an edit
         return;
       }
       await coalesced(msg, view);
@@ -217,15 +264,17 @@ export function whatsappDriver(client: WaClient, opts: WhatsAppDriverOpts): What
 
     async mark(msg: MsgRef, mark: Mark, op: 'add' | 'remove'): Promise<void> {
       const key = keyOf(msg);
+      const emoji = REACTION[mark];
+      if (op === 'add' && emoji === undefined) return; // a mark WhatsApp does not show
       if (op === 'remove' && shown.get(key) !== mark) return; // a newer mark is shown, or none
       try {
         const participant = senders.get(key);
-        await client.react(msg.conv, { id: msg.id, fromMe: false, ...(participant ? { participant } : {}) }, op === 'add' ? REACTION[mark] : '');
+        await client.react(msg.conv, { id: msg.id, fromMe: false, ...(participant ? { participant } : {}) }, op === 'add' ? emoji! : '');
         if (op === 'add') shown.set(key, mark);
         else shown.delete(key);
         trim(shown);
       } catch (e) {
-        log.warn(`whatsapp reaction ${op} ${REACTION[mark]} on ${msg.id}: ${e instanceof Error ? e.message : String(e)}`);
+        log.warn(`whatsapp reaction ${op} ${emoji ?? mark} on ${msg.id}: ${e instanceof Error ? e.message : String(e)}`);
       }
     },
 

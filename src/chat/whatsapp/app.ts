@@ -154,6 +154,7 @@ export const whatsappSurface: SurfacePlugin = {
       editText: (c, i, t) => need().client.editText(c, i, t),
       react: (c, m, e) => need().client.react(c, m, e),
       sendFile: (c, f) => need().client.sendFile(c, f),
+      typing: async (c, on) => (linked ? linked.client.typing(c, on) : undefined),
     };
     const need = () => {
       if (!linked) throw new Error('whatsapp: the account is not linked yet');

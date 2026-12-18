@@ -87,16 +87,6 @@ as the person who wrote them. While an agent's question is open, a reply of opti
 - **WHEN** a turn is running and Mira writes `/cancel`
 - **THEN** the turn is canceled, as by the Cancel button
 
-### Requirement: The working message is edited, the answer is new
-
-A turn's working message SHALL be edited in place, at most once per `WHATSAPP_STATUS_MIN_MS`, the newest view last.
-The answer SHALL be a new message, and the working message SHALL then say the answer follows.
-
-#### Scenario: A turn with many steps
-
-- **WHEN** a turn's status changes ten times in two seconds, then it answers
-- **THEN** the working message is edited at most twice, and the answer arrives as a new message
-
 ### Requirement: Files go both ways
 
 A photo, document or sticker SHALL reach the turn as an attachment, its caption as the text; a voice note or video
@@ -116,3 +106,32 @@ lacks with the reason, and SHALL use none of Slack's channel words.
 
 - **WHEN** a new `/aven <verb>` is added to the Slack Home and not to the WhatsApp one
 - **THEN** the WhatsApp Home's test fails, naming the verb
+
+### Requirement: A turn shows typing, then the answer
+
+A turn SHALL send no working message: while it works, the chat SHALL show WhatsApp's "typing…" and 👀 on the person's
+message. Its answer SHALL be a new message, with 👀 taken off and no ✅; `/cancel` and `/steps` SHALL still reach it.
+
+#### Scenario: A turn with many steps
+
+- **WHEN** a turn's status changes ten times, then it answers
+- **THEN** the chat shows "typing…" meanwhile, then the answer, and nothing else
+
+#### Scenario: A long turn
+
+- **WHEN** a turn works past the soft deadline
+- **THEN** no background notice is sent; "typing…" goes on until the answer
+
+#### Scenario: A restart in the middle
+
+- **WHEN** the bot restarts while a turn works, and the recovered turn answers
+- **THEN** the answer is sent to the chat
+
+### Requirement: The account's phone stays quiet
+
+While connected, the surface SHALL show the bot as online, so that WhatsApp sends the account's phone no notifications.
+
+#### Scenario: A message to the bot
+
+- **WHEN** someone writes to the bot while it is connected
+- **THEN** the bot answers, and the phone that holds the bot's number does not ring
