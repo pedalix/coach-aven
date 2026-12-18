@@ -41,7 +41,7 @@ function harness(bound: Record<string, string>) {
 const msg = (over: Partial<Incoming>): Incoming => ({ id: `ID${Math.random()}`, chat: DM, group: false, sender: MIRA, text: 'hello', mentionsMe: false, repliesToMe: false, ...over });
 
 test('a bound 1:1 chat reaches the core as a direct message; once, however often it is delivered', async () => {
-  const h = harness({ [DM]: 'tutor-mira' });
+  const h = harness({ [DM]: 'shop' });
   const m = msg({ id: 'A' });
   await dispatch(m, h.deps);
   await dispatch(m, h.deps);
@@ -49,11 +49,11 @@ test('a bound 1:1 chat reaches the core as a direct message; once, however often
 });
 
 test('a group: a mention starts the group\'s conversation, a reply continues it, both under the group as the thread', async () => {
-  const h = harness({ [GROUP]: 'art' });
-  await dispatch(msg({ chat: GROUP, group: true, mentionsMe: true, text: 'draw a castle' }), h.deps);
+  const h = harness({ [GROUP]: 'design' });
+  await dispatch(msg({ chat: GROUP, group: true, mentionsMe: true, text: 'sketch the landing page' }), h.deps);
   await dispatch(msg({ chat: GROUP, group: true, repliesToMe: true, text: 'taller' }), h.deps);
   await dispatch(msg({ chat: GROUP, group: true, text: 'just chatting' }), h.deps);
-  assert.deepEqual(h.seen, [`mention ${GROUP} ${GROUP} draw a castle`, `message ${GROUP} ${GROUP} group taller`]);
+  assert.deepEqual(h.seen, [`mention ${GROUP} ${GROUP} sketch the landing page`, `message ${GROUP} ${GROUP} group taller`]);
 });
 
 test('a stranger reaches nothing and gets nothing; a known person in an unbound chat gets its id', async () => {
@@ -67,7 +67,7 @@ test('a stranger reaches nothing and gets nothing; a known person in an unbound 
 });
 
 test('commands and the words: /status to the router; /cancel, /steps, /new and numbers to the controls they stand for', async () => {
-  const h = harness({ [DM]: 'tutor-mira' });
+  const h = harness({ [DM]: 'shop' });
   await dispatch(msg({ text: '/aven status' }), h.deps);
   await dispatch(msg({ text: '/cancel' }), h.deps); // nothing running yet
   await h.driver.post({ conv: DM }, { kind: 'status', line: '…', turnId: 't7', notify: '' });
@@ -90,7 +90,7 @@ test('commands and the words: /status to the router; /cancel, /steps, /new and n
 });
 
 test('a voice note is named in the text and fetches no file', async () => {
-  const h = harness({ [DM]: 'tutor-mira' });
+  const h = harness({ [DM]: 'shop' });
   await dispatch(msg({ text: '', media: { kind: 'audio', mime: 'audio/ogg' } }), h.deps);
   assert.deepEqual(h.seen, [`message ${DM} - direct [a voice note came along, which this chat does not read yet]`]);
 });

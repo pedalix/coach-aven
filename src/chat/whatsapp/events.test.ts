@@ -10,7 +10,7 @@ const ME: Me = { pn: '15550100100:3@s.whatsapp.net', lid: '88000000000009:3@lid'
 
 test('a 1:1 message delivered under a hidden id is the person\'s chat in phone-number form', () => {
   const m = readMessage(fixture('direct-text'), ME)!;
-  assert.deepEqual(m, { id: '3EB0A1', chat: '15550001111@s.whatsapp.net', group: false, sender: '15550001111', senderJid: '88000000000001@lid', name: 'Mira', text: 'what is a prime number?', mentionsMe: false, repliesToMe: false });
+  assert.deepEqual(m, { id: '3EB0A1', chat: '15550001111@s.whatsapp.net', group: false, sender: '15550001111', senderJid: '88000000000001@lid', name: 'Mira', text: 'why is the login slow?', mentionsMe: false, repliesToMe: false });
 });
 
 test('a group mention of the bot (by its hidden id) is a mention, the mention taken out of the text; the sender is the number beside the hidden id', () => {
@@ -20,21 +20,21 @@ test('a group mention of the bot (by its hidden id) is a mention, the mention ta
   assert.equal(m.sender, '15550002222');
   assert.equal(m.senderJid, '88000000000002@lid');
   assert.equal(m.mentionsMe, true);
-  assert.equal(m.text, "let's draw a castle");
+  assert.equal(m.text, "let's sketch the landing page");
 });
 
 test('a reply to the bot in a group is a reply, without a mention', () => {
   const m = readMessage(fixture('group-reply'), ME)!;
   assert.equal(m.repliesToMe, true);
   assert.equal(m.mentionsMe, false);
-  assert.equal(m.text, 'make the towers taller');
+  assert.equal(m.text, 'make the header taller');
 });
 
 test('media: the caption is the text, a wrapped document is found, a voice note is named by kind', () => {
   assert.deepEqual(readMessage(fixture('direct-image'), ME)?.media, { kind: 'image', mime: 'image/jpeg' });
   assert.equal(readMessage(fixture('direct-image'), ME)?.text, 'is this right?');
   const doc = readMessage(fixture('direct-document-ephemeral'), ME)!;
-  assert.deepEqual([doc.media, doc.text, mediaName(doc.media!)], [{ kind: 'document', mime: 'application/pdf', name: 'homework.pdf' }, 'page 2', 'homework.pdf']);
+  assert.deepEqual([doc.media, doc.text, mediaName(doc.media!)], [{ kind: 'document', mime: 'application/pdf', name: 'spec.pdf' }, 'page 2', 'spec.pdf']);
   assert.equal(mediaName(readMessage(fixture('direct-voice'), ME)!.media!), 'voice.ogg');
 });
 

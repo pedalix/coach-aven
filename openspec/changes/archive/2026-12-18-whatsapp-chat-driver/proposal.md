@@ -2,9 +2,9 @@
 
 ## Why
 
-People should be able to reach a project's agent from WhatsApp, the chat already on their phone. The motivating use: a
-parent gives each child a 1:1 chat with an agent of their own (its own prompt and limits), and shared groups where
-the family works on something together. Each chat should be configured, not chosen per message.
+People should be able to reach a project's agent from WhatsApp, the chat already on their phone: a person in a 1:1
+chat with an agent of their own (its own prompt), and a group working with one together. Which project a chat reaches
+should be configured, not chosen per message.
 
 ## What changes
 
@@ -34,7 +34,7 @@ Slack, Teams, the web chat and the core (`src/chat/core/`), reached through `Cha
   Accounts (8 people), lets the bot write first only within 24 hours of a person's message, and its terms bar
   general-purpose AI assistants since 2026-01-15. The linked device has none of these limits; its risk is a ban of
   the bot's number, which a number of its own contains.
-- **Hard limits for a project's agent** (fewer tools for a child's project): the prompt sets the behaviour; tool
+- **Hard limits for a project's agent** (fewer tools for one project): the prompt sets the behaviour; tool
   limits are a separate change.
 - Voice notes, videos, polls as buttons, ratings.
 

@@ -27,10 +27,10 @@ the data directory; an unlinked account SHALL get a pairing code in the journal 
 A project's `whatsapp` list SHALL bind chats to it: a number is that person's 1:1 chat with the bot, a group id that
 group. The registry SHALL refuse a malformed entry and a chat bound to two projects.
 
-#### Scenario: Two children, one group
+#### Scenario: Two people, one group
 
-- **WHEN** `tutor-mira` lists Mira's number, `tutor-owen` Owen's, and `art` the family group
-- **THEN** Mira's chat reaches `tutor-mira` with its prompt, Owen's `tutor-owen`, and the group `art`
+- **WHEN** `shop` lists Mira's number, `support` Owen's, and `design` the team's group
+- **THEN** Mira's chat reaches `shop` with its prompt, Owen's `support`, and the group `design`
 
 #### Scenario: One chat, two projects
 
@@ -52,14 +52,14 @@ message SHALL reach nothing and get no answer; the journal SHALL name the number
 In a bound group, a known person's mention of the bot SHALL start or continue the group's one conversation, and a
 reply to the bot's message SHALL continue it; other messages SHALL NOT be read.
 
-#### Scenario: Drawing together
+#### Scenario: Working together
 
-- **WHEN** Mira mentions the bot with "let's draw a castle", then Owen replies to its answer "make the towers taller"
-- **THEN** both reach the same conversation of `art`, in order
+- **WHEN** Mira mentions the bot with "let's sketch the landing page", then Owen replies to its answer "make the header taller"
+- **THEN** both reach the same conversation of `design`, in order
 
 #### Scenario: Talk among themselves
 
-- **WHEN** the family writes in the group without mentioning or replying to the bot
+- **WHEN** the team writes in the group without mentioning or replying to the bot
 - **THEN** nothing reaches the agent
 
 ### Requirement: An unbound chat tells its id
@@ -79,7 +79,7 @@ as the person who wrote them. While an agent's question is open, a reply of opti
 
 #### Scenario: A pick by number
 
-- **WHEN** the agent asks which shape to draw with options 1–3, and Mira replies "2"
+- **WHEN** the agent asks which database to use with options 1–3, and Mira replies "2"
 - **THEN** the question is answered with option 2
 
 #### Scenario: Stop
@@ -102,9 +102,9 @@ The answer SHALL be a new message, and the working message SHALL then say the an
 A photo, document or sticker SHALL reach the turn as an attachment, its caption as the text; a voice note or video
 SHALL be named in the prompt. The agent's outbox SHALL be sent into the chat, images as photos.
 
-#### Scenario: Homework in a photo
+#### Scenario: A screenshot
 
-- **WHEN** Mira sends a photo of an exercise captioned "is this right?"
+- **WHEN** Mira sends a screenshot of an error captioned "is this right?"
 - **THEN** the turn runs on "is this right?" with the photo attached
 
 ### Requirement: The Home teaches WhatsApp's own verbs

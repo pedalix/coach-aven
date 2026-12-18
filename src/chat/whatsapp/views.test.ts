@@ -8,13 +8,13 @@ test('the working message names its words', () => {
 });
 
 test('an answer is the markdown in WhatsApp marks, with the steps line', () => {
-  assert.equal(renderMessageView({ kind: 'answer', markdown: '## Why\n**7** is prime', opts: { trail: { turnId: 't', steps: 3, elapsedMs: 4000 } } }), '*Why*\n*7* is prime\n\n_🧭 3 steps · 4s_');
+  assert.equal(renderMessageView({ kind: 'answer', markdown: '## Why\n**7** tests pass', opts: { trail: { turnId: 't', steps: 3, elapsedMs: 4000 } } }), '*Why*\n*7* tests pass\n\n_🧭 3 steps · 4s_');
 });
 
 test('a question: numbered options, how to answer, ✅ on the picks', () => {
-  const q = { question: 'Which shape?', header: 'Shape', multiSelect: false, options: [{ label: 'Circle', description: 'round' }, { label: 'Square', description: '' }] };
-  assert.equal(renderMessageView({ kind: 'question', questions: [q], picks: new Map(), multi: false, qid: 'q', done: false }), '❓ *The agent needs your input*\n\n*Shape: Which shape?*\n1. Circle — round\n2. Square\n\n_Reply with the number._');
-  assert.match(renderMessageView({ kind: 'question', questions: [q, q], picks: new Map([[0, new Set([1])]]), multi: true, qid: 'q', done: false }), /\*1\) Shape: Which shape\?\*\n1\. Circle — round\n✅ Square[\s\S]*one number per question, in order \(`2 1`\); several for one question with commas/);
+  const q = { question: 'Which database?', header: 'DB', multiSelect: false, options: [{ label: 'Postgres', description: 'the default' }, { label: 'SQLite', description: '' }] };
+  assert.equal(renderMessageView({ kind: 'question', questions: [q], picks: new Map(), multi: false, qid: 'q', done: false }), '❓ *The agent needs your input*\n\n*DB: Which database?*\n1. Postgres — the default\n2. SQLite\n\n_Reply with the number._');
+  assert.match(renderMessageView({ kind: 'question', questions: [q, q], picks: new Map([[0, new Set([1])]]), multi: true, qid: 'q', done: false }), /\*1\) DB: Which database\?\*\n1\. Postgres — the default\n✅ SQLite[\s\S]*one number per question, in order \(`2 1`\); several for one question with commas/);
 });
 
 test('cards that need a press say where; what the asker wrote writes no marks', () => {

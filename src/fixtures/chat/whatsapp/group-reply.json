@@ -2,8 +2,8 @@
   "key": { "remoteJid": "120363000000000001@g.us", "fromMe": false, "id": "3EB0C3", "participant": "15550001111@s.whatsapp.net" },
   "message": {
     "extendedTextMessage": {
-      "text": "make the towers taller",
-      "contextInfo": { "stanzaId": "3EB0FF", "participant": "15550100100@s.whatsapp.net", "quotedMessage": { "conversation": "Here is the castle." } }
+      "text": "make the header taller",
+      "contextInfo": { "stanzaId": "3EB0FF", "participant": "15550100100@s.whatsapp.net", "quotedMessage": { "conversation": "Here is the sketch." } }
     }
   }
 }

@@ -33,9 +33,9 @@ test('a turn: the working message edited at most once per window, the last view 
   assert.equal(timers.length, 1);
   timers[0]!();
   await Promise.all([a, b]);
-  await d.update(ref, { kind: 'answer', markdown: '**7** is prime', opts: { followUp: { key: 'whatsapp:dm:x:tutor', channel: C } } });
-  assert.deepEqual(calls, [`send ${C} ⏳ Thinking…`, 'edit M1 ⏳ Reading…', 'edit M1 ⏳ Still testing…', 'edit M1 ✅ Done — answer below', `send ${C} *7* is prime`]);
-  assert.deepEqual(d.chatState(C).followUp, { key: 'whatsapp:dm:x:tutor', channel: C });
+  await d.update(ref, { kind: 'answer', markdown: '**7** tests pass', opts: { followUp: { key: 'whatsapp:dm:x:shop', channel: C } } });
+  assert.deepEqual(calls, [`send ${C} ⏳ Thinking…`, 'edit M1 ⏳ Reading…', 'edit M1 ⏳ Still testing…', 'edit M1 ✅ Done — answer below', `send ${C} *7* tests pass`]);
+  assert.deepEqual(d.chatState(C).followUp, { key: 'whatsapp:dm:x:shop', channel: C });
 });
 
 test('an answer while a tick waits for its window: the tick never lands after the receipt', async () => {

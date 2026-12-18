@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { bindingErrors, chatBindings, chatEntryError, isGroupJid, knownNumbers, numberOf } from './chats.js';
 
 const P = [
-  { slug: 'tutor-mira', whatsapp: ['15550001111'] },
-  { slug: 'tutor-owen', whatsapp: ['15550002222'] },
-  { slug: 'art', whatsapp: ['120363000000000001@g.us'] },
-  { slug: 'shop' },
+  { slug: 'shop', whatsapp: ['15550001111'] },
+  { slug: 'support', whatsapp: ['15550002222'] },
+  { slug: 'design', whatsapp: ['120363000000000001@g.us'] },
+  { slug: 'blog' },
 ];
 
 test('entries: a number or a group id, nothing else', () => {
@@ -19,12 +19,12 @@ test('entries: a number or a group id, nothing else', () => {
 
 test('bindings: a number is its person\'s chat, a group its id; one project per chat', () => {
   assert.deepEqual([...chatBindings(P)], [
-    ['15550001111@s.whatsapp.net', 'tutor-mira'],
-    ['15550002222@s.whatsapp.net', 'tutor-owen'],
-    ['120363000000000001@g.us', 'art'],
+    ['15550001111@s.whatsapp.net', 'shop'],
+    ['15550002222@s.whatsapp.net', 'support'],
+    ['120363000000000001@g.us', 'design'],
   ]);
   assert.deepEqual(bindingErrors(P), []);
-  assert.deepEqual(bindingErrors([...P, { slug: 'other', whatsapp: ['15550001111'] }]), ['WhatsApp chat 15550001111 is bound to both "tutor-mira" and "other"']);
+  assert.deepEqual(bindingErrors([...P, { slug: 'other', whatsapp: ['15550001111'] }]), ['WhatsApp chat 15550001111 is bound to both "shop" and "other"']);
 });
 
 test('the known people are the numbers the projects name, and the operators', () => {

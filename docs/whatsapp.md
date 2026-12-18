@@ -19,8 +19,8 @@ and group ids live in your ops repo (`infra/<slug>/`).
 - **A chat belongs to one project.** A project lists the chats it serves in `whatsapp`:
 
   ```json
-  { "slug": "tutor-mira", "repos": ["acme/tutor-mira"], "whatsapp": ["15550001111"] }
-  { "slug": "art",        "repos": ["acme/art"],        "whatsapp": ["120363000000000001@g.us"] }
+  { "slug": "shop",   "repos": ["acme/shop"],   "whatsapp": ["15550001111"] }
+  { "slug": "design", "repos": ["acme/design"], "whatsapp": ["120363000000000001@g.us"] }
   ```
 
   A number is that person's 1:1 chat with the bot; a group id is that group. One project per chat (a chat listed
