@@ -69,8 +69,8 @@
       "text": "The agent needs your input: Which parts?"
     },
     "questionDone": {
-      "html": "<div class=\"text\"><p>✅ Answered</p></div>",
-      "text": "Answered"
+      "html": "<div class=\"card ask\"><button type=\"button\" class=\"copy-btn\" data-copy-block aria-label=\"Copy\" title=\"Copy\"></button><p>✅ <strong>Answered</strong></p><div class=\"question\"><p><strong>Storage: Which database?</strong></p><ul class=\"options\"><li>• Postgres <span class=\"meta\">— the default</span></li><li>✅ <strong>SQLite</strong></li></ul></div></div>",
+      "text": "Answered: SQLite"
     }
   },
   "privates": {

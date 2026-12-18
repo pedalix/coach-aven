@@ -152,7 +152,16 @@ function answerHtml(v: Extract<MessageView, { kind: 'answer' }>, c: RenderCtx): 
 }
 
 function renderQuestion(v: Extract<MessageView, { kind: 'question' }>): Rendered {
-  if (v.done) return { html: h`<div class="text"><p>✅ Answered</p></div>`, text: 'Answered' };
+  // Answered: the questions stay with every option shown and the picked ones marked, buttons gone (as Slack's
+  // `questionBlocks`) — a bare "Answered" left nobody able to tell later what was asked and what was chosen.
+  if (v.done) {
+    const blocks = v.questions.map((q, qi) => {
+      const set = v.picks.get(qi) ?? new Set<number>();
+      return h`<div class="question"><p><strong>${q.header ? `${q.header}: ` : ''}${q.question}</strong></p><ul class="options">${q.options.map((o, oi) => h`<li>${set.has(oi) ? '✅' : '•'} ${set.has(oi) ? h`<strong>${o.label}</strong>` : o.label}${o.description ? h` <span class="meta">— ${o.description}</span>` : ''}</li>`)}</ul></div>`;
+    });
+    const chosen = v.questions.map((q, qi) => q.options.filter((_, oi) => v.picks.get(qi)?.has(oi)).map((o) => o.label).join(', ')).filter(Boolean).join('; ');
+    return { html: h`<div class="card ask">${COPY}<p>✅ <strong>Answered</strong></p>${blocks}</div>`, text: chosen ? `Answered: ${plainText(chosen, 100)}` : 'Answered' };
+  }
   const blocks = v.questions.map((q, qi) => {
     const set = v.picks.get(qi) ?? new Set<number>();
     const shown = q.options.slice(0, 6);

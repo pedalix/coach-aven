@@ -29,7 +29,7 @@ const messages: Record<string, MessageView> = {
   ticketCard: { kind: 'ticketCard', ticket, url: 'https://yt.example/issue/ACME-42', attachmentNames: ['shot.png'], flaggedBy: 'Bo' },
   question: { kind: 'question', questions: [{ question: 'Which database?', header: 'Storage', options: [{ label: 'Postgres', description: 'the default' }, { label: 'SQLite' }] }], picks: new Map([[0, new Set([1])]]), multi: false, qid: 'q1', done: false },
   questionMulti: { kind: 'question', questions: [{ question: 'Which parts?', multiSelect: true, options: [{ label: 'API' }, { label: 'UI' }] }], picks: new Map(), multi: true, qid: 'q2', done: false },
-  questionDone: { kind: 'question', questions: [], picks: new Map(), multi: false, qid: 'q1', done: true },
+  questionDone: { kind: 'question', questions: [{ question: 'Which database?', header: 'Storage', options: [{ label: 'Postgres', description: 'the default' }, { label: 'SQLite' }] }], picks: new Map([[0, new Set([1])]]), multi: false, qid: 'q1', done: true },
 };
 const routines = [
   { id: 'r1', slug: 'alpha', channel: 'room:alpha', cron: '0 9 * * 1-5', tz: 'Europe/Zurich', spec: 'weekdays 9:00', prompt: 'one-line status on open PRs', enabled: true, createdBy: 'u1', createdAt: '2026-10-01T00:00:00Z', lastRunAt: '2026-10-26T07:00:00Z', lastOutcome: 'skipped' },
