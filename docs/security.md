@@ -194,6 +194,12 @@ tools' values again (`aven secret set`). **`org-keys/` is the one of them nothin
   `HTTPS_PROXY` set inside the sandbox and direct egress dropped.
 - **The `pr` git flow is an instruction, not a permission.** The token can push to any branch it is scoped to; require
   reviews on the default branch so that GitHub, not the prompt, enforces "people merge".
+- **A host project is a shell on its node's machine** (`"driver": "host"`, [sandbox-drivers.md](sandbox-drivers.md#host-the-nodes-own-machine)):
+  its agent runs as the machine's user, with every file and credential that user has, and a secret it reads can reach
+  the chat (the scrub catches known formats only). Only the node's named operators drive one, from the home workspace;
+  a project with an `organisation`, accepting other agents or tickets, cannot be one; no chat edit makes one. The prompt
+  asks the agent to confirm what is hard to undo, and nothing enforces that. Add one only on a machine whose user you
+  would hand the chat's operators anyway.
 - **Privileged docker-in-docker** is what a project gets with `"sandbox": { "dind": true }`, and only then: a
   project without it runs as a plain, unprivileged container. Such a container is root-equivalent on its Docker host.
   Prefer sysbox (`SANDBOX_DIND_RUNTIME=sysbox-runc`) and keep the sandbox host separate from the bot's in production. On the bot's

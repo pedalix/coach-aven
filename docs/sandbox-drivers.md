@@ -3,9 +3,10 @@
 The bot reaches sandboxes only through the provider-agnostic `SandboxDriver` interface
 (`src/driver.ts`): warm named sandboxes, exec, file upload, and persistent process
 sessions (stdin + log snapshot + live tail — where `claude` lives and what
-restart-recovery reattaches to). It has one implementation, **ssh-docker**: long-lived
-Docker containers on a host the installation runs. Everything outside the driver files is
-provider-ignorant, so the interface stays as the seam for another driver (*Adding a driver*).
+restart-recovery reattaches to). Its implementation for sandboxes is **ssh-docker**: long-lived
+Docker containers on a host the installation runs. A project may instead run on **host**, the
+node's own machine with no sandbox at all (*host: the node's own machine*). Everything outside the
+driver files is provider-ignorant, so the interface stays as the seam for another driver (*Adding a driver*).
 
 ## `ssh-docker`
 
@@ -241,8 +242,9 @@ has no slack.
 ## Selecting the driver
 
 - `SANDBOX_DRIVER` in `.env` (installation-wide) and a project's `"driver"` field in
-  `projects.config.json` are both optional, and `ssh-docker` is the only value either one
-  takes. With both unset — an empty `SANDBOX_DRIVER` counts as unset, a JSON `null` field as
+  `projects.config.json` are both optional, and `ssh-docker` is the only sandbox either one
+  names; a project's field may also say `host` (*host: the node's own machine* below), which is no
+  sandbox and never an installation's default (`SANDBOX_DRIVER=host` stops the boot). With both unset — an empty `SANDBOX_DRIVER` counts as unset, a JSON `null` field as
   absent — a project runs on ssh-docker.
 - **Write it anyway:** `SANDBOX_DRIVER=ssh-docker`, as both `.env` templates do (the
   `manage-project` skill writes a project's `"driver": "ssh-docker"`). v0.42.0 and every earlier
@@ -259,6 +261,52 @@ has no slack.
 Missing driver settings are not checked at boot: without `SANDBOX_HOST`, a project's first
 sandbox use fails with an error naming it, so one misconfigured setting cannot keep the bot
 down.
+
+## host: the node's own machine
+
+A project with `"driver": "host"` (OpenSpec `host-driver`; `src/hostdriver.ts`, the rules in `src/hostproject.ts`) runs
+no sandbox: its sessions run on the machine `HOST_SSH` names, as that machine's user, in the user's login shell — the
+way a terminal there runs `claude`. The agent then sees and can do everything that user can: every file, every key,
+every credential. That is the point; read *Who drives it* before you add one.
+
+```json
+{ "slug": "desk", "driver": "host", "hostDir": "~/code" }
+```
+
+- **The machine.** `HOST_SSH=<user@host or an ssh alias>` on the node; `local` only when the bot itself runs on that
+  machine outside a container (a bot in a container that says `local` runs its sessions in its own container). One
+  machine per node. Key-based ssh, as for `SANDBOX_HOST`: on a Mac, *Remote Login* on; on WSL, an sshd and the host's
+  address reachable from the bot's container.
+- **The machine's own configuration.** Nothing is seeded: no clone, no image, no token, no credential file, no git
+  identity, no MCP configuration, no CLI pin. The session runs the user's `claude` with its login (the turn is paid by
+  that login), settings, hooks and MCP servers, and the user's git, gh and keys. The tools the bot serves (`host`,
+  `sources`, plugged tools, the project's memory) reach it over the session's control channel, as in a sandbox.
+  `claude` must be on the PATH of the user's login shell (`$SHELL -l`); `~/.local/bin`, `~/.claude/local`,
+  `/opt/homebrew/bin` and `/usr/local/bin` are appended as a fallback. A CLI version the probe has not measured is
+  named once in the log, and the turn goes on.
+- **What the bot keeps there.** `~/.coach-aven/<prefix><slug>/` (mode 700): `sess/` — the FIFO sessions of ssh-docker,
+  so a session outlives a bot restart and is reattached — and the turns' `inbox/` and `outbox/`. Transcripts and auto
+  memory are the CLI's own, in `~/.claude/projects/…` for the working directory: `claude --resume` in a terminal there
+  lists the bot's sessions too (do not continue one in both places at once). The bot neither journals that memory
+  nor shows it: `/aven memory` says it stays on the machine.
+- **Working directory.** `hostDir` (absolute, or under `~/`), else the user's home. Every conversation of the project
+  works there, in the same files: no worktree per conversation.
+- **Who drives it.** Only the node's operators named as such — a surface's own list (`WEB_OPERATORS`, the web chat's
+  one local person under `WEB_AUTH=link`, `TEAMS_OPERATORS`), or `/aven operators` with `OPERATOR_CONTROLS=1` on Slack —
+  from the home workspace, or a routine one of them made; the agent's questions are answered by them alone. A Slack
+  node that names no operator lets nobody drive it.
+  Every other turn (another person's, a client workspace's, another node's person's, another agent's task, a poller's,
+  the nightly tidy) gets one line in its conversation and starts nothing on the machine.
+- **What it may not have.** `organisation`, `messaging.accept`, `messaging.skills`, `youtrackProjects`/`asanaProjects`,
+  `mcp`, `sandbox`, `cliVersion`, `repos`, `gitFlow`, `githubAuth`, `githubReadOrg`, `composerAuth`: the load names
+  each. The chat's configuration edits never write a `driver`: only a hand edit makes a host project.
+- **Upkeep.** Housekeeping (Docker prune, CLI pin, worktree reap) and the nightly tidy skip it. The idle stop ends the
+  project's sessions after `SANDBOX_AUTOSTOP_MINUTES` (their processes and directories; the machine and the files stay),
+  and the next message resumes the conversation.
+- **A Mac.** The scripts are POSIX sh. A process sshd starts may lack Full Disk Access (`~/Documents`, `~/Desktop`,
+  Mail): grant it to `sshd-keygen-wrapper` in *Privacy & Security* if the agent needs them. If `claude` keeps its login
+  in a Keychain that an ssh session cannot open, `claude setup-token` and `CLAUDE_CODE_OAUTH_TOKEN` in the profile
+  are the way round.
 
 ## Looking inside a container
 

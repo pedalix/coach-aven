@@ -138,6 +138,60 @@ const TOOLCHAIN =
   `lockfiles unless a repo's CI says otherwise. Anything that deviates from this (a non-Sail ` +
   `repo, a bun/pnpm repo, an infra repo) is called out in the project-specific instructions below.`;
 
+// The ask-instead-of-guessing rule and the inbox, under the root a turn's files live in (a container's /root, a host
+// project's own directory — OpenSpec host-driver).
+const askAndInbox = (root: string): string =>
+  `When a decision is yours to make but you're genuinely unsure between approaches, or an ` +
+  `action is risky/irreversible, use the AskUserQuestion tool to present the options instead ` +
+  `of guessing — the user answers with a button click. ` +
+  `Files the user attaches are saved under ${root}/inbox/<turn>/ and named in the message; ` +
+  `Read them directly (you can view images and PDFs). Images are pre-scaled to fit — if a ` +
+  `Read ever reports an image exceeds the size limit, run \`magick <in> -resize '1568x1568>' ` +
+  `<out>\` and Read <out>; do NOT hand-write an image resizer.`;
+
+const outboxParagraph = (root: string): string =>
+  `Files FOR the user — a chart, a screenshot, a PDF, a CSV, a document — go into the outbox directory the ` +
+  `message names ("Outbox for this turn: ${root}/outbox/<turn>/"): everything saved there is posted into the ` +
+  `conversation right after your answer (images, PDFs, text/data/office documents; up to 10 files of 25 MB ` +
+  `each; other types are refused with a notice). Save the file there and refer to it in the answer; never ` +
+  `paste a file's contents into the answer instead, and never say you cannot send files when a message named ` +
+  `an outbox. A message that names none has nowhere to post a file: answer in text.`;
+
+const BRAIN_CONTRACT =
+  `Your memory records are this project's shared brain: people rely on them, so every record you write or ` +
+  `change carries a \`kind\` in its frontmatter — ` +
+  `\`investigation\` for one ticket or incident, \`domain\` for how a business concept or flow works, ` +
+  `\`method\` for how to count, query or check something, \`decision\` for why something was built or changed. ` +
+  `An \`investigation\` also carries \`status\` (\`open\`, \`answered\`, \`fixed\` or \`closed\`) and, when it ` +
+  `belongs to a ticket, \`ticket: <id>\`; keep one record per ticket. When an outcome changes, change the ` +
+  `\`status\` value and rewrite the sentence that is no longer true — never append a paragraph that contradicts ` +
+  `the record's opening. No names of customers or guests, no e-mail addresses or phone numbers in a record.`;
+
+const BRAIN_UNCHECKED =
+  `A record is your own note until a person has corrected it; how often it was used proves nothing. Before you ` +
+  `answer about a ticket that has a record, and before you state a figure or a rule taken from a \`method\` or ` +
+  `\`domain\` record, call \`mcp__host__brain_history\` (when you have it) with the ticket id or the record's ` +
+  `file name: it returns what this project already answered there, what followed, and whether the record was ` +
+  `ever revised after a person's reply. When the figure or rule rests on a record no person's reply has revised, say so in ` +
+  `the first lines of the answer — one sentence naming the method as your own note, checked by nobody — and ` +
+  `say what a person could compare it with.`;
+
+const DIAGNOSE =
+  `When a reply diagnoses a problem (a bug, an incident, "why is X happening?"), write for a ` +
+  `mixed audience: open with a 1–2 sentence plain-language conclusion a non-developer can act ` +
+  `on, then a short "What I checked" list (each system or source you consulted and the key ` +
+  `thing it showed), then the technical detail.`;
+
+const LONG_COMMANDS =
+  `Commands you expect to run VERY long (a full e2e suite, a big build/seed — tens of minutes) ` +
+  `should not block your reply: run them with Bash's run_in_background (or a background ` +
+  `Task/Agent) and finish the reply with what you know so far — the orchestrator automatically ` +
+  `posts each background completion to the Slack thread as a "🔔 Background update", so the ` +
+  `user still gets the outcome; a ScheduleWakeup result is posted the same way — as a ` +
+  `"🔔 Background update" in the thread, never as the turn's answer. For ordinary commands ` +
+  `(unit tests, typecheck, installs), keep waiting normally — do NOT background things just ` +
+  `to answer faster.`;
+
 export function buildSystemPrompt(inp: SystemPromptInputs): string {
   const { slug, cwd, repos, projectPrompt, slackUrl, packageRepos = [], sourcesEnabled = false } = inp;
   const pr = (inp.gitFlow ?? 'pr') === 'pr';
@@ -155,62 +209,15 @@ export function buildSystemPrompt(inp: SystemPromptInputs): string {
     );
   }
   lines.push(
-    (pr ? PR_FLOW : DIRECT_FLOW) +
-      `Replies render in Slack — be concise and use code blocks for code. ` +
-      `When a decision is yours to make but you're genuinely unsure between approaches, or an ` +
-      `action is risky/irreversible, use the AskUserQuestion tool to present the options instead ` +
-      `of guessing — the user answers with a button click. ` +
-      `Files the user attaches are saved under /root/inbox/<turn>/ and named in the message; ` +
-      `Read them directly (you can view images and PDFs). Images are pre-scaled to fit — if a ` +
-      `Read ever reports an image exceeds the size limit, run \`magick <in> -resize '1568x1568>' ` +
-      `<out>\` and Read <out>; do NOT hand-write an image resizer.`,
+    (pr ? PR_FLOW : DIRECT_FLOW) + `Replies render in Slack — be concise and use code blocks for code. ` + askAndInbox('/root'),
   );
-  if (inp.outbox) {
-    lines.push(
-      `Files FOR the user — a chart, a screenshot, a PDF, a CSV, a document — go into the outbox directory the ` +
-        `message names ("Outbox for this turn: /root/outbox/<turn>/"): everything saved there is posted into the ` +
-        `conversation right after your answer (images, PDFs, text/data/office documents; up to 10 files of 25 MB ` +
-        `each; other types are refused with a notice). Save the file there and refer to it in the answer; never ` +
-        `paste a file's contents into the answer instead, and never say you cannot send files when a message named ` +
-        `an outbox. A message that names none has nowhere to post a file: answer in text.`,
-    );
-  }
+  if (inp.outbox) lines.push(outboxParagraph('/root'));
   // Company brain (OpenSpec company-brain): the memory record contract and the "say when a record is unchecked"
   // rule, for every project. The contract does not say where in the frontmatter the keys sit: the CLI rewrites a
   // record's frontmatter and moves them under `metadata` (design D1), and the host reads both places.
-  lines.push(
-    `Your memory records are this project's shared brain: people rely on them, so every record you write or ` +
-      `change carries a \`kind\` in its frontmatter — ` +
-      `\`investigation\` for one ticket or incident, \`domain\` for how a business concept or flow works, ` +
-      `\`method\` for how to count, query or check something, \`decision\` for why something was built or changed. ` +
-      `An \`investigation\` also carries \`status\` (\`open\`, \`answered\`, \`fixed\` or \`closed\`) and, when it ` +
-      `belongs to a ticket, \`ticket: <id>\`; keep one record per ticket. When an outcome changes, change the ` +
-      `\`status\` value and rewrite the sentence that is no longer true — never append a paragraph that contradicts ` +
-      `the record's opening. No names of customers or guests, no e-mail addresses or phone numbers in a record.`,
-    `A record is your own note until a person has corrected it; how often it was used proves nothing. Before you ` +
-      `answer about a ticket that has a record, and before you state a figure or a rule taken from a \`method\` or ` +
-      `\`domain\` record, call \`mcp__host__brain_history\` (when you have it) with the ticket id or the record's ` +
-      `file name: it returns what this project already answered there, what followed, and whether the record was ` +
-      `ever revised after a person's reply. When the figure or rule rests on a record no person's reply has revised, say so in ` +
-      `the first lines of the answer — one sentence naming the method as your own note, checked by nobody — and ` +
-      `say what a person could compare it with.`,
-  );
-  lines.push(
-    `When a reply diagnoses a problem (a bug, an incident, "why is X happening?"), write for a ` +
-      `mixed audience: open with a 1–2 sentence plain-language conclusion a non-developer can act ` +
-      `on, then a short "What I checked" list (each system or source you consulted and the key ` +
-      `thing it showed), then the technical detail.`,
-  );
-  lines.push(
-    `Commands you expect to run VERY long (a full e2e suite, a big build/seed — tens of minutes) ` +
-      `should not block your reply: run them with Bash's run_in_background (or a background ` +
-      `Task/Agent) and finish the reply with what you know so far — the orchestrator automatically ` +
-      `posts each background completion to the Slack thread as a "🔔 Background update", so the ` +
-      `user still gets the outcome; a ScheduleWakeup result is posted the same way — as a ` +
-      `"🔔 Background update" in the thread, never as the turn's answer. For ordinary commands ` +
-      `(unit tests, typecheck, installs), keep waiting normally — do NOT background things just ` +
-      `to answer faster.`,
-  );
+  lines.push(BRAIN_CONTRACT, BRAIN_UNCHECKED);
+  lines.push(DIAGNOSE);
+  lines.push(LONG_COMMANDS);
   if (inp.sandbox.dind) {
     lines.push('', TOOLCHAIN);
   }
@@ -253,5 +260,44 @@ export function buildSystemPrompt(inp: SystemPromptInputs): string {
   if (projectPrompt?.trim()) {
     lines.push('', '--- Project-specific instructions ---', projectPrompt.trim());
   }
+  return lines.join('\n');
+}
+
+// ── a host project's prompt (OpenSpec host-driver) ──────────────────────────────────────────────────────────────────
+
+export interface HostPromptInputs {
+  slug: string;
+  cwd: string;
+  // The project's own directory on the machine, where a turn's inbox and outbox live (hostdriver.ts hostFilesRoot).
+  filesRoot: string;
+  projectPrompt?: string;
+  slackUrl?: string;
+  sourcesEnabled?: boolean;
+  messagingSend?: boolean;
+  outbox?: boolean;
+}
+
+// What a sandbox's prompt says about the sandbox is false here: no clone, no worktree flow, no credential helper, no
+// bot identity. What it says about the chat, the brain and long commands holds as it is.
+const HOST_MACHINE =
+  `You run on the operator's own machine, as their user, in their shell — NOT in a sandbox: their files, their git ` +
+  `and gh, their SSH keys and credentials, and their Claude Code settings are what you work with, and whatever you ` +
+  `do happens on that machine. Before anything that is hard to undo or reaches beyond this machine — deleting or ` +
+  `overwriting files you did not create in this task, changing system settings or installed software, pushing, ` +
+  `publishing, sending a message or mail, spending money — say what you are about to do and get a yes with the ` +
+  `AskUserQuestion tool, unless the person asked for exactly that. Never put a secret (a key, a token, a password, ` +
+  `a .env value) into your reply: name its file and its key instead. `;
+
+export function buildHostSystemPrompt(inp: HostPromptInputs): string {
+  const lines = [
+    `You are the agent for the project "${inp.slug}", reachable from a chat. Your working directory is ${inp.cwd}.`,
+    HOST_MACHINE + `Replies render in the chat — be concise and use code blocks for code. ` + askAndInbox(inp.filesRoot),
+  ];
+  if (inp.outbox) lines.push(outboxParagraph(inp.filesRoot));
+  lines.push(BRAIN_CONTRACT, BRAIN_UNCHECKED, DIAGNOSE, LONG_COMMANDS);
+  if (inp.sourcesEnabled) lines.push('', SOURCES_PROMPT_PARAGRAPH);
+  if (inp.messagingSend) lines.push('', MESSAGING_PROMPT_PARAGRAPH);
+  if (inp.slackUrl) lines.push('', `This conversation is ${inp.slackUrl} — link it where you leave a trace of work from it (a commit, a note).`);
+  if (inp.projectPrompt?.trim()) lines.push('', '--- Project-specific instructions ---', inp.projectPrompt.trim());
   return lines.join('\n');
 }

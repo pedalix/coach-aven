@@ -1,12 +1,12 @@
 # sandbox-drivers Specification
 
 ## Purpose
-Which driver runs a project's sandbox, how an installation selects it, what a setting that names another driver does, and what `/aven status` says about the sandboxes. ssh-docker is the only driver, and the bot never moves a project to another sandbox on a guess.
+Which driver runs a project's sandbox, how an installation selects it, what a setting that names another driver does, and what `/aven status` says about the sandboxes. ssh-docker is the only sandbox driver (a project may instead run on its node's machine, capability `host-driver`), and the bot never moves a project to another sandbox on a guess.
 
 ## Requirements
 
 ### Requirement: ssh-docker runs every sandbox
-The bot SHALL run every project's sandbox on the ssh-docker driver: a long-lived container on the Docker host that `SANDBOX_HOST` names. `SANDBOX_DRIVER` and a project's `driver` field SHALL be optional, and `ssh-docker` SHALL be the only value either one takes; an empty `SANDBOX_DRIVER` SHALL count as unset, and a `null` field as absent. Setting either one to `ssh-docker`, or leaving both unset, SHALL give the same sandbox: the same container name, image and flags.
+The bot SHALL run the sandbox of every project not on the host driver on ssh-docker: a long-lived container on the Docker host `SANDBOX_HOST` names. `SANDBOX_DRIVER` and a project's `driver` SHALL be optional; `SANDBOX_DRIVER` SHALL take only `ssh-docker`, a project's `driver` also `host` (capability `host-driver`). An empty `SANDBOX_DRIVER` SHALL count as unset, a `null` field as absent; either way the same sandbox.
 
 #### Scenario: Every setting names ssh-docker
 - **WHEN** an installation sets `SANDBOX_DRIVER=ssh-docker` and every project in its configuration has `"driver": "ssh-docker"`
@@ -17,8 +17,12 @@ The bot SHALL run every project's sandbox on the ssh-docker driver: a long-lived
 - **THEN** the project's sandbox runs on ssh-docker
 - **AND** without `SANDBOX_HOST`, the project's first use of its sandbox fails with an error naming `SANDBOX_HOST`
 
+#### Scenario: SANDBOX_DRIVER names host
+- **WHEN** the bot starts with `SANDBOX_DRIVER=host`
+- **THEN** it does not start, and its error says the host driver is chosen per project and `SANDBOX_DRIVER` takes only ssh-docker
+
 ### Requirement: A driver other than ssh-docker is a configuration error
-A non-empty `SANDBOX_DRIVER` other than `ssh-docker` SHALL stop the bot at boot with one sentence: the value, that the Daytona driver was removed after v0.42.0, and that ssh-docker is the only sandbox driver. A project's `driver` other than `ssh-docker` SHALL fail the projects configuration with the same words and the project's name, like any invalid project setting: the boot SHALL fail, and `/aven reload` SHALL keep the previous configuration, never running the project on another driver.
+A non-empty `SANDBOX_DRIVER` other than `ssh-docker` or `host` SHALL stop the boot with one sentence: the value, that the Daytona driver was removed after v0.42.0, and that ssh-docker is the only sandbox driver. A project's `driver` other than `ssh-docker` or `host` SHALL fail the load with the project's name: the boot SHALL fail and `/aven reload` SHALL keep the previous configuration.
 
 #### Scenario: SANDBOX_DRIVER still names Daytona
 - **WHEN** the bot starts with `SANDBOX_DRIVER=daytona`

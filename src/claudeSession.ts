@@ -45,6 +45,10 @@ export interface ClaudeLaunchOpts {
   // The project's git identity (gitidentity.ts, github.ts gitIdentityOf): the commit author and the attribution
   // address. Absent → the default identity, coach-aven[bot] (the probe's launches, a project before its first lookup).
   identity?: GitIdentity;
+  // A host project's session (OpenSpec host-driver, hostdriver.ts): the machine user's own `claude`, login, git
+  // identity, settings and MCP servers — so no pinned PATH, no credit, no identity, no attribution `--settings`, no
+  // IS_SANDBOX/DISABLE_AUTOUPDATER, and no --strict-mcp-config. The flags the bot reads the session by stay.
+  host?: boolean;
 }
 export interface ClaudeLaunch {
   // The variables every spawn sets besides PATH and the token: behaviour + git identity (+ AVEN_SESSION).
@@ -59,6 +63,7 @@ export function claudeLaunch(o: ClaudeLaunchOpts): ClaudeLaunch {
   const attribution = attributionSettings(identity);
   const settings = o.settings ? { ...attribution, ...o.settings } : attribution;
   const extra = o.extraArgs ?? [];
+  if (o.host) return hostLaunch(o, extra);
   // No positional prompt → persistent mode (turns stream in via stdin). --verbose is
   // mandatory with stream-json. --strict-mcp-config ignores the repo's own .mcp.json;
   // --mcp-config adds ONLY our per-project servers (e.g. Grafana). Without it,
@@ -104,6 +109,27 @@ export function claudeLaunch(o: ClaudeLaunchOpts): ClaudeLaunch {
       extra.map((a) => `${sq(a)} `).join('')
     );
   };
+  return { env, args, command };
+}
+
+// claudeLaunch for a host project: what the bot needs to drive the session (stream-json both ways, the permission
+// prompt over stdio, its model, prompt, MCP extras, resume) and nothing it would impose on the machine's user.
+function hostLaunch(o: ClaudeLaunchOpts, extra: readonly string[]): ClaudeLaunch {
+  const args = [
+    '--output-format', 'stream-json', '--input-format', 'stream-json', '--verbose',
+    '--dangerously-skip-permissions', '--permission-prompt-tool', 'stdio',
+    ...(o.settings ? ['--settings', JSON.stringify(o.settings)] : []),
+    ...(o.model ? ['--model', o.model] : []),
+    ...(o.effort ? ['--effort', o.effort] : []),
+    ...(o.mcpConfigPath ? ['--mcp-config', o.mcpConfigPath] : []),
+    ...(o.resumeSessionId ? ['--resume', o.resumeSessionId] : []),
+    ...(o.systemPrompt ? ['--append-system-prompt', o.systemPrompt] : []),
+    ...extra,
+  ];
+  const env: Record<string, string> = o.avenSession ? { AVEN_SESSION: o.avenSession } : {};
+  const command = (cwd: string): string =>
+    // `exec`: claude replaces the login shell, so the session's recorded pid is claude itself (hostdriver.ts).
+    `cd ${sq(cwd)} && exec ${o.avenSession ? `env AVEN_SESSION=${sq(o.avenSession)} ` : ''}claude ${args.map(sq).join(' ')}`;
   return { env, args, command };
 }
 
@@ -530,6 +556,8 @@ export class ClaudeSession {
       // The project's git identity for this session (claudeLaunch's `identity`): set at spawn, so two projects on
       // different GitHub credentials commit as different accounts in the same process.
       identity?: GitIdentity;
+      // A host project's session (claudeLaunch's `host`).
+      host?: boolean;
     },
   ) {
     this.sessionKey =
@@ -641,7 +669,7 @@ export class ClaudeSession {
     const { model, effort, mcpConfigPath, resumeSessionId, systemPrompt, avenSession } = this.opts;
     const extraArgs = [...(this.opts.ledger ? LEDGER_ARGS : []), ...addDirArgs(this.opts.addDirs)];
     const { credit, identity } = this.opts;
-    const command = claudeLaunch({ model, ...(effort ? { effort } : {}), mcpConfigPath, resumeSessionId, systemPrompt, avenSession, ...(extraArgs.length ? { extraArgs } : {}), ...(credit ? { credit } : {}), ...(identity ? { identity } : {}) }).command(this.opts.cwd);
+    const command = claudeLaunch({ model, ...(effort ? { effort } : {}), mcpConfigPath, resumeSessionId, systemPrompt, avenSession, ...(extraArgs.length ? { extraArgs } : {}), ...(credit ? { credit } : {}), ...(identity ? { identity } : {}), ...(this.opts.host ? { host: true } : {}) }).command(this.opts.cwd);
     const started = await this.sandbox.startSessionCommand(this.sessionKey, command);
     this.cmdId = started.cmdId;
     // Stream stdout until the process exits; resolution/rejection both mean "process gone".
