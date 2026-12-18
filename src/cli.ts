@@ -52,6 +52,11 @@ program
   .action(() => runDriver('web'));
 
 program
+  .command('whatsapp')
+  .description('Run the WhatsApp surface (a linked WhatsApp account): a bound 1:1 chat or group → its project')
+  .action(() => runDriver('whatsapp'));
+
+program
   .command('mirror')
   .description('Mirror the repos listed in mirrors.json (installation directory) into the App’s organization — the crontab job (docs/runtime-config.md → Repo mirrors)')
   .action(async () => {

@@ -1,7 +1,7 @@
 // The chat drivers this build can run: the run command picks an installation's default one
 // (`orch slack`, `orch teams`, `orch web`), `CHAT_SURFACES` adds others beside it (surfaces.ts).
 
-export const CHAT_DRIVERS = ['slack', 'teams', 'web'] as const;
+export const CHAT_DRIVERS = ['slack', 'teams', 'web', 'whatsapp'] as const;
 /**
  * The driver nobody chooses: the conversations people of other nodes hold with this node's agents (OpenSpec
  * node-chat). It runs wherever the node's rules are on (`RULES=1`), beside the chosen ones: no run mode, and no

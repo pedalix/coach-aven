@@ -1,0 +1,10 @@
+{
+  "key": { "remoteJid": "120363000000000001@g.us", "fromMe": false, "id": "3EB0B2", "participant": "88000000000002@lid", "participantAlt": "15550002222@s.whatsapp.net" },
+  "pushName": "Owen",
+  "message": {
+    "extendedTextMessage": {
+      "text": "@88000000000009 let's sketch the landing page",
+      "contextInfo": { "mentionedJid": ["88000000000009@lid"] }
+    }
+  }
+}

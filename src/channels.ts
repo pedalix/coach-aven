@@ -97,9 +97,9 @@ export function createChannels(reg: RegistryRef, home: () => string | undefined,
     if (opts.conversationFor) return opts.conversationFor(project);
     // An explicit binding wins: the one of this surface's driver when the directory knows it (an
     // installation with several surfaces binds a project on each), else `slackChannel` then `teamsChannel`.
-    const bound = opts.binding === 'teams' ? project.teamsChannel : opts.binding === 'slack' ? project.slackChannel : opts.binding === 'web' ? undefined : (project.slackChannel ?? project.teamsChannel);
+    const bound = opts.binding === 'teams' ? project.teamsChannel : opts.binding === 'slack' ? project.slackChannel : opts.binding === 'web' || opts.binding === 'whatsapp' ? undefined : (project.slackChannel ?? project.teamsChannel);
     if (bound) return bound;
-    if (opts.binding === 'teams' || opts.binding === 'web') return undefined; // no name wildcard on these surfaces
+    if (opts.binding === 'teams' || opts.binding === 'web' || opts.binding === 'whatsapp') return undefined; // no name wildcard on these surfaces
     const cacheKey = `${tenantId ?? 'home'}:${project.slug}`;
     const cached = slugChannelCache.get(cacheKey);
     if (cached) return cached;

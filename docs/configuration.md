@@ -25,7 +25,7 @@ beside it, `projects.d/<slug>.md` is the project's system prompt (a non-empty fi
 **`.env` is read once, at boot:** any change needs a restart (`docker compose up -d --force-recreate`
 under compose). **`/aven reload`** (operator-only) re-reads `projects.config.json`, `projects.d/*.md` and
 `hub.peers.json` and swaps the registry in place; a config that fails validation keeps the old one. A
-reload reaches what is read per use (channel bindings, `youtrackProjects`, `asanaProjects`, `deliverTo`, `webRoom`,
+reload reaches what is read per use (channel bindings, `youtrackProjects`, `asanaProjects`, `deliverTo`, `webRoom`, `whatsapp`,
 `messaging`, `sources`) at once, but a running conversation keeps the prompt, MCP servers and options its
 session was opened with, and an existing container keeps the `sandbox` options it was created with. The
 `projects.config.json` table below says which applies where.
@@ -88,14 +88,14 @@ session was opened with, and an existing container keeps the `sandbox` options i
 | `GITHUB_BOT_USER_ID` | asked from GitHub | That account's numeric id (`gh api 'users/<app-slug>[bot]' --jq .id`; for a token's owner `gh api user --jq .id`), the first part of the commit e-mail `<id>+<login>@users.noreply.github.com` by which GitHub maps a commit to the account. |
 | `MIRROR_SRC_<OWNER>` | — | Read tokens for repo mirrors, named by each `mirrors.json` entry's `srcTokenEnv`; unset = that mirror is skipped. [Repo mirrors](runtime-config.md#repo-mirrors). |
 
-### Slack, Teams and the web chat
+### Slack, Teams, the web chat and WhatsApp
 
-One installation runs one chat driver by its run command (`orch slack`, `orch teams`, `orch web`) and
+One installation runs one chat driver by its run command (`orch slack`, `orch teams`, `orch web`, `orch whatsapp`) and
 optionally more beside it. [Chat surfaces](runtime-config.md#chat-surfaces-chat_surfaces).
 
 | Variable | Default | What it does |
 |---|---|---|
-| `CHAT_SURFACES` | — (the run mode only) | Further chat drivers beside the run mode's, comma-separated (`teams`, `web`); validated at boot. |
+| `CHAT_SURFACES` | — (the run mode only) | Further chat drivers beside the run mode's, comma-separated (`teams`, `web`, `whatsapp`); validated at boot. |
 | `AVEN_ALERT_CHANNEL` | — (no alerts) | A channel id (Slack or Teams) the bot posts its own operator alerts to. |
 | `SLACK_APP_TOKEN` | required for `orch slack` | The app-level token (`xapp-…`, Socket Mode). Unset = no Slack. |
 | `SLACK_BOT_TOKEN` | required unless OAuth is set | The bot token (`xoxb-…`). With OAuth, optional: it seeds the home workspace's installation. |
@@ -132,6 +132,9 @@ optionally more beside it. [Chat surfaces](runtime-config.md#chat-surfaces-chat_
 | `WEB_PORT` | `8787` | The listener's port. |
 | `WEB_BIND` | `127.0.0.1` | The listener's address (`none` requires loopback). |
 | `WEB_MAX_FILE_MB` | `20` | Upload limit per file and per post. |
+| `WHATSAPP_NUMBER` | required for WhatsApp | The bot's own number (country code first): the WhatsApp account the surface links to. Any `WHATSAPP_*` without it stops the boot. [WhatsApp](whatsapp.md#running-the-whatsapp-surface). |
+| `WHATSAPP_OPERATORS` | — | Comma-separated numbers allowed the operator verbs; they may also write in any bound chat. |
+| `WHATSAPP_STATUS_MIN_MS` | `3000` | At most one edit of a working message per this many milliseconds. |
 
 ### Turns and limits
 
@@ -267,6 +270,7 @@ in force): there an empty list loads, and the first project comes from `add`.
 | `slackChannel` | string | — (bound by name) | An explicit Slack channel id, overriding the name wildcard. | read per message |
 | `teamsChannel` | string | — | The Teams channel id (`19:…@thread.tacv2`); Teams binds by id only. [Teams](teams.md). | read per message |
 | `webRoom` | boolean | `true` | `false` hides the project from the web chat (no room, no deliveries). [Web chat](web.md). | read per request |
+| `whatsapp` | array of strings | — | The WhatsApp chats the project serves: a person's number (digits, country code first) is their 1:1 chat with the bot, a group id (`…@g.us`) a group. One project per chat; the numbers listed are the people the WhatsApp surface reads. [WhatsApp](whatsapp.md). | read per message |
 | `deliverTo` | string[] | — (the default surface) | Chat drivers that background deliveries (reviews, investigations) also go to. [Chat surfaces](runtime-config.md#chat-surfaces-chat_surfaces). | read per delivery |
 | `systemPrompt` | string | — | The project's prompt layer, appended after the base prompt; `projects.d/<slug>.md` wins when present. | new sessions |
 | `gitFlow` | `"pr"` \| `"direct"` | `"pr"` | How changes leave the sandbox: a worktree and a pull request, or commit and push on the checkout's branch. | new sessions |

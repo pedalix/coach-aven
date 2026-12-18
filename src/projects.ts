@@ -20,6 +20,7 @@ import { githubAuthFieldError, type ProjectGitHubAuth } from './githubaccess.js'
 import { validateComposerAuth, type ComposerAuthConfig } from './composerauth.js';
 import { nodeToolsOf, parseNodeTools, parsePluggedTools, toolTokensInSandboxes, type NodeTool } from './nodetools.js';
 import { orgNameError } from './org/entry.js';
+import { bindingErrors, chatEntryError } from './chat/whatsapp/chats.js';
 
 // Registry of the projects the bot serves. ONE bot, MANY channels: each Slack channel
 // is bound to a project, and each project gets its OWN isolated sandbox (proj-<slug>).
@@ -70,6 +71,10 @@ export interface ProjectConfig {
   // The web surface (OpenSpec web-chat-driver) gives every project a room; `false` hides this one from
   // the web (no room, no private conversations, no deliveries there). Absent or true: a room.
   webRoom?: boolean;
+  // The WhatsApp chats this project serves (OpenSpec whatsapp-chat-driver): a person's number (digits, country code
+  // first) is their 1:1 chat with the bot, a group id (`…@g.us`) a group. One project per chat; the numbers named here
+  // (and WHATSAPP_OPERATORS) are the only people the WhatsApp surface reads.
+  whatsapp?: string[];
   // Where deliveries that no conversation started (auto-reviews, ticket investigations) go when the
   // installation runs several chat surfaces (OpenSpec multi-driver-installation): driver names; absent =
   // the installation's default surface. A routine always delivers where it was created.
@@ -293,6 +298,10 @@ export function parseRegistry(json: string, path: string, env: Record<string, st
       const bad = orgNameError(p.organisation);
       if (bad) throw new Error(`${path}: project "${p.slug}" "organisation" must be one organisation's name: ${bad}`);
     }
+    if (p.whatsapp !== undefined) {
+      const bad = Array.isArray(p.whatsapp) ? p.whatsapp.map(chatEntryError).filter(Boolean) : ['it must be a list'];
+      if (bad.length) throw new Error(`${path}: project "${p.slug}" whatsapp: ${bad.join('; ')}`);
+    }
     if (p.webRoom !== undefined && typeof p.webRoom !== 'boolean') {
       throw new Error(`${path}: project "${p.slug}" webRoom must be true or false, got ${JSON.stringify(p.webRoom)}`);
     }
@@ -394,6 +403,9 @@ export function parseRegistry(json: string, path: string, env: Record<string, st
     );
   }
   loadTools(reg, path, env);
+  // A WhatsApp chat serves one project: two would make its messages ambiguous.
+  const chatErrors = bindingErrors(reg.projects);
+  if (chatErrors.length) throw new Error(`${path}: ${chatErrors.join('; ')}`);
   // The workspaces block (when present) must reference real slugs — a typo would
   // silently hide a project from its tenant, so fail the boot instead.
   if (reg.workspaces) {

@@ -728,3 +728,17 @@ test('docs: the *Node tools* example of runtime-config.md and the memory example
     assert.deepEqual(loadProjects(cfg, { RULES: '1' }).projects.find((p) => p.slug === 'ops')?.tools, ['memory-caldora']);
   });
 });
+
+test('whatsapp: numbers and group ids load; a malformed entry or a chat bound twice fails the load (whatsapp-chat-driver)', () => {
+  withConfigDir((_dir, cfg) => {
+    const reg = (a: unknown, b: unknown) => ({ projects: [{ slug: 'alpha', repos: ['Org/alpha'], whatsapp: a }, { slug: 'beta', repos: ['Org/beta'], whatsapp: b }] });
+    writeFileSync(cfg, JSON.stringify(reg(['15550001111'], ['120363000000000001@g.us'])));
+    assert.deepEqual(loadProjects(cfg).projects.map((p) => p.whatsapp), [['15550001111'], ['120363000000000001@g.us']]);
+    writeFileSync(cfg, JSON.stringify(reg(['+1 555 000 1111'], [])));
+    assert.throws(() => loadProjects(cfg), /project "alpha" whatsapp: "\+1 555 000 1111" is neither a number/);
+    writeFileSync(cfg, JSON.stringify(reg('15550001111', [])));
+    assert.throws(() => loadProjects(cfg), /project "alpha" whatsapp: it must be a list/);
+    writeFileSync(cfg, JSON.stringify(reg(['15550001111'], ['15550001111'])));
+    assert.throws(() => loadProjects(cfg), /WhatsApp chat 15550001111 is bound to both "alpha" and "beta"/);
+  });
+});

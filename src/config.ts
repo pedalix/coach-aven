@@ -313,6 +313,9 @@ export interface Config {
   // The web chat surface (OpenSpec web-chat-driver): only for `orch web` / `CHAT_SURFACES=web`; undefined when
   // no WEB_* setting is set. Login is OIDC against the installation's issuer, or none on a loopback listener.
   web?: WebConfig;
+  // The WhatsApp surface (OpenSpec whatsapp-chat-driver): only for `CHAT_SURFACES=whatsapp` / `orch whatsapp`; undefined
+  // when no WHATSAPP_* setting is set. The chats it serves are bound in the project registry (`whatsapp`).
+  whatsapp?: WhatsAppConfig;
   // CHAT_SURFACES: the chat drivers this installation runs beside its run mode's (OpenSpec
   // multi-driver-installation); validated against the drivers this build has. Empty = the run mode only.
   chatSurfaces: ChatDriverName[];
@@ -381,6 +384,14 @@ export interface TeamsConfig {
   // content types/names/hosts), never the text; 'full' — the whole inbound body and every API request and
   // response, secrets scrubbed, for a staging installation collecting what Teams really sends. Else 'off'.
   trace: 'off' | 'shape' | 'full';
+}
+
+export interface WhatsAppConfig {
+  // WHATSAPP_NUMBER — the bot's own number (digits, country code first): the linked account, and the surface's
+  // tenant. Its first link prints a pairing code to enter on that phone.
+  number: string;
+  operators: string[]; // WHATSAPP_OPERATORS — numbers allowed the operator verbs (and to write in any bound chat)
+  statusMinMs: number; // WHATSAPP_STATUS_MIN_MS — at most one edit of a working message per this many ms; default 3000
 }
 
 export interface WebConfig {
@@ -477,6 +488,23 @@ function numFrom(env: Record<string, string | undefined>, key: string, dflt: num
   return n;
 }
 
+// The WhatsApp block: WHATSAPP_NUMBER turns it on; without it, any other WHATSAPP_* stops the boot (a half-configured
+// surface is an error, never a silent no). Numbers are kept as digits only.
+const digits = (s: string): string => s.replace(/[^0-9]/g, '');
+export function whatsappConfigFrom(env: Record<string, string | undefined>): WhatsAppConfig | undefined {
+  const set = Object.keys(env).filter((k) => k.startsWith('WHATSAPP_') && env[k]);
+  if (!set.length) return undefined;
+  const number = digits(env.WHATSAPP_NUMBER ?? '');
+  if (!number) throw new Error(`Partial WhatsApp config: ${set.join(', ')} set without WHATSAPP_NUMBER (the bot's own number).`);
+  const minMs = Number(env.WHATSAPP_STATUS_MIN_MS ?? 3000);
+  if (!Number.isFinite(minMs) || minMs < 0) throw new Error('WHATSAPP_STATUS_MIN_MS must be a non-negative number');
+  return {
+    number,
+    operators: (env.WHATSAPP_OPERATORS || '').split(',').map(digits).filter(Boolean),
+    statusMinMs: minMs,
+  };
+}
+
 // Any of the three TEAMS_* ids set → all three must be (a half-configured Teams installation
 // should fail loudly at boot, not answer 401 to every activity); none → no Teams.
 function teamsConfig(): TeamsConfig | undefined {
@@ -566,6 +594,7 @@ export function loadConfig(): Config {
     slack: slackConfig(),
     teams: teamsConfig(),
     web: withSessionSecret(webConfigFrom(process.env)),
+    whatsapp: whatsappConfigFrom(process.env),
     chatSurfaces: parseSurfaces(process.env.CHAT_SURFACES),
     youtrack:
       process.env.YOUTRACK_URL && process.env.YOUTRACK_TOKEN
