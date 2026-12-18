@@ -758,7 +758,7 @@ metadata-document clients then needs one registration per connector. Check both 
 ## Chat surfaces (`CHAT_SURFACES`)
 
 An installation runs one *default* chat driver — its run mode, `orch slack` or `orch teams` — and, with
-`CHAT_SURFACES=<driver>[,<driver>]`, additional ones beside it (OpenSpec `multi-driver-installation`; `web` is one, `docs/web.md`): every running
+`CHAT_SURFACES=<driver>[,<driver>]`, additional ones beside it (OpenSpec `multi-driver-installation`; `web` is one, `docs/web.md`, `whatsapp` another, `docs/whatsapp.md`): every running
 driver is a *surface*, over one turn engine, one set of pollers and one agent-messaging identity. A conversation belongs
 to the surface it started on for its whole life; the default surface's conversation keys keep the shapes a single-driver
 installation has (no migration), an additional surface's carry the driver's name first (`teams:thread:…`). Unset =
@@ -999,7 +999,7 @@ signature, of the length of real ones):
 
 | Field | What |
 | --- | --- |
-| `name` | 1 to 32 of `a-z`, `0-9` and `-`; not a word a rule begins with (`slack`, `teams`, `web`, `node-chat`, `mcp`, `nodes`, `tool`, `session`, `project`, `context`, `node`) |
+| `name` | 1 to 32 of `a-z`, `0-9` and `-`; not a word a rule begins with (`slack`, `teams`, `web`, `whatsapp`, `node-chat`, `mcp`, `nodes`, `tool`, `session`, `project`, `context`, `node`) |
 | `key` | the organisation's public key: its id, the same for as long as it exists |
 | `number`, `at` | 1 for the first entry, one more at each change; the highest a node has seen counts |
 | `issuer` | the identity provider's `https` issuer, without user, query or fragment |

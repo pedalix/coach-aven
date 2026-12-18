@@ -258,7 +258,7 @@ describe('`aven start` (task 1.2)', () => {
     const r = await aven(fresh('vm'), ['start', 'discord']);
     assert.deepEqual(r.started, []);
     assert.equal(r.status, 2);
-    assert.equal(r.err, 'No chat driver "discord": this build has slack, teams, web.\n');
+    assert.equal(r.err, 'No chat driver "discord": this build has slack, teams, web, whatsapp.\n');
   });
 });
 

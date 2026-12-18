@@ -1,0 +1,24 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "100000000000001",
+      "changes": [
+        {
+          "field": "messages",
+          "value": {
+            "messaging_product": "whatsapp",
+            "metadata": { "display_phone_number": "15550100100", "phone_number_id": "200000000000002" },
+            "contacts": [{ "profile": { "name": "Mira Example" }, "wa_id": "15550001111" }],
+            "messages": [
+              { "from": "15550001111", "id": "wamid.IMG1", "timestamp": "1765000004", "type": "image", "image": { "id": "300000000000003", "mime_type": "image/jpeg", "sha256": "x", "caption": "this error" } },
+              { "from": "15550001111", "id": "wamid.DOC1", "timestamp": "1765000005", "type": "document", "document": { "id": "300000000000004", "mime_type": "application/pdf", "filename": "spec.pdf" } },
+              { "from": "15550001111", "id": "wamid.VOICE1", "timestamp": "1765000006", "type": "audio", "audio": { "id": "300000000000005", "mime_type": "audio/ogg; codecs=opus", "voice": true } },
+              { "from": "15550001111", "id": "wamid.LOC1", "timestamp": "1765000007", "type": "location", "location": { "latitude": 1, "longitude": 2 } }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

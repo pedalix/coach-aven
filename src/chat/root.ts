@@ -111,6 +111,8 @@ async function plugin(name: ChatDriverName): Promise<SurfacePlugin> {
       return (await import('./teams/app.js')).teamsSurface;
     case 'web':
       return (await import('./web/app.js')).webSurface;
+    case 'whatsapp':
+      return (await import('./whatsapp/app.js')).whatsappSurface;
     case NODE_CHAT:
       throw new Error('it is no chat to choose: it runs wherever RULES=1 does');
   }

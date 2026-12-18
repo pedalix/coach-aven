@@ -88,14 +88,14 @@ session was opened with, and an existing container keeps the `sandbox` options i
 | `GITHUB_BOT_USER_ID` | asked from GitHub | That account's numeric id (`gh api 'users/<app-slug>[bot]' --jq .id`; for a token's owner `gh api user --jq .id`), the first part of the commit e-mail `<id>+<login>@users.noreply.github.com` by which GitHub maps a commit to the account. |
 | `MIRROR_SRC_<OWNER>` | — | Read tokens for repo mirrors, named by each `mirrors.json` entry's `srcTokenEnv`; unset = that mirror is skipped. [Repo mirrors](runtime-config.md#repo-mirrors). |
 
-### Slack, Teams and the web chat
+### Slack, Teams, the web chat and WhatsApp
 
-One installation runs one chat driver by its run command (`orch slack`, `orch teams`, `orch web`) and
+One installation runs one chat driver by its run command (`orch slack`, `orch teams`, `orch web`, `orch whatsapp`) and
 optionally more beside it. [Chat surfaces](runtime-config.md#chat-surfaces-chat_surfaces).
 
 | Variable | Default | What it does |
 |---|---|---|
-| `CHAT_SURFACES` | — (the run mode only) | Further chat drivers beside the run mode's, comma-separated (`teams`, `web`); validated at boot. |
+| `CHAT_SURFACES` | — (the run mode only) | Further chat drivers beside the run mode's, comma-separated (`teams`, `web`, `whatsapp`); validated at boot. |
 | `AVEN_ALERT_CHANNEL` | — (no alerts) | A channel id (Slack or Teams) the bot posts its own operator alerts to. |
 | `SLACK_APP_TOKEN` | required for `orch slack` | The app-level token (`xapp-…`, Socket Mode). Unset = no Slack. |
 | `SLACK_BOT_TOKEN` | required unless OAuth is set | The bot token (`xoxb-…`). With OAuth, optional: it seeds the home workspace's installation. |
@@ -132,6 +132,15 @@ optionally more beside it. [Chat surfaces](runtime-config.md#chat-surfaces-chat_
 | `WEB_PORT` | `8787` | The listener's port. |
 | `WEB_BIND` | `127.0.0.1` | The listener's address (`none` requires loopback). |
 | `WEB_MAX_FILE_MB` | `20` | Upload limit per file and per post. |
+| `WHATSAPP_TOKEN` | required for WhatsApp | A system user's access token with `whatsapp_business_messaging`. Any of the four credentials set turns the surface's config on; a partial set stops the boot. [WhatsApp](whatsapp.md#running-the-whatsapp-surface). |
+| `WHATSAPP_PHONE_ID` | required for WhatsApp | The business number's phone number id (not the number). |
+| `WHATSAPP_APP_SECRET` | required for WhatsApp | The Meta app's secret: every webhook POST must carry its signature. |
+| `WHATSAPP_VERIFY_TOKEN` | required for WhatsApp | The string you give Meta when subscribing the webhook; echoed once in the handshake. |
+| `WHATSAPP_ALLOWED` | required for WhatsApp | Comma-separated numbers (country code first) that may write to the bot; nobody else's message is read. |
+| `WHATSAPP_OPERATORS` | — | Comma-separated numbers allowed the operator verbs; each must be in `WHATSAPP_ALLOWED`. |
+| `WHATSAPP_PORT` | `3979` | The loopback listener for `/api/whatsapp`. |
+| `WHATSAPP_GRAPH_VERSION` | `v26.0` | The Graph API version of every call. |
+| `WHATSAPP_STATUS_DELAY_MS` | `20000` | A turn still working after this long sends its *⏳ working* message (WhatsApp cannot edit a message). |
 
 ### Turns and limits
 

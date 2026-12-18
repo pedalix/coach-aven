@@ -1,0 +1,24 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "100000000000001",
+      "changes": [
+        {
+          "field": "messages",
+          "value": {
+            "messaging_product": "whatsapp",
+            "metadata": { "display_phone_number": "15550100100", "phone_number_id": "200000000000002" },
+            "statuses": [
+              { "id": "wamid.OUT1", "status": "delivered", "timestamp": "1765000008", "recipient_id": "15550001111" },
+              {
+                "id": "wamid.OUT2", "status": "failed", "timestamp": "1765000009", "recipient_id": "15550001111",
+                "errors": [{ "code": 131047, "title": "Re-engagement message", "error_data": { "details": "Message failed to send because more than 24 hours have passed since the customer last replied to this number." } }]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

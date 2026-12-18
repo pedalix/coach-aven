@@ -1,0 +1,22 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "100000000000001",
+      "changes": [
+        {
+          "field": "messages",
+          "value": {
+            "messaging_product": "whatsapp",
+            "metadata": { "display_phone_number": "15550100100", "phone_number_id": "200000000000002" },
+            "contacts": [{ "profile": { "name": "Mira Example" }, "wa_id": "15550001111" }],
+            "messages": [
+              { "from": "15550001111", "id": "wamid.TEXT1", "timestamp": "1765000000", "type": "text", "text": { "body": "shop why is the login slow?" } },
+              { "from": "15550001111", "id": "wamid.CMD1", "timestamp": "1765000001", "type": "text", "text": { "body": "/aven status" } }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

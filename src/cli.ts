@@ -52,6 +52,11 @@ program
   .action(() => runDriver('web'));
 
 program
+  .command('whatsapp')
+  .description('Run the WhatsApp surface (Cloud API webhook behind your reverse proxy): a 1:1 chat with the business number, project by picker or slug')
+  .action(() => runDriver('whatsapp'));
+
+program
   .command('mirror')
   .description('Mirror the repos listed in mirrors.json (installation directory) into the App’s organization — the crontab job (docs/runtime-config.md → Repo mirrors)')
   .action(async () => {

@@ -62,6 +62,7 @@ export const RULE_WORDS: Readonly<Record<string, string>> = {
   slack: '`slack:<id>` names a person of the Slack chat',
   teams: '`teams:<id>` names a person of the Teams chat',
   web: '`web:<id>` names a person of the web chat',
+  whatsapp: '`whatsapp:<number>` names a person of the WhatsApp chat',
   'node-chat': '`node-chat:<id>` names a person who writes from another node',
   mcp: "`mcp:<id>` names a person of the node's people's endpoint",
   nodes: "`nodes:<org>` names an organisation's nodes",

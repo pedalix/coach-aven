@@ -8,6 +8,7 @@ import { capabilitiesTable, replaceTable, tableIn, type DriverColumn } from './c
 import { SLACK_CAPABILITIES } from './slack/driver.js';
 import { teamsCapabilities } from './teams/driver.js';
 import { WEB_CAPABILITIES } from './web/driver.js';
+import { WHATSAPP_CAPABILITIES } from './whatsapp/driver.js';
 import { NODE_CHAT_CAPABILITIES } from './node/driver.js';
 import { SHADOW_CAPABILITIES } from './shadow/driver.js';
 
@@ -17,6 +18,7 @@ const COLUMNS: DriverColumn[] = [
   { name: 'Slack', caps: SLACK_CAPABILITIES },
   { name: 'Teams', caps: teamsCapabilities({}), notes: { threadRepliesNeedMention: 'the default (the team consented to RSC); an installation without that consent sets it to yes' } },
   { name: 'Web', caps: WEB_CAPABILITIES },
+  { name: 'WhatsApp', caps: WHATSAPP_CAPABILITIES, notes: { privateReplies: 'every chat is 1:1 with the person' } },
   { name: 'Node (people of other nodes)', caps: NODE_CHAT_CAPABILITIES },
   { name: 'Shadow (agent-to-agent journal)', caps: SHADOW_CAPABILITIES },
 ];

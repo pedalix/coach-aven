@@ -313,6 +313,9 @@ export interface Config {
   // The web chat surface (OpenSpec web-chat-driver): only for `orch web` / `CHAT_SURFACES=web`; undefined when
   // no WEB_* setting is set. Login is OIDC against the installation's issuer, or none on a loopback listener.
   web?: WebConfig;
+  // The WhatsApp surface (OpenSpec whatsapp-chat-driver): only for `CHAT_SURFACES=whatsapp`; undefined when no
+  // WHATSAPP_* credential is set. The Cloud API's ids and secrets, and the numbers that may write to the bot.
+  whatsapp?: WhatsAppConfig;
   // CHAT_SURFACES: the chat drivers this installation runs beside its run mode's (OpenSpec
   // multi-driver-installation); validated against the drivers this build has. Empty = the run mode only.
   chatSurfaces: ChatDriverName[];
@@ -381,6 +384,20 @@ export interface TeamsConfig {
   // content types/names/hosts), never the text; 'full' — the whole inbound body and every API request and
   // response, secrets scrubbed, for a staging installation collecting what Teams really sends. Else 'off'.
   trace: 'off' | 'shape' | 'full';
+}
+
+export interface WhatsAppConfig {
+  token: string; // WHATSAPP_TOKEN — a system user's access token with whatsapp_business_messaging
+  phoneId: string; // WHATSAPP_PHONE_ID — the business number's id (not the number): where messages are sent from
+  appSecret: string; // WHATSAPP_APP_SECRET — the Meta app's secret: every webhook POST is signed with it
+  verifyToken: string; // WHATSAPP_VERIFY_TOKEN — the string Meta echoes once when the webhook is subscribed
+  // WHATSAPP_ALLOWED — the numbers (digits, as WhatsApp ids them: country code first, no `+`) that may write to the
+  // bot. Anyone can write to a public number, so nobody else's message reaches the core. Required, never empty.
+  allowed: string[];
+  operators: string[]; // WHATSAPP_OPERATORS — numbers allowed the operator verbs; each must be allowed too
+  port: number; // WHATSAPP_PORT — the loopback listener (nginx is the public face); default 3979
+  graphVersion: string; // WHATSAPP_GRAPH_VERSION — the Graph API version of every call; default v26.0
+  statusDelayMs: number; // WHATSAPP_STATUS_DELAY_MS — a turn still working after this posts its working message; default 20000
 }
 
 export interface WebConfig {
@@ -477,6 +494,37 @@ function numFrom(env: Record<string, string | undefined>, key: string, dflt: num
   return n;
 }
 
+// The WhatsApp block: any credential set → all four and WHATSAPP_ALLOWED must be (a half-configured surface fails the
+// boot, never answers 401 or lets a stranger in); none → no WhatsApp. Numbers are kept as digits only.
+const digits = (s: string): string => s.replace(/[^0-9]/g, '');
+export function whatsappConfigFrom(env: Record<string, string | undefined>): WhatsAppConfig | undefined {
+  const keys = ['WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID', 'WHATSAPP_APP_SECRET', 'WHATSAPP_VERIFY_TOKEN'] as const;
+  if (!keys.some((k) => env[k])) return undefined;
+  const list = (k: string) => (env[k] || '').split(',').map(digits).filter(Boolean);
+  const allowed = list('WHATSAPP_ALLOWED');
+  const missing = [...keys.filter((k) => !env[k]), ...(allowed.length ? [] : ['WHATSAPP_ALLOWED'])];
+  if (missing.length) throw new Error(`Partial WhatsApp config: missing ${missing.join(', ')} (set the four WHATSAPP_* credentials and WHATSAPP_ALLOWED, or none).`);
+  const operators = list('WHATSAPP_OPERATORS');
+  const stray = operators.filter((o) => !allowed.includes(o));
+  if (stray.length) throw new Error(`WHATSAPP_OPERATORS names numbers WHATSAPP_ALLOWED does not: ${stray.join(', ')}`);
+  const n = (k: string, d: number) => {
+    const v = Number(env[k] ?? d);
+    if (!Number.isFinite(v) || v < 0) throw new Error(`${k} must be a non-negative number`);
+    return v;
+  };
+  return {
+    token: env.WHATSAPP_TOKEN!,
+    phoneId: env.WHATSAPP_PHONE_ID!,
+    appSecret: env.WHATSAPP_APP_SECRET!,
+    verifyToken: env.WHATSAPP_VERIFY_TOKEN!,
+    allowed,
+    operators,
+    port: n('WHATSAPP_PORT', 3979),
+    graphVersion: env.WHATSAPP_GRAPH_VERSION || 'v26.0',
+    statusDelayMs: n('WHATSAPP_STATUS_DELAY_MS', 20_000),
+  };
+}
+
 // Any of the three TEAMS_* ids set → all three must be (a half-configured Teams installation
 // should fail loudly at boot, not answer 401 to every activity); none → no Teams.
 function teamsConfig(): TeamsConfig | undefined {
@@ -566,6 +614,7 @@ export function loadConfig(): Config {
     slack: slackConfig(),
     teams: teamsConfig(),
     web: withSessionSecret(webConfigFrom(process.env)),
+    whatsapp: whatsappConfigFrom(process.env),
     chatSurfaces: parseSurfaces(process.env.CHAT_SURFACES),
     youtrack:
       process.env.YOUTRACK_URL && process.env.YOUTRACK_TOKEN
