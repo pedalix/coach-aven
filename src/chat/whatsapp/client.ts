@@ -93,8 +93,9 @@ export async function linkWhatsApp(o: LinkOpts): Promise<Linked> {
       // Online while connected: WhatsApp then sends no notifications to the account's phone (the chats stay readable
       // there), and the people who write see the bot as online.
       markOnlineOnConnect: true,
+      // No full history; the library's default syncs the rest, which it needs for the hidden ids' phone numbers
+      // (turning every sync off is the library's own warning). History arrives as `append`, never as `notify`: no turn.
       syncFullHistory: false,
-      shouldSyncHistoryMessage: () => false,
       getMessage: async (key) => (key.id ? sent.get(key.id) : undefined),
       cachedGroupMetadata: async (jid) => {
         const g = groups.get(jid);
