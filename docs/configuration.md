@@ -134,7 +134,7 @@ optionally more beside it. [Chat surfaces](runtime-config.md#chat-surfaces-chat_
 | `WEB_MAX_FILE_MB` | `20` | Upload limit per file and per post. |
 | `WHATSAPP_NUMBER` | required for WhatsApp | The bot's own number (country code first): the WhatsApp account the surface links to. Any `WHATSAPP_*` without it stops the boot. [WhatsApp](whatsapp.md#running-the-whatsapp-surface). |
 | `WHATSAPP_OPERATORS` | — | Comma-separated numbers allowed the operator verbs; they may also write in any bound chat. |
-| `WHATSAPP_STATUS_MIN_MS` | `3000` | At most one edit of a working message per this many milliseconds. |
+| `WHATSAPP_STATUS_MIN_MS` | `3000` | At most one edit of a message the bot sent (an agent's question showing its picks) per this many milliseconds. |
 
 ### Turns and limits
 

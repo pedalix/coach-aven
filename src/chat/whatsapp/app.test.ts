@@ -19,6 +19,7 @@ function harness(bound: Record<string, string>) {
     editText: async () => {},
     react: async () => {},
     sendFile: async () => {},
+    typing: async () => {},
   };
   const driver = whatsappDriver(client, { statusMinMs: 0, known: () => true });
   const handlers = {

@@ -391,7 +391,7 @@ export interface WhatsAppConfig {
   // tenant. Its first link prints a pairing code to enter on that phone.
   number: string;
   operators: string[]; // WHATSAPP_OPERATORS — numbers allowed the operator verbs (and to write in any bound chat)
-  statusMinMs: number; // WHATSAPP_STATUS_MIN_MS — at most one edit of a working message per this many ms; default 3000
+  statusMinMs: number; // WHATSAPP_STATUS_MIN_MS — at most one edit of a message the bot sent per this many ms; default 3000
 }
 
 export interface WebConfig {

@@ -90,7 +90,9 @@ export async function linkWhatsApp(o: LinkOpts): Promise<Linked> {
       auth: auth.state,
       logger: logger() as never,
       browser: Browsers.macOS('Chrome'),
-      markOnlineOnConnect: false, // the phone keeps its notifications
+      // Online while connected: WhatsApp then sends no notifications to the account's phone (the chats stay readable
+      // there), and the people who write see the bot as online.
+      markOnlineOnConnect: true,
       syncFullHistory: false,
       shouldSyncHistoryMessage: () => false,
       getMessage: async (key) => (key.id ? sent.get(key.id) : undefined),
@@ -163,6 +165,9 @@ export async function linkWhatsApp(o: LinkOpts): Promise<Linked> {
     },
     async react(chat, msg, emoji) {
       await live().sendMessage(chat, { react: { text: emoji, key: { remoteJid: chat, fromMe: msg.fromMe, id: msg.id, ...(msg.participant ? { participant: msg.participant } : {}) } } });
+    },
+    async typing(chat, on) {
+      await sock?.sendPresenceUpdate(on ? 'composing' : 'paused', chat).catch(() => {});
     },
     async sendFile(chat, f: OutboundFile) {
       keep(await live().sendMessage(chat, f.mime.startsWith('image/') ? { image: f.data, mimetype: f.mime } : { document: f.data, mimetype: f.mime, fileName: f.name }));

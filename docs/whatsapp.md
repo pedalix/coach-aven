@@ -16,6 +16,8 @@ and group ids live in your ops repo (`infra/<slug>/`).
   session lives in the data directory (`whatsapp/session.db`, SQLite through `node:sqlite`); treat that file as a
   private key. Only one process may hold a session: a second one replaces the first (WhatsApp's code 440), and both
   stop.
+  While connected, the bot shows as online: WhatsApp then sends the account's phone no notifications. The phone still
+  shows every chat the bot holds; keep the bot's SIM in a phone of its own if that matters.
 - **A chat belongs to one project.** A project lists the chats it serves in `whatsapp`:
 
   ```json
@@ -42,8 +44,8 @@ and group ids live in your ops repo (`infra/<slug>/`).
 | Behaviour | On WhatsApp |
 |---|---|
 | Starting a task | Write in the 1:1 chat; in a group, mention the bot. |
-| "Working" | 👀 on the message, then a *⏳ working* message the bot edits as it goes (at most every `WHATSAPP_STATUS_MIN_MS`). |
-| The answer | A new message (an edit notifies nobody). The working message becomes *✅ Done — answer below*. ✅ on the person's message. |
+| "Working" | 👀 on the message and WhatsApp's own "typing…" until the answer. No working message, no progress lines: nothing of the machinery is sent, a long task included. |
+| The answer | A new message; 👀 is taken off. No ✅: the answer is the sign. ❌ on the message when the turn failed. |
 | Buttons | None: `/steps` (the trail so far), `/cancel` (stop), `/new` (start the conversation afresh), `/session` (its repos, tools and PR). |
 | Agent questions | Options are numbered; the person replies with the number, several with commas (`1,3`), one per question in order (`2 1`). |
 | Commands | `/verb …`, as on Teams; `/aven verb …` works too. |
