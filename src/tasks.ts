@@ -1,6 +1,7 @@
 import type { Config, SandboxDriverKind } from './config.js';
 import type { Store } from './state.js';
-import { createDriver, type SandboxHandle } from './driver.js';
+import { createDriver, handleFilesRoot, handleHome, type SandboxHandle } from './driver.js';
+import { hostClaudeProjectDir, hostCwd } from './hostproject.js';
 import { getGitHubToken, getOrgReadToken, gitIdentityOf, reportGitHubAuthFailure } from './github.js';
 import { projectGitHub, type ProjectGitHubAuth } from './githubaccess.js';
 import { githubExtras } from './grants.js';
@@ -24,7 +25,7 @@ import {
   skillOrigins,
 } from './project.js';
 import type { HostServerRoute } from './hosttools.js';
-import { buildSystemPrompt } from './prompt.js';
+import { buildHostSystemPrompt, buildSystemPrompt } from './prompt.js';
 import { collectOutbox, type OutboundFile } from './outbox.js';
 import type { GitFlow, McpServerSpec } from './projects.js';
 import { bitbucketRepos, githubRepos } from './repohost.js';
@@ -186,6 +187,9 @@ export interface ChatSession {
   // outbox — admission as inbound, text-typed files through the secrets scrub — and remove the directory. Never
   // throws; a listing or read failure is a `skipped` entry. The turn engine posts the files and the notice.
   collectOutbox(turnId: string): Promise<{ files: OutboundFile[]; skipped: { name: string; reason: string }[] }>;
+  // Where this session's turn files live (driver.ts handleFilesRoot): /root in a sandbox, a host project's own
+  // directory on its machine. The engine names the outbox under it (outbox.ts outboxPreamble). Absent → /root.
+  filesRoot?(): string;
   // Company brain (memjournal.ts, OpenSpec company-brain): copy the memory records that differ from the host's
   // journal and commit them. Throws on a failed listing or read-back; the turn engine calls it after every turn.
   mirrorMemory?(message: string): Promise<MirrorResult>;
@@ -290,6 +294,19 @@ async function prepareChat(
   return { driver, sandbox, proj, cwd };
 }
 
+// A host project's preparation (OpenSpec host-driver): the machine answers and has a `claude`, the project's own
+// directory exists there — and nothing else. No image, no clone, no token, no seeded file: the session runs on the
+// machine user's own configuration. The working directory is the project's `hostDir` (the user's home without one).
+async function prepareHost(cfg: Config, store: Store, slug: string, hostDir: string | undefined) {
+  const driver = createDriver(cfg, 'host');
+  const proj = store.upsertProject(slug, '', cfg.sandbox.namePrefix);
+  const sandbox = await driver.ensureSandbox(proj.sandboxName, slug);
+  const cwd = hostCwd(hostDir, handleHome(sandbox));
+  proj.clonedAt = proj.clonedAt ?? new Date().toISOString();
+  store.setProject(proj);
+  return { driver, sandbox, proj, cwd };
+}
+
 /**
  * What every session openChat spawns or reattaches shares for agent skills: a multi-repo project's
  * checkouts as `--add-dir` (project.ts repoSkillDirs; only with REPO_SKILLS=1, never for a single repo), and, for
@@ -318,7 +335,8 @@ async function sessionTranscriptValid(
   cwd: string,
   id: string,
 ): Promise<boolean> {
-  const path = `/root/.claude/projects/${cwd.replace(/\//g, '-')}/${id}.jsonl`;
+  // A host project's transcript is under its machine user's home, its directory named by the CLI's full rule.
+  const path = sandbox.home !== undefined ? `'${hostClaudeProjectDir(sandbox.home, cwd)}/${id}.jsonl'` : `/root/.claude/projects/${cwd.replace(/\//g, '-')}/${id}.jsonl`;
   const r = await sandbox.exec(`test -s ${path} && grep -ql '"uuid"' ${path} && echo ok || echo no`);
   return r.result.trim() === 'ok';
 }
@@ -384,6 +402,8 @@ export async function openChat(
     avenSession?: string;
     // The project's sandbox provider (ProjectConfig.driver); omitted → deployment default.
     driver?: SandboxDriverKind;
+    // ProjectConfig.hostDir: a host project's working directory (hostproject.ts hostCwd).
+    hostDir?: string;
     // A still-running session command from before a bot restart — reattach to it instead
     // of spawning a fresh process (tried once; falls back to --resume if it's gone).
     attach?: { sessionKey: string; cmdId: string };
@@ -440,8 +460,12 @@ export async function openChat(
   const sourcesEnabled = opts.sources === true;
   // The sandbox's own MCP list is exactly the project's: bot-served servers never appear in it.
   const mcp = opts.mcp;
+  // A host project (OpenSpec host-driver) runs on its machine's own configuration: nothing below seeds it.
+  const host = opts.driver === 'host';
   const prep = await withSandboxLock(opts.slug, () =>
-    prepareChat(cfg, store, opts.slug, opts.repos, opts.driver, opts.cliVersion, opts.upgradeCli, opts.sandbox, opts.scanSkills === true, opts.composerAuth),
+    host
+      ? prepareHost(cfg, store, opts.slug, opts.hostDir)
+      : prepareChat(cfg, store, opts.slug, opts.repos, opts.driver, opts.cliVersion, opts.upgradeCli, opts.sandbox, opts.scanSkills === true, opts.composerAuth),
   );
   const { driver, proj, cwd } = prep;
   // What every session below shares for agent skills: --add-dir per repo, the init recorder (sessionWiring).
@@ -455,7 +479,18 @@ export async function openChat(
   // See ChatSession.setIdleNotify — re-applied to `session` every time one is (re)created,
   // so it survives LRU eviction, the error-retry reopen below, and restart reattach.
   let idleNotify: ((text: string) => void) | undefined;
-  const systemPrompt = buildSystemPrompt({
+  const systemPrompt = host
+    ? buildHostSystemPrompt({
+        slug: opts.slug,
+        cwd,
+        filesRoot: handleFilesRoot(prep.sandbox),
+        projectPrompt: opts.systemPrompt,
+        slackUrl: opts.slackUrl,
+        sourcesEnabled,
+        ...(opts.messagingSend ? { messagingSend: true } : {}),
+        ...(opts.outbox ? { outbox: true } : {}),
+      })
+    : buildSystemPrompt({
     slug: opts.slug,
     cwd,
     repos: opts.repos,
@@ -498,6 +533,7 @@ export async function openChat(
     if (session && !session.isDead()) {
       await withSandboxLock(opts.slug, async () => {
         sandbox = await driver.ensureSandbox(proj.sandboxName, opts.slug, opts.sandbox);
+        if (host) return;
         await seedClaudeAuth(sandbox, cfg.credit);
         await seedRepoAuth();
         await seedMcpConfig(sandbox, mcp);
@@ -511,10 +547,13 @@ export async function openChat(
     return withSandboxLock(opts.slug, async () => {
       if (session && !session.isDead()) return session;
       sandbox = await driver.ensureSandbox(proj.sandboxName, opts.slug, opts.sandbox);
-      await seedClaudeAuth(sandbox, cfg.credit);
-      await seedRepoAuth();
-      const mcpConfigPath = await seedMcpConfig(sandbox, mcp);
-      await seedGatewayAuth(sandbox, opts.slug, mcp);
+      let mcpConfigPath: string | undefined;
+      if (!host) {
+        await seedClaudeAuth(sandbox, cfg.credit);
+        await seedRepoAuth();
+        mcpConfigPath = await seedMcpConfig(sandbox, mcp);
+        await seedGatewayAuth(sandbox, opts.slug, mcp);
+      }
       // Bot restarted while a command was still running? Reattach to it once, rather than
       // spawning a duplicate that would fight over the same working tree. If the command
       // already finished/vanished, attach throws → fall through to a fresh --resume open.
@@ -533,8 +572,8 @@ export async function openChat(
             resumeSessionId: sessionId, // seed claudeSessionId; not used to relaunch
             // The kind only: the running process keeps the credit it was started with (api-key-credit D2);
             // this checks its init's apiKeySource and labels its usage.
-            credit: cfg.credit.kind,
-            identity: gitIdentityOf(cfg),
+            // A host session runs on the machine's own login and identity (claudeLaunch `host`).
+            ...(host ? { host: true } : { credit: cfg.credit.kind, identity: gitIdentityOf(cfg) }),
             ...(opts.attachLedger ? { ledger: true } : {}),
             ...wiring,
           });
@@ -564,9 +603,10 @@ export async function openChat(
         scrubSecrets: opts.scrubSecrets,
         hostServers: opts.hostServers,
         ...sessionModel(cfg, store, opts.slug),
-        credit: cfg.credit.kind, // the command's prefix (ccCreditEnv) + the apiKeySource check
-        // The project's account, known by now: seedRepoAuth resolved its token (github.ts ensureGitIdentity).
-        identity: gitIdentityOf(cfg),
+        // The command's prefix (ccCreditEnv) + the apiKeySource check, and the project's account, known by now:
+        // seedRepoAuth resolved its token (github.ts ensureGitIdentity). A host session has neither: it runs on the
+        // machine's own login and identity (claudeLaunch `host`).
+        ...(host ? { host: true } : { credit: cfg.credit.kind, identity: gitIdentityOf(cfg) }),
         ...(opts.ledger ? { ledger: true } : {}),
         ...wiring,
       });
@@ -604,7 +644,8 @@ export async function openChat(
         // Ensure the sandbox is awake before writing (ask() does the same via ensureSession);
         // then create the per-turn inbox once and upload each downloaded file into it.
         await ensureSession();
-        await sandbox.exec(`mkdir -p ${inboxDir(turnId)}`);
+        const root = handleFilesRoot(sandbox);
+        await sandbox.exec(`mkdir -p '${inboxDir(turnId, root)}'`);
         for (let i = 0; i < accept.length; i++) {
           const ref = accept[i];
           try {
@@ -622,7 +663,7 @@ export async function openChat(
               data = norm.buf;
               if (norm.failed) warnings.push(`${ref.name} couldn't be pre-scaled; if Read says it's too big, resize it with \`magick\` first`);
             }
-            const path = inboxPath(turnId, i + 1, ref.name);
+            const path = inboxPath(turnId, i + 1, ref.name, root);
             await sandbox.uploadFile(data, path);
             kept.push({ path, name: ref.name });
           } catch (e) {
@@ -635,16 +676,23 @@ export async function openChat(
       return { preamble: attachmentPreamble(kept, skipped, warnings), skipped };
     },
     // The sandbox is awake: the turn that filled the outbox has just ended on it.
-    collectOutbox: (turnId: string) => collectOutbox((c) => sandbox.exec(c), turnId, { scrub: opts.scrubSecrets !== false }),
-    mirrorMemory: (message: string) =>
-      mirrorMemory(
-        (c) => sandbox.exec(c, { timeout: MIRROR_EXEC_TIMEOUT_S }),
-        memoryRepoDir(opts.slug),
-        memoryDir(projectCwd(cfg, opts.slug, opts.repos)),
-        message,
-        // Each repository's CLAUDE.md on its default branch, for the tidy's "changed instructions" finding (company-brain D9).
-        Object.fromEntries(opts.repos.map((r) => [`${repoName(r)}/CLAUDE.md`, repoCheckout(cfg, opts.slug, r)])),
-      ),
+    collectOutbox: (turnId: string) => collectOutbox((c) => sandbox.exec(c), turnId, { scrub: opts.scrubSecrets !== false, root: handleFilesRoot(sandbox) }),
+    filesRoot: () => handleFilesRoot(sandbox),
+    // A host project's memory is the machine user's own (OpenSpec host-driver): the bot does not copy it into its
+    // journal, where the chat and other projects' memory tools would serve it.
+    ...(host
+      ? {}
+      : {
+          mirrorMemory: (message: string) =>
+            mirrorMemory(
+              (c) => sandbox.exec(c, { timeout: MIRROR_EXEC_TIMEOUT_S }),
+              memoryRepoDir(opts.slug),
+              memoryDir(projectCwd(cfg, opts.slug, opts.repos)),
+              message,
+              // Each repository's CLAUDE.md on its default branch, for the tidy's "changed instructions" finding (company-brain D9).
+              Object.fromEntries(opts.repos.map((r) => [`${repoName(r)}/CLAUDE.md`, repoCheckout(cfg, opts.slug, r)])),
+            ),
+        }),
     memoryReads: () => session?.memoryReads() ?? [],
     ask: async (
       prompt: string,

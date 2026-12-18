@@ -17,6 +17,7 @@ import { createDriver } from './driver.js';
 import { fmtElapsed, prUrls } from './format.js';
 import { skippedNotice, type AttachmentRef } from './attachments.js';
 import { outboxFailedNotice, outboxPreamble, outboxSkippedNotice } from './outbox.js';
+import { hostTurnRefusal, isHostProject } from './hostproject.js';
 import { brainAfterTurn } from './brain/store.js';
 import { STREAM_HARD_MAX_MS, STREAM_MAX_MS, type AskQuestion, type QuestionAnswers, type OnQuestion } from './claudeSession.js';
 import { monoNow, STALE_HOLD_MARGIN_MS, stopCutWork, type SandboxUse } from './idlestop.js';
@@ -47,6 +48,9 @@ export interface PendingQuestion {
   // A risky call's approval (OpenSpec session-authority D7), not the agent's question: answered only through
   // `answerApproval`, by somebody who may approve for the session; `by` is who did.
   approval?: { may: (person: string) => boolean; update: (view: MessageView) => Promise<unknown>; by?: string };
+  // A host project's question (OpenSpec host-driver): an answer steers the turn on the machine, so only a person who
+  // may drive the project answers it — the turn gate's rule for the clicker. Absent: whoever the chat's gate clears.
+  mayAnswer?: (user: string | undefined) => boolean;
 }
 
 // The slice of the question machinery the button handlers (events.ts) need: look up a
@@ -268,6 +272,10 @@ export interface TurnDeps {
   // bot serves is put to it first, with the turn's speaker, and a risky one waits for an approval in the turn's
   // conversation (OpenSpec session-authority D6, D7). Absent: the routes go to the session as the router gives them.
   authority?: Authority;
+  // Who is one of the node's operators NAMED as such on a surface (a surface's own list, `/aven operators`) — never
+  // "everyone, because nobody is named". Only they drive a host project (OpenSpec host-driver, hostproject.ts); absent:
+  // nobody does, and every turn of a host project is refused.
+  namedOperator?: (surface: ChatDriverName | undefined, user: string) => boolean;
 }
 
 export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, deps: TurnDeps = {}): TurnEngine {
@@ -344,6 +352,26 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
   // A session's owner, named on the write that creates its record (the store keeps the first: Store.patchChat).
   const ownerOf = (key: string, speaker: string | undefined): string | undefined =>
     speaker && deps.surface ? personOfKey(key, speaker, deps.surface) : undefined;
+
+  // A host project's turn gate (OpenSpec host-driver): why this turn may not run there, or undefined. Asked before a
+  // turn is accepted, so a refused one opens no session on the machine. Any other project: always undefined.
+  function hostRefusal(key: string, project: ProjectConfig, asker: string | undefined, o: Pick<TurnOpts, 'routine' | 'origin' | 'automatic'> = {}): string | undefined {
+    if (!isHostProject(project)) return undefined;
+    const { surface, tenantId } = splitTeam(key);
+    const routine = o.routine ? store.getRoutine(o.routine.id) : undefined;
+    const fromSurface = (s: string | undefined): ChatDriverName | undefined => (s && s !== deps.surface ? (s as ChatDriverName) : undefined);
+    return hostTurnRefusal(
+      {
+        key,
+        ...(surface ? { surface } : {}),
+        ...(tenantId ? { tenant: tenantId } : {}),
+        ...(turnSpeaker(key, asker) !== undefined ? { speaker: turnSpeaker(key, asker) } : {}),
+        ...(routine ? { routineCreator: { ...(fromSurface(routine.surface) ? { surface: fromSurface(routine.surface) } : {}), ...(routine.teamId ? { tenant: routine.teamId } : {}), user: routine.createdBy } } : {}),
+        ...(o.origin || (o.automatic && !o.routine) ? { fromElsewhere: true } : {}),
+      },
+      (sf, user) => deps.namedOperator?.(sf, user) === true,
+    );
+  }
   const turnsByKey = new Map<string, Set<string>>();
 
   // Global concurrency cap on agent turns (multi-tenancy slice 4, "capacity"): pollers ×
@@ -501,6 +529,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     threadTs: string | undefined,
     signal: AbortSignal,
     track: (qid: string) => void,
+    mayAnswer?: (user: string | undefined) => boolean,
   ): OnQuestion {
     return (questions, toolSignal) =>
       new Promise<QuestionAnswers>((resolve, reject) => {
@@ -522,6 +551,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
             channel,
             ts: posted.id,
             done: false,
+            ...(mayAnswer ? { mayAnswer } : {}),
           };
           pendingQuestions.set(qid, entry);
           // Abort on EITHER the turn cancel (✖ Cancel) OR this question being withdrawn
@@ -787,6 +817,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       mcp: project.mcp,
       avenSession: avenSessionValue(key),
       driver: project.driver,
+      ...(project.hostDir !== undefined ? { hostDir: project.hostDir } : {}),
       sandbox: project.sandbox,
       scrubSecrets: project.scrubSecrets,
       ...(o.outbox ? { outbox: true } : {}),
@@ -848,6 +879,8 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
   // Run one turn (no live UI); persists the session id under `key`. Used by /aven's
   // ephemeral fallback where we can't stream progress.
   async function runAsk(key: string, project: ProjectConfig, question: string, after?: (chat: ChatSession) => Promise<void>): Promise<string> {
+    const refused = hostRefusal(key, project, undefined);
+    if (refused) throw new Error(refused);
     asking.add(key); // mark in flight so projectBusy() sees it (the nightly tidy + /aven Q&A)
     const held = hold(key, project.slug); // the sandbox stays up while it runs (sandboxUse)
     await acquireSlot(); // asks and tidies count against the same global cap
@@ -964,6 +997,15 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     attachments?: { refs: AttachmentRef[]; bearer: string },
     opts?: TurnOpts,
   ): Promise<void> {
+    const refused = hostRefusal(key, project, opts?.asker, opts);
+    if (refused) {
+      log.warn(`host project ${project.slug}: turn on ${key} refused (speaker ${turnSpeaker(key, opts?.asker) ?? 'none'})`);
+      return chat
+        .post({ conv: channel, thread: threadTs }, { kind: 'text', text: `🔒 ${refused}` })
+        .then(() => undefined)
+        .catch(() => undefined)
+        .finally(() => void opts?.onSettle?.('error', refused).catch(() => {}));
+    }
     const held = hold(key, project.slug);
     return acceptTurn(chat, channel, msgTs, threadTs, key, project, question, attachments, opts, held).finally(held.release);
   }
@@ -1349,7 +1391,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
         }
       }
       // The one line the session prompt cannot carry: this turn's outbox directory (outbox.ts).
-      if (outboxOn(chat)) prompt = `${outboxPreamble(turnId)}\n\n${prompt}`;
+      if (outboxOn(chat)) prompt = `${outboxPreamble(turnId, live.filesRoot?.())}\n\n${prompt}`;
       phase = '🔎 Working…';
       await scheduleFlush(true);
       // Wrap the agent turn in a Sentry span so turn latency shows up in performance (no-op
@@ -1364,7 +1406,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
               void scheduleFlush();
             },
             ac.signal,
-            opts?.onQuestion ?? makeOnQuestion(chat, channel, threadTs, ac.signal, (qid) => turnQs.add(qid)),
+            opts?.onQuestion ?? makeOnQuestion(chat, channel, threadTs, ac.signal, (qid) => turnQs.add(qid), isHostProject(project) ? (user) => hostRefusal(key, project, user) === undefined : undefined),
             // Soft deadline reached: the turn continues to the hard cap — flip the working
             // message to the background card instead of erroring out. No extra thread
             // notice: the card says it, and the answer itself will arrive as a new message.

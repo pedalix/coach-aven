@@ -101,12 +101,15 @@ process. This is the control plane; the heavy work runs in the sandboxes. See `R
   reaches every production session, so `src/fixtures/prompt/*.txt` pins it byte-exact — change it
   on purpose and re-snapshot. Per project it varies only by `gitFlow` (`pr`/`direct`) and
   `sandbox.dind` (the Sail/DinD toolchain paragraph).
+- `src/hostdriver.ts` / `src/hostproject.ts` — the **host driver** (OpenSpec `host-driver`): a project with
+  `"driver": "host"` runs its sessions on the machine `HOST_SSH` names, as its user, with nothing seeded; only the
+  node's named operators drive it (the engine's gate, `hostTurnRefusal`). See `docs/sandbox-drivers.md` → *host*.
 - `src/driver.ts` — the provider-agnostic **sandbox driver** interface (warm sandboxes,
   exec, persistent process sessions) and the seam for another provider: one file per driver,
-  its SDK (if any) imported there alone. One implementation: `src/sshdocker.ts` (containers
-  on a Docker host the installation runs, over SSH or locally). `SANDBOX_DRIVER` and a
-  project's `driver` field are optional and select only `ssh-docker`: any other value, `daytona`
-  included, is a configuration error (`SANDBOX_DRIVER` at boot, a project's `driver` at boot and
+  its SDK (if any) imported there alone. Two implementations: `src/sshdocker.ts` (containers
+  on a Docker host the installation runs, over SSH or locally) and `src/hostdriver.ts` (no container: the node's
+  machine, above). `SANDBOX_DRIVER` selects only `ssh-docker`, a project's `driver` field also `host`; both are
+  optional, and any other value, `daytona` included, is a configuration error (`SANDBOX_DRIVER` at boot, a project's `driver` at boot and
   at `/aven reload`) — see `docs/sandbox-drivers.md`. `src/idlestop.ts` — the
   **idle stop** for a provider without one (ssh-docker): the activity record the driver
   writes, the rule (holds, wakeups, lingering work), the once-a-minute sweep started with

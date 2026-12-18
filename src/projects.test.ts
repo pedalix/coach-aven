@@ -330,10 +330,47 @@ test('driver — "daytona", a typo or any other value fails the load naming the 
       writeFileSync(cfg, JSON.stringify({ projects: [BASE.projects[0], { slug: 'acme-shop', repos: ['Org/shop'], driver }] }));
       assert.throws(
         () => loadProjects(cfg),
-        { message: `${cfg}: project "acme-shop" driver ${JSON.stringify(driver)}: the Daytona driver was removed after v0.42.0; ssh-docker is the only sandbox driver` },
+        { message: `${cfg}: project "acme-shop" driver ${JSON.stringify(driver)}: the Daytona driver was removed after v0.42.0; the drivers are ssh-docker and host` },
         JSON.stringify(driver),
       );
     }
+  });
+});
+
+// ── the host driver (OpenSpec host-driver) ──────────────────────────────────────────────────────────────────────
+
+test('host — a project with "driver": "host" loads without repos, its hostDir kept; the field reads as []', () => {
+  withConfigDir((_dir, cfg) => {
+    writeFileSync(cfg, JSON.stringify({ projects: [BASE.projects[0], { slug: 'desk', driver: 'host', hostDir: '~/code', sources: undefined }, { slug: 'desk2', driver: 'host', repos: [] }] }));
+    const ps = loadProjects(cfg).projects;
+    assert.deepEqual(ps.slice(1).map((p) => [p.slug, p.repos, p.hostDir]), [['desk', [], '~/code'], ['desk2', [], undefined]]);
+  });
+});
+
+test('host — what reaches the project from outside the node, or what the driver never does, fails the load naming each field', () => {
+  withConfigDir((_dir, cfg) => {
+    const cases: [Record<string, unknown>, RegExp][] = [
+      [{ repos: ['Org/x'] }, /"repos"/],
+      [{ organisation: 'bluefin' }, /"organisation"/],
+      [{ messaging: { accept: ['*'] } }, /"messaging\.accept"/],
+      [{ youtrackProjects: ['DESK'] }, /"youtrackProjects"/],
+      [{ mcp: [{ name: 'm', url: 'https://m.example/mcp' }] }, /"mcp"/],
+      [{ sandbox: { dind: false } }, /"sandbox"/],
+      [{ cliVersion: '2.1.332' }, /"cliVersion"/],
+      [{ gitFlow: 'direct' }, /"gitFlow"/],
+      [{ hostDir: '../etc' }, /"hostDir"/],
+      [{ hostDir: '~/my code' }, /"hostDir"/],
+    ];
+    for (const [extra, re] of cases) {
+      writeFileSync(cfg, JSON.stringify({ projects: [{ slug: 'desk', driver: 'host', ...extra }] }));
+      assert.throws(() => loadProjects(cfg), (e: Error) => e.message.includes('project "desk" runs on the host driver and may not have') && re.test(e.message), JSON.stringify(extra));
+    }
+    // A sandbox project with a hostDir: the field would change nothing.
+    writeFileSync(cfg, JSON.stringify({ projects: [{ slug: 'shop', repos: ['Org/shop'], hostDir: '~' }] }));
+    assert.throws(() => loadProjects(cfg), /project "shop" may not have "hostDir"/);
+    // A sandbox project still needs a repo.
+    writeFileSync(cfg, JSON.stringify({ projects: [{ slug: 'shop', repos: [] }] }));
+    assert.throws(() => loadProjects(cfg), /at least one repo/);
   });
 });
 

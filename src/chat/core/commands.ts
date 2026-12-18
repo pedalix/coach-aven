@@ -26,6 +26,7 @@ import { parseEffort, type ReviewEffort } from '../../prompts.js';
 import { createDriver } from '../../driver.js';
 import { projectCwd } from '../../project.js';
 import { memoryFilePath } from '../../memory.js';
+import { HOST_MEMORY, isHostProject } from '../../hostproject.js';
 import { snapshotLog, memoryRepoDir, readSnapshotFile } from '../../memjournal.js';
 import { lastPassText } from '../../housekeeping.js';
 import { countOpenPRs, getPrMeta, ciStatusForSha, listReviews } from '../../github.js';
@@ -118,6 +119,8 @@ export async function readMemory(
       throw new Error(`Couldn't wake the *${project.slug}* sandbox just now — try again in a moment.`);
     }
   }
+  // Never a host project's (the memory command refuses it first): its memory is the machine user's own.
+  if (isHostProject(project)) throw new Error(HOST_MEMORY);
   let r;
   try {
     r = await sandbox.exec(`cat ${filePath} 2>/dev/null || true`);
@@ -663,6 +666,12 @@ export function createCommands(deps: CommandDeps) {
       const { project, error } = await channels.pickProject(d, cmd.conv, '', tenant);
       if (error || !project) {
         await say(info(error ?? 'No project bound to this channel.'));
+        return;
+      }
+      // A host project's memory is the machine user's own Claude Code memory (OpenSpec host-driver): it stays there,
+      // never journaled by the bot nor shown in the chat to whoever may run commands.
+      if (isHostProject(project)) {
+        await say(info(HOST_MEMORY));
         return;
       }
       const args = cmdText.split(/\s+/);

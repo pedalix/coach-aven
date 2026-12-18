@@ -23,6 +23,7 @@ import { readMemory } from './commands.js';
 import { autofixPrompt } from '../../prompts.js';
 import { projectCwd } from '../../project.js';
 import { memoryFilePath } from '../../memory.js';
+import { HOST_REFUSAL, isHostProject } from '../../hostproject.js';
 import { memoryRepoDir, readSnapshotFile } from '../../memjournal.js';
 import { captureError } from '../../sentry.js';
 import { trackersOf } from '../../trackers/index.js';
@@ -394,7 +395,7 @@ export function createInteractions(deps: InteractionDeps): Interactions {
       if (!v) return;
       const project = resolveBySlug(reg.current, v.s);
       const fp = project && memoryFilePath(projectCwd(cfg, project.slug, project.repos), v.f);
-      if (!project || !fp) return;
+      if (!project || !fp || isHostProject(project)) return; // a host project's memory stays on its machine
       try {
         let text = await readSnapshotFile(memoryRepoDir(project.slug), v.f).catch(() => null);
         if (text == null) text = await readMemory(cfg, project, fp, false); // not journaled → live (no wake)
@@ -422,6 +423,10 @@ export function createInteractions(deps: InteractionDeps): Interactions {
       const entry = engine.questions.get(v.qid);
       if (!entry || entry.done) {
         if (!engine.questions.isCompleted(v.qid)) await markStale(a, d);
+        return;
+      }
+      if (entry.mayAnswer && !entry.mayAnswer(a.actor.user)) {
+        await d.reply(a, { kind: 'text', text: `🔒 ${HOST_REFUSAL}` }, { replace: false }).catch(() => {});
         return;
       }
       const q = entry.questions[v.qi];
@@ -453,6 +458,10 @@ export function createInteractions(deps: InteractionDeps): Interactions {
       const entry = engine.questions.get(v.qid);
       if (!entry || entry.done) {
         if (!engine.questions.isCompleted(v.qid)) await markStale(a, d);
+        return;
+      }
+      if (entry.mayAnswer && !entry.mayAnswer(a.actor.user)) {
+        await d.reply(a, { kind: 'text', text: `🔒 ${HOST_REFUSAL}` }, { replace: false }).catch(() => {});
         return;
       }
       if (!engine.questions.answeredAll(entry)) return;

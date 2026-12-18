@@ -23,7 +23,7 @@ const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 // A sandbox as the mirror sees it: memory files, and one repository's CLAUDE.md.
 function sandbox(slug: string, files: Record<string, string>, box: { claudeMd?: string } = {}) {
   const exec: MirrorExec = async (command) => {
-    if (command.includes('base64 -w0')) {
+    if (command.includes('base64 <')) {
       const names = [.../'([^']+)'/g[Symbol.matchAll](/for f in (.*?); do/.exec(command)![1])].map((m) => m[1]);
       return { exitCode: 0, result: names.filter((n) => n in files).map((n) => `${n} ${Buffer.from(files[n]).toString('base64')}\n`).join('') };
     }
