@@ -1,0 +1,4 @@
+{
+  "key": { "remoteJid": "15550001111@s.whatsapp.net", "fromMe": false, "id": "3EB0E5" },
+  "message": { "ephemeralMessage": { "message": { "documentWithCaptionMessage": { "message": { "documentMessage": { "fileName": "homework.pdf", "mimetype": "application/pdf", "caption": "page 2" } } } } } }
+}

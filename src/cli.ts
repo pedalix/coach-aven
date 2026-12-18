@@ -53,7 +53,7 @@ program
 
 program
   .command('whatsapp')
-  .description('Run the WhatsApp surface (Cloud API webhook behind your reverse proxy): a 1:1 chat with the business number, project by picker or slug')
+  .description('Run the WhatsApp surface (a linked WhatsApp account): a bound 1:1 chat or group → its project')
   .action(() => runDriver('whatsapp'));
 
 program

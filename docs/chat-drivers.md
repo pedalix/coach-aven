@@ -14,9 +14,9 @@ src/chat/capabilities.test.ts` rewrites it in place).
 | Capability | Slack | Teams | Web | WhatsApp | Node (people of other nodes) | Shadow (agent-to-agent journal) |
 |---|---|---|---|---|---|---|
 | Acknowledgements on the person's message (👀 / ✅ / ❌) | yes | yes | yes | yes | yes | no |
-| Private replies (`native`: in place, only they see it; `fallback`: a direct message with a pointer in the thread) | `native` | `fallback` | `native` | `native` — every chat is 1:1 with the person | `native` | `fallback` |
+| Private replies (`native`: in place, only they see it; `fallback`: a direct message with a pointer in the thread) | `native` | `fallback` | `native` | `native` — in the chat asked in: a 1:1 chat is the person's own, a group sees it | `native` | `fallback` |
 | Replies in a bot thread reach it only with a mention | no | no — the default (the team consented to RSC); an installation without that consent sets it to yes | no | no | no | no |
-| Outbound files (the agent's outbox is posted into the thread) | yes | no | yes | no | no | no |
+| Outbound files (the agent's outbox is posted into the thread) | yes | no | yes | yes | no | no |
 <!-- capabilities:end -->
 
 What each surface does with the shared behaviours, for people: [Microsoft Teams](teams.md#what-differs-for-people-the-parity-matrix),

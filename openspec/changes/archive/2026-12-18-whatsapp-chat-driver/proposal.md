@@ -2,41 +2,41 @@
 
 ## Why
 
-Some people would rather reach a project's agent from the chat on their phone than open Slack, Teams or the web chat.
-WhatsApp is that chat for many of them. The Cloud API is Meta's official way for a business number to send and
-receive messages. It fits CoachAven's driver seam the way Teams does: Meta POSTs to a webhook, the bot answers
-through an HTTP API.
+People should be able to reach a project's agent from WhatsApp, the chat already on their phone. The motivating use: a
+parent gives each child a 1:1 chat with an agent of their own (its own prompt and limits), and shared groups where
+the family works on something together. Each chat should be configured, not chosen per message.
 
 ## What changes
 
-- **A fourth chat driver, `whatsapp`** (`src/chat/whatsapp/`), selectable as a run mode (`orch whatsapp`) and beside
-  another surface (`CHAT_SURFACES=whatsapp`). One business number per surface; every person is a 1:1 chat with it.
-- **Only allowed numbers.** `WHATSAPP_ALLOWED` names the numbers whose messages reach the core; nobody else's is read.
-  `WHATSAPP_OPERATORS` names the operators among them.
-- **A project per message**, as in a Slack DM: the slug first, or a picker (buttons, or a list past three projects).
-- **No edits on WhatsApp**, so a turn's working message is sent once and late (after `WHATSAPP_STATUS_DELAY_MS`), and
-  every answer is a new message. Controls are reply buttons (up to three) or one list (up to ten rows), carrying the
-  same control families the core already handles.
-- **Dialogs become messages** (a trail, a ticket); the 👎 reason form is not offered.
-- **Files in**: photos, documents and stickers. Files out: not yet.
-- **Docs**: `docs/whatsapp.md`, the configuration table, the capabilities table; the WhatsApp Home's own
-  cheat-sheet, tested against the Slack Home's verbs.
-- **The rules**: `whatsapp:<number>` names a person of the WhatsApp chat, so `whatsapp` joins the words an
-  organisation cannot be named (organisation spec).
+- **A fourth chat driver, `whatsapp`** (`src/chat/whatsapp/`): `orch whatsapp`, or `CHAT_SURFACES=whatsapp` beside
+  another surface. It links a WhatsApp account of its own (`WHATSAPP_NUMBER`) as a linked device through Baileys, an
+  unofficial WhatsApp Web client; to people it is an ordinary contact.
+- **A project binds its chats**: `"whatsapp": ["<number>", "<group id>@g.us"]`. A number is that person's 1:1 chat, a
+  group id a group; one project per chat. No new kind of project: a project bound to one person's chat is theirs.
+- **Who is read** follows from the same lists: the numbers they name, and `WHATSAPP_OPERATORS`. Nobody else's message
+  is read or answered.
+- **Groups**: one conversation per group; a mention or a reply to the bot starts or continues it. A known person who
+  calls the bot in an unbound chat is told its id.
+- **Text only**: a working message edited in place, the answer as a new message; `/steps`, `/cancel`, `/new`,
+  `/session` instead of buttons; an agent's question answered by number.
+- **Files** both ways: photos and documents in; the agent's outbox out.
+- **Docs**: `docs/whatsapp.md`, the configuration tables, the capabilities table, the WhatsApp Home's own
+  cheat-sheet. `whatsapp` joins the rules' first words (`whatsapp:<number>`), so no organisation may be named so.
 
 ## What does not change
 
-Slack, Teams and the web chat; the core (`src/chat/core/`), which the driver reaches through `ChatDriver` only. An
-installation without WHATSAPP_* settings runs as before.
+Slack, Teams, the web chat and the core (`src/chat/core/`), reached through `ChatDriver` only. An installation without
+`WHATSAPP_*` runs as before.
 
 ## Not built
 
-- **Templates**, and so anything the bot starts outside WhatsApp's 24-hour window: routines, the autofix watcher and
-  ticket investigations are not offered on this surface (the Home says why).
-- **Groups** (the Groups API caps a group at 8 participants and needs an Official Business Account).
-- **Outbound files**, voice notes and videos.
-- **An unofficial client** (a WhatsApp Web library, QR login): it would serve groups and need no public endpoint, but
-  it breaks WhatsApp's terms and a number running it can be banned.
+- **WhatsApp's official Cloud API.** It shows the bot as a business account, offers groups only to Official Business
+  Accounts (8 people), lets the bot write first only within 24 hours of a person's message, and its terms bar
+  general-purpose AI assistants since 2026-01-15. The linked device has none of these limits; its risk is a ban of
+  the bot's number, which a number of its own contains.
+- **Hard limits for a project's agent** (fewer tools for a child's project): the prompt sets the behaviour; tool
+  limits are a separate change.
+- Voice notes, videos, polls as buttons, ratings.
 
-Block: chat drivers (`docs/architecture.md`, the surfaces people talk through). The model's words: a *who* on this
-surface is `whatsapp:<number>`; no guard, invariant or story of `openspec/model/` changes.
+Block: chat drivers (`docs/architecture.md`). The model's words: a *who* on this surface is `whatsapp:<number>`; no
+guard, invariant or story of `openspec/model/` changes.

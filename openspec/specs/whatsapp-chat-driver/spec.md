@@ -2,126 +2,110 @@
 
 ## Purpose
 
-Lets people reach a project's coding agent from a 1:1 WhatsApp chat with the installation's business number, over the Cloud API, with only the numbers the installation allows.
+Lets people reach a project's agent from WhatsApp: each chat — a person's 1:1 chat with the bot or a group — bound to one project, through a WhatsApp account the installation links as a device.
 
 ## Requirements
 
-### Requirement: The WhatsApp surface runs on its settings
+### Requirement: The surface links its own account
 
-An installation SHALL run the WhatsApp surface as `orch whatsapp` or with `whatsapp` in `CHAT_SURFACES`, given
-`WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` and a non-empty
-`WHATSAPP_ALLOWED`. A partial set SHALL stop the boot, naming what is missing.
+With `WHATSAPP_NUMBER` set, the WhatsApp surface SHALL link that account as a linked device, keeping its session in
+the data directory; an unlinked account SHALL get a pairing code in the journal and the operator alert. Any other
+`WHATSAPP_*` without `WHATSAPP_NUMBER` SHALL stop the boot.
 
-#### Scenario: A token without the rest
+#### Scenario: The first start
 
-- **WHEN** only `WHATSAPP_TOKEN` is set
-- **THEN** the boot stops, naming `WHATSAPP_PHONE_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` and `WHATSAPP_ALLOWED`
+- **WHEN** the surface starts with no session
+- **THEN** the journal shows a pairing code for the number, and the other surfaces run meanwhile
 
-#### Scenario: An operator who may not write
+#### Scenario: Removed from the phone
 
-- **WHEN** `WHATSAPP_OPERATORS` names a number `WHATSAPP_ALLOWED` does not
-- **THEN** the boot stops, naming that number
+- **WHEN** the bot is removed from the phone's linked devices
+- **THEN** the surface stops, clears its session and alerts the operators; the next start shows a new pairing code
 
-### Requirement: Only signed webhooks are read
+### Requirement: A project binds its chats
 
-The surface SHALL answer Meta's subscription handshake only for its verify token, and SHALL read a webhook POST only
-when its `X-Hub-Signature-256` is the HMAC-SHA256 of the raw body under the app secret; any other POST SHALL get 401
-and reach nothing.
+A project's `whatsapp` list SHALL bind chats to it: a number is that person's 1:1 chat with the bot, a group id that
+group. The registry SHALL refuse a malformed entry and a chat bound to two projects.
 
-#### Scenario: A forged batch
+#### Scenario: Two children, one group
 
-- **WHEN** a POST arrives at `/api/whatsapp` with no signature, or one under another secret
-- **THEN** it gets 401 and no message of it reaches the core
+- **WHEN** `tutor-mira` lists Mira's number, `tutor-owen` Owen's, and `art` the family group
+- **THEN** Mira's chat reaches `tutor-mira` with its prompt, Owen's `tutor-owen`, and the group `art`
 
-#### Scenario: The handshake
+#### Scenario: One chat, two projects
 
-- **WHEN** Meta sends `hub.mode=subscribe` with the configured verify token and a challenge
-- **THEN** the surface answers 200 with the challenge; with another token, 403
+- **WHEN** two projects list the same number
+- **THEN** the registry does not load, naming the number and both projects
 
-### Requirement: Only allowed numbers reach the core
+### Requirement: Only the people the lists name are read
 
-A message, command or tap from a number not in `WHATSAPP_ALLOWED` SHALL reach no gate, picker or handler and SHALL get
-no reply; the journal SHALL say so once per number and run.
+The surface SHALL read only the numbers the projects' `whatsapp` lists name and `WHATSAPP_OPERATORS`. Anyone else's
+message SHALL reach nothing and get no answer; the journal SHALL name the number once per run.
 
 #### Scenario: A stranger writes
 
-- **WHEN** a number not in `WHATSAPP_ALLOWED` writes "hello" twice
-- **THEN** no turn starts, nothing is sent to it, and one journal line names the number
+- **WHEN** a number no list names writes to the bot twice
+- **THEN** no turn starts, nothing is sent back, and one journal line names the number
 
-### Requirement: A message acts once
+### Requirement: A group is one conversation, called by mention or reply
 
-Each inbound message SHALL act at most once, however often Meta delivers the batch that holds it.
+In a bound group, a known person's mention of the bot SHALL start or continue the group's one conversation, and a
+reply to the bot's message SHALL continue it; other messages SHALL NOT be read.
 
-#### Scenario: A redelivered batch
+#### Scenario: Drawing together
 
-- **WHEN** Meta delivers the same message id twice
-- **THEN** one turn starts
+- **WHEN** Mira mentions the bot with "let's draw a castle", then Owen replies to its answer "make the towers taller"
+- **THEN** both reach the same conversation of `art`, in order
 
-### Requirement: Every chat is a direct conversation
+#### Scenario: Talk among themselves
 
-A message from an allowed number SHALL be a direct conversation of that number, choosing its project as a direct
-message does on Slack: the only project, the slug first, or a picker.
+- **WHEN** the family writes in the group without mentioning or replying to the bot
+- **THEN** nothing reaches the agent
 
-#### Scenario: Two projects, no slug
+### Requirement: An unbound chat tells its id
 
-- **WHEN** an installation with `shop` and `blog` gets "why is the login slow?"
-- **THEN** the person gets a picker of `shop` and `blog`, and the question runs once one is picked
+A known person who writes in an unbound 1:1 chat, or mentions the bot in an unbound group, SHALL get one line saying
+the chat is not connected, with its id to bind.
 
-#### Scenario: The slug first
+#### Scenario: A new group
 
-- **WHEN** the message is "shop why is the login slow?"
-- **THEN** a turn of `shop` starts on "why is the login slow?"
+- **WHEN** the operator adds the bot to a new group and mentions it
+- **THEN** the bot answers that the group is not connected, with the group's id
 
-### Requirement: The working message is late and answers are new messages
+### Requirement: Words and numbers stand for buttons
 
-A turn's status SHALL NOT be sent at first. A turn still working after `WHATSAPP_STATUS_DELAY_MS` SHALL send one
-working message with Show steps and Cancel. An answer, a cancel notice or a decided card SHALL be a new message;
-status ticks SHALL send nothing.
+`/cancel`, `/steps`, `/new` and `/session` SHALL do what Cancel, Show steps, Restart session and Session do on Slack,
+as the person who wrote them. While an agent's question is open, a reply of option numbers SHALL answer it.
 
-#### Scenario: A quick turn
+#### Scenario: A pick by number
 
-- **WHEN** a turn answers in five seconds
-- **THEN** the chat shows 👀 on the person's message, the answer, then ✅ — no working message
+- **WHEN** the agent asks which shape to draw with options 1–3, and Mira replies "2"
+- **THEN** the question is answered with option 2
 
-#### Scenario: A long turn
+#### Scenario: Stop
 
-- **WHEN** a turn is still working after twenty seconds and its status ticks ten more times
-- **THEN** one working message is sent, with 🧭 Show steps and ✖ Cancel, and the answer follows as a new message
+- **WHEN** a turn is running and Mira writes `/cancel`
+- **THEN** the turn is canceled, as by the Cancel button
 
-### Requirement: Controls are buttons or one list
+### Requirement: The working message is edited, the answer is new
 
-A message's controls SHALL be reply buttons while they are three at most, else one list of at most ten rows; each
-SHALL carry the core's control family and value, and a tap SHALL run that family's handler.
+A turn's working message SHALL be edited in place, at most once per `WHATSAPP_STATUS_MIN_MS`, the newest view last.
+The answer SHALL be a new message, and the working message SHALL then say the answer follows.
 
-#### Scenario: Four projects to pick from
+#### Scenario: A turn with many steps
 
-- **WHEN** the picker offers four projects
-- **THEN** they come as a list, and tapping `shop` runs the picker's handler with `shop`
+- **WHEN** a turn's status changes ten times in two seconds, then it answers
+- **THEN** the working message is edited at most twice, and the answer arrives as a new message
 
-#### Scenario: A multi-choice question
+### Requirement: Files go both ways
 
-- **WHEN** the agent asks a question with twelve options, several to pick
-- **THEN** the list starts with Submit, and each pick sends the question again with its picks marked ✅
+A photo, document or sticker SHALL reach the turn as an attachment, its caption as the text; a voice note or video
+SHALL be named in the prompt. The agent's outbox SHALL be sent into the chat, images as photos.
 
-### Requirement: Dialogs become messages
+#### Scenario: Homework in a photo
 
-Show steps and Full ticket SHALL send their content as a message. The 👎 reason form SHALL NOT be offered: the verdict
-SHALL be recorded and the tap acknowledged with a reaction.
-
-#### Scenario: A thumbs-down
-
-- **WHEN** a person taps 👎 Missed under an answer
-- **THEN** the verdict is recorded, the tap gets 🙏, and no form is sent
-
-### Requirement: Files come in, not out
-
-A photo, document or sticker SHALL reach the turn as an attachment with its caption as the text. A voice note or
-video SHALL be named in the prompt and not fetched. The surface SHALL declare no outbound files.
-
-#### Scenario: A screenshot with a caption
-
-- **WHEN** a person sends a photo captioned "this error"
-- **THEN** the turn runs on "this error" with the photo attached
+- **WHEN** Mira sends a photo of an exercise captioned "is this right?"
+- **THEN** the turn runs on "is this right?" with the photo attached
 
 ### Requirement: The Home teaches WhatsApp's own verbs
 

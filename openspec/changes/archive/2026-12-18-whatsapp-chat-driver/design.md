@@ -1,72 +1,55 @@
 # Design — WhatsApp chat driver
 
-## D1. Cloud API over `fetch`, no SDK
+## D1. A linked device through Baileys, imported in one file
 
-Three calls: `POST /<phone id>/messages` (text, interactive, reaction) and `GET /<media id>` (the download address of
-an inbound file, minutes-lived, fetched with the same bearer). A seam (`WhatsAppApi`, `api.ts`) holds them; the tests
-bind it to a recorder. 429 and 5xx are retried three times; any other error carries Meta's code and message, with a
-hint for `131047` (the 24-hour window closed). The Graph version is a setting (`WHATSAPP_GRAPH_VERSION`, default
-`v26.0`, released 2026-07-29).
+`client.ts` alone imports `baileys` (pinned, exact version; `src/chat/imports.test.ts` enforces the one file). It
+follows the library's production checklist (https://baileys.wiki/production): the session in SQLite through Node's
+own `node:sqlite` (`useSqliteAuthState`; no native module added to the image), `getMessage` from the messages sent in
+this run, group metadata cached for five minutes. The first start asks for a pairing code by the bot's number and
+writes it to the journal and the operator alert. Reconnect by status code: 515 at once; 408, 428, 500, 503 with
+backoff; 401 stops and clears the session (the next start links anew); 403, 411, 440 stop, alerting. The surface
+starts without waiting for the link, so the other surfaces are never held up by a phone.
 
-## D2. The webhook: signed, answered at once, deduped
+## D2. Chats bind to projects; the lists are the access
 
-`app.ts` listens on loopback (`WHATSAPP_PORT`, 3979); the host's reverse proxy is the public face, as for Teams. GET
-answers the subscription handshake when the verify token matches. A POST is taken only with a valid
-`X-Hub-Signature-256` over the raw body (constant-time compare); anything else gets 401 and is not parsed. The 200
-goes before the batch is handled, so Meta does not redeliver a slow one; a redelivery is stopped by a claim on each
-message id (24 hours), because the core claims nothing for a direct message.
+A project's `whatsapp` entries are numbers (a 1:1 chat) or group ids. The registry's load refuses a malformed entry
+and a chat bound twice. The people the surface reads are the numbers those lists name and `WHATSAPP_OPERATORS`
+(`knownNumbers`). `route` (pure) decides per message: a bound 1:1 chat from its number goes to the core as a direct
+message; a bound group's mention or reply to the bot from a known person goes as a mention or a thread reply; a known
+person calling the bot in an unbound chat gets its id; everything else is dropped, a stranger named once per run.
 
-## D3. Who reaches the core: `WHATSAPP_ALLOWED`
+Rejected: an allow-list beside the bindings (`WHATSAPP_ALLOWED`) — a number written twice; a "private project" kind —
+new logic in the core for what a binding already says.
 
-A business number is public. The home tenant's default access is open (`gates.ts`), so the surface itself filters:
-a message, command or tap from a number not in `WHATSAPP_ALLOWED` stops in `dispatch`, logged once per number and
-run, never answered. `openDirect` opens only an allowed number's chat. `WHATSAPP_OPERATORS` must be a subset (the
-config load refuses otherwise). The tenant is the phone number id, so the core's gates see one home, as the web's
-`WEB_ORG` does.
+## D3. Ids: phone-number form, whatever WhatsApp delivers
 
-## D4. Conversations: the number, one per project
+WhatsApp delivers some chats and senders under a hidden id (`…@lid`); Baileys 7 gives the phone-number form beside it
+(`remoteJidAlt`, `participantAlt`). The surface's conversation id for a person is `<number>@s.whatsapp.net`, so a
+binding by number holds whichever form came. A reaction in a group names the sender as delivered.
 
-The conversation id is the person's number, `direct: true` on every message; the core's DM path does the rest
-(`pickProject`, the picker, `dm:<conv>:<slug>` keys under the `whatsapp:` surface prefix). No binding field in
-`projects.config.json`; the channel directory of this surface has no name wildcard and no per-project channel, so
-deliveries that need a project's channel do not land here.
+## D4. Conversations
 
-## D5. No edits: a late working message, answers as new messages
+A 1:1 chat is the core's direct conversation (`dm:<chat>:<slug>` under the `whatsapp:` surface prefix); the channel
+directory maps the chat to its project (`projectOf`) and has no name wildcard. A group is one conversation: every
+message from it carries the group id as its thread, so a mention opens `thread:<group>` and a reply continues it
+through the core's thread path. A delivery with only a project (a routine, a review) goes to its first bound chat.
 
-`post(status)` returns a pending reference and sends nothing — 👀 on the person's message says the turn started.
-The first status update after `statusDelayMs` (20 s) sends the working message once, with 🧭 Show steps and ✖
-Cancel; later ticks are dropped. Any other update sends the new view as a new message, except the views that only
-refresh (a status tick, a routine headline, the background epitaph, an answered question). A quick turn shows 👀,
-then the answer, then ✅.
+## D5. Text only
 
-## D6. Controls: `<family>|<value>` in the reply id
+The driver remembers per chat what a button would carry: the running turn (from the status), the last answer's
+conversation (`followUp`), the open question. `localCommand` reads `/cancel`, `/stop`, `/steps`, `/new`, `/session`,
+and numbers while a question is open; `dispatch` turns them into the core's control families (`cancel_turn`,
+`show_trail`, `session_restart`, `session_panel`, `answer_q`, `submit_q`), with the person as the actor, so the core's
+gates decide as for a click. Dialogs are messages; the 👎 form and ratings are not offered.
 
-A reply button's id holds 256 characters, a list row's 200; the control id is `<family>|<value>`, and a control whose
-id passes 200 is left off rather than refused by the API. Three controls or fewer are buttons (title ≤ 20); more are
-one list (≤ 10 rows, title ≤ 24, description ≤ 72) behind a menu button. A multi-choice question puts *Submit* first,
-so the ten-row cut never takes it. Ids are not signed (as Teams' card controls are): a tap carries the id of a
-control the bot sent in that chat (the client offers no way to send another), and only allowed numbers reach the core at all. The core's handlers
-validate every value as they do on other surfaces.
+## D6. Edits
 
-## D7. No dialogs
+A working message is edited in place, at most once per `WHATSAPP_STATUS_MIN_MS` (3 s), the newest view landing last.
+An answer is a new message (an edit notifies nobody) and the working message becomes a receipt. An edit WhatsApp
+refuses (its edit window passed) drops a status tick and sends any other view anew.
 
-`canDialog` is true on every tap and `openDialog` sends the dialog as a message: the trail, a ticket (held while it
-loads, sent by `updateDialog`). The feedback form returns undefined: the 👎 is recorded, and the tap gets 🙏
-(`refreshRating`), the only visible sign since the count cannot be redrawn.
+## D7. Files
 
-## D8. Marks
-
-One reaction per message from the bot. `mark(add)` sends the emoji; `mark(remove)` sends an empty one only when that
-mark is still the one shown, so `remove working` after `add done` does not take the ✅ away.
-
-## D9. Text
-
-Agent markdown → WhatsApp marks (`*bold*`, `_italic_`, `~strike~`, code as written, headings in bold, `[l](u)` →
-`l (u)`); the core's mrkdwn through the Teams shortcode table, `/aven verb` hints as `/verb`. A text holds 4096
-characters, an interactive body 1024: long text goes out in parts, the controls on the last.
-
-## Rejected
-
-- **An unofficial WhatsApp Web client** (QR login): groups and no public endpoint, but against WhatsApp's terms, a
-  ban risk for the number, and a protocol that changes without notice.
-- **Templates for the 24-hour window**: each must be approved by Meta and is billed; nothing asked for them yet.
+Inbound photos, documents and stickers are decrypted by the library and written under the data directory
+(`whatsapp/files/<message>/`), registered with `allowLocalFiles`, and attached as `file:` references, as the web chat's
+uploads are. Outbound: the agent's outbox, images as photos and the rest as documents.

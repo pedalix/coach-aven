@@ -313,8 +313,8 @@ export interface Config {
   // The web chat surface (OpenSpec web-chat-driver): only for `orch web` / `CHAT_SURFACES=web`; undefined when
   // no WEB_* setting is set. Login is OIDC against the installation's issuer, or none on a loopback listener.
   web?: WebConfig;
-  // The WhatsApp surface (OpenSpec whatsapp-chat-driver): only for `CHAT_SURFACES=whatsapp`; undefined when no
-  // WHATSAPP_* credential is set. The Cloud API's ids and secrets, and the numbers that may write to the bot.
+  // The WhatsApp surface (OpenSpec whatsapp-chat-driver): only for `CHAT_SURFACES=whatsapp` / `orch whatsapp`; undefined
+  // when no WHATSAPP_* setting is set. The chats it serves are bound in the project registry (`whatsapp`).
   whatsapp?: WhatsAppConfig;
   // CHAT_SURFACES: the chat drivers this installation runs beside its run mode's (OpenSpec
   // multi-driver-installation); validated against the drivers this build has. Empty = the run mode only.
@@ -387,17 +387,11 @@ export interface TeamsConfig {
 }
 
 export interface WhatsAppConfig {
-  token: string; // WHATSAPP_TOKEN — a system user's access token with whatsapp_business_messaging
-  phoneId: string; // WHATSAPP_PHONE_ID — the business number's id (not the number): where messages are sent from
-  appSecret: string; // WHATSAPP_APP_SECRET — the Meta app's secret: every webhook POST is signed with it
-  verifyToken: string; // WHATSAPP_VERIFY_TOKEN — the string Meta echoes once when the webhook is subscribed
-  // WHATSAPP_ALLOWED — the numbers (digits, as WhatsApp ids them: country code first, no `+`) that may write to the
-  // bot. Anyone can write to a public number, so nobody else's message reaches the core. Required, never empty.
-  allowed: string[];
-  operators: string[]; // WHATSAPP_OPERATORS — numbers allowed the operator verbs; each must be allowed too
-  port: number; // WHATSAPP_PORT — the loopback listener (nginx is the public face); default 3979
-  graphVersion: string; // WHATSAPP_GRAPH_VERSION — the Graph API version of every call; default v26.0
-  statusDelayMs: number; // WHATSAPP_STATUS_DELAY_MS — a turn still working after this posts its working message; default 20000
+  // WHATSAPP_NUMBER — the bot's own number (digits, country code first): the linked account, and the surface's
+  // tenant. Its first link prints a pairing code to enter on that phone.
+  number: string;
+  operators: string[]; // WHATSAPP_OPERATORS — numbers allowed the operator verbs (and to write in any bound chat)
+  statusMinMs: number; // WHATSAPP_STATUS_MIN_MS — at most one edit of a working message per this many ms; default 3000
 }
 
 export interface WebConfig {
@@ -494,34 +488,20 @@ function numFrom(env: Record<string, string | undefined>, key: string, dflt: num
   return n;
 }
 
-// The WhatsApp block: any credential set → all four and WHATSAPP_ALLOWED must be (a half-configured surface fails the
-// boot, never answers 401 or lets a stranger in); none → no WhatsApp. Numbers are kept as digits only.
+// The WhatsApp block: WHATSAPP_NUMBER turns it on; without it, any other WHATSAPP_* stops the boot (a half-configured
+// surface is an error, never a silent no). Numbers are kept as digits only.
 const digits = (s: string): string => s.replace(/[^0-9]/g, '');
 export function whatsappConfigFrom(env: Record<string, string | undefined>): WhatsAppConfig | undefined {
-  const keys = ['WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID', 'WHATSAPP_APP_SECRET', 'WHATSAPP_VERIFY_TOKEN'] as const;
-  if (!keys.some((k) => env[k])) return undefined;
-  const list = (k: string) => (env[k] || '').split(',').map(digits).filter(Boolean);
-  const allowed = list('WHATSAPP_ALLOWED');
-  const missing = [...keys.filter((k) => !env[k]), ...(allowed.length ? [] : ['WHATSAPP_ALLOWED'])];
-  if (missing.length) throw new Error(`Partial WhatsApp config: missing ${missing.join(', ')} (set the four WHATSAPP_* credentials and WHATSAPP_ALLOWED, or none).`);
-  const operators = list('WHATSAPP_OPERATORS');
-  const stray = operators.filter((o) => !allowed.includes(o));
-  if (stray.length) throw new Error(`WHATSAPP_OPERATORS names numbers WHATSAPP_ALLOWED does not: ${stray.join(', ')}`);
-  const n = (k: string, d: number) => {
-    const v = Number(env[k] ?? d);
-    if (!Number.isFinite(v) || v < 0) throw new Error(`${k} must be a non-negative number`);
-    return v;
-  };
+  const set = Object.keys(env).filter((k) => k.startsWith('WHATSAPP_') && env[k]);
+  if (!set.length) return undefined;
+  const number = digits(env.WHATSAPP_NUMBER ?? '');
+  if (!number) throw new Error(`Partial WhatsApp config: ${set.join(', ')} set without WHATSAPP_NUMBER (the bot's own number).`);
+  const minMs = Number(env.WHATSAPP_STATUS_MIN_MS ?? 3000);
+  if (!Number.isFinite(minMs) || minMs < 0) throw new Error('WHATSAPP_STATUS_MIN_MS must be a non-negative number');
   return {
-    token: env.WHATSAPP_TOKEN!,
-    phoneId: env.WHATSAPP_PHONE_ID!,
-    appSecret: env.WHATSAPP_APP_SECRET!,
-    verifyToken: env.WHATSAPP_VERIFY_TOKEN!,
-    allowed,
-    operators,
-    port: n('WHATSAPP_PORT', 3979),
-    graphVersion: env.WHATSAPP_GRAPH_VERSION || 'v26.0',
-    statusDelayMs: n('WHATSAPP_STATUS_DELAY_MS', 20_000),
+    number,
+    operators: (env.WHATSAPP_OPERATORS || '').split(',').map(digits).filter(Boolean),
+    statusMinMs: minMs,
   };
 }
 

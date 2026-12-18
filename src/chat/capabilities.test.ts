@@ -18,7 +18,7 @@ const COLUMNS: DriverColumn[] = [
   { name: 'Slack', caps: SLACK_CAPABILITIES },
   { name: 'Teams', caps: teamsCapabilities({}), notes: { threadRepliesNeedMention: 'the default (the team consented to RSC); an installation without that consent sets it to yes' } },
   { name: 'Web', caps: WEB_CAPABILITIES },
-  { name: 'WhatsApp', caps: WHATSAPP_CAPABILITIES, notes: { privateReplies: 'every chat is 1:1 with the person' } },
+  { name: 'WhatsApp', caps: WHATSAPP_CAPABILITIES, notes: { privateReplies: 'in the chat asked in: a 1:1 chat is the person\'s own, a group sees it' } },
   { name: 'Node (people of other nodes)', caps: NODE_CHAT_CAPABILITIES },
   { name: 'Shadow (agent-to-agent journal)', caps: SHADOW_CAPABILITIES },
 ];

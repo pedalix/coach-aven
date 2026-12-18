@@ -1,76 +1,70 @@
 # WhatsApp
 
-A chat driver over the WhatsApp Business Platform's **Cloud API** (OpenSpec `whatsapp-chat-driver`). People write to
-the installation's business number in a 1:1 chat. They get the same turn engine, the same sandboxes and the same
-`/verb` commands as on the other surfaces. It usually runs beside another surface (`CHAT_SURFACES=whatsapp`); `orch
-whatsapp` makes it the default one. This page covers what differs and how to set it up. It describes the mechanism
-only: your number, ids and tokens live in your ops repo (`infra/<slug>/`).
+A chat driver that links CoachAven to a WhatsApp account as one of its linked devices, the way WhatsApp Web is linked
+(OpenSpec `whatsapp-chat-driver`). It uses [Baileys](https://baileys.wiki), an unofficial WhatsApp Web client. To
+people the bot is an ordinary WhatsApp contact: they write to it in a 1:1 chat, or add it to a group. It runs beside
+another surface (`CHAT_SURFACES=whatsapp`), or alone (`orch whatsapp`). This page covers the mechanism; your numbers
+and group ids live in your ops repo (`infra/<slug>/`).
+
+> **Unofficial.** WhatsApp's terms do not allow unofficial clients, and a number running one can be banned. Give the
+> bot a number of its own (a second SIM or an eSIM), never a personal one, and let it write only to people who expect
+> it. A WhatsApp update can break the protocol until Baileys follows; the version is pinned in `package.json`.
 
 ## The model
 
-- **One business number per surface.** Its phone number id is the surface's tenant. Every person is a 1:1 chat with
-  it, and the conversation id is the person's number. Groups are not served. The Cloud API's Groups API caps a group
-  at 8 participants and needs an Official Business Account.
-- **Only allowed numbers.** A public number takes messages from anyone, so `WHATSAPP_ALLOWED` lists the numbers whose
-  messages reach the bot. Anyone else's message is not read: one journal line per number and run, and no reply.
-  Operators (`WHATSAPP_OPERATORS`) are allowed numbers with the operator verbs.
-- **A project per message.** As in a Slack DM: with one project there is nothing to choose. With several, the message
-  starts with the project's slug (`shop fix the login bug`), or the bot sends a list to pick from. Each project is its
-  own conversation (`whatsapp:dm:<number>:<slug>`), with its own session.
-- **Meta dials in.** Meta POSTs each batch to `https://<host>/api/whatsapp`. The surface listens on
-  `127.0.0.1:WHATSAPP_PORT` (default 3979), and your reverse proxy is the public face, as for Teams. Every POST must
-  carry `X-Hub-Signature-256`, the HMAC of its body under the app secret; anything else gets 401 and is not read. The
-  listener answers 200 at once and handles the batch afterwards. A batch Meta delivers again (same message ids) acts
-  once.
+- **One account per surface.** `WHATSAPP_NUMBER` is the bot's own number. It is linked once, by a pairing code. The
+  session lives in the data directory (`whatsapp/session.db`, SQLite through `node:sqlite`); treat that file as a
+  private key. Only one process may hold a session: a second one replaces the first (WhatsApp's code 440), and both
+  stop.
+- **A chat belongs to one project.** A project lists the chats it serves in `whatsapp`:
+
+  ```json
+  { "slug": "tutor-mira", "repos": ["acme/tutor-mira"], "whatsapp": ["15550001111"] }
+  { "slug": "art",        "repos": ["acme/art"],        "whatsapp": ["120363000000000001@g.us"] }
+  ```
+
+  A number is that person's 1:1 chat with the bot; a group id is that group. One project per chat (a chat listed
+  twice fails the load); a project may serve several chats, each its own conversation. Each project keeps its own
+  prompt (`projects.d/<slug>.md`), sandbox and memory, as on every surface. `/reload` applies a change.
+- **Only the people the lists name.** The numbers in the `whatsapp` lists, and `WHATSAPP_OPERATORS`, are the people
+  the surface reads. A message from anyone else is not read and not answered; the journal names the number once per
+  run. In a 1:1 chat, the person is the chat's own number; in a group, any known person may call the bot.
+- **Groups.** A group is one conversation. A mention of the bot starts or continues it, and so does a reply to one of
+  the bot's messages; other talk in the group is not read. A known person who mentions the bot in a group no project
+  serves gets one line with the group's id, to put in a project's `whatsapp` list. A 1:1 chat no project serves gets
+  the same line, with the number.
+- **This surface's projects.** The surface's tenant is the bot's number. With a `workspaces` block in the registry,
+  list this surface's projects under that number, as a Slack workspace's are listed under its team id: the other
+  surfaces then do not offer them, and this one offers only those.
 
 ## What differs for people
 
 | Behaviour | On WhatsApp |
 |---|---|
-| Starting a task | Write to the number; with several projects, the slug first or a pick from the list. |
-| "Working" | 👀 on the person's message at once. A turn still running after `WHATSAPP_STATUS_DELAY_MS` (20 s) sends one *⏳ working* message with *🧭 Show steps* and *✖ Cancel*. |
-| The answer | Always a new message: the Cloud API cannot edit a message the bot sent. Status ticks are not sent. |
-| Buttons | Up to three reply buttons under a message; more controls (a project list, a long question) become one list of up to ten rows. The control's family and value ride in the reply's id, the same families as Slack. |
-| Agent questions | The options are numbered in the text and tappable. A multi-choice question starts with *Submit*, and each pick is sent again with ✅ marks. |
-| Dialogs | None. *🧭 Show steps* and *🔍 Full ticket* arrive as messages. *👎 Missed* records the verdict without the reason form; the tap gets a 🙏. |
-| Rating counts | Not shown: the answer cannot be re-rendered. |
-| Private replies | Every chat is 1:1, so every reply is private. |
-| Files in | Photos, documents and stickers, with the caption as the task. Voice notes and videos are named in the prompt, not read. |
-| Files out | Not yet (`outboundFiles: no`). |
-| Commands | `/verb …` (`/status`, `/memory`, …); `/aven verb …` works too. Scheduling, routines and autofix are not offered: see below. |
-
-**The 24-hour window.** WhatsApp lets a business start a message only within 24 hours of the person's last message.
-Outside it, only an approved template goes through, and this driver sends none. So nothing the bot sends on its own
-clock is promised here: routines, the autofix watcher, ticket investigations. A send refused for this reason is
-journaled with Meta's code `131047`. An answer to a message is always inside the window.
+| Starting a task | Write in the 1:1 chat; in a group, mention the bot. |
+| "Working" | 👀 on the message, then a *⏳ working* message the bot edits as it goes (at most every `WHATSAPP_STATUS_MIN_MS`). |
+| The answer | A new message (an edit notifies nobody). The working message becomes *✅ Done — answer below*. ✅ on the person's message. |
+| Buttons | None: `/steps` (the trail so far), `/cancel` (stop), `/new` (start the conversation afresh), `/session` (its repos, tools and PR). |
+| Agent questions | Options are numbered; the person replies with the number, several with commas (`1,3`), one per question in order (`2 1`). |
+| Commands | `/verb …`, as on Teams; `/aven verb …` works too. |
+| Files in | Photos, documents and stickers, the caption as the task. Voice notes and videos are named in the prompt, not read. |
+| Files out | The agent's outbox is sent into the chat: images as photos, the rest as documents (`OUTBOUND_FILES=1`). |
+| Ratings | Not offered: there is nothing to press. |
+| Held messages, proposed changes | Shown; Send, Dismiss, Apply are pressed in the web chat or Slack. |
+| Private replies | In the chat asked in: a 1:1 chat is the person's own; in a group everyone sees the answer. |
 
 ## Running the WhatsApp surface
 
-1. **Meta side** (once, in the Meta business portfolio that owns the number):
-   - Create an app of type *Business* and add the WhatsApp product.
-   - Add the phone number, or use the test number while trying it out.
-   - Create a **system user** with `whatsapp_business_messaging` (and `whatsapp_business_management`) on the WhatsApp
-     Business Account, and generate a token that does not expire.
-   - Under *WhatsApp → Configuration*, set the callback URL to `https://<host>/api/whatsapp` with a verify token of
-     your own, then subscribe to the **`messages`** field.
-   - Note the app secret (*App settings → Basic*) and the number's *Phone number ID*.
-2. **Reverse proxy**: route `/api/whatsapp` to `127.0.0.1:3979` over TLS. The handshake is a GET to the same path.
+1. A number for the bot, with WhatsApp installed on a phone (a second SIM or an eSIM).
+2. **`.env`** ([Configuration](configuration.md#slack-teams-the-web-chat-and-whatsapp)): `WHATSAPP_NUMBER`,
+   optionally `WHATSAPP_OPERATORS`, and `whatsapp` in `CHAT_SURFACES`.
+3. **The registry**: the `whatsapp` lists on the projects, and their entry under the bot's number in `workspaces` if
+   the registry has that block.
+4. Restart. The first start writes a line to the journal (and an operator alert where the installation has an alert
+   channel): `WhatsApp: link the bot — … enter ABCD-EFGH`. On the bot's phone: *Settings → Linked devices → Link a
+   device → Link with phone number instead*, and enter the code. The journal then says `WhatsApp linked as +…`.
+   Later starts reuse the session.
+5. To learn a group's id: add the bot to the group and mention it; it answers with the id.
 
-   ```nginx
-   location /api/whatsapp { proxy_pass http://127.0.0.1:3979; proxy_set_header Host $host; }
-   ```
-
-3. **`.env`** ([Configuration](configuration.md#slack-teams-the-web-chat-and-whatsapp)): `WHATSAPP_TOKEN`,
-   `WHATSAPP_PHONE_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_ALLOWED` (for example
-   `15550001111,15550002222`), optionally `WHATSAPP_OPERATORS`, and `CHAT_SURFACES=whatsapp` beside the run mode. A
-   partial set stops the boot, naming what is missing.
-4. Restart, then look for `WhatsApp surface running (:3979/api/whatsapp, N allowed number(s))` in the journal. Verify
-   the webhook in Meta's console: it calls the GET handshake. Then send the number a message from an allowed phone.
-
-## Limits worth knowing
-
-- One reaction per message from the bot: a mark replaces the previous one (👀 → ✅).
-- A text message holds 4096 characters and an interactive message's body 1024. Longer answers go out as several
-  messages, with the buttons on the last.
-- The Graph API version is `WHATSAPP_GRAPH_VERSION` (default `v26.0`). Meta retires a version about two years after
-  its release, so raise it when Meta announces the deprecation.
+If the bot is removed from the phone's linked devices, the surface stops and clears its session, with an alert: the
+next start prints a new pairing code. WhatsApp keeps a linked device only while the phone is online now and then.

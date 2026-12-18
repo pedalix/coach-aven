@@ -25,7 +25,7 @@ beside it, `projects.d/<slug>.md` is the project's system prompt (a non-empty fi
 **`.env` is read once, at boot:** any change needs a restart (`docker compose up -d --force-recreate`
 under compose). **`/aven reload`** (operator-only) re-reads `projects.config.json`, `projects.d/*.md` and
 `hub.peers.json` and swaps the registry in place; a config that fails validation keeps the old one. A
-reload reaches what is read per use (channel bindings, `youtrackProjects`, `asanaProjects`, `deliverTo`, `webRoom`,
+reload reaches what is read per use (channel bindings, `youtrackProjects`, `asanaProjects`, `deliverTo`, `webRoom`, `whatsapp`,
 `messaging`, `sources`) at once, but a running conversation keeps the prompt, MCP servers and options its
 session was opened with, and an existing container keeps the `sandbox` options it was created with. The
 `projects.config.json` table below says which applies where.
@@ -132,15 +132,9 @@ optionally more beside it. [Chat surfaces](runtime-config.md#chat-surfaces-chat_
 | `WEB_PORT` | `8787` | The listener's port. |
 | `WEB_BIND` | `127.0.0.1` | The listener's address (`none` requires loopback). |
 | `WEB_MAX_FILE_MB` | `20` | Upload limit per file and per post. |
-| `WHATSAPP_TOKEN` | required for WhatsApp | A system user's access token with `whatsapp_business_messaging`. Any of the four credentials set turns the surface's config on; a partial set stops the boot. [WhatsApp](whatsapp.md#running-the-whatsapp-surface). |
-| `WHATSAPP_PHONE_ID` | required for WhatsApp | The business number's phone number id (not the number). |
-| `WHATSAPP_APP_SECRET` | required for WhatsApp | The Meta app's secret: every webhook POST must carry its signature. |
-| `WHATSAPP_VERIFY_TOKEN` | required for WhatsApp | The string you give Meta when subscribing the webhook; echoed once in the handshake. |
-| `WHATSAPP_ALLOWED` | required for WhatsApp | Comma-separated numbers (country code first) that may write to the bot; nobody else's message is read. |
-| `WHATSAPP_OPERATORS` | — | Comma-separated numbers allowed the operator verbs; each must be in `WHATSAPP_ALLOWED`. |
-| `WHATSAPP_PORT` | `3979` | The loopback listener for `/api/whatsapp`. |
-| `WHATSAPP_GRAPH_VERSION` | `v26.0` | The Graph API version of every call. |
-| `WHATSAPP_STATUS_DELAY_MS` | `20000` | A turn still working after this long sends its *⏳ working* message (WhatsApp cannot edit a message). |
+| `WHATSAPP_NUMBER` | required for WhatsApp | The bot's own number (country code first): the WhatsApp account the surface links to. Any `WHATSAPP_*` without it stops the boot. [WhatsApp](whatsapp.md#running-the-whatsapp-surface). |
+| `WHATSAPP_OPERATORS` | — | Comma-separated numbers allowed the operator verbs; they may also write in any bound chat. |
+| `WHATSAPP_STATUS_MIN_MS` | `3000` | At most one edit of a working message per this many milliseconds. |
 
 ### Turns and limits
 
@@ -276,6 +270,7 @@ in force): there an empty list loads, and the first project comes from `add`.
 | `slackChannel` | string | — (bound by name) | An explicit Slack channel id, overriding the name wildcard. | read per message |
 | `teamsChannel` | string | — | The Teams channel id (`19:…@thread.tacv2`); Teams binds by id only. [Teams](teams.md). | read per message |
 | `webRoom` | boolean | `true` | `false` hides the project from the web chat (no room, no deliveries). [Web chat](web.md). | read per request |
+| `whatsapp` | array of strings | — | The WhatsApp chats the project serves: a person's number (digits, country code first) is their 1:1 chat with the bot, a group id (`…@g.us`) a group. One project per chat; the numbers listed are the people the WhatsApp surface reads. [WhatsApp](whatsapp.md). | read per message |
 | `deliverTo` | string[] | — (the default surface) | Chat drivers that background deliveries (reviews, investigations) also go to. [Chat surfaces](runtime-config.md#chat-surfaces-chat_surfaces). | read per delivery |
 | `systemPrompt` | string | — | The project's prompt layer, appended after the base prompt; `projects.d/<slug>.md` wins when present. | new sessions |
 | `gitFlow` | `"pr"` \| `"direct"` | `"pr"` | How changes leave the sandbox: a worktree and a pull request, or commit and push on the checkout's branch. | new sessions |

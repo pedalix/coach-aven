@@ -1,65 +1,96 @@
-// The listener's doors: what a request without the signature gets, what the handshake answers, and that a stranger's
-// message never reaches the core while an allowed number's does, once.
+// The surface's dispatch with recorders for the core: who reaches it, as what, and what the words do.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { dispatch, webhookHandler, WEBHOOK_PATH, type Handlers } from './app.js';
-import { whatsappDriver } from './driver.js';
-import type { WebhookBody, Inbound } from './events.js';
-import type { ChatMessage } from '../driver.js';
+import { dispatch, type DispatchDeps, type Handlers } from './app.js';
+import { whatsappDriver, type WaClient } from './driver.js';
+import type { Incoming } from './events.js';
+import type { ChatAction, ChatCommand, ChatMessage } from '../driver.js';
 import { RecentSet } from '../../recent.js';
 
-const WA = { appSecret: 'app-secret', verifyToken: 'verify-me' };
+const MIRA = '15550001111';
+const DM = `${MIRA}@s.whatsapp.net`;
+const GROUP = '120363000000000001@g.us';
 
-async function serve(onBatch: (b: WebhookBody) => void) {
-  const server = createServer((req, res) => void webhookHandler(WA, onBatch)(req, res));
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { base, close: () => new Promise<void>((r) => server.close(() => r())) };
-}
-
-test('POST: signed → 200 and the batch; unsigned or wrong → 401 and nothing; another path → 404', async () => {
-  const batches: WebhookBody[] = [];
-  const s = await serve((b) => batches.push(b));
-  try {
-    const body = JSON.stringify({ object: 'whatsapp_business_account', entry: [] });
-    const sig = `sha256=${createHmac('sha256', WA.appSecret).update(body).digest('hex')}`;
-    const ok = await fetch(`${s.base}${WEBHOOK_PATH}`, { method: 'POST', body, headers: { 'X-Hub-Signature-256': sig } });
-    assert.equal(ok.status, 200);
-    assert.equal((await fetch(`${s.base}${WEBHOOK_PATH}`, { method: 'POST', body })).status, 401);
-    assert.equal((await fetch(`${s.base}${WEBHOOK_PATH}`, { method: 'POST', body: `${body} `, headers: { 'X-Hub-Signature-256': sig } })).status, 401);
-    assert.equal((await fetch(`${s.base}/elsewhere`, { method: 'POST', body })).status, 404);
-    assert.equal(batches.length, 1);
-  } finally {
-    await s.close();
-  }
-});
-
-test('GET: the handshake echoes the challenge for the verify token, 403 otherwise', async () => {
-  const s = await serve(() => {});
-  try {
-    const ok = await fetch(`${s.base}${WEBHOOK_PATH}?hub.mode=subscribe&hub.verify_token=verify-me&hub.challenge=42`);
-    assert.equal(ok.status, 200);
-    assert.equal(await ok.text(), '42');
-    assert.equal((await fetch(`${s.base}${WEBHOOK_PATH}?hub.mode=subscribe&hub.verify_token=nope&hub.challenge=42`)).status, 403);
-  } finally {
-    await s.close();
-  }
-});
-
-test('a stranger reaches nothing; an allowed number reaches the core once, however often Meta delivers it', async () => {
-  const reached: string[] = [];
+function harness(bound: Record<string, string>) {
+  const seen: string[] = [];
+  const sent: string[] = [];
+  const client: WaClient = {
+    sendText: async (_c, t) => (sent.push(t), `M${sent.length}`),
+    editText: async () => {},
+    react: async () => {},
+    sendFile: async () => {},
+  };
+  const driver = whatsappDriver(client, { statusMinMs: 0, known: () => true });
+  const handlers = {
+    messages: {
+      onMention: async (m: ChatMessage) => void seen.push(`mention ${m.conv} ${m.thread} ${m.text}`),
+      onMessage: async (m: ChatMessage) => void seen.push(`message ${m.conv} ${m.thread ?? '-'} ${m.direct ? 'direct' : 'group'} ${m.text}`),
+    },
+    commands: { run: async (c: ChatCommand) => void seen.push(`command ${c.conv} ${c.text}`) },
+    core: { actions: new Proxy({}, { get: (_t, id: string) => async (a: ChatAction) => void seen.push(`action ${id} ${a.value}`) }) },
+  } as unknown as Handlers;
   const strangers: string[] = [];
-  const handlers = { messages: { onMessage: async (m: ChatMessage) => void reached.push(m.id), onMention: async () => {} }, commands: { run: async () => {} }, core: { actions: {} } } as unknown as Handlers;
-  const driver = whatsappDriver({ send: async () => ({ id: 'x' }), media: async () => undefined }, { statusDelayMs: 0, allowed: () => true });
-  const seen = new RecentSet(60_000);
-  const msg = (user: string, id: string): Inbound => ({ kind: 'message', msg: { conv: user, id, text: 'hi', actor: { tenant: 'p', user }, direct: true, hasFiles: false, files: async () => undefined, claim: () => true } });
-  const deps = { driver, handlers, allowed: (u: string) => u === '15550001111', stranger: (u: string) => void strangers.push(u), claim: (k: string) => seen.claim(k) };
-  await dispatch(msg('15550009999', 'wamid.S'), deps);
-  await dispatch(msg('15550001111', 'wamid.A'), deps);
-  await dispatch(msg('15550001111', 'wamid.A'), deps);
-  assert.deepEqual(reached, ['wamid.A']);
-  assert.deepEqual(strangers, ['15550009999']);
+  const recent = new RecentSet(60_000);
+  const deps: DispatchDeps = {
+    driver, handlers, tenant: '15550100100',
+    bound: (chat) => bound[chat], known: (n) => n === MIRA,
+    files: () => async () => undefined, claim: (k) => recent.claim(k), stranger: (n) => void strangers.push(n),
+  };
+  return { deps, seen, sent, strangers, driver };
+}
+const msg = (over: Partial<Incoming>): Incoming => ({ id: `ID${Math.random()}`, chat: DM, group: false, sender: MIRA, text: 'hello', mentionsMe: false, repliesToMe: false, ...over });
+
+test('a bound 1:1 chat reaches the core as a direct message; once, however often it is delivered', async () => {
+  const h = harness({ [DM]: 'tutor-mira' });
+  const m = msg({ id: 'A' });
+  await dispatch(m, h.deps);
+  await dispatch(m, h.deps);
+  assert.deepEqual(h.seen, [`message ${DM} - direct hello`]);
+});
+
+test('a group: a mention starts the group\'s conversation, a reply continues it, both under the group as the thread', async () => {
+  const h = harness({ [GROUP]: 'art' });
+  await dispatch(msg({ chat: GROUP, group: true, mentionsMe: true, text: 'draw a castle' }), h.deps);
+  await dispatch(msg({ chat: GROUP, group: true, repliesToMe: true, text: 'taller' }), h.deps);
+  await dispatch(msg({ chat: GROUP, group: true, text: 'just chatting' }), h.deps);
+  assert.deepEqual(h.seen, [`mention ${GROUP} ${GROUP} draw a castle`, `message ${GROUP} ${GROUP} group taller`]);
+});
+
+test('a stranger reaches nothing and gets nothing; a known person in an unbound chat gets its id', async () => {
+  const h = harness({});
+  await dispatch(msg({ sender: '15550009999', chat: '15550009999@s.whatsapp.net' }), h.deps);
+  await dispatch(msg({ chat: GROUP, group: true, mentionsMe: true }), h.deps);
+  assert.deepEqual(h.seen, []);
+  assert.deepEqual(h.strangers, ['15550009999']);
+  assert.equal(h.sent.length, 1);
+  assert.match(h.sent[0]!, /isn't connected to a project\. Its id: `120363000000000001@g\.us`/);
+});
+
+test('commands and the words: /status to the router; /cancel, /steps, /new and numbers to the controls they stand for', async () => {
+  const h = harness({ [DM]: 'tutor-mira' });
+  await dispatch(msg({ text: '/aven status' }), h.deps);
+  await dispatch(msg({ text: '/cancel' }), h.deps); // nothing running yet
+  await h.driver.post({ conv: DM }, { kind: 'status', line: '…', turnId: 't7', notify: '' });
+  await h.driver.post({ conv: DM }, { kind: 'question', questions: [{ question: 'Q', header: '', multiSelect: true, options: [{ label: 'a', description: '' }, { label: 'b', description: '' }, { label: 'c', description: '' }] }], picks: new Map(), multi: true, qid: 'q1', done: false });
+  await dispatch(msg({ text: '/cancel' }), h.deps);
+  await dispatch(msg({ text: '/steps' }), h.deps);
+  await dispatch(msg({ text: '1,3' }), h.deps);
+  await h.driver.update({ conv: DM, id: 'x' }, { kind: 'answer', markdown: 'done', opts: { followUp: { key: 'k', channel: DM } } });
+  await dispatch(msg({ text: '/new' }), h.deps);
+  assert.deepEqual(h.seen, [
+    `command ${DM} status`,
+    'action cancel_turn t7',
+    'action show_trail t7',
+    'action answer_q {"qid":"q1","qi":0,"oi":0}',
+    'action answer_q {"qid":"q1","qi":0,"oi":2}',
+    'action submit_q q1',
+    'action session_restart {"key":"k","channel":"' + DM + '"}',
+  ]);
+  assert.match(h.sent.find((s) => s.includes('Nothing is running')) ?? '', /Nothing is running here/);
+});
+
+test('a voice note is named in the text and fetches no file', async () => {
+  const h = harness({ [DM]: 'tutor-mira' });
+  await dispatch(msg({ text: '', media: { kind: 'audio', mime: 'audio/ogg' } }), h.deps);
+  assert.deepEqual(h.seen, [`message ${DM} - direct [a voice note came along, which this chat does not read yet]`]);
 });

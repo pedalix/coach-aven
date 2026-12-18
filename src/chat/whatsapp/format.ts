@@ -1,15 +1,14 @@
 // Text for WhatsApp, pure (OpenSpec whatsapp-chat-driver). The core writes two dialects: the agent's GitHub markdown
 // (answers, memory files) and Slack mrkdwn in its own short texts (`*bold*`, `:emoji:` shortcodes, `<url|label>`
 // links). WhatsApp renders its own small set: `*bold*`, `_italic_`, `~strike~`, ``` ```mono``` ```, `` `code` ``,
-// `> quote` and `- ` / `1. ` lists — no headings, tables or links with a label. This file turns both dialects into it,
-// splits what is too long for one message, and cuts the short strings a button or a list row may hold.
+// `> quote` and `- ` / `1. ` lists — no headings, tables or links with a label. This file turns both dialects into it and
+// splits what is too long for one message.
 
 import { CMD } from '../slack/blocks.js';
 import { mrkdwnToTeams } from '../teams/format.js';
 
-/** A text message's body holds 4096 characters (Cloud API); an interactive message's body 1024. */
+/** The part size long text is split at: WhatsApp takes far longer messages, a phone reads better in parts. */
 export const MAX_TEXT = 4096;
-export const MAX_BODY = 1024;
 
 // Code spans and fences are left as written: everything below rewrites only the text between them.
 const CODE = /(```[\s\S]*?```|`[^`\n]+`)/g;
@@ -83,10 +82,4 @@ export function splitText(text: string, max = MAX_TEXT): string[] {
   }
   parts.push(rest);
   return parts;
-}
-
-/** At most `n` code points, an ellipsis marking the cut: a button title holds 20, a list row's 24, its description 72. */
-export function clip(s: string, n: number): string {
-  const cps = [...s.replace(/\s+/g, ' ').trim()];
-  return cps.length <= n ? cps.join('') : `${cps.slice(0, n - 1).join('')}…`;
 }

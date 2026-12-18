@@ -1,141 +1,209 @@
-// The WhatsApp chat driver: renders the core's views to WhatsApp messages (views.ts) and sends them through the Cloud
-// API seam (api.ts). One driver per surface: one business number, one 1:1 chat per person (the conversation id IS the
-// person's number).
+// The WhatsApp chat driver: renders the core's views to text (views.ts) and performs them through a small client seam
+// (WaClient) that client.ts binds to Baileys and the tests to a recorder. One linked account per surface.
 //
 // What differs from Slack, and how the ChatDriver contract absorbs it (OpenSpec whatsapp-chat-driver, design):
-// - no edits: a message, once sent, stays as it was. `update` sends the new view as a new message when it says
-//   something new (an answer, "canceled", a decided card, a pick on a question) and drops what only refreshes (the
-//   status line's ticks, a routine's headline, the background card's epitaph, an answered question);
-// - the working message is late: a turn's status is not sent at once (👀 on the person's message says it started),
-//   only when the turn is still working after `statusDelayMs` — then once, with 🧭 Show steps and ✖ Cancel;
-// - no ephemeral messages and no channels: every private reply goes to the person's chat, which is where they are;
-// - no dialogs: a trail or a ticket is sent as a message; the feedback form is not offered (the 👎 is the verdict);
-// - one reaction per message from the bot: a mark replaces the previous one, and removing a mark that is no longer
-//   the one shown leaves the newer in place.
+// - text only: no buttons, so the driver keeps, per chat, what a button would have carried — the running turn (for
+//   `/cancel`, `/steps`), the last answer's conversation (for `/new`, `/session`) and the open question (for an answer
+//   by number) — and app.ts turns those words into the same control families the core handles;
+// - edits: a working message is edited in place, at most once per `statusMinMs`, the last view always landing; an
+//   answer is a new message (an edit notifies nobody) and the working message becomes a one-line receipt;
+// - private replies go to the chat the person asked in; dialogs are messages; the 👎 form is not offered;
+// - one reaction per message from the bot: a mark replaces the previous one, and a stale remove leaves the newer.
 
 import type { ChatAction, ChatDriver, ConvTarget, DialogRef, DriverCapabilities, Interaction, Mark, MsgRef } from '../driver.js';
-import type { DialogView, HomeView, MessageView, PrivateView } from '../views.js';
-import type { Tally } from '../../feedback.js';
-import type { OutPayload, WhatsAppApi } from './api.js';
-import { MAX_BODY, MAX_TEXT, splitText } from './format.js';
-import { renderDialogView, renderHomeView, renderMessageView, renderPrivateView, type WaMessage } from './views.js';
+import type { DialogView, FollowUp, HomeView, MessageView, PrivateView } from '../views.js';
+import type { OutboundFile } from '../../outbox.js';
+import { splitText } from './format.js';
+import { renderDialogView, renderHomeView, renderMessageView, renderPrivateView } from './views.js';
+import { directJid } from './chats.js';
 import { log } from '../../log.js';
 
-/** The reactions the core's marks are shown as. Any emoji is a reaction on WhatsApp. */
-const REACTION: Record<Mark, string> = { working: '👀', done: '✅', failed: '❌', note: '🤫' };
-
-/**
- * What WhatsApp does for people (docs/chat-drivers.md is rendered from these): reactions; private replies are the
- * chat itself (every conversation is 1:1, so a reply only the person sees is any reply: `native`); no threads, so no
- * mention is ever needed; no outbound files yet (a media upload is a separate call, not built).
- */
-export const WHATSAPP_CAPABILITIES: DriverCapabilities = { reactions: true, privateReplies: 'native', threadRepliesNeedMention: false, outboundFiles: false };
-
-export interface WhatsAppDriverOpts {
-  /** A turn still working after this long sends its working message (ms). */
-  statusDelayMs: number;
-  /** Whether a number may be written to first (openDirect): the installation's allowed numbers. */
-  allowed: (user: string) => boolean;
-  now?: () => number;
+/** What the driver needs of a linked WhatsApp account. Every call throws on failure. */
+export interface WaClient {
+  /** Send a text; resolves to the message's id. */
+  sendText(chat: string, text: string): Promise<string>;
+  /** Replace the text of a message the bot sent. */
+  editText(chat: string, id: string, text: string): Promise<void>;
+  /** React to a message (an empty emoji takes the reaction away). `participant`: its sender in a group. */
+  react(chat: string, msg: { id: string; fromMe: boolean; participant?: string }, emoji: string): Promise<void>;
+  /** Send a file: an image as a photo, anything else as a document. */
+  sendFile(chat: string, file: OutboundFile): Promise<void>;
 }
 
-/** What a WhatsApp interaction carries that the core never sees: the chat and the person (the same here). */
+const REACTION: Record<Mark, string> = { working: '👀', done: '✅', failed: '❌', note: '🤫' };
+/** A text holds far more, but a phone reads better in parts. */
+export const MAX_PART = 4000;
+const DONE_RECEIPT = '✅ Done — answer below';
+
+/**
+ * What WhatsApp does for people (docs/chat-drivers.md is rendered from these): reactions; a reply only the person
+ * sees is the chat they asked in (a 1:1 chat is theirs; in a group everyone sees it); no threads, so a group
+ * conversation continues by a reply to the bot or a mention; the agent's files are sent into the chat.
+ */
+export const WHATSAPP_CAPABILITIES: DriverCapabilities = { reactions: true, privateReplies: 'native', threadRepliesNeedMention: false, outboundFiles: true };
+
+export interface WhatsAppDriverOpts {
+  statusMinMs: number;
+  /** Whether a number is one the surface knows (openDirect, publishHome write only to those). */
+  known: (number: string) => boolean;
+  now?: () => number;
+  setTimeout?: typeof setTimeout;
+  clearTimeout?: typeof clearTimeout;
+}
+
+/** What a chat's words stand for: the controls a button would have carried. */
+export interface ChatState {
+  turnId?: string;
+  followUp?: FollowUp;
+  question?: { qid: string; questions: number; multi: boolean };
+}
+
+/** What a WhatsApp interaction carries that the core never sees: the chat it happened in. */
 export interface WhatsAppCtx {
   conv: string;
-  user: string;
-  msgId?: string;
+  user?: string;
 }
 
 export interface WhatsAppChatDriver extends ChatDriver {
-  readonly api: WhatsAppApi;
-  /** The name a person writes under (the webhook's contact profile), for `<@number>` in text. */
-  knowPerson(id: string, name: string | undefined): void;
+  readonly client: WaClient;
+  /** The sender of an inbound message, so a reaction on it in a group names them. */
+  remember(msg: MsgRef, senderJid: string | undefined): void;
+  knowPerson(number: string, name: string | undefined): void;
+  chatState(chat: string): ChatState;
 }
 
 const ctxOf = (a: Interaction): WhatsAppCtx | undefined => a.ctx as WhatsAppCtx | undefined;
 
-/** Views whose update only refreshes what was already said: nothing new is sent for them. */
-function refreshOnly(view: MessageView): boolean {
-  return view.kind === 'status' || view.kind === 'line' || view.kind === 'backgroundDone' || (view.kind === 'question' && view.done);
-}
-
-export function whatsappDriver(api: WhatsAppApi, opts: WhatsAppDriverOpts): WhatsAppChatDriver {
+export function whatsappDriver(client: WaClient, opts: WhatsAppDriverOpts): WhatsAppChatDriver {
   const now = opts.now ?? Date.now;
+  const schedule = opts.setTimeout ?? setTimeout;
+  const unschedule = opts.clearTimeout ?? clearTimeout;
   const people = new Map<string, string>();
   const nameOf = (id: string) => people.get(id);
-  // Working messages not sent yet: the pending reference → where it goes and since when. Once sent (or once anything
-  // else was sent in its place) it is `done`, and later ticks are dropped.
+  const senders = new Map<string, string>(); // `${chat}#${id}` → the sender's jid (a group message)
+  const shown = new Map<string, Mark>(); // `${chat}#${id}` → the bot's reaction on it
+  const states = new Map<string, ChatState>();
+  const statusIds = new Set<string>(); // working messages: an answer turns them into a receipt
+  const held = new Map<string, string>(); // a dialog waiting for its content → its chat
   let seq = 0;
-  const pending = new Map<string, { conv: string; since: number; done: boolean }>();
-  // The reaction the bot shows on a message, so a late `remove` does not take a newer mark away.
-  const shown = new Map<string, Mark>();
-  // Dialogs held until their content arrives (a ticket: loading → the ticket).
-  const held = new Map<string, string>();
+  const keyOf = (m: MsgRef) => `${m.conv}#${m.id}`;
+  const stateOf = (chat: string): ChatState => {
+    let s = states.get(chat);
+    if (!s) states.set(chat, (s = {}));
+    return s;
+  };
+  const trim = <K, V>(m: Map<K, V> | Set<K>, max = 2000) => {
+    if (m.size > max) m.clear();
+  };
 
-  /** Text, then the controls on the last part: a body of an interactive message holds 1024 characters. */
-  function payloads(m: WaMessage): OutPayload[] {
-    const parts = splitText(m.text || '…', MAX_TEXT).filter((p, i, all) => p.trim() || i === all.length - 1); // the API refuses a blank text
-    if (!m.controls?.length) return parts.map((body) => ({ type: 'text', text: { body, preview_url: false } }));
-    let last = parts.pop()!;
-    if (last.length > MAX_BODY) {
-      const tail = splitText(last, MAX_BODY);
-      last = tail.pop()!;
-      parts.push(...tail);
+  /** Text in parts; the first part's id is the message's reference. */
+  async function send(chat: string, text: string): Promise<MsgRef> {
+    let first: string | undefined;
+    for (const part of splitText(text || '…', MAX_PART)) {
+      if (!part.trim()) continue;
+      const id = await client.sendText(chat, part);
+      first ??= id;
     }
-    const body = { text: last.trim() || '…' };
-    const interactive: OutPayload =
-      m.menu !== undefined
-        ? { type: 'interactive', interactive: { type: 'list', body, action: { button: m.menu, sections: [{ rows: m.controls.map((c) => ({ id: c.id, title: c.title, ...(c.description ? { description: c.description } : {}) })) }] } } }
-        : { type: 'interactive', interactive: { type: 'button', body, action: { buttons: m.controls.map((c) => ({ type: 'reply', reply: { id: c.id, title: c.title } })) } } };
-    return [...parts.map((p): OutPayload => ({ type: 'text', text: { body: p, preview_url: false } })), interactive];
+    return { conv: chat, id: first ?? '' };
   }
 
-  async function deliver(conv: string, m: WaMessage): Promise<MsgRef> {
-    let first: string | undefined;
-    for (const p of payloads(m)) {
-      const sent = await api.send(conv, p);
-      first ??= sent.id;
+  /** What a view sent into a chat tells the chat's words. */
+  function note(chat: string, view: MessageView): void {
+    const s = stateOf(chat);
+    if (view.kind === 'status' || view.kind === 'background') s.turnId = view.turnId;
+    if (view.kind === 'answer' && view.opts?.followUp) s.followUp = view.opts.followUp;
+    if (view.kind === 'question') {
+      if (view.done) delete s.question;
+      else s.question = { qid: view.qid, questions: view.questions.length, multi: view.multi };
     }
-    return { conv, id: first ?? '' };
+    trim(states);
+  }
+
+  // Edits of one message: one per window, the newest view wins, the last always lands.
+  const edits = new Map<string, { view: MessageView; last: number; timer?: ReturnType<typeof setTimeout>; waiters: (() => void)[] }>();
+  async function edit(msg: MsgRef, view: MessageView): Promise<void> {
+    try {
+      await client.editText(msg.conv, msg.id, renderMessageView(view, nameOf));
+    } catch (e) {
+      // An old message cannot be edited any more (WhatsApp keeps edits to a short window): a view that says
+      // something new goes out as a new message instead; a status tick is dropped.
+      if (view.kind === 'status') return;
+      log.warn(`whatsapp: edit of ${msg.id} refused, sending anew: ${e instanceof Error ? e.message : String(e)}`);
+      await send(msg.conv, renderMessageView(view, nameOf));
+    }
+  }
+  async function coalesced(msg: MsgRef, view: MessageView): Promise<void> {
+    const key = keyOf(msg);
+    const e = edits.get(key) ?? { view, last: -Infinity, waiters: [] }; // a first edit never waits
+    e.view = view;
+    edits.set(key, e);
+    const wait = view.kind === 'status' ? Math.max(0, e.last + opts.statusMinMs - now()) : 0;
+    if (wait === 0 && e.timer === undefined) {
+      e.last = now();
+      await edit(msg, e.view);
+      if (edits.size > 500) edits.clear();
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      e.waiters.push(resolve);
+      if (e.timer !== undefined) return; // the scheduled edit takes the newest view, and answers every waiter
+      e.timer = schedule(() => {
+        e.timer = undefined;
+        e.last = now();
+        const done = e.waiters.splice(0);
+        void edit(msg, e.view).finally(() => done.forEach((r) => r()));
+      }, wait);
+    });
   }
 
   return {
-    api,
+    client,
     capabilities: WHATSAPP_CAPABILITIES,
-    knowPerson(id, name) {
-      if (name) people.set(id, name);
+    remember(msg, senderJid) {
+      if (senderJid) senders.set(keyOf(msg), senderJid);
+      trim(senders);
     },
+    knowPerson(number, name) {
+      if (name) people.set(number, name);
+    },
+    chatState: (chat) => stateOf(chat),
 
     async post(to: ConvTarget, view: MessageView): Promise<MsgRef> {
-      if (view.kind === 'status') {
-        const id = `pending:${++seq}`;
-        pending.set(id, { conv: to.conv, since: now(), done: false });
-        return { conv: to.conv, id };
-      }
-      return deliver(to.conv, renderMessageView(view, nameOf));
+      note(to.conv, view);
+      const ref = await send(to.conv, renderMessageView(view, nameOf));
+      if (view.kind === 'status') statusIds.add(keyOf(ref));
+      trim(statusIds);
+      return ref;
     },
 
     async update(msg: MsgRef, view: MessageView): Promise<void> {
-      const p = pending.get(msg.id);
-      if (p && view.kind === 'status') {
-        if (p.done || now() - p.since < opts.statusDelayMs) return;
-        p.done = true;
-        await deliver(p.conv, renderMessageView(view, nameOf));
+      note(msg.conv, view);
+      // An answer pings as a new message; the working message it replaces says where it went.
+      if (view.kind === 'answer') {
+        // A tick still waiting for its window must not land after the receipt.
+        const pending = edits.get(keyOf(msg));
+        if (pending?.timer !== undefined) {
+          unschedule(pending.timer);
+          pending.timer = undefined;
+          pending.waiters.splice(0).forEach((r) => r());
+        }
+        edits.delete(keyOf(msg));
+        if (statusIds.delete(keyOf(msg))) await edit(msg, { kind: 'text', text: DONE_RECEIPT }).catch(() => {});
+        await send(msg.conv, renderMessageView(view, nameOf));
         return;
       }
-      if (p) p.done = true;
-      if (refreshOnly(view)) return;
-      await deliver(p?.conv ?? msg.conv, renderMessageView(view, nameOf));
+      await coalesced(msg, view);
     },
 
     async mark(msg: MsgRef, mark: Mark, op: 'add' | 'remove'): Promise<void> {
-      const key = `${msg.conv}#${msg.id}`;
+      const key = keyOf(msg);
       if (op === 'remove' && shown.get(key) !== mark) return; // a newer mark is shown, or none
       try {
-        await api.send(msg.conv, { type: 'reaction', reaction: { message_id: msg.id, emoji: op === 'add' ? REACTION[mark] : '' } });
+        const participant = senders.get(key);
+        await client.react(msg.conv, { id: msg.id, fromMe: false, ...(participant ? { participant } : {}) }, op === 'add' ? REACTION[mark] : '');
         if (op === 'add') shown.set(key, mark);
         else shown.delete(key);
-        if (shown.size > 2000) shown.clear();
+        trim(shown);
       } catch (e) {
         log.warn(`whatsapp reaction ${op} ${REACTION[mark]} on ${msg.id}: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -144,27 +212,26 @@ export function whatsappDriver(api: WhatsAppApi, opts: WhatsAppDriverOpts): What
     async permalink(): Promise<string | undefined> {
       return undefined; // WhatsApp has no link to a message
     },
-    async postFiles(): Promise<void> {
-      throw new Error('whatsapp: outbound files are not delivered yet (capabilities.outboundFiles is false — the core never asks)');
+    async postFiles(to: ConvTarget, files: OutboundFile[]): Promise<void> {
+      for (const f of files) await client.sendFile(to.conv, f);
     },
 
     async reply(to: Interaction, view: PrivateView): Promise<void> {
       const c = ctxOf(to);
       if (!c?.conv) throw new Error('whatsapp: a reply with no chat to send it to');
-      await deliver(c.conv, renderPrivateView(view));
+      await send(c.conv, renderPrivateView(view));
     },
-
     async conversationName(): Promise<string | undefined> {
-      return undefined; // a 1:1 chat has no name to bind a project by
+      return undefined; // chats bind by id (projects' `whatsapp`), never by name
     },
     async findConversation(): Promise<string | undefined> {
       return undefined;
     },
     async openDirect(user: string): Promise<string | undefined> {
-      return opts.allowed(user) ? user : undefined; // the chat with a person IS their number
+      return opts.known(user) ? directJid(user) : undefined;
     },
-    async postPrivate(_to: ConvTarget, user: string, view: PrivateView): Promise<void> {
-      await deliver(user, renderPrivateView(view));
+    async postPrivate(to: ConvTarget, _user: string, view: PrivateView): Promise<void> {
+      await send(to.conv, renderPrivateView(view)); // the chat they are in: theirs alone in a 1:1, the group's in a group
     },
 
     async openDialog(action: ChatAction, view: DialogView): Promise<DialogRef | undefined> {
@@ -172,32 +239,27 @@ export function whatsappDriver(api: WhatsAppApi, opts: WhatsAppDriverOpts): What
       if (!conv) return undefined;
       if (view.kind === 'ticketLoading') {
         const id = `dialog:${++seq}`;
-        held.set(id, conv); // nothing sent: the ticket follows in a moment (updateDialog)
+        held.set(id, conv);
         return { id };
       }
-      const m = renderDialogView(view);
-      if (!m) return undefined; // the feedback form: nothing to show here, the 👎 is recorded
-      await deliver(conv, m);
+      const text = renderDialogView(view);
+      if (text === undefined) return undefined;
+      await send(conv, text);
       return { id: 'sent' };
     },
     async updateDialog(dialog: DialogRef, view: DialogView): Promise<void> {
       const conv = held.get(dialog.id);
       if (!conv) return;
       held.delete(dialog.id);
-      const m = renderDialogView(view);
-      if (m) await deliver(conv, m);
+      const text = renderDialogView(view);
+      if (text !== undefined) await send(conv, text);
     },
-
-    async refreshRating(action: ChatAction, _tally: Tally): Promise<void> {
-      // A sent message cannot change, so the count is not shown: the tap itself (the person's reply in the chat) gets a
-      // 🙏, the one sign that the verdict was taken. Best-effort, as a mark is.
-      const c = ctxOf(action);
-      if (!c?.msgId) return;
-      await api.send(c.conv, { type: 'reaction', reaction: { message_id: c.msgId, emoji: '🙏' } }).catch((e) => log.warn(`whatsapp rating ack: ${e instanceof Error ? e.message : String(e)}`));
+    async refreshRating(): Promise<void> {
+      // No rating controls are sent on WhatsApp: nothing to redraw.
     },
-
     async publishHome(user: string, view: HomeView): Promise<void> {
-      await deliver(user, renderHomeView(view));
+      if (!opts.known(user)) throw new Error(`whatsapp: ${user} is not a number this surface knows`);
+      await send(directJid(user), renderHomeView(view));
     },
   };
 }

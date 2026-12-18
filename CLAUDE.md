@@ -83,8 +83,8 @@ process. This is the control plane; the heavy work runs in the sandboxes. See `R
   Slack output is pinned by recorded call snapshots (`src/fixtures/chat/`, re-snapshot on
   purpose with `UPDATE_SNAPSHOTS=1`).
 - `src/chat/whatsapp/` — the WhatsApp driver (`CHAT_SURFACES=whatsapp` or `orch whatsapp`; OpenSpec `whatsapp-chat-driver`,
-  `docs/whatsapp.md`): the Cloud API over `fetch` (`api.ts`), the signed webhook (`events.ts`, pure; `app.ts` the
-  listener and the `WHATSAPP_ALLOWED` filter), views as text with buttons or a list (`views.ts`), no edits (`driver.ts`).
+  `docs/whatsapp.md`): a linked account through Baileys, imported in `client.ts` alone; chats bound by the projects'
+  `whatsapp` lists (`chats.ts`), messages read and routed (`events.ts`, pure), text-only views (`views.ts`).
 - `src/chat/node/` — conversations between nodes (OpenSpec `node-chat`, `docs/web.md` → *Projects of other nodes*): on the
   project's node a surface without pages (`app.ts`, `driver.ts`, `serve.ts`: the asks `say`, `press`, `read` over the link),
   on the asking node the copy the web chat draws (`copy.ts`, `opened.ts`, `far.ts`). Both keep the web chat's journal

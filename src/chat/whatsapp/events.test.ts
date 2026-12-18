@@ -1,95 +1,78 @@
-// The webhook's half that decides what reaches the core: the signature, the handshake, and each message's shape
-// (src/fixtures/chat/whatsapp/*.json, the Cloud API's documented payloads with invented numbers).
+// What a WhatsApp message is to the surface (src/fixtures/chat/whatsapp/*.json, Baileys' message shapes with invented
+// numbers), where it goes, and the words that stand for buttons.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { parseWebhook, verifyChallenge, verifySignature, mediaName, type WebhookBody } from './events.js';
+import { localCommand, mediaName, readMessage, route, type Me, type RawMessage } from './events.js';
 
-const PHONE = '200000000000002';
-const fixture = (name: string): WebhookBody => JSON.parse(readFileSync(new URL(`../../fixtures/chat/whatsapp/${name}.json`, import.meta.url), 'utf8')) as WebhookBody;
+const fixture = (name: string): RawMessage => JSON.parse(readFileSync(new URL(`../../fixtures/chat/whatsapp/${name}.json`, import.meta.url), 'utf8')) as RawMessage;
+const ME: Me = { pn: '15550100100:3@s.whatsapp.net', lid: '88000000000009:3@lid' };
 
-test('a body signed with the app secret passes; a changed byte, another secret or no header does not', () => {
-  const raw = Buffer.from('{"object":"whatsapp_business_account"}');
-  const sig = `sha256=${createHmac('sha256', 'app-secret').update(raw).digest('hex')}`;
-  assert.equal(verifySignature(raw, sig, 'app-secret'), true);
-  assert.equal(verifySignature(Buffer.from('{"object":"whatsapp_business_account" }'), sig, 'app-secret'), false);
-  assert.equal(verifySignature(raw, sig, 'other'), false);
-  assert.equal(verifySignature(raw, undefined, 'app-secret'), false);
-  assert.equal(verifySignature(raw, 'sha256=zz', 'app-secret'), false);
+test('a 1:1 message delivered under a hidden id is the person\'s chat in phone-number form', () => {
+  const m = readMessage(fixture('direct-text'), ME)!;
+  assert.deepEqual(m, { id: '3EB0A1', chat: '15550001111@s.whatsapp.net', group: false, sender: '15550001111', senderJid: '88000000000001@lid', name: 'Mira', text: 'what is a prime number?', mentionsMe: false, repliesToMe: false });
 });
 
-test('the handshake echoes the challenge for our verify token only', () => {
-  const q = (token: string, mode = 'subscribe') => new URLSearchParams({ 'hub.mode': mode, 'hub.verify_token': token, 'hub.challenge': '1158201444' });
-  assert.equal(verifyChallenge(q('verify-me'), 'verify-me'), '1158201444');
-  assert.equal(verifyChallenge(q('wrong'), 'verify-me'), undefined);
-  assert.equal(verifyChallenge(q('verify-me', 'unsubscribe'), 'verify-me'), undefined);
+test('a group mention of the bot (by its hidden id) is a mention, the mention taken out of the text; the sender is the number beside the hidden id', () => {
+  const m = readMessage(fixture('group-mention'), ME)!;
+  assert.equal(m.chat, '120363000000000001@g.us');
+  assert.equal(m.group, true);
+  assert.equal(m.sender, '15550002222');
+  assert.equal(m.senderJid, '88000000000002@lid');
+  assert.equal(m.mentionsMe, true);
+  assert.equal(m.text, "let's draw a castle");
 });
 
-test('a text is a direct message from the number, a /command is a command with the Slack spelling taken off', async () => {
-  const { inbound } = parseWebhook(fixture('text'), { phoneId: PHONE });
-  assert.equal(inbound.length, 2);
-  const [m, c] = inbound;
-  assert.equal(m?.kind, 'message');
-  if (m?.kind !== 'message') return;
-  assert.equal(m.name, 'Mira Example');
-  assert.deepEqual({ conv: m.msg.conv, id: m.msg.id, text: m.msg.text, direct: m.msg.direct, actor: m.msg.actor, hasFiles: m.msg.hasFiles }, {
-    conv: '15550001111', id: 'wamid.TEXT1', text: 'shop why is the login slow?', direct: true, actor: { tenant: PHONE, user: '15550001111' }, hasFiles: false,
-  });
-  assert.equal(await m.msg.files(), undefined);
-  assert.equal(c?.kind, 'command');
-  if (c?.kind !== 'command') return;
-  assert.equal(c.cmd.text, 'status');
-  assert.equal(c.msgId, 'wamid.CMD1');
+test('a reply to the bot in a group is a reply, without a mention', () => {
+  const m = readMessage(fixture('group-reply'), ME)!;
+  assert.equal(m.repliesToMe, true);
+  assert.equal(m.mentionsMe, false);
+  assert.equal(m.text, 'make the towers taller');
 });
 
-test('a button or a list tap is the control family and value it was sent with, on the message it was on', () => {
-  const { inbound } = parseWebhook(fixture('interactive'), { phoneId: PHONE });
-  const actions = inbound.flatMap((n) => (n.kind === 'action' ? [n.action] : []));
-  assert.deepEqual(actions.map((a) => [a.id, a.value, a.msg?.id, a.where?.conv, a.canDialog]), [
-    ['cancel_turn', 't-42', 'wamid.CARD1', '15550001111', true],
-    ['dm_pick_project', 'p1:shop', 'wamid.LIST1', '15550001111', true],
-  ]);
-  assert.deepEqual(actions[0]?.ctx, { conv: '15550001111', user: '15550001111', msgId: 'wamid.TAP1' });
+test('media: the caption is the text, a wrapped document is found, a voice note is named by kind', () => {
+  assert.deepEqual(readMessage(fixture('direct-image'), ME)?.media, { kind: 'image', mime: 'image/jpeg' });
+  assert.equal(readMessage(fixture('direct-image'), ME)?.text, 'is this right?');
+  const doc = readMessage(fixture('direct-document-ephemeral'), ME)!;
+  assert.deepEqual([doc.media, doc.text, mediaName(doc.media!)], [{ kind: 'document', mime: 'application/pdf', name: 'homework.pdf' }, 'page 2', 'homework.pdf']);
+  assert.equal(mediaName(readMessage(fixture('direct-voice'), ME)!.media!), 'voice.ogg');
 });
 
-test('a photo and a document are files with the caption as the text; a voice note is named; a location is ignored', async () => {
-  const seen: string[] = [];
-  const { inbound } = parseWebhook(fixture('media'), {
-    phoneId: PHONE,
-    bearer: 'tok',
-    media: (m) => {
-      seen.push(m.id);
-      return { name: mediaName(m), url: `https://graph.example/${m.id}`, mime: m.mime_type ?? '', size: 0 };
-    },
-  });
-  assert.deepEqual(inbound.map((n) => n.kind), ['message', 'message', 'message', 'ignore']);
-  const [img, doc, voice] = inbound.flatMap((n) => (n.kind === 'message' ? [n.msg] : []));
-  assert.equal(img?.text, 'this error');
-  assert.equal(img?.hasFiles, true);
-  assert.deepEqual(await img?.files(), { refs: [{ name: 'photo.jpg', url: 'https://graph.example/300000000000003', mime: 'image/jpeg', size: 0 }], bearer: 'tok' });
-  assert.equal((await doc?.files())?.refs[0]?.name, 'spec.pdf');
-  assert.equal(voice?.hasFiles, false);
-  assert.match(voice?.text ?? '', /voice note came along/);
-  assert.deepEqual(seen, ['300000000000003', '300000000000004']);
+test('the bot\'s own messages, statuses and empty messages are never ours', () => {
+  assert.equal(readMessage({ key: { remoteJid: '15550001111@s.whatsapp.net', fromMe: true, id: 'x' }, message: { conversation: 'hi' } }, ME), undefined);
+  assert.equal(readMessage({ key: { remoteJid: 'status@broadcast', id: 'x' }, message: { conversation: 'hi' } }, ME), undefined);
+  assert.equal(readMessage({ key: { remoteJid: '15550001111@s.whatsapp.net', id: 'x' } }, ME), undefined);
 });
 
-test('a failed delivery is reported with its reason; a delivered one is not', () => {
-  const { inbound, failures } = parseWebhook(fixture('statuses'), { phoneId: PHONE });
-  assert.deepEqual(inbound, []);
-  assert.equal(failures.length, 1);
-  assert.equal(failures[0]?.id, 'wamid.OUT2');
-  assert.match(failures[0]?.reason ?? '', /^131047 Re-engagement message — Message failed to send because more than 24 hours/);
+test('route: a bound 1:1 from its person; a known caller in an unbound chat gets the id; strangers and idle group talk are dropped', () => {
+  const direct = readMessage(fixture('direct-text'), ME)!;
+  const mention = readMessage(fixture('group-mention'), ME)!;
+  const reply = readMessage(fixture('group-reply'), ME)!;
+  const knowsAll = () => true;
+  const bound = () => true;
+  const unbound = () => false;
+  assert.deepEqual(route(direct, bound, knowsAll), { kind: 'direct' });
+  assert.deepEqual(route(direct, unbound, knowsAll), { kind: 'unbound', chat: '15550001111@s.whatsapp.net' });
+  assert.deepEqual(route(direct, bound, () => false), { kind: 'drop', why: 'a stranger', stranger: '15550001111' });
+  assert.deepEqual(route(mention, bound, knowsAll), { kind: 'mention' });
+  assert.deepEqual(route(reply, bound, knowsAll), { kind: 'reply' });
+  assert.deepEqual(route(mention, unbound, knowsAll), { kind: 'unbound', chat: '120363000000000001@g.us' });
+  assert.equal(route(reply, unbound, knowsAll).kind, 'drop');
+  assert.deepEqual(route(mention, bound, (n) => n !== '15550002222'), { kind: 'drop', why: 'a stranger in a group', stranger: '15550002222' });
+  assert.equal(route({ ...mention, mentionsMe: false }, bound, knowsAll).kind, 'drop');
 });
 
-test('a batch for another number, or not WhatsApp at all, reaches nobody', () => {
-  assert.deepEqual(parseWebhook(fixture('text'), { phoneId: 'another' }).inbound.map((n) => n.kind), ['ignore']);
-  assert.deepEqual(parseWebhook({ object: 'page' }, { phoneId: PHONE }).inbound.map((n) => n.kind), ['ignore']);
-});
-
-test('each message claims under its own id', () => {
-  const claimed: string[] = [];
-  const { inbound } = parseWebhook(fixture('text'), { phoneId: PHONE, claim: (k) => (claimed.push(k), true) });
-  if (inbound[0]?.kind === 'message') inbound[0].msg.claim('mention');
-  assert.deepEqual(claimed, ['mention:wamid.TEXT1']);
+test('the words: /cancel, /stop, /steps, /new, /session, the Slack spelling too; numbers only while a question is open', () => {
+  assert.deepEqual(localCommand('/cancel', undefined), { kind: 'cancel' });
+  assert.deepEqual(localCommand('/STOP', undefined), { kind: 'cancel' });
+  assert.deepEqual(localCommand('/aven steps', undefined), { kind: 'steps' });
+  assert.deepEqual(localCommand(' /new ', undefined), { kind: 'new' });
+  assert.deepEqual(localCommand('/session', undefined), { kind: 'session' });
+  assert.equal(localCommand('/status', undefined), undefined, 'a router verb is not a local word');
+  assert.equal(localCommand('2', undefined), undefined, 'no question open: a number is a message');
+  assert.deepEqual(localCommand('2', { questions: 1 }), { kind: 'answer', picks: [[2]] });
+  assert.deepEqual(localCommand('1, 3', { questions: 1 }), { kind: 'answer', picks: [[1, 3]] });
+  assert.deepEqual(localCommand('2 1', { questions: 2 }), { kind: 'answer', picks: [[2], [1]] });
+  assert.deepEqual(localCommand('1,3; 2', { questions: 2 }), { kind: 'answer', picks: [[1, 3], [2]] });
+  assert.equal(localCommand('2 apples', { questions: 1 }), undefined);
 });
