@@ -3,7 +3,7 @@
 //
 // What differs from Slack, and how the ChatDriver contract absorbs it (OpenSpec whatsapp-chat-driver, design):
 // - text only: no buttons, so the driver keeps, per chat, what a button would have carried — the running turn (for
-//   `/cancel`, `/steps`), the last answer's conversation (for `/new`, `/session`) and the open question (for an answer
+//   `/cancel`, `/steps`) and the open question with its picks (for an answer
 //   by number) — and app.ts turns those words into the same control families the core handles;
 // - edits: a working message is edited in place, at most once per `statusMinMs`, the last view always landing; an
 //   answer is a new message (an edit notifies nobody) and the working message becomes a one-line receipt;
@@ -11,7 +11,7 @@
 // - one reaction per message from the bot: a mark replaces the previous one, and a stale remove leaves the newer.
 
 import type { ChatAction, ChatDriver, ConvTarget, DialogRef, DriverCapabilities, Interaction, Mark, MsgRef } from '../driver.js';
-import type { DialogView, FollowUp, HomeView, MessageView, PrivateView } from '../views.js';
+import type { DialogView, HomeView, MessageView, PrivateView } from '../views.js';
 import type { OutboundFile } from '../../outbox.js';
 import { splitText } from './format.js';
 import { renderDialogView, renderHomeView, renderMessageView, renderPrivateView } from './views.js';
@@ -53,9 +53,10 @@ export interface WhatsAppDriverOpts {
 
 /** What a chat's words stand for: the controls a button would have carried. */
 export interface ChatState {
+  /** The turn whose working message is live here; cleared when that message turns into anything else. */
   turnId?: string;
-  followUp?: FollowUp;
-  question?: { qid: string; questions: number; multi: boolean };
+  /** The agent's open question: cleared when it is answered or withdrawn, or the turn ends. `picks`: 0-based, per question. */
+  question?: { qid: string; questions: number; multi: boolean; picks: number[][]; msgId?: string };
 }
 
 /** What a WhatsApp interaction carries that the core never sees: the chat it happened in. */
@@ -107,16 +108,33 @@ export function whatsappDriver(client: WaClient, opts: WhatsAppDriverOpts): What
     return { conv: chat, id: first ?? '' };
   }
 
-  /** What a view sent into a chat tells the chat's words. */
-  function note(chat: string, view: MessageView): void {
+  // The working messages and the turn each stands for: when one turns into anything else (an answer, "canceled",
+  // the background epitaph) its turn is over, and `/cancel` has nothing to stop.
+  const statusTurn = new Map<string, string>();
+  /** What a view sent into a chat (as a new message, or over `msgId`) tells the chat's words. */
+  function note(chat: string, view: MessageView, msgId?: string): void {
     const s = stateOf(chat);
-    if (view.kind === 'status' || view.kind === 'background') s.turnId = view.turnId;
-    if (view.kind === 'answer' && view.opts?.followUp) s.followUp = view.opts.followUp;
+    const live = view.kind === 'status' || view.kind === 'background';
+    if (msgId !== undefined) {
+      const turn = statusTurn.get(`${chat}#${msgId}`);
+      if (turn !== undefined && !live) {
+        statusTurn.delete(`${chat}#${msgId}`);
+        if (s.turnId === turn) delete s.turnId;
+      }
+      // The question's own message turned into something else: withdrawn, canceled, closed.
+      if (s.question?.msgId === msgId && view.kind !== 'question') delete s.question;
+    }
+    if (live) s.turnId = view.turnId;
+    if (view.kind === 'answer') delete s.question; // the turn answered: no question of it is open any more
     if (view.kind === 'question') {
       if (view.done) delete s.question;
-      else s.question = { qid: view.qid, questions: view.questions.length, multi: view.multi };
+      else {
+        const picks = view.questions.map((_q, qi) => [...(view.picks.get(qi) ?? [])].sort((a, b) => a - b));
+        s.question = { qid: view.qid, questions: view.questions.length, multi: view.multi, picks, ...(msgId !== undefined ? { msgId } : s.question?.qid === view.qid && s.question.msgId ? { msgId: s.question.msgId } : {}) };
+      }
     }
     trim(states);
+    trim(statusTurn);
   }
 
   // Edits of one message: one per window, the newest view wins, the last always lands.
@@ -169,15 +187,17 @@ export function whatsappDriver(client: WaClient, opts: WhatsAppDriverOpts): What
     chatState: (chat) => stateOf(chat),
 
     async post(to: ConvTarget, view: MessageView): Promise<MsgRef> {
-      note(to.conv, view);
       const ref = await send(to.conv, renderMessageView(view, nameOf));
+      note(to.conv, view);
+      if (view.kind === 'question' && !view.done && stateOf(to.conv).question) stateOf(to.conv).question!.msgId = ref.id;
+      if (view.kind === 'status' || view.kind === 'background') statusTurn.set(keyOf(ref), view.turnId);
       if (view.kind === 'status') statusIds.add(keyOf(ref));
       trim(statusIds);
       return ref;
     },
 
     async update(msg: MsgRef, view: MessageView): Promise<void> {
-      note(msg.conv, view);
+      note(msg.conv, view, msg.id);
       // An answer pings as a new message; the working message it replaces says where it went.
       if (view.kind === 'answer') {
         // A tick still waiting for its window must not land after the receipt.

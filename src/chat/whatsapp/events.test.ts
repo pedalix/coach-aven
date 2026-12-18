@@ -10,7 +10,7 @@ const ME: Me = { pn: '15550100100:3@s.whatsapp.net', lid: '88000000000009:3@lid'
 
 test('a 1:1 message delivered under a hidden id is the person\'s chat in phone-number form', () => {
   const m = readMessage(fixture('direct-text'), ME)!;
-  assert.deepEqual(m, { id: '3EB0A1', chat: '15550001111@s.whatsapp.net', group: false, sender: '15550001111', senderJid: '88000000000001@lid', name: 'Mira', text: 'why is the login slow?', mentionsMe: false, repliesToMe: false });
+  assert.deepEqual(m, { id: '3EB0A1', chat: '15550001111@s.whatsapp.net', group: false, sender: '15550001111', name: 'Mira', text: 'why is the login slow?', mentionsMe: false, repliesToMe: false });
 });
 
 test('a group mention of the bot (by its hidden id) is a mention, the mention taken out of the text; the sender is the number beside the hidden id', () => {

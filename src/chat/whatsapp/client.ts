@@ -60,6 +60,12 @@ export async function linkWhatsApp(o: LinkOpts): Promise<Linked> {
   const groups = new Map<string, { at: number; meta: GroupMetadata }>();
   const GROUP_TTL = 5 * 60_000;
   let sock: WASocket | undefined;
+  let closed = false;
+  const closeAuth = (): void => {
+    if (closed) return; // node:sqlite throws on a second close
+    closed = true;
+    auth.close();
+  };
   let stopped = false;
   let attempt = 0;
   let paired = false;
@@ -112,7 +118,10 @@ export async function linkWhatsApp(o: LinkOpts): Promise<Linked> {
             log.warn(text);
             o.alert(text);
           })
-          .catch((e) => log.error(`whatsapp: no pairing code: ${e instanceof Error ? e.message : String(e)}`));
+          .catch((e) => {
+            paired = false; // asked again at the next QR round
+            log.error(`whatsapp: no pairing code: ${e instanceof Error ? e.message : String(e)}`);
+          });
       }
       if (u.connection === 'open') {
         attempt = 0;
@@ -120,13 +129,15 @@ export async function linkWhatsApp(o: LinkOpts): Promise<Linked> {
         resolveReady();
       }
       if (u.connection !== 'close' || stopped) return;
+      // Not linked before the code expired: the next connection asks for a fresh one.
+      if (!auth.state.creds.registered) paired = false;
       const code = (u.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode ?? 0;
       const why = STOP[code];
       if (why) {
         stopped = true;
         sock = undefined;
         if (code === DisconnectReason.loggedOut) {
-          auth.close();
+          closeAuth();
           rmSync(o.dbPath, { force: true });
         }
         const text = `WhatsApp stopped: ${why}.${code === DisconnectReason.loggedOut ? ' The session was cleared: restart the bot to link again.' : ''}`;
@@ -180,7 +191,7 @@ export async function linkWhatsApp(o: LinkOpts): Promise<Linked> {
       stopped = true;
       sock?.end(undefined);
       sock = undefined;
-      auth.close();
+      closeAuth();
     },
   };
 }

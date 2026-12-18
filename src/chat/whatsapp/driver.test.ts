@@ -33,9 +33,9 @@ test('a turn: the working message edited at most once per window, the last view 
   assert.equal(timers.length, 1);
   timers[0]!();
   await Promise.all([a, b]);
-  await d.update(ref, { kind: 'answer', markdown: '**7** tests pass', opts: { followUp: { key: 'whatsapp:dm:x:shop', channel: C } } });
+  await d.update(ref, { kind: 'answer', markdown: '**7** tests pass' });
   assert.deepEqual(calls, [`send ${C} ⏳ Thinking…`, 'edit M1 ⏳ Reading…', 'edit M1 ⏳ Still testing…', 'edit M1 ✅ Done — answer below', `send ${C} *7* tests pass`]);
-  assert.deepEqual(d.chatState(C).followUp, { key: 'whatsapp:dm:x:shop', channel: C });
+  assert.equal(d.chatState(C).turnId, undefined, 'the turn answered: nothing to cancel');
 });
 
 test('an answer while a tick waits for its window: the tick never lands after the receipt', async () => {
@@ -58,7 +58,7 @@ test('an open question is remembered until it is answered', async () => {
   const d = whatsappDriver(client, { statusMinMs: 0, known: () => true });
   const q = { question: 'Which?', header: '', multiSelect: false, options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] };
   const ref = await d.post({ conv: C }, { kind: 'question', questions: [q], picks: new Map(), multi: false, qid: 'q1', done: false });
-  assert.deepEqual(d.chatState(C).question, { qid: 'q1', questions: 1, multi: false });
+  assert.deepEqual(d.chatState(C).question, { qid: 'q1', questions: 1, multi: false, picks: [[]], msgId: 'M1' });
   await d.update(ref, { kind: 'question', questions: [q], picks: new Map([[0, new Set([1])]]), multi: false, qid: 'q1', done: true });
   assert.equal(d.chatState(C).question, undefined);
 });

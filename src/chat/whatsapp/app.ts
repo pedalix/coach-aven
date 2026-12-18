@@ -28,6 +28,7 @@ import { alertOps, summary } from '../slack/blocks.js';
 import { dataRoot } from '../../sources/paths.js';
 import { allowLocalFiles, mimeOf, sanitizeName, type AttachmentRef } from '../../attachments.js';
 import { RecentSet } from '../../recent.js';
+import { keyFor } from '../surfaces.js';
 import { log } from '../../log.js';
 import { chatBindings, chatOfEntry, knownNumbers } from './chats.js';
 import { whatsappDriver, type WaClient, type WhatsAppChatDriver } from './driver.js';
@@ -50,6 +51,8 @@ export interface DispatchDeps {
   files: (m: Incoming) => ChatMessage['files'];
   claim: (key: string) => boolean;
   stranger: (number: string) => void;
+  /** The core's conversation key of a bound chat: a 1:1 chat's direct conversation with its project, a group's thread. */
+  keyOf: (chat: string, slug: string, group: boolean) => string;
 }
 
 const UNBOUND = (chat: string) =>
@@ -91,11 +94,22 @@ export async function dispatch(m: Incoming, deps: DispatchDeps): Promise<void> {
       case 'steps':
         return state.turnId ? run(act('show_trail', state.turnId, true)) : nothing('No steps to show yet.');
       case 'new':
-      case 'session':
-        return state.followUp ? run(act(local.kind === 'new' ? 'session_restart' : 'session_panel', JSON.stringify(state.followUp))) : nothing('No conversation here yet.');
+      case 'session': {
+        // The conversation's key, as the core keyed it (messages.ts): what Restart session and Session carry on Slack.
+        const key = deps.keyOf(m.chat, deps.bound(m.chat)!, m.group);
+        const value = JSON.stringify({ key, channel: m.chat, ...(m.group ? { threadTs: m.chat } : {}) });
+        return run(act(local.kind === 'new' ? 'session_restart' : 'session_panel', value));
+      }
       case 'answer': {
         const q = state.question!;
-        for (const [qi, picks] of local.picks.entries()) for (const n of picks) await run(act('answer_q', JSON.stringify({ qid: q.qid, qi, oi: n - 1 })));
+        if (local.picks.length < q.questions || local.picks.some((p) => !p.length)) return nothing(`Reply with one number per question, in order: ${q.questions} questions.`);
+        // The picks as written replace what was picked: a multi-choice pick toggles in the core, so only the difference is pressed.
+        for (const [qi, wanted] of local.picks.slice(0, q.questions).entries()) {
+          const want = new Set(wanted.map((n) => n - 1));
+          const have = new Set(q.multi ? (q.picks[qi] ?? []) : []);
+          const press = q.multi ? [...want].filter((o) => !have.has(o)).concat([...have].filter((o) => !want.has(o))) : [...want].slice(0, 1);
+          for (const oi of press) await run(act('answer_q', JSON.stringify({ qid: q.qid, qi, oi })));
+        }
         if (q.multi) await run(act('submit_q', q.qid));
         return;
       }
@@ -184,6 +198,7 @@ export const whatsappSurface: SurfacePlugin = {
           bound,
           known,
           claim: (k) => seen.claim(k),
+          keyOf: (chat, slug, group) => keyFor(surface, tenant, tenant, group ? `thread:${chat}` : `dm:${chat}:${slug}`),
           stranger: (n) => {
             if (strangers.has(n)) return;
             strangers.add(n);

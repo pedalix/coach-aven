@@ -63,7 +63,7 @@ export interface Incoming {
   group: boolean;
   /** The sender's number; undefined when WhatsApp gave only a hidden id. */
   sender?: string;
-  /** The sender's jid as delivered: what a reaction on the message names in a group. */
+  /** In a group, the sender's jid as delivered: what a reaction on the message names. */
   senderJid?: string;
   name?: string;
   /** The text, the bot's mention taken out. */
@@ -95,7 +95,8 @@ export function readMessage(raw: RawMessage, me: Me): Incoming | undefined {
   // A person's chat in phone-number form wherever WhatsApp gave it: bindings name numbers.
   const pnChat = [k.remoteJid, k.remoteJidAlt].find((j) => numberOf(j));
   const chat = group ? k.remoteJid : (pnChat ?? k.remoteJid);
-  const senderJid = group ? (k.participant ?? undefined) : k.remoteJid;
+  // A reaction names the sender only in a group: a 1:1 message's key has no participant.
+  const senderJid = group ? (k.participant ?? undefined) : undefined;
   const sender = numberOf(group ? ([k.participant, k.participantAlt].find((j) => numberOf(j)) ?? undefined) : pnChat);
   const kind = MEDIA.find((m) => c[`${m}Message`]);
   const media = kind ? c[`${kind}Message`]! : undefined;

@@ -36,9 +36,11 @@ through the core's thread path. A delivery with only a project (a routine, a rev
 
 ## D5. Text only
 
-The driver remembers per chat what a button would carry: the running turn (from the status), the last answer's
-conversation (`followUp`), the open question. `localCommand` reads `/cancel`, `/stop`, `/steps`, `/new`, `/session`,
-and numbers while a question is open; `dispatch` turns them into the core's control families (`cancel_turn`,
+The driver remembers per chat what a button would carry: the running turn (from its working message, forgotten when
+that message turns into anything else) and the open question with its picks (forgotten when it is answered, withdrawn
+or the turn answers); `/new` and `/session` name the chat's conversation by the key the core gives it. `localCommand` reads `/cancel`, `/stop`, `/steps`, `/new`, `/session`,
+and numbers while a question is open (a multi-choice reply presses only the difference from the picks shown, so it
+replaces them); `dispatch` turns them into the core's control families (`cancel_turn`,
 `show_trail`, `session_restart`, `session_panel`, `answer_q`, `submit_q`), with the person as the actor, so the core's
 gates decide as for a click. Dialogs are messages; the 👎 form and ratings are not offered.
 
