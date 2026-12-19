@@ -23,10 +23,10 @@ import { parseSchedule, parseScheduleCommand, groupRoutinesBySlug } from '../../
 import { parseTopics } from '../../format.js';
 import { resolvePr } from '../../pr.js';
 import { parseEffort, type ReviewEffort } from '../../prompts.js';
-import { createDriver } from '../../driver.js';
+import { createDriver, handleHome } from '../../driver.js';
 import { projectCwd } from '../../project.js';
-import { memoryFilePath } from '../../memory.js';
-import { HOST_MEMORY, isHostProject } from '../../hostproject.js';
+import { memoryDir, memoryFilePath } from '../../memory.js';
+import { hostCwd, isHostProject } from '../../hostproject.js';
 import { snapshotLog, memoryRepoDir, readSnapshotFile } from '../../memjournal.js';
 import { lastPassText } from '../../housekeeping.js';
 import { countOpenPRs, getPrMeta, ciStatusForSha, listReviews } from '../../github.js';
@@ -119,8 +119,12 @@ export async function readMemory(
       throw new Error(`Couldn't wake the *${project.slug}* sandbox just now — try again in a moment.`);
     }
   }
-  // Never a host project's (the memory command refuses it first): its memory is the machine user's own.
-  if (isHostProject(project)) throw new Error(HOST_MEMORY);
+  // A host project's memory is under its machine user's home, for its working directory (OpenSpec host-driver): the
+  // same file name (MEMORY.md or a checked topic) in the directory only the handle can name.
+  if (isHostProject(project)) {
+    const home = handleHome(sandbox);
+    filePath = `'${memoryDir(hostCwd(project.hostDir, home), home)}/${filePath.split('/').pop()}'`;
+  }
   let r;
   try {
     r = await sandbox.exec(`cat ${filePath} 2>/dev/null || true`);
@@ -668,10 +672,11 @@ export function createCommands(deps: CommandDeps) {
         await say(info(error ?? 'No project bound to this channel.'));
         return;
       }
-      // A host project's memory is the machine user's own Claude Code memory (OpenSpec host-driver): it stays there,
-      // never journaled by the bot nor shown in the chat to whoever may run commands.
-      if (isHostProject(project)) {
-        await say(info(HOST_MEMORY));
+      // A host project's memory is the machine user's own Claude Code memory (OpenSpec host-driver): the bot keeps a
+      // copy in its journal, and shows it only to a person who may drive the project.
+      const hostDenied = isHostProject(project) && engine.hostRefusal(keyFor(surface, tenant, homeTeamId, `cmd:${cmd.actor.user}:${project.slug}`), project, cmd.actor.user);
+      if (hostDenied) {
+        await say(`🔒 ${hostDenied}`);
         return;
       }
       const args = cmdText.split(/\s+/);

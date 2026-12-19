@@ -395,7 +395,12 @@ export function createInteractions(deps: InteractionDeps): Interactions {
       if (!v) return;
       const project = resolveBySlug(reg.current, v.s);
       const fp = project && memoryFilePath(projectCwd(cfg, project.slug, project.repos), v.f);
-      if (!project || !fp || isHostProject(project)) return; // a host project's memory stays on its machine
+      if (!project || !fp) return;
+      // A host project's memory: only to a person who may drive it (OpenSpec host-driver).
+      if (isHostProject(project)) {
+        const denied = engine.hostRefusal(keyFor(surface, a.actor.tenant, homeTeamId, `cmd:${a.actor.user}:${project.slug}`), project, a.actor.user);
+        if (denied) return void (await d.reply(a, { kind: 'text', text: `🔒 ${denied}` }, { replace: false }).catch(() => {}));
+      }
       try {
         let text = await readSnapshotFile(memoryRepoDir(project.slug), v.f).catch(() => null);
         if (text == null) text = await readMemory(cfg, project, fp, false); // not journaled → live (no wake)

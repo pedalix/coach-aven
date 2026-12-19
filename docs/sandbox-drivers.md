@@ -287,8 +287,8 @@ every credential. That is the point; read *Who drives it* before you add one.
 - **What the bot keeps there.** `~/.coach-aven/<prefix><slug>/` (mode 700): `sess/` — the FIFO sessions of ssh-docker,
   so a session outlives a bot restart and is reattached — and the turns' `inbox/` and `outbox/`. Transcripts and auto
   memory are the CLI's own, in `~/.claude/projects/…` for the working directory: `claude --resume` in a terminal there
-  lists the bot's sessions too (do not continue one in both places at once). The bot neither journals that memory
-  nor shows it: `/aven memory` says it stays on the machine.
+  lists the bot's sessions too (do not continue one in both places at once). The bot copies that memory into its journal
+  after each turn (a backup; nothing is written back) and `/aven memory` shows it only to the project's drivers.
 - **Working directory.** `hostDir` (absolute, or under `~/`), else the user's home. Every conversation of the project
   works there, in the same files: no worktree per conversation.
 - **Who drives it.** Only the node's operators named as such — a surface's own list (`WEB_OPERATORS`, the web chat's

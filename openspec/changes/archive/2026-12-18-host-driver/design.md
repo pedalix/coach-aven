@@ -56,8 +56,8 @@ and a `hostDir` anywhere else. `repos` may be left out. The chat's configuration
 `undo`) write no `driver`, so no proposal makes a project a host one; only a hand edit does.
 
 **D7 — What a sandbox does that a machine must not.** Housekeeping (Docker prune, CLI pin, worktree reap) and the
-nightly memory tidy skip a host project; the memory restore and the memory mirror never run (nothing is written into the user's
-`~/.claude`, and nothing of it is copied out: D9). The idle stop ends the project's sessions (the processes and their directories) and parks
+nightly memory tidy skip a host project; the memory restore never runs (nothing is written into the user's `~/.claude`); the mirror
+reads it into the journal (D9). The idle stop ends the project's sessions (the processes and their directories) and parks
 the project; the next turn resumes with `--resume`, as after a container's stop.
 
 **D9 — What a review of the branch found.** (1) A session must leave nothing behind when it ends: the FIFO's holder is
@@ -65,9 +65,11 @@ the project; the next turn resumes with `--resume`, as after a container's stop.
 claude through the login shell so the recorded pid is claude, and a stop also kills the recorded processes' children.
 (2) An answer to the agent's question steers the turn on the machine: its buttons ask the turn gate's rule of the
 clicker (`PendingQuestion.mayAnswer`). (3) The probe resolves the home's symlinks (`pwd -P`), or the running probe never
-matches the FIFO's path the kernel reports. (4) The machine user's auto memory is theirs: the bot neither mirrors it
-into its journal (where `/aven memory` and other projects' memory tools serve it) nor shows it; `/aven memory` says it
-stays on the machine.
+matches the FIFO's path the kernel reports. (4) `/aven memory` and its buttons served the machine user's auto memory
+(the bot's journal copy, or the live file) to whoever may run commands in the room. The maintainer wants the copy —
+it is a backup of that memory — so the mirror runs, read-only on the machine, and the two reads ask the turn gate's
+rule of the reader (`engine.hostRefusal` with the reader's `cmd:` key). Other projects and nodes reach the journal
+only through `memory-<slug>`, which an operator plugs in and a rule opens.
 
 **D8 — A Mac.** No `/proc`: the running probe falls back to the pid file (ssh-docker's rule where the link cannot be
 read). No coreutils `timeout`: the host exec runs without it, and the transport's kill 30 s later ends the call. The

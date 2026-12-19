@@ -24,7 +24,7 @@
 
 - [x] 4.1 `hostproject.ts` `hostTurnRefusal`; `turn.ts` asks it in `liveTurn` and `runAsk`; `chat/root.ts` passes `namedOperator`
 - [x] 4.2 `pollers.ts`: housekeeping and the night pass skip a host project
-- [x] 4.3 `/aven memory` and its topic buttons refuse a host project; its memory is never mirrored
+- [x] 4.3 A host project's memory is mirrored into the journal; `/aven memory` and its topic buttons show it only to its drivers
 - [x] 4.4 The agent's question buttons ask the gate's rule of the clicker (`PendingQuestion.mayAnswer`)
 - [x] 4.5 The review's findings: the holder is `sleep` itself, the launch `exec`s claude, a stop kills children too;
   the probe resolves the home's symlinks

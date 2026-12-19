@@ -26,7 +26,8 @@ machine's user can.
   `messaging.skills`, tracker prefixes, `mcp`, `sandbox`, `cliVersion`, `repos`, or the git and GitHub fields; a load
   names each one it finds. The chat's configuration edits never write a `driver`, so a proposal cannot make one.
 - **Its questions and its memory are the operators' too.** Only a person who may drive it answers its agent's questions;
-  its memory is the machine user's own Claude Code memory and stays there — the bot neither journals nor shows it.
+  its memory (the machine user's Claude Code memory for its directory) is backed up into the bot's journal and shown
+  only to them.
 - **The sandbox's housekeeping skips it** (it prunes Docker and pins the CLI — on a person's machine it would do both
   to theirs), and the idle stop ends its sessions instead of stopping a container.
 - **Portable scripts.** The outbox read and the memory mirror no longer use GNU-only flags (`base64 -w0`,
