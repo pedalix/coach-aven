@@ -63,12 +63,16 @@ A click on the options of a question a host project's agent asked SHALL count on
 - **WHEN** an operator's turn on a host project asks "Delete the build dir?" in a channel thread, and a person who is not a named operator clicks Yes
 - **THEN** the question stays open, the person is told why, and the turn waits for the operator
 
-### Requirement: A host project's memory stays on its machine
-The bot SHALL NOT copy a host project's Claude Code memory into its journal, and `/aven memory` and its topic buttons SHALL show nothing of it, saying that it stays on the machine.
+### Requirement: A host project's memory is backed up and shown only to its drivers
+The bot SHALL copy a host project's Claude Code memory for its working directory into its journal after each turn, never writing to it on the machine. `/aven memory` and its topic buttons SHALL show it only to a person who may drive the project, and refuse anybody else.
 
-#### Scenario: Asking for a host project's memory
-- **WHEN** a person runs `/aven memory` in a host project's room
-- **THEN** the answer says the project's memory is the machine user's own and stays there, and nothing is read from the machine
+#### Scenario: An operator asks for the memory
+- **WHEN** a named operator runs `/aven memory` in a host project's room after a turn that wrote a record
+- **THEN** the answer shows the journal's copy of the record
+
+#### Scenario: Somebody else asks
+- **WHEN** a person who is not a named operator runs `/aven memory` or clicks one of its topic buttons in that room
+- **THEN** the answer is the refusal, and nothing of the memory is shown
 
 ### Requirement: Turns nobody of the node spoke are refused on a host project
 A host project SHALL refuse a turn that another agent's task, a poller, a ticket, autofix, the nightly memory tidy or a person of another node starts, before a session opens.

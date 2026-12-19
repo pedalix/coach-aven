@@ -83,8 +83,5 @@ export function hostTurnRefusal(t: HostTurn, namedOperator: (surface: ChatDriver
   return undefined;
 }
 
-export const HOST_MEMORY =
-  "This project runs on its node's own machine: its memory is the machine user's own Claude Code memory, and it stays there — read it on the machine.";
-
 export const HOST_REFUSAL =
   "This project runs on its node's own machine, as the machine's user: only the node's operators, named as such, may drive it — from the home workspace, or with a routine one of them made.";

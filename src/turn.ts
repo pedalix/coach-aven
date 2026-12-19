@@ -103,6 +103,9 @@ export interface TurnEngine {
   // "🔄 Restart session" → kill this thread's Claude conversation (live or persisted) and
   // clear its session fields, so the next liveTurn/runAsk on this key starts fresh.
   restartSession(key: string, project: ProjectConfig): Promise<void>;
+  // Why `asker` may not drive `project` on the conversation `key` — a host project's gate (OpenSpec host-driver); undefined
+  // when they may, and always for any other project. The memory reads ask it with the reader's `cmd:` key.
+  hostRefusal(key: string, project: ProjectConfig, asker: string | undefined): string | undefined;
   // ── agent messaging (agent-messaging D10, D11): what the deliverer sees of a conversation ──
   // The turn running on a key: when it started, whether it is automatic (TurnOpts.automatic), and
   // how many task messages were folded into it; who spoke it, when somebody did (turnSpeaker).
@@ -1851,6 +1854,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
   return {
     liveTurn,
     runAsk,
+    hostRefusal: (key, project, asker) => hostRefusal(key, project, asker),
     sessionFor,
     persist,
     cancel: (turnId) => running.get(turnId)?.abort(),

@@ -678,21 +678,17 @@ export async function openChat(
     // The sandbox is awake: the turn that filled the outbox has just ended on it.
     collectOutbox: (turnId: string) => collectOutbox((c) => sandbox.exec(c), turnId, { scrub: opts.scrubSecrets !== false, root: handleFilesRoot(sandbox) }),
     filesRoot: () => handleFilesRoot(sandbox),
-    // A host project's memory is the machine user's own (OpenSpec host-driver): the bot does not copy it into its
-    // journal, where the chat and other projects' memory tools would serve it.
-    ...(host
-      ? {}
-      : {
-          mirrorMemory: (message: string) =>
-            mirrorMemory(
-              (c) => sandbox.exec(c, { timeout: MIRROR_EXEC_TIMEOUT_S }),
-              memoryRepoDir(opts.slug),
-              memoryDir(projectCwd(cfg, opts.slug, opts.repos)),
-              message,
-              // Each repository's CLAUDE.md on its default branch, for the tidy's "changed instructions" finding (company-brain D9).
-              Object.fromEntries(opts.repos.map((r) => [`${repoName(r)}/CLAUDE.md`, repoCheckout(cfg, opts.slug, r)])),
-            ),
-        }),
+    mirrorMemory: (message: string) =>
+      mirrorMemory(
+        (c) => sandbox.exec(c, { timeout: MIRROR_EXEC_TIMEOUT_S }),
+        memoryRepoDir(opts.slug),
+        // A host project's auto memory is its machine user's, for the session's own directory (OpenSpec host-driver):
+        // read into the journal as a backup — never written back — and shown only to who may drive the project.
+        host ? memoryDir(cwd, handleHome(sandbox)) : memoryDir(projectCwd(cfg, opts.slug, opts.repos)),
+        message,
+        // Each repository's CLAUDE.md on its default branch, for the tidy's "changed instructions" finding (company-brain D9).
+        Object.fromEntries(opts.repos.map((r) => [`${repoName(r)}/CLAUDE.md`, repoCheckout(cfg, opts.slug, r)])),
+      ),
     memoryReads: () => session?.memoryReads() ?? [],
     ask: async (
       prompt: string,

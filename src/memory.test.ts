@@ -29,3 +29,7 @@ test('memoryFilePath rejects unsafe topics (traversal / separators / metacharact
     assert.equal(memoryFilePath('/root/work/caldora', bad), null, `should reject: ${bad}`);
   }
 });
+
+test('memoryDir — a host project\'s (home given) is under the machine user\'s home, every non-alphanumeric a dash', () => {
+  assert.equal(memoryDir('/Users/mira/my_notes.d', '/Users/mira'), '/Users/mira/.claude/projects/-Users-mira-my-notes-d/memory');
+});

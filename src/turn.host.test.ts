@@ -137,3 +137,11 @@ test('host turn — only a person who may drive the project answers the agent\'s
   engine.questions.finalize(entry, q.qid);
   await turn;
 });
+
+test('host memory reads — the reader\'s `cmd:` key under the gate: an operator reads, anybody else is refused', () => {
+  const { engine } = harness(owen);
+  assert.equal(engine.hostRefusal('cmd:U_OWEN:desk', DESK, 'U_OWEN'), undefined);
+  assert.equal(engine.hostRefusal('cmd:U_MIRA:desk', DESK, 'U_MIRA'), HOST_REFUSAL);
+  assert.equal(engine.hostRefusal('T0CLIENT22:cmd:U_OWEN:desk', DESK, 'U_OWEN'), HOST_REFUSAL);
+  assert.equal(engine.hostRefusal('cmd:U_MIRA:shop', SHOP, 'U_MIRA'), undefined, 'a sandbox project: no gate');
+});
