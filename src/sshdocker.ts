@@ -42,7 +42,8 @@ export function safeToken(s: string): string {
 }
 
 const SESS_BASE = '/tmp/aven-sess';
-const sessDir = (key: string): string => `${SESS_BASE}/${safeToken(key)}`;
+// `base`: where the sessions live — the container's /tmp/aven-sess, or a host project's own directory (hostdriver.ts).
+const sessDir = (key: string, base = SESS_BASE): string => `${safeToken(base)}/${safeToken(key)}`;
 
 // ── pure script builders (pinned by sshdocker.test.ts) ─────────────────────
 
@@ -90,8 +91,8 @@ const aliveCond = (pidExpr: string) =>
 // Tail the session log from the start (replay + follow — the contract claudeSession's
 // skip-prefix logic expects), and exit when the command's pid dies. busybox tail has no
 // --pid, hence the polling watcher.
-export function streamSessionScript(key: string): string {
-  const d = sessDir(key);
+export function streamSessionScript(key: string, base = SESS_BASE): string {
+  const d = sessDir(key, base);
   return [
     `d=${sq(d)}`,
     `tail -c +1 -f "$d/out.log" 2>/dev/null &`,
@@ -127,9 +128,9 @@ const sessionAliveCond = (pid: string, fifo: string, pidFile: string): string =>
 // while its session directory is on disk — and that directory can outlast the next boot's first
 // warm-up: a warm-up that first sees the container running removes nothing, and a new boot's
 // cleanup keeps whatever this rule calls up (bootScript).
-export function runningProbeScript(key: string, pid: string): string {
+export function runningProbeScript(key: string, pid: string, base = SESS_BASE): string {
   const p = sq(safeToken(pid));
-  const d = sessDir(key);
+  const d = sessDir(key, base);
   return `if ${sessionAliveCond(p, sq(`${d}/in`), sq(`${d}/pid`))}; then echo up; else echo down; fi`;
 }
 
@@ -513,7 +514,7 @@ export function runSsh(host: string, remoteCmd: string, opts: SshRunOpts = {}): 
 
 // Append docker's/ssh's own complaint to a thrown error — the difference between
 // "upload failed (exit 126)" and knowing the container refuses to exec.
-function errTail(r: SshResult): string {
+export function errTail(r: SshResult): string {
   const s = r.stderr.trim();
   return s ? `\n--- stderr ---\n${s.slice(-1000)}` : '';
 }
@@ -830,7 +831,7 @@ export class SshDockerDriver implements SandboxDriver {
 }
 
 // The scripts' verdict is their last stdout line (anything a step printed before it is not).
-const lastLine = (out: string): string => out.trim().split('\n').at(-1)?.trim() ?? '';
+export const lastLine = (out: string): string => out.trim().split('\n').at(-1)?.trim() ?? '';
 
 // Remove a container and prove it is gone: `docker rm -f` of a missing container fails on some
 // Docker versions and succeeds on others, so the verdict is the inspect afterwards, not rm's exit.

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { buildSystemPrompt, type SystemPromptInputs } from './prompt.js';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { buildHostSystemPrompt, buildSystemPrompt, type SystemPromptInputs } from './prompt.js';
 import type { ResolvedSandboxOptions } from './sandboxopts.js';
 
 // Golden snapshot of the layer-1 system prompt that PRODUCTION sends to every session:
@@ -196,4 +196,21 @@ test('bitbucket-repos: the read-only paragraph names the Bitbucket repos and is 
   assert.match(added[0]!, /NEVER put a token in its URL/);
   assert.ok(base.includes('  - booking-api/   (bitbucket.org/acme/booking-api)'), 'the repo list names the checkout and the entry');
   assert.equal(buildSystemPrompt({ ...MULTI, bitbucketRepos: [] }), golden('multi-repo'));
+});
+
+// A host project (OpenSpec host-driver): the machine's own shell, no sandbox, no git flow; the turn files under the
+// project's own directory there. Pinned like the others: every session of such a project reads it.
+test('buildHostSystemPrompt — golden', () => {
+  const got = buildHostSystemPrompt({
+    slug: 'desk',
+    cwd: '/Users/mira/code',
+    filesRoot: '/Users/mira/.coach-aven/proj-desk',
+    outbox: true,
+    slackUrl: 'https://chat.example/r/desk/t/1',
+    projectPrompt: 'Keep the notes folder tidy.',
+  });
+  if (process.env.UPDATE_SNAPSHOTS === '1') writeFileSync(new URL('./fixtures/prompt/host.txt', import.meta.url), got);
+  assert.equal(got, golden('host'));
+  // Nothing of a sandbox's mechanics: no worktree flow, no credential helper, no /root.
+  assert.doesNotMatch(got, /worktree|credential helper|\/root\//);
 });

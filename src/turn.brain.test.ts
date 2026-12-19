@@ -24,7 +24,7 @@ const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 function session(slug: string, files: Record<string, string>, fail = false, reads: string[] = []) {
   const exec: MirrorExec = async (command) => {
     if (fail) return { exitCode: 1, result: '' };
-    if (command.includes('base64 -w0')) {
+    if (command.includes('base64 <')) {
       const names = [.../'([^']+)'/g[Symbol.matchAll](/for f in (.*?); do/.exec(command)![1])].map((m) => m[1]);
       return { exitCode: 0, result: names.map((n) => `${n} ${Buffer.from(files[n]).toString('base64')}\n`).join('') };
     }

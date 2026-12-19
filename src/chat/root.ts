@@ -266,7 +266,17 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
     ...(agentChanges ? { proposals: agentProposals(agentChanges, { speaker: (key) => turns.engine?.turnOn(key)?.speaker, post: sessionCardPoster(store, (ref) => driverFor(ref)) }) } : {}),
   });
   // The default surface names a session's owner when its key names none (session-authority D5).
-  const engine = createTurnEngine(cfg, store, reg, { hostRoutes, shadow: messaging.turnDeps, surface: defaultName, ...(plane ? { authority: plane.authority } : {}) });
+  // Who drives a host project (OpenSpec host-driver): an operator a surface names itself (TEAMS_OPERATORS, WEB_OPERATORS,
+  // the web's one local person), else one `/aven operators` lists with OPERATOR_CONTROLS — never the "everyone"
+  // of a surface that names nobody, and never a person of another node.
+  const namedOperator = (surface: ChatDriverName | undefined, user: string): boolean => {
+    const name = surface ?? defaultName;
+    const s = name === NODE_CHAT ? undefined : surfaces.get(name);
+    if (!s) return false;
+    if (s.isOperator) return s.isOperator(user);
+    return cfg.operatorControls && store.listOperators().some((e) => e.user === user);
+  };
+  const engine = createTurnEngine(cfg, store, reg, { hostRoutes, shadow: messaging.turnDeps, surface: defaultName, namedOperator, ...(plane ? { authority: plane.authority } : {}) });
   turns.engine = engine;
   // One channel directory per surface: each reads its own driver's binding of a project.
   const channelsOf = new Map<ChatDriverName, Channels>();

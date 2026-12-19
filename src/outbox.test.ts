@@ -22,7 +22,7 @@ test('scripts — byte-exact, quoted, a missing directory lists nothing and exit
     listScript('/root/outbox/t0-1'),
     `test -d '/root/outbox/t0-1' && cd '/root/outbox/t0-1' && for f in * .*; do [ -f "$f" ] && printf '%s\\t%s\\n' "$(wc -c < "$f")" "$f"; done; true`,
   );
-  assert.equal(readScript("/root/outbox/t0-1/it's.png"), `base64 -w0 '/root/outbox/t0-1/it'\\''s.png'`);
+  assert.equal(readScript("/root/outbox/t0-1/it's.png"), `base64 < '/root/outbox/t0-1/it'\\''s.png'`);
   assert.equal(removeScript('/root/outbox/t0-1'), `rm -rf '/root/outbox/t0-1'`);
 });
 
@@ -77,8 +77,8 @@ function fakeExec(listing: string, bytes: Record<string, Buffer | 'fail'>) {
   const exec = async (cmd: string) => {
     calls.push(cmd);
     if (cmd.startsWith('test -d')) return { exitCode: 0, result: listing };
-    if (cmd.startsWith('base64 -w0 ')) {
-      const path = cmd.slice('base64 -w0 '.length).replace(/^'|'$/g, '').replace(/'\\''/g, "'");
+    if (cmd.startsWith('base64 < ')) {
+      const path = cmd.slice('base64 < '.length).replace(/^'|'$/g, '').replace(/'\\''/g, "'");
       const b = bytes[path];
       if (!b || b === 'fail') return { exitCode: 1, result: 'base64: No such file' };
       return { exitCode: 0, result: b.toString('base64') + '\n' };

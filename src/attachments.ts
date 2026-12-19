@@ -88,11 +88,12 @@ export function sanitizeName(raw: string): string {
 
 // Per-turn inbox dir + a stable, collision-free path. The `idx` prefix means two files named
 // `screenshot.png` in the same turn don't clobber each other.
-export function inboxDir(turnId: string): string {
-  return `/root/inbox/${turnId}`;
+// `root`: the sandbox's /root, or a host project's own directory (hostdriver.ts; driver.ts handleFilesRoot).
+export function inboxDir(turnId: string, root = '/root'): string {
+  return `${root}/inbox/${turnId}`;
 }
-export function inboxPath(turnId: string, idx: number, name: string): string {
-  return `${inboxDir(turnId)}/${idx}-${sanitizeName(name)}`;
+export function inboxPath(turnId: string, idx: number, name: string, root = '/root'): string {
+  return `${inboxDir(turnId, root)}/${idx}-${sanitizeName(name)}`;
 }
 
 // Pure admission control: split refs into what we'll actually download vs. what to skip (and

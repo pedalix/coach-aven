@@ -2,6 +2,7 @@ import type { SandboxOptions } from './sandboxopts.js';
 import type { Config, SandboxDriverKind } from './config.js';
 import type { StopOutcome, StopRequest } from './idlestop.js';
 import { SshDockerDriver } from './sshdocker.js';
+import { HostDriver } from './hostdriver.js';
 
 // Provider-agnostic sandbox driver: the ONLY surface the orchestrator needs from a
 // sandbox provider. It has one implementation, ssh-docker (sshdocker.ts: containers on a
@@ -33,6 +34,11 @@ export interface ExecResult {
 export interface SandboxHandle {
   readonly name: string;
   readonly started: boolean;
+  // Where the session's user keeps ~/.claude (transcripts, auto memory), and the directory the bot keeps a turn's
+  // inbox and outbox under. Absent → /root for both, a container's (ssh-docker); a host project's (hostdriver.ts) are
+  // the machine user's home and that project's own ~/.coach-aven/<name>.
+  readonly home?: string;
+  readonly filesRoot?: string;
 
   exec(command: string, opts?: ExecOpts): Promise<ExecResult>;
   // Write bytes to a path WITHOUT them transiting a command line (tokens must never
@@ -91,12 +97,16 @@ export interface SandboxDriver {
 }
 
 // The provider switch. `kind` is the per-project override (projects.config.json's
-// `driver` field), else the deployment-wide SANDBOX_DRIVER — both optional, and today
-// both can only say ssh-docker: loadConfig and loadProjects refuse any other value before
-// it reaches here (OpenSpec retire-daytona-driver D3), so a project never lands on a
-// driver nobody chose. The parameter stays, unread, as the seam: a second driver brings
-// its kind and the switch back. A driver whose env config is missing throws at first use
-// — not at boot — so one misconfigured project can't keep the whole bot down.
-export function createDriver(cfg: Config, _kind?: SandboxDriverKind): SandboxDriver {
-  return new SshDockerDriver(cfg);
+// `driver` field), else the deployment-wide SANDBOX_DRIVER — both optional. SANDBOX_DRIVER
+// says only ssh-docker; a project may also say `host` (OpenSpec host-driver: no sandbox, the
+// machine HOST_SSH names). loadConfig and loadProjects refuse any other value before it
+// reaches here (OpenSpec retire-daytona-driver D3), so a project never lands on a driver
+// nobody chose. A driver whose env config is missing throws at first use — not at boot — so
+// one misconfigured project can't keep the whole bot down.
+export function createDriver(cfg: Config, kind?: SandboxDriverKind): SandboxDriver {
+  return kind === 'host' ? new HostDriver(cfg) : new SshDockerDriver(cfg);
 }
+
+/** A handle's home (~/.claude) and the root of a turn's inbox/outbox: the handle's own, else a container's /root. */
+export const handleHome = (h: Pick<SandboxHandle, 'home'>): string => h.home ?? '/root';
+export const handleFilesRoot = (h: Pick<SandboxHandle, 'filesRoot'>): string => h.filesRoot ?? '/root';

@@ -95,7 +95,8 @@ const sha256 = (b: Buffer): string => createHash('sha256').update(b).digest('hex
 // branch has no CLAUDE.md prints "instructions none  <checkout>"; one git cannot read (no git, a broken
 // checkout) prints nothing — "unknown", which must not be mistaken for "the file is gone".
 export function hashListScript(dir: string, instructions: readonly string[] = []): string {
-  const list = `for f in *; do [ -f "$f" ] || continue; sha256sum -- "$f" || exit 1; done`;
+  // sha256sum, else a Mac's `shasum -a 256` (a host project, OpenSpec host-driver): the same "<hash>  <name>" line.
+  const list = `for f in *; do [ -f "$f" ] || continue; { sha256sum -- "$f" 2>/dev/null || shasum -a 256 -- "$f"; } || exit 1; done`;
   if (!instructions.length) return `[ -d ${sq(dir)} ] || exit 0; cd ${sq(dir)} || exit 1; ${list}`;
   return (
     `if [ -d ${sq(dir)} ]; then cd ${sq(dir)} || exit 1; ${list}; fi; ` +
@@ -128,7 +129,7 @@ export function parseHashListing(stdout: string): Record<string, string> {
 // records must not be a hundred execs). A file that vanished since the listing is skipped — the next mirror
 // sees it gone.
 export function readBackScript(dir: string, names: readonly string[]): string {
-  return `cd ${sq(dir)} || exit 1; for f in ${names.map(sq).join(' ')}; do [ -f "$f" ] || continue; printf '%s ' "$f"; base64 -w0 -- "$f" || exit 1; echo; done`;
+  return `cd ${sq(dir)} || exit 1; for f in ${names.map(sq).join(' ')}; do [ -f "$f" ] || continue; b=$(base64 < "$f") || exit 1; printf '%s %s\\n' "$f" "$(printf '%s' "$b" | tr -d '\\n')"; done`;
 }
 
 export function parseReadBack(stdout: string): Record<string, Buffer> {

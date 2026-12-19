@@ -21,8 +21,9 @@ export interface OutboundFile {
   data: Buffer;
 }
 
-export function outboxDir(turnId: string): string {
-  return `/root/outbox/${turnId}`;
+// `root`: the sandbox's /root, or a host project's own directory (hostdriver.ts; driver.ts handleFilesRoot).
+export function outboxDir(turnId: string, root = '/root'): string {
+  return `${root}/outbox/${turnId}`;
 }
 
 // Shell-quote one word (the file names are the agent's, not ours).
@@ -35,9 +36,10 @@ const sq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 export function listScript(dir: string): string {
   return `test -d ${sq(dir)} && cd ${sq(dir)} && for f in * .*; do [ -f "$f" ] && printf '%s\\t%s\\n' "$(wc -c < "$f")" "$f"; done; true`;
 }
-// The bytes of one file as one base64 line; the directory's removal once the turn has what it wanted.
+// The bytes of one file as base64 (the caller drops the line breaks); the directory's removal once the turn has what
+// it wanted. `base64 < file`, not `-w0`: a Mac's base64 has no `-w` (a host project, OpenSpec host-driver).
 export function readScript(path: string): string {
-  return `base64 -w0 ${sq(path)}`;
+  return `base64 < ${sq(path)}`;
 }
 export function removeScript(dir: string): string {
   return `rm -rf ${sq(dir)}`;
@@ -110,9 +112,9 @@ export type Exec = (command: string) => Promise<{ exitCode: number; result: stri
 export async function collectOutbox(
   exec: Exec,
   turnId: string,
-  o: { scrub: boolean },
+  o: { scrub: boolean; root?: string },
 ): Promise<{ files: OutboundFile[]; skipped: { name: string; reason: string }[] }> {
-  const dir = outboxDir(turnId);
+  const dir = outboxDir(turnId, o.root);
   const files: OutboundFile[] = [];
   const skipped: { name: string; reason: string }[] = [];
   try {
@@ -147,8 +149,8 @@ export async function collectOutbox(
 }
 
 // The line in the turn's message that names the directory — the one thing the session prompt cannot know.
-export function outboxPreamble(turnId: string): string {
-  return `Outbox for this turn: ${outboxDir(turnId)}/ — a file you save there is posted into this conversation right after your answer.`;
+export function outboxPreamble(turnId: string, root?: string): string {
+  return `Outbox for this turn: ${outboxDir(turnId, root)}/ — a file you save there is posted into this conversation right after your answer.`;
 }
 
 // The person's notice for refused files — deterministic, like the inbound skippedNotice; '' when none.
