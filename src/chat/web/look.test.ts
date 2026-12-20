@@ -24,3 +24,14 @@ test('continues — the same author under five minutes; the bot is one author; a
   assert.equal(continues({ at: at(0) }, { at: at(1), visibleTo: 'u1' }), false, 'a reply only Ann sees is not the room\'s run');
   assert.equal(continues({ by: ann, at: at(3) }, { by: ann, at: at(1) }), false, 'out of order: its own header');
 });
+
+test('threadState — a standing status works, an open question asks, a failed root failed, an answer is nothing', async () => {
+  const { threadState } = await import('./look.js');
+  const root = { marks: [] as ('working' | 'done' | 'failed' | 'note')[] };
+  assert.equal(threadState([root, { thread: 'r', marks: [], view: { kind: 'status', line: 'x', turnId: 't', notify: '' } }]), 'working');
+  assert.equal(threadState([root, { thread: 'r', marks: [], view: { kind: 'background', turnId: 't', elapsedMs: 1 } }]), 'working');
+  assert.equal(threadState([root, { thread: 'r', marks: [], view: { kind: 'question', questions: [], picks: [], multi: false, qid: 'q', done: false } }]), 'asking');
+  assert.equal(threadState([root, { thread: 'r', marks: [], view: { kind: 'question', questions: [], picks: [], multi: false, qid: 'q', done: true } }]), undefined);
+  assert.equal(threadState([{ marks: ['failed'] }]), 'failed');
+  assert.equal(threadState([root, { thread: 'r', marks: [], view: { kind: 'answer', markdown: 'done' } }]), undefined);
+});

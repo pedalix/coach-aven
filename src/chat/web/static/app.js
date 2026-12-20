@@ -141,7 +141,7 @@
 
   // ── browser notifications while the tab is hidden (opt-in: the 🔔 button asks for the permission) ──
   var notifyBtn = document.getElementById('notify');
-  function paintNotify() { if (!notifyBtn) return; var on = window.Notification && Notification.permission === 'granted'; notifyBtn.classList.toggle('on', !!on); notifyBtn.textContent = on ? '🔔 Notifications on' : '🔔 Notify'; }
+  function paintNotify() { if (!notifyBtn) return; var on = window.Notification && Notification.permission === 'granted'; notifyBtn.classList.toggle('on', !!on); notifyBtn.textContent = on ? 'Notifications: on' : 'Notifications: off'; notifyBtn.title = on ? 'Answers notify you while this tab is in the background' : 'Turn on browser notifications for answers while this tab is in the background'; }
   if (notifyBtn) {
     if (!window.Notification) notifyBtn.hidden = true;
     else notifyBtn.addEventListener('click', function () { Notification.requestPermission().then(paintNotify); });
@@ -182,13 +182,21 @@
     if (!el) return null;
     var btn = section.querySelector('.new-msgs');
     var f = { el: el, stuck: true };
+    // A scroll this code made is not the viewer leaving the end: its event lands after the feed may have grown (a
+    // late font, the local times, a day line), and would read as "scrolled up". Only a scroll of the viewer's counts.
+    var ours = 0;
+    function jump() { ours = Date.now(); el.scrollTop = el.scrollHeight; }
     f.atEnd = function () { return el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
-    f.toEnd = function () { el.scrollTop = el.scrollHeight; f.stuck = true; if (btn) btn.hidden = true; };
+    f.toEnd = function () { jump(); f.stuck = true; if (btn) btn.hidden = true; };
     f.arrived = function () { if (f.stuck) f.toEnd(); else if (btn) btn.hidden = false; };
-    el.addEventListener('scroll', function () { f.stuck = f.atEnd(); if (f.stuck && btn) btn.hidden = true; }, { passive: true });
+    el.addEventListener('scroll', function () {
+      if (Date.now() - ours < 250) { if (f.stuck && !f.atEnd()) jump(); return; }
+      f.stuck = f.atEnd();
+      if (f.stuck && btn) btn.hidden = true;
+    }, { passive: true });
     if (btn) btn.addEventListener('click', f.toEnd);
     if (window.ResizeObserver) {
-      var ro = new ResizeObserver(function () { if (f.stuck) el.scrollTop = el.scrollHeight; });
+      var ro = new ResizeObserver(function () { if (f.stuck) jump(); });
       ro.observe(el);
       if (el.firstElementChild) ro.observe(el.firstElementChild);
     }
@@ -209,6 +217,119 @@
       try { sessionStorage.setItem(POS_KEY + roomPath, JSON.stringify({ top: roomFeed.el.scrollTop, stuck: roomFeed.stuck })); } catch (e) {}
     });
   }
+
+  // ── the thread panel's width (web-chat-driver "The thread panel's width is the viewer's"): the share of the page
+  // the viewer dragged the divider to, and whether the thread takes it all — this browser's, kept for the next thread.
+  // head.js applied both before the first paint; here they change. Double-click on the divider: back to the default.
+  var PANEL_W = 'aven.panel.w';
+  var PANEL_FULL = 'aven.panel.full';
+  var MIN_SHARE = 0.25, MAX_SHARE = 0.8;
+  var html = document.documentElement;
+  var split = main && main.querySelector('.split');
+  var divider = split && split.querySelector('.divider');
+  var expandBtn = threadSection && threadSection.querySelector('[data-expand]');
+  function keepShare(f) { try { if (f) localStorage.setItem(PANEL_W, String(f)); else localStorage.removeItem(PANEL_W); } catch (e) {} }
+  function setShare(f) {
+    if (f === null) { html.style.removeProperty('--panel-w'); return null; }
+    f = Math.min(MAX_SHARE, Math.max(MIN_SHARE, f));
+    html.style.setProperty('--panel-w', (f * 100).toFixed(1) + '%');
+    return f;
+  }
+  function isFull() { return html.classList.contains('panel-full'); }
+  function setFull(on) {
+    html.classList.toggle('panel-full', on);
+    paintExpand();
+    try { if (on) localStorage.setItem(PANEL_FULL, '1'); else localStorage.removeItem(PANEL_FULL); } catch (e) {}
+  }
+  function paintExpand() {
+    if (!expandBtn) return;
+    var on = isFull();
+    expandBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    expandBtn.title = on ? 'Show the room beside the thread' : 'Thread on the whole width';
+    expandBtn.setAttribute('aria-label', expandBtn.title);
+  }
+  paintExpand();
+  if (split && divider) {
+    var share = null;
+    divider.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      divider.setPointerCapture(e.pointerId);
+      body.classList.add('resizing');
+      share = 0;
+    });
+    divider.addEventListener('pointermove', function (e) {
+      if (share === null) return;
+      var r = split.getBoundingClientRect();
+      share = setShare((r.right - e.clientX) / r.width);
+    });
+    function endDrag() {
+      if (share === null) return;
+      body.classList.remove('resizing');
+      if (share) keepShare(share);
+      share = null;
+    }
+    divider.addEventListener('pointerup', endDrag);
+    divider.addEventListener('pointercancel', endDrag);
+    divider.addEventListener('dblclick', function () { setShare(null); keepShare(null); });
+    // The keyboard: ← and → move the divider by a twentieth of the width, Home and End to the limits.
+    divider.addEventListener('keydown', function (e) {
+      var cur = threadSection.getBoundingClientRect().width / split.getBoundingClientRect().width;
+      var to = e.key === 'ArrowLeft' ? cur + 0.05 : e.key === 'ArrowRight' ? cur - 0.05 : e.key === 'Home' ? MAX_SHARE : e.key === 'End' ? MIN_SHARE : null;
+      if (to === null) return;
+      e.preventDefault();
+      keepShare(setShare(to));
+    });
+  }
+  if (expandBtn) expandBtn.addEventListener('click', function () { setFull(!isFull()); });
+  // Escape: out of the whole width first; then, with nothing typed and no dialog or menu open, back to the room.
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !threadSection || e.defaultPrevented) return;
+    if ((dlg && dlg.open) || document.querySelector('details.org-menu[open]')) return;
+    var t = e.target;
+    if (t instanceof HTMLTextAreaElement && t.value.trim()) return;
+    if (isFull() && window.matchMedia && window.matchMedia('(min-width: 1201px)').matches) { setFull(false); return; }
+    location.href = roomPath;
+  });
+
+  // ── times and days, in the viewer's own clock: the server writes UTC; each <time> gets the local hour, its title
+  // the whole date, and a feed a line at each day's first message ("Today", "Yesterday", "Mon 14 Dec").
+  function dayKey(d) { return d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate(); }
+  function dayLabel(d) {
+    var now = new Date();
+    var y = new Date(now); y.setDate(now.getDate() - 1);
+    if (dayKey(d) === dayKey(now)) return 'Today';
+    if (dayKey(d) === dayKey(y)) return 'Yesterday';
+    var o = { weekday: 'short', day: 'numeric', month: 'short' };
+    if (d.getFullYear() !== now.getFullYear()) o.year = 'numeric';
+    return d.toLocaleDateString(undefined, o);
+  }
+  function paintTimes(root) {
+    (root || document).querySelectorAll('time[datetime]').forEach(function (t) {
+      var d = new Date(t.getAttribute('datetime'));
+      if (isNaN(d)) return;
+      t.textContent = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+      t.title = d.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    });
+  }
+  function atOf(el) { var d = el && el.getAttribute && el.getAttribute('data-at'); return d ? new Date(d) : null; }
+  // The line before `el` when its day is not the day of the message before it (a day line itself counts as a break).
+  function paintDay(el) {
+    if (!el || !el.classList.contains('msg')) return;
+    var d = atOf(el);
+    if (!d || isNaN(d)) return;
+    var p = el.previousElementSibling;
+    if (p && p.classList.contains('day')) { if (p.getAttribute('data-day') === dayKey(d)) return; p.remove(); p = el.previousElementSibling; }
+    var pd = atOf(p);
+    if (pd && !isNaN(pd) && dayKey(pd) === dayKey(d)) return;
+    var line = document.createElement('div');
+    line.className = 'day'; line.setAttribute('data-day', dayKey(d)); line.setAttribute('role', 'separator');
+    line.textContent = dayLabel(d);
+    el.parentNode.insertBefore(line, el);
+  }
+  paintTimes();
+  document.querySelectorAll('#messages > .msg, #threads > .msg').forEach(paintDay);
+  document.querySelectorAll('#messages > .msg').forEach(paintRun); // a day's first message keeps its header
 
   // ── fragments ──
   var RUN_MS = 5 * 60000; // look.ts RUN_MS: a run of one author's messages within it is drawn under one header
@@ -232,6 +353,8 @@
       if (empty) empty.remove();
       box.appendChild(el);
     }
+    paintTimes(el);
+    paintDay(el);
     if (containerId === 'messages') { paintRun(el); paintRun(el.nextElementSibling); }
     return el;
   }
@@ -465,6 +588,16 @@
   // where focusing opens the keyboard over what the person came to read.
   var firstComposer = (threadSection && threadSection.querySelector('form.composer')) || composers[0];
   if (firstComposer && !coarse) firstComposer.composer.ta.focus({ preventScroll: true });
+
+  // ── a touch screen: a tap on a thread's message in the feed opens the thread (there is no hover to show the way) ──
+  if (coarse) document.addEventListener('click', function (e) {
+    var t = e.target instanceof Element ? e.target : null;
+    var item = t && t.closest('.feed-item');
+    if (!item || t.closest('a, button, input, textarea, label, summary, pre, .actions, .card')) return;
+    if (String(window.getSelection && window.getSelection()) !== '') return;
+    var to = item.querySelector('a.replies');
+    if (to) location.href = to.getAttribute('href');
+  });
 
   // ── actions ──
   document.addEventListener('click', function (e) {

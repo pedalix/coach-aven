@@ -18,7 +18,7 @@ import type { OrgNav } from '../../org/webjoin.js';
 import type { FarEntry, FarNav, Missing } from '../node/far.js';
 import { PRESSES } from '../node/keys.js';
 import { onlyButtons } from './buttons.js';
-import { authorKey, avatar, continues } from './look.js';
+import { authorKey, avatar, continues, type ThreadState } from './look.js';
 import { chosen, orgList, type Org } from './switcher.js';
 
 export interface Viewer {
@@ -76,6 +76,21 @@ export const farPlace = (r: FarEntry, why?: string): Place => ({
 });
 
 const MARK_LABEL: Record<Mark, string> = { working: '👀 seen', done: '✅ done', failed: '❌ failed', note: '🤫 note' };
+
+// The frame's own icons: inline SVG in the text's colour, the same on every system (an emoji is drawn by each its own
+// way). The agent's text keeps its emoji; these are the controls'. Markup of ours, no value in it.
+const svg = (d: string): Html => raw(`<svg class="i" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`);
+export const ICON = {
+  menu: svg('<path d="M4 6h16M4 12h16M4 18h16"/>'),
+  back: svg('<path d="M15 18l-6-6 6-6"/>'),
+  close: svg('<path d="M18 6L6 18M6 6l12 12"/>'),
+  expand: svg('<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>'),
+  attach: svg('<path d="M21.4 11.1l-8.5 8.5a5.5 5.5 0 01-7.8-7.8l8.5-8.5a3.7 3.7 0 015.2 5.2l-8.5 8.5a1.8 1.8 0 01-2.6-2.6l7.8-7.8"/>'),
+  send: svg('<path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/>'),
+  lock: svg('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/>'),
+  home: svg('<path d="M3 11l9-8 9 8M5 10v10h14V10"/>'),
+  reply: svg('<path d="M21 12a8 8 0 01-11.6 7.1L3 21l1.9-6.4A8 8 0 1121 12z"/>'),
+};
 
 const time = (iso: string): Html => h`<time datetime="${iso}" title="${iso}">${iso.slice(11, 16)}</time>`;
 
@@ -160,16 +175,22 @@ const messagesHtml = (messages: Message[], nameOf: NameOf, at: Place): Html[] =>
  * it the replies line — how many, the time of the last, the latest's plain preview, the unread count app.js paints.
  * `news`: when its messages became news for this viewer (unread.ts); `open`: the thread the page's panel shows.
  */
-export function feedItemHtml(at: Place, t: ThreadSummary, last: Message | undefined, nameOf: NameOf, news?: string[], open?: string): Html {
+const STATE_LABEL: Record<ThreadState, Html> = {
+  working: raw('<span class="state working"><span class="spinner" aria-hidden="true"></span>Working</span>'),
+  asking: raw('<span class="state asking">Needs you</span>'),
+  failed: raw('<span class="state failed">Failed</span>'),
+};
+
+export function feedItemHtml(at: Place, t: ThreadSummary, last: Message | undefined, nameOf: NameOf, news?: string[], open?: string, state?: ThreadState): Html {
   const root = t.root;
   const who = whoOf(root, nameOf);
   const href = `${at.path}/t/${encodeURIComponent(root.id)}`;
   const latest = last && last.id !== root.id ? bodyAt(at, last, nameOf).text : '';
   const line = t.replies
-    ? h`<a class="replies" href="${href}"><span class="count">${String(t.replies)} ${t.replies === 1 ? 'reply' : 'replies'}</span> <span class="meta">last ${time(t.lastAt)}</span>${latest ? h` <span class="latest">${latest.slice(0, 120)}</span>` : ''}</a>`
-    : h`<a class="replies none" href="${href}" aria-label="Reply in thread" title="Reply in thread">💬</a>`;
+    ? h`<a class="replies" href="${href}"><span class="count">${String(t.replies)} ${t.replies === 1 ? 'reply' : 'replies'}</span>${state ? STATE_LABEL[state] : ''} <span class="meta">last ${time(t.lastAt)}</span>${latest && state !== 'working' ? h` <span class="latest">${latest.slice(0, 120)}</span>` : ''}</a>`
+    : h`<a class="replies none" href="${href}" aria-label="Reply in thread" title="Reply in thread">${ICON.reply}</a>`;
   const cls = ['msg', 'feed-item', root.by ? 'person' : 'bot', root.visibleTo ? 'private' : '', open === root.id ? 'open' : ''].filter(Boolean).join(' ');
-  return h`<article class="${cls}" id="thread-${root.id}" data-seen-key="${threadSeenKey(at.conv, root.id)}" data-news="${cardNews(news)}" data-id="${root.id}">${avatarHtml(root, who)}<div class="msg-main">${msgHeader(root, who)}<div class="body">${bodyAt(at, root, nameOf).html}</div>${line}</div></article>`;
+  return h`<article class="${cls}" id="thread-${root.id}" data-seen-key="${threadSeenKey(at.conv, root.id)}" data-news="${cardNews(news)}" data-id="${root.id}" data-at="${root.at}">${avatarHtml(root, who)}<div class="msg-main">${msgHeader(root, who)}<div class="body">${bodyAt(at, root, nameOf).html}</div>${line}</div></article>`;
 }
 
 // The composer: the text, the files picked (or dropped / pasted — app.js), the send button; `/` opens the verb
@@ -177,16 +198,17 @@ export function feedItemHtml(at: Place, t: ThreadSummary, last: Message | undefi
 // has two, so nothing in it is found by id: `data-thread` says where it posts.
 // Another node's project takes no files (node-chat), and a message it did not take stays, with the reason above it.
 const composer = (placeholder: string, hint: Html, far = false, thread?: string): Html =>
-  h`<form class="composer" autocomplete="off"${thread ? h` data-thread="${thread}"` : ''}>${far ? h`<p class="notice not-sent" role="alert" hidden></p>` : ''}<ul class="suggest" hidden></ul><ul class="pending-files" hidden></ul><div class="box"><textarea name="text" rows="1" maxlength="20000" placeholder="${placeholder}" aria-label="${placeholder}"></textarea>${far ? '' : h`<label class="icon attach" title="Attach files">📎<input type="file" class="file-input" multiple hidden></label>`}<button type="submit" class="icon send" title="Send" aria-label="Send">➤</button></div><p class="hint">${hint}</p></form>`;
+  h`<form class="composer" autocomplete="off"${thread ? h` data-thread="${thread}"` : ''}>${far ? h`<p class="notice not-sent" role="alert" hidden></p>` : ''}<ul class="suggest" hidden></ul><ul class="pending-files" hidden></ul><div class="box"><textarea name="text" rows="1" maxlength="20000" placeholder="${placeholder}" aria-label="${placeholder}"></textarea>${far ? '' : h`<label class="icon attach" title="Attach files">${ICON.attach}<input type="file" class="file-input" multiple hidden></label>`}<button type="submit" class="icon send" title="Send" aria-label="Send">${ICON.send}</button></div><p class="hint">${hint}</p></form>`;
 
 /** Why nothing comes from the other node now; the page's stream keeps it (`state`). */
 const farState = (at: Place): Html => (at.far ? h`<p class="notice" id="far-state"${at.far.why ? '' : raw(' hidden')}>${at.far.why ?? ''}</p>${at.far.cut ? h`<p class="notice">Only the newest are shown: the whole conversation is too long for one page.</p>` : ''}` : raw(''));
 
 // The conversation's header: the way to the navigation (a narrow screen's only one, app.css), the title, the line
 // under it; a thread adds the way back to its room (narrow) or the panel's close (wide).
-const NAV_BUTTON = raw('<button type="button" class="icon nav-toggle" data-nav aria-label="Rooms and conversations" title="Rooms and conversations">☰</button>');
-const convHead = (title: Html | string, about: Html | string, before: Html = raw(''), after: Html = raw('')): Html =>
-  h`<header class="conv-head">${NAV_BUTTON}${before}<div class="titles"><h1>${title}</h1>${about ? h`<p class="meta about">${about}</p>` : ''}</div>${after}</header>`;
+const NAV_BUTTON = h`<button type="button" class="icon nav-toggle" data-nav aria-label="Rooms and conversations" title="Rooms and conversations">${ICON.menu}</button>`;
+// A thread's header has no ☰ (its ← goes to the room, whose header has it): on a phone the title needs the width.
+const convHead = (title: Html | string, about: Html | string, before: Html = raw(''), after: Html = raw(''), nav = true): Html =>
+  h`<header class="conv-head">${nav ? NAV_BUTTON : ''}${before}<div class="titles"><h1>${title}</h1>${about ? h`<p class="meta about">${about}</p>` : ''}</div>${after}</header>`;
 // The feed scrolls alone; "New messages" shows over its bottom while the viewer reads further up (app.js).
 const feed = (inner: Html): Html => h`<div class="feed" data-feed>${inner}</div><button type="button" class="new-msgs" hidden>New messages ↓</button>`;
 
@@ -200,22 +222,31 @@ export interface Panel {
  * wide screen) or instead of it (a narrow one) — the thread's address opens both (web-chat-driver "A thread opens
  * beside its room on a wide screen").
  */
-export function roomPage(at: Place, threads: { summary: ThreadSummary; last?: Message; news?: string[] }[], nameOf: NameOf, panel?: Panel): Html {
+export function roomPage(at: Place, threads: { summary: ThreadSummary; last?: Message; news?: string[]; state?: ThreadState }[], nameOf: NameOf, panel?: Panel): Html {
   const hint = at.far ? h`A post starts a thread; <code>!</code> for a note. Commands are typed on <code>${at.far.node}</code>.` : h`A post starts a thread; <code>!</code> for a note; <code>/help</code> for commands.`;
   const farTag = at.far ? h` <span class="tag">${at.far.node}</span>` : '';
-  const items = threads.length ? threads.map((t) => feedItemHtml(at, t.summary, t.last, nameOf, t.news, panel?.rootId)) : h`<p class="meta empty">No threads yet. The first post here starts one.</p>`;
+  const items = threads.length ? threads.map((t) => feedItemHtml(at, t.summary, t.last, nameOf, t.news, panel?.rootId, t.state)) : h`<p class="meta empty">No threads yet. The first post here starts one.</p>`;
   const room = h`<section class="room" data-conv="${at.conv}">${convHead(h`#${at.slug}${farTag}`, at.about)}${panel ? '' : farState(at)}${feed(h`<div class="threads" id="threads">${items}</div>`)}${composer(`Message #${at.slug}`, hint, !!at.far)}</section>`;
   if (!panel) return room;
   const threadHint = at.far ? h`Replies continue the agent's session on <code>${at.far.node}</code>.` : h`Replies continue the agent's session. <code>/help</code> for commands.`;
-  const back = h`<a class="icon back" href="${at.path}" aria-label="Back to #${at.slug}" title="Back to #${at.slug}">←</a>`;
-  const close = h`<a class="icon close" href="${at.path}" aria-label="Close the thread" title="Close the thread">✕</a>`;
-  const thread = h`<section class="thread" data-conv="${at.conv}" data-thread="${panel.rootId}">${convHead('Thread', h`#${at.slug}${farTag}`, back, close)}${farState(at)}${feed(h`<div class="messages" id="messages">${messagesHtml(panel.messages, nameOf, at)}</div>`)}${composer('Reply…', threadHint, !!at.far, panel.rootId)}</section>`;
-  return h`<div class="split">${room}${thread}</div>`;
+  const back = h`<a class="icon back" href="${at.path}" aria-label="Back to #${at.slug}" title="Back to #${at.slug}">${ICON.back}</a>`;
+  const close = h`<button type="button" class="icon expand" data-expand aria-pressed="false" aria-label="Thread on the whole width" title="Thread on the whole width">${ICON.expand}</button><a class="icon close" href="${at.path}" aria-label="Close the thread" title="Close the thread">${ICON.close}</a>`;
+  // The header says what the thread is about (its first message, one line) and where it is; the title scrolls to it.
+  const root = panel.messages.find((m) => m.id === panel.rootId);
+  const topic = (root && (root.by ? plainText(root.text ?? '', 120) : bodyAt(at, root, nameOf).text.slice(0, 120))) || 'Thread';
+  const replies = panel.messages.length - 1;
+  const where = h`<a href="${at.path}">#${at.slug}</a>${farTag}${replies > 0 ? ` · ${replies} ${replies === 1 ? 'reply' : 'replies'}` : ''}`;
+  const title = h`<a class="topic" href="#msg-${panel.rootId}" title="${topic}">${topic}</a>`;
+  // The border between the room and its thread: dragged (or arrowed) to share the width, double-clicked for the whole
+  // width (app.js; web-chat-driver "The thread panel's width is the viewer's").
+  const divider = raw('<div class="divider" role="separator" aria-orientation="vertical" aria-label="Resize the thread (double-click: whole width)" title="Drag to resize · double-click: whole width" tabindex="0"></div>');
+  const thread = h`<section class="thread" data-conv="${at.conv}" data-thread="${panel.rootId}">${convHead(title, where, back, close, false)}${farState(at)}${feed(h`<div class="messages" id="messages">${messagesHtml(panel.messages, nameOf, at)}</div>`)}${composer('Reply…', threadHint, !!at.far, panel.rootId)}</section>`;
+  return h`<div class="split">${room}${divider}${thread}</div>`;
 }
 
 export function privatePage(project: ProjectConfig, viewer: Viewer, messages: Message[], nameOf: NameOf): Html {
   const at = ownPrivate(project, viewer.user);
-  return h`<section class="private" data-conv="${at.conv}">${convHead(h`🔒 ${at.slug}`, h`Only you see this conversation. ${at.about}`)}${feed(h`<div class="messages" id="messages">${messages.length ? messagesHtml(messages, nameOf, at) : h`<p class="meta empty">Ask the agent something — nobody else sees this conversation.</p>`}</div>`)}${composer(`Message ${at.slug} privately`, h`<code>/help</code> for commands.`)}</section>`;
+  return h`<section class="private" data-conv="${at.conv}">${convHead(h`${ICON.lock} ${at.slug}`, h`Only you see this conversation. ${at.about}`)}${feed(h`<div class="messages" id="messages">${messages.length ? messagesHtml(messages, nameOf, at) : h`<p class="meta empty">Ask the agent something — nobody else sees this conversation.</p>`}</div>`)}${composer(`Message ${at.slug} privately`, h`<code>/help</code> for commands.`)}</section>`;
 }
 
 export function homePage(content: Html): Html {
@@ -250,7 +281,7 @@ const ACTIVE = raw(' class="active"'); // markup: a plain string would be escape
 const roomLink = (p: ProjectConfig, s: Links): Html =>
   h`<li><a href="/r/${encodeURIComponent(p.slug)}" data-conv="${roomConv(p.slug)}" data-threads="${s.threadNews?.[roomConv(p.slug)] ?? ''}"${s.active?.slug === p.slug && s.active.kind === 'room' ? ACTIVE : ''}>#${p.slug}</a></li>`;
 const privateLink = (p: ProjectConfig, user: string, s: Links): Html =>
-  h`<li><a href="/p/${encodeURIComponent(p.slug)}" data-conv="${privateConv(user, p.slug)}" data-last="${s.activity?.[privateConv(user, p.slug)] ?? ''}"${s.active?.slug === p.slug && s.active.kind === 'private' ? ACTIVE : ''}>🔒 ${p.slug}</a></li>`;
+  h`<li><a href="/p/${encodeURIComponent(p.slug)}" data-conv="${privateConv(user, p.slug)}" data-last="${s.activity?.[privateConv(user, p.slug)] ?? ''}"${s.active?.slug === p.slug && s.active.kind === 'private' ? ACTIVE : ''}>${ICON.lock} ${p.slug}</a></li>`;
 
 /** Another node's project: its name, its node, and why it cannot be reached now. */
 const farLink = (r: FarEntry, s: Links): Html =>
@@ -298,10 +329,10 @@ export function layout(shell: Shell, content: Html): string {
     ? h`<aside class="rail" aria-label="Organisations">${list.map((o) => h`<a class="org-pick t${String(mark(o.title).tone)}${o.id === cur.id ? ' active' : ''}${o.held?.signIn ? ' sign-in' : ''}" href="/?org=${encodeURIComponent(o.id)}" data-org-id="${o.id}" title="${o.title}${o.held?.signIn ? ' — not signed in' : ''}"><span class="org-mark">${mark(o.title).initials}</span></a>`)}</aside>`
     : raw('');
   const menu = v
-    ? h`<details class="org-menu"><summary><span class="name">${cur.title}</span><span class="caret" aria-hidden="true">▾</span></summary><div class="menu"><p class="viewer-line"><span class="viewer">${v.name ?? v.user}</span></p>${list.map((o) => orgTools(o, o.id === cur.id))}<button type="button" class="btn small" id="notify" title="Browser notifications for answers while this tab is in the background">🔔 Notify</button>${shell.orgs?.add ? h`<a class="btn small node-link" href="/node">Node</a><button type="button" class="btn small add-org" data-org="add">Add organisation</button>` : ''}<form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="${v.csrf}"><button type="submit" class="btn small">Sign out</button></form></div></details>`
+    ? h`<details class="org-menu"><summary><span class="name">${cur.title}</span><span class="caret" aria-hidden="true">▾</span></summary><div class="menu"><p class="viewer-line"><span class="viewer">${v.name ?? v.user}</span></p>${list.map((o) => orgTools(o, o.id === cur.id))}<button type="button" class="btn small" id="notify" title="Browser notifications for answers while this tab is in the background">Desktop notifications</button>${shell.orgs?.add ? h`<a class="btn small node-link" href="/node">Node</a><button type="button" class="btn small add-org" data-org="add">Add organisation</button>` : ''}<form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="${v.csrf}"><button type="submit" class="btn small">Sign out</button></form></div></details>`
     : raw('');
   const nav = v
-    ? h`<nav class="side"><div class="side-head">${menu}<button type="button" class="icon nav-close" data-nav aria-label="Close" title="Close">✕</button></div><a class="home-link${shell.home ? ' active' : ''}" href="/">🏠 Home</a>${list.map((o) => orgLists(o, o.id === cur.id, shell, v.user))}</nav>`
+    ? h`<nav class="side"><div class="side-head">${menu}<button type="button" class="icon nav-close" data-nav aria-label="Close" title="Close">✕</button></div><a class="home-link${shell.home ? ' active' : ''}" href="/">${ICON.home} Home</a>${list.map((o) => orgLists(o, o.id === cur.id, shell, v.user))}</nav>`
     : raw('');
   // A page that is not a conversation (Home, the page Node, a refusal) gets the same frame: a header, its body scrolling.
   const body = !v ? h`<main class="out-page" id="main">${content}</main>` : h`<main class="main" id="main">${shell.stream ? content : h`<section class="page">${convHead(shell.title, '')}<div class="feed page-body">${content}</div></section>`}</main>`;
@@ -321,6 +352,7 @@ ${shell.maxFileMb ? h`<meta name="max-file-mb" content="${shell.maxFileMb}">`.ht
 ${shell.now ? h`<meta name="now" content="${shell.now}">`.html : ''}
 ${shell.refresh ? h`<meta http-equiv="refresh" content="0;url=${shell.refresh}">`.html : ''}
 <link rel="stylesheet" href="/assets/app.css">
+<script src="/assets/head.js"></script>
 </head>
 <body class="${cls}">
 ${rail.html}${nav.html}

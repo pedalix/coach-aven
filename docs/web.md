@@ -17,14 +17,18 @@ same pollers. Mechanism only — your hostname, issuer and client ids live in yo
 - **The frame** is a team messenger's: the organisations on a rail at the left (when there is more than one), the
   navigation of the one chosen — its menu, Home, its rooms and private conversations — and the conversation. Only the
   messages scroll; the header and the composer stay. A conversation opens at its newest message and stays there as
-  messages arrive; reading further up, "New messages" takes you back down. On a phone one part takes the screen at a
-  time: ☰ in every header opens the navigation, ← takes a thread back to its room, and Enter is a new line (➤ sends).
+  messages arrive; reading further up, "New messages" takes you back down. Times are your own clock, with a line at
+  each day's first message. On a phone one part takes the screen at a time: ☰ in a room's header opens the navigation,
+  ← takes a thread back to its room, a tap on a thread's message opens it, and Enter is a new line (➤ sends).
 - **Rooms and threads.** Every project is a room (`webRoom: false` on a project hides it). A post in a room starts a
   thread and a turn — no mention needed; a post beginning with `!` is a note and starts nothing. The room is a feed of
   its threads' first messages, oldest at the top and the composer under the newest, each with its replies line (how
   many, the last one's time and words, how many are new). A thread opens in a panel beside its room (on a phone, in its
-  place); a thread's address opens both. Replies in a thread continue that thread's session. Everyone who is signed in
-  sees every room.
+  place, and under 1200px wide too); a thread's address opens both. Drag the border between them to share the width
+  (double-click: back to the default), or ⤢ in the thread's header for the whole width (again, or Escape, to give it
+  back): this browser keeps both. A thread's header says the task it was started with; its line in the room says
+  *Working*, *Needs you* (an agent question waits) or *Failed*. Replies in a thread continue that thread's session.
+  Everyone who is signed in sees every room.
 - **Private conversations.** Each person has one private conversation per project (the Slack DM): only they see it.
 - **Commands** are `/<verb> …` typed in any room, thread or private conversation (`/aven <verb>` is accepted too), and
   their replies are visible to the person who typed them alone. `/<question>` that is not a verb is a private question,

@@ -37,6 +37,7 @@ import { nodePage, nodeRefusedPage } from './nodepage.js';
 import type { NodePicture } from '../../picture.js';
 import { bodyAt, deniedPage, farPlace, homePage, layout, linkLoginPage, loginPage, messageHtml, ownPrivate, ownRoom, privatePage, roomPage, signedOutPage, signingOutPage, feedItemHtml, type Place, type Shell, type Viewer } from './pages.js';
 import { chosen, orgId, orgList, orgOf } from './switcher.js';
+import { threadState } from './look.js';
 import { LOGIN_COOKIE, LOGIN_MAX_AGE_MS, SESSION_COOKIE, SESSION_MAX_AGE_MS, checkCsrf, cookieHeader, csrfToken, isAllowed, open, openSession, parseCookies, seal, sealSession, type Oidc, type Session } from './auth.js';
 import { pkce } from '../../oidc.js';
 import { signButtons, verifyButton } from './buttons.js';
@@ -139,6 +140,7 @@ export function createWebServer(deps: WebServerDeps): WebServer {
   for (const [name, type] of [
     ['app.js', 'text/javascript; charset=utf-8'],
     ['app.css', 'text/css; charset=utf-8'],
+    ['head.js', 'text/javascript; charset=utf-8'],
   ] as const) {
     assets.set(name, { body: readFileSync(`${STATIC}${name}`), type });
   }
@@ -409,7 +411,11 @@ export function createWebServer(deps: WebServerDeps): WebServer {
       .threads()
       .filter((t) => visibleFor(viewer, t.root.visibleTo))
       .sort((a, b) => posted.get(b.root.id)! - posted.get(a.root.id)!)
-      .map((summary) => ({ summary, last: lastVisible(conv.thread(summary.root.id), viewer), news: news.get(summary.root.id) }));
+      .map((summary) => {
+        const msgs = conv.thread(summary.root.id);
+        const state = threadState(msgs);
+        return { summary, last: lastVisible(msgs, viewer), news: news.get(summary.root.id), ...(state ? { state } : {}) };
+      });
   };
   app.get('/r/:slug', (req: Req, res) => {
     const project = roomOf(String(req.params.slug));
@@ -509,7 +515,7 @@ export function createWebServer(deps: WebServerDeps): WebServer {
         const summary = c.threads().find((t) => t.root.id === root);
         if (!summary) return send('noop', ev.seq, {});
         const msgs = c.thread(root);
-        send('thread', ev.seq, { id: root, html: feedItemHtml(at, summary, lastVisible(msgs, viewer), nameOf, roomNews(msgs, viewer).get(root), panel).html });
+        send('thread', ev.seq, { id: root, html: feedItemHtml(at, summary, lastVisible(msgs, viewer), nameOf, roomNews(msgs, viewer).get(root), panel, threadState(msgs)).html });
         if (root !== panel) return; // the panel's thread goes on below, as a thread page's message
       } else if (thread && root !== thread) return send('noop', ev.seq, {}); // another thread of the room
       if (!visibleFor(viewer, m.visibleTo)) return send('noop', ev.seq, {}); // someone else's private reply (the id still advances)

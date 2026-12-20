@@ -34,3 +34,18 @@ export function continues(prev: Pick<Message, 'by' | 'visibleTo' | 'at'> | undef
   const gap = Date.parse(next.at) - Date.parse(prev.at);
   return gap >= 0 && gap < RUN_MS;
 }
+
+/** What a thread is waiting for, for its line in the feed: the agent at work, a person's answer, or nothing after a failure. */
+export type ThreadState = 'working' | 'asking' | 'failed';
+
+/**
+ * A thread's state from its messages (web-chat-driver "A thread's line says where it stands"): a status entry still
+ * standing (or the background card) is a turn at work, an agent question not answered asks a person, the root's ❌
+ * mark a turn that failed. Nothing when it is simply answered.
+ */
+export function threadState(messages: readonly Pick<Message, 'view' | 'marks' | 'thread'>[]): ThreadState | undefined {
+  if (messages.some((m) => m.view?.kind === 'status' || m.view?.kind === 'background')) return 'working';
+  if (messages.some((m) => m.view?.kind === 'question' && !m.view.done)) return 'asking';
+  if (messages.some((m) => !m.thread && m.marks.includes('failed'))) return 'failed';
+  return undefined;
+}
