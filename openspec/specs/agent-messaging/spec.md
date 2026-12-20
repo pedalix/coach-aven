@@ -54,11 +54,15 @@ A session SHALL have the sending tools only when its project is configured to se
 - **THEN** a later `send_message` from that session is refused, and the tasks already open finish
 
 ### Requirement: A shared project gets no messaging configuration
-A project that several tenants share SHALL be refused a `messaging` configuration, because its domain would be ambiguous.
+A project that several parties share SHALL be refused a `messaging` configuration, because its domain would be ambiguous. The installation's own surfaces (the home of each) SHALL count as one party.
 
 #### Scenario: Shared project
-- **WHEN** a project listed for two tenants is given a `messaging` configuration
+- **WHEN** a project listed for two tenants of different parties is given a `messaging` configuration
 - **THEN** the configuration is refused at load with an error naming the project, and the project behaves as before
+
+#### Scenario: Listed for the installation's own surfaces
+- **WHEN** a project is listed for the installation's own Slack workspace, its web chat's organisation and its WhatsApp number, and is given a `messaging` configuration
+- **THEN** the configuration loads, and the project's agent may send and accept as configured
 
 ### Requirement: Agent tools mirror A2A operations
 A sending session SHALL have these tools:

@@ -14,7 +14,7 @@ import { configWritesEnv, type Config } from '../config.js';
 import { completeHistory } from '../confighistory.js';
 import { CHANGE_OP, handleChangeRequest } from '../changescli.js';
 import { Store } from '../state.js';
-import { homeWorkspaceWarning, loadProjects, registryPrivilegeWarnings, type RegistryRef } from '../projects.js';
+import { homeWorkspaceWarning, loadProjects, registryPrivilegeWarnings, setOwnTenants, type RegistryRef } from '../projects.js';
 import { createTurnEngine, type TurnEngine } from '../turn.js';
 import { createChannels, type Channels, type ChannelsOptions } from '../channels.js';
 import { createPollers, ROUTINE_TZ, type Pollers } from '../pollers.js';
@@ -140,7 +140,9 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
   if (cfg.configWrites) completeHistory(cfg.projectsConfigPath, options.env ?? process.env, store);
   const fingerprint = loadedFingerprint(cfg.projectsConfigPath, 'start');
   // Where the bot writes the file a node may hold no project yet: its first comes from `add` (chat-write-path D20).
-  const reg: RegistryRef = { current: loadProjects(cfg.projectsConfigPath, undefined, { mayBeEmpty: cfg.configWrites }) };
+  // The shared-project check waits for the surfaces' home tenants (below): until they are known, every surface of this
+  // installation would count as a party of its own.
+  const reg: RegistryRef = { current: loadProjects(cfg.projectsConfigPath, undefined, { mayBeEmpty: cfg.configWrites, sharedCheck: false }) };
   recordLoad(store, fingerprint, 'start'); // a start: no person
   // Every surface prepared before any starts (D7): a missing setting fails the boot naming the surface.
   const surfaces = new Map<ChatDriverName, PreparedSurface>();
@@ -153,6 +155,10 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
     }
   }
   const def = surfaces.get(defaultName)!;
+  // The surfaces know their homes now (Slack's after auth.test): they are one party, the installation's, for the
+  // shared-project check of this load and of every later one (`/aven reload`, a change from the chat).
+  setOwnTenants(() => [...surfaces.values()].map((s) => s.homeTenantId()).filter((t): t is string => !!t));
+  reg.current = loadProjects(cfg.projectsConfigPath, undefined, { mayBeEmpty: cfg.configWrites });
   // The control plane (src/plane.ts): nothing without `RULES=1`. With it, a node where everyone would be an operator
   // does not start (the error names what to set), and the node's authority exists before anything can ask it.
   const plane = await createPlane({

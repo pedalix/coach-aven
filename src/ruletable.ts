@@ -31,7 +31,7 @@ import { NODE_CHAT } from './chat/drivers.js';
 import { parsePersonPattern, parseTarget } from './messaging/protocol.js';
 import { everyoneRule, isOperatorNow } from './operators.js';
 import { recordDir, rulesPath } from './paths.js';
-import { projectOwnerTeam, sharingTenants, teamProjects, type ProjectConfig, type ProjectsRegistry } from './projects.js';
+import { projectOwnerTeam, sharingParties, teamProjects, type ProjectConfig, type ProjectsRegistry } from './projects.js';
 import { RecordLog } from './record.js';
 import {
   KINDS, VERBS, allowed, formatRule, formatThing, inForce, inside, orgsNamed, same, sameThing, thingOrg,
@@ -165,7 +165,7 @@ export function derive(reg: ProjectsRegistry, state: RuleState, node: NodeSettin
       const person = parsePersonPattern(e);
       if (e === '*') {
         for (const q of reg.projects) {
-          if (sharingTenants(reg, q.slug).length <= 1 && [...askingDomains(q.slug)].every((d) => d === ownDomain(p.slug))) add({ from: project(q.slug) }, 'open', project(p.slug), source);
+          if (sharingParties(reg, q.slug).length <= 1 && [...askingDomains(q.slug)].every((d) => d === ownDomain(p.slug))) add({ from: project(q.slug) }, 'open', project(p.slug), source);
         }
       } else if (agent) {
         add({ from: agent.installation === node.installation ? project(agent.agent) : project(agent.agent, agent.installation) }, 'open', project(p.slug), source);

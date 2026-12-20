@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { homeWorkspaceWarning, loadProjects, noProjectsReason, registryPrivilegeWarnings, type ProjectConfig } from './projects.js';
+import { homeWorkspaceWarning, loadProjects, noProjectsReason, registryPrivilegeWarnings, setOwnTenants, sharingParties, type ProjectConfig } from './projects.js';
 import { ensureSandboxScript } from './sshdocker.js';
 import { resolveSandboxOptions } from './sandboxopts.js';
 import { log } from './log.js';
@@ -298,6 +298,28 @@ test('messaging — shared project: the block is refused at load with an error n
     assert.equal(reg.projects[0]!.messaging, undefined, 'alpha is shared by two tenants: no messaging');
     assert.equal(reg.projects[0]!.systemPrompt, 'json prompt', 'and otherwise loads as before');
     assert.deepEqual(reg.projects[1]!.messaging, { send: true }, 'beta has one tenant: kept');
+  });
+});
+
+test('messaging — the installation\'s own surfaces are one party: a project its Slack, web and WhatsApp list keeps messaging; a client workspace still makes it shared', () => {
+  withConfigDir((_dir, cfg) => {
+    const own = ['T0HOME0001', 'local', '15550100100'];
+    setOwnTenants(() => own);
+    try {
+      writeFileSync(cfg, JSON.stringify({
+        projects: [{ ...BASE.projects[0], messaging: { send: true } }, { ...BASE.projects[1], messaging: { accept: ['*'] } }],
+        workspaces: { T0HOME0001: ['alpha', 'beta'], local: ['alpha'], '15550100100': ['alpha'], T0CLIENT01: ['beta'] },
+      }));
+      const reg = loadProjects(cfg);
+      assert.deepEqual(reg.projects[0]!.messaging, { send: true }, 'alpha: Slack, web and WhatsApp of this installation are one party');
+      assert.equal(reg.projects[1]!.messaging, undefined, 'beta: the installation and a client workspace are two');
+      assert.deepEqual(sharingParties(reg, 'alpha'), ['own']);
+      // The chat's first load at start, before the surfaces know their homes: no check at all.
+      setOwnTenants(() => []);
+      assert.deepEqual(loadProjects(cfg, process.env, { sharedCheck: false }).projects[1]!.messaging, { accept: ['*'] });
+    } finally {
+      setOwnTenants(() => []);
+    }
   });
 });
 
