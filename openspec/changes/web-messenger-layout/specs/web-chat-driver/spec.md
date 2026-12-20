@@ -1,11 +1,11 @@
 ## MODIFIED Requirements
 
 ### Requirement: The navigation offers joining to operators and signing in to the viewer
-The workspace menu SHALL offer "Add organisation" and the link "Node" to the node's named operators on a node whose rules are on, and to nobody else. In the menu of an organisation whose entry names an identity provider and in which the viewer holds no sign-in in force, it SHALL offer that viewer "Sign in".
+The organisation menu SHALL offer "Add organisation" and the link "Node" to the node's named operators on a node whose rules are on, and to nobody else. In the menu of an organisation whose entry names an identity provider and in which the viewer holds no sign-in in force, it SHALL offer that viewer "Sign in".
 
 #### Scenario: An operator
 - **WHEN** Owen, an operator of `server`, opens its web chat
-- **THEN** the workspace menu ends with the link "Node" and then "Add organisation"
+- **THEN** the organisation menu ends with the link "Node" and then "Add organisation"
 
 #### Scenario: Somebody else
 - **WHEN** Sam, who is not an operator of `server`, opens its web chat
@@ -21,7 +21,7 @@ The workspace menu SHALL offer "Add organisation" and the link "Node" to the nod
 
 #### Scenario: Rules are off
 - **WHEN** `RULES` is unset on `laptop`
-- **THEN** its workspace menu shows neither "Add organisation" nor the link "Node", and no "Sign in"
+- **THEN** its organisation menu shows neither "Add organisation" nor the link "Node", and no "Sign in"
 
 ### Requirement: History
 Rooms, threads, private conversations and every bot message, including its final edited state, SHALL be stored by the installation and survive restarts. Opening a room SHALL show its threads by their first message, the newest last; opening a thread SHALL show its full history.
@@ -55,14 +55,14 @@ The web chat SHALL show, per browser, how many threads of each room and how many
 
 ## ADDED Requirements
 
-### Requirement: Organisations are workspaces
-On a node that holds an organisation, each organisation SHALL be a workspace, and the node's other projects one more under the node's name. The navigation SHALL show the rooms and private conversations of one workspace; a switcher SHALL list every workspace with the count of its unread. A page of a room SHALL show that room's workspace; elsewhere the browser's last choice. On a node that holds none, there SHALL be one workspace and no switcher.
+### Requirement: One organisation at a time
+The navigation SHALL show the rooms and private conversations of one organisation at a time: an organisation the node holds, or the node's other projects under the node's name. A switcher SHALL list each of them with the count of its unread. A room's page SHALL show the room's organisation; another page the browser's last choice. With one to show, there SHALL be no switcher.
 
 #### Scenario: Two organisations and a project of the node's own
 - **WHEN** `server` holds `bluefin` and `harbor`, its project `shop` is of `bluefin`, `clientsite` is of `harbor`, and `ops` names no organisation
 - **THEN** the switcher lists `bluefin`, `harbor` and `server`, and with `bluefin` chosen the navigation shows `shop`'s room and private conversation and neither `clientsite` nor `ops`
 
-#### Scenario: Unread in another workspace
+#### Scenario: Unread in another organisation
 - **WHEN** Sam is in `bluefin` and an answer arrives in `clientsite`
 - **THEN** `harbor` in the switcher shows one unread at once, without a reload, and `bluefin`'s navigation is unchanged
 
@@ -70,7 +70,7 @@ On a node that holds an organisation, each organisation SHALL be a workspace, an
 - **WHEN** Sam switches to `harbor` and later opens the root page in the same browser
 - **THEN** the navigation shows `harbor`
 
-#### Scenario: A link into another workspace
+#### Scenario: A link into another organisation
 - **WHEN** Sam is in `harbor` and opens a link to a thread of `shop`
 - **THEN** the thread opens with `bluefin` chosen
 
@@ -141,11 +141,11 @@ On a narrow screen the navigation, a room and a thread SHALL each take the whole
 - **WHEN** Mira is in a thread of `shop` on her phone
 - **THEN** the header's back arrow opens `shop`'s room
 
-### Requirement: The workspace menu holds the person's controls
-The workspace's name at the top of the navigation SHALL open a menu with the viewer's name, the browser notifications and "Sign out", and the buttons the navigation offers that viewer in that workspace. No other bar SHALL hold them.
+### Requirement: The organisation menu holds the person's controls
+The organisation's name at the top of the navigation SHALL open a menu with the viewer's name, the browser notifications and "Sign out", and the buttons the navigation offers that viewer in that organisation. No other bar SHALL hold them.
 
 #### Scenario: Signing out
-- **WHEN** Sam opens the workspace menu
+- **WHEN** Sam opens the organisation menu
 - **THEN** it shows his name, the notifications button and "Sign out"
 
 ### Requirement: Enter sends where there is a keyboard
@@ -169,5 +169,5 @@ Wherever the web chat shows a message shortened (a room's thread line, a notific
 ## REMOVED Requirements
 
 ### Requirement: Organisations in the navigation
-**Reason**: The navigation no longer lists every organisation as a collapsible group; each organisation is a workspace, shown one at a time.
-**Migration**: *Organisations are workspaces* replaces it. A group a browser had collapsed has nothing to restore: the switcher shows each workspace's unread instead.
+**Reason**: The navigation no longer lists every organisation as a collapsible group; the navigation shows one organisation at a time.
+**Migration**: *One organisation at a time* replaces it. A group a browser had collapsed has nothing to restore: the switcher shows each organisation's unread instead.

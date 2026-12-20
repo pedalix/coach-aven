@@ -1,4 +1,4 @@
-# The web chat laid out as a team messenger: organisation as workspace
+# The web chat laid out as a team messenger, one organisation at a time
 
 ## Why
 
@@ -10,10 +10,10 @@ only the mechanics it needs now.
 
 ## What Changes
 
-- **Organisation as workspace.** A person is in one organisation at a time. A switcher lists the organisations the
-  node holds and the node's own projects under the node's name, each with its unread count; the navigation shows the
-  rooms and private conversations of the one chosen, which the browser remembers. The collapsible groups go. A node
-  that holds no organisation has one workspace and no switcher.
+- **One organisation at a time.** A switcher lists the organisations the node holds and the node's own projects
+  under the node's name, each with its unread count; the navigation shows the rooms and private conversations of the
+  one chosen, which the browser remembers. The collapsible groups go. With one to show there is no switcher. This is
+  the web's context switch that `organisation-doors` (pull request 299) leaves to a separate change.
 - **A fixed frame.** The navigation, the conversation's header and the composer stay in place; only the messages
   scroll. A conversation opens at its newest message, stays at the bottom as messages arrive, and offers
   "New messages" when the viewer has scrolled up.
@@ -25,7 +25,7 @@ only the mechanics it needs now.
   way back to its room.
 - **The phone.** The navigation is a screen of its own, reached from the header of every page. On a touch keyboard
   Enter makes a new line and the send button sends.
-- **The workspace menu.** The workspace's name at the top of the navigation opens its menu: "Sign in", "Nodes", the
+- **The organisation menu.** The organisation's name at the top of the navigation opens its menu: "Sign in", "Nodes", the
   page "Node", "Add organisation" (each to whom it is offered today), notifications and "Sign out". The separate top
   bar goes.
 - **Messages.** Drawn without frames: an avatar with the author's initials, the name, the time; the bot's messages
@@ -47,8 +47,8 @@ organisations are what the switcher lists), and it adds no who, what, rule or as
 
 ### Modified Capabilities
 
-- `web-chat-driver`: organisations become workspaces in the navigation (replacing the collapsible groups), the
-  operator and sign-in buttons move into the workspace menu, and new requirements for the fixed frame, the room feed,
+- `web-chat-driver`: the navigation shows one organisation at a time (replacing the collapsible groups), the
+  operator and sign-in buttons move into the organisation menu, and new requirements for the fixed frame, the room feed,
   the thread panel, the narrow screen and the composer's keys; the unread scenario names the feed's replies line
   instead of the thread card.
 
@@ -60,7 +60,7 @@ organisations are what the switcher lists), and it adds no who, what, rule or as
 - **docs/rollout.md:** no new access, no data deleted, and the way back is a revert of one pull request. No flag:
   the change is the look of a surface the operator ships to their own installation first, and a flag would keep two layouts alive.
 - **Code:** `src/chat/web/pages.ts` (the layout, the room feed, the thread panel), `src/chat/web/static/app.css`
-  and `app.js` (the frame, the scroll, the switcher, the narrow screen), `src/chat/web/server.ts` (the workspace of a
-  page, the panel's stream), a pure module for the workspaces and the avatar's initials with its tests;
+  and `app.js` (the frame, the scroll, the switcher, the narrow screen), `src/chat/web/server.ts` (the organisation of a
+  page, the panel's stream), a pure module for the switcher and the avatar's initials with its tests;
   `docs/web.md` and its screenshots.
 - **Dependencies:** none. No framework, no build step: the pages stay server-rendered, the script stays one file.

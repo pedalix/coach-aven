@@ -46,16 +46,16 @@ the feed's content re-scrolls to the end while `stuck` — that covers a late fo
 keyboard (the feed shrinks). A message arriving while not `stuck` shows the "New messages" button at the feed's
 bottom; pressing it, or scrolling to the end, hides it. The one-off `scrollBottom()` at load goes.
 
-### D4. Workspaces as a pure module; every workspace in the DOM, one shown
+### D4. The switcher as a pure module; every organisation in the DOM, one shown
 
-`src/chat/web/workspaces.ts` (pure, tested) turns the projects, `OrgNav` and the far rooms into the list of
-workspaces — id, title, its rooms and private conversations, its far rooms and missing lines, the buttons of its menu
-— and picks the page's: the workspace of the page's project or far room, else the `aven_ws` cookie when it names one
+`src/chat/web/switcher.ts` (pure, tested) turns the projects, `OrgNav` and the far rooms into the list of
+organisations — id, title, its rooms and private conversations, its far rooms and missing lines, the buttons of its menu
+— and picks the page's: the organisation of the page's project or far room, else the `aven_org` cookie when it names one
 of the viewer's, else the first. The cookie is a preference, not a credential: set on every page that has a
-workspace, read only to choose among the viewer's own. The layout renders every workspace's lists and shows the
-chosen one (`hidden` on the rest), so the `side` events and `paintUnread` keep working across workspaces unchanged,
-and the rail's count is the sum of a workspace's link badges, as a collapsed group's heading is today. A switch goes
-to the workspace's last page this browser opened (`localStorage`), else `/?ws=<id>`. A node with one workspace
+organisation, read only to choose among the viewer's own. The layout renders every organisation's lists and shows the
+chosen one (`hidden` on the rest), so the `side` events and `paintUnread` keep working across organisations unchanged,
+and the rail's count is the sum of a organisation's link badges, as a collapsed group's heading is today. A switch goes
+to the organisation's last page this browser opened (`localStorage`), else `/?org=<id>`. A node with one organisation
 renders no rail. The folded-groups key in `localStorage` is removed once by `app.js`.
 
 ### D5. The room feed and the thread panel are one page
@@ -76,13 +76,13 @@ Under 760px `body.has-panel` hides the feed and shows the panel full width, its 
 
 Under 760px the rail and the navigation are a full-screen layer opened by the header's menu button
 (`body.nav-open`) and closed by choosing a conversation or the button again; the Home page opens with it open,
-because on a phone the list of rooms is the start. The workspace switcher is the row of workspaces at the top of the
+because on a phone the list of rooms is the start. The organisation switcher is the row of organisations at the top of the
 layer.
 
-### D7. The workspace menu is a `<details>` dropdown
+### D7. The organisation menu is a `<details>` dropdown
 
-The workspace's name heads the navigation as a `<details>`: the viewer's name, 🔔 notifications, "Sign out", and the
-workspace's buttons from D4 ("Sign in", "Nodes", the link "Node", "Add organisation" — each where it is offered
+The organisation's name heads the navigation as a `<details>`: the viewer's name, 🔔 notifications, "Sign out", and the
+organisation's buttons from D4 ("Sign in", "Nodes", the link "Node", "Add organisation" — each where it is offered
 today). No script opens it; `app.js` closes it on a click elsewhere. The top bar (`header.top`) goes.
 
 ### D8. Messages: avatar, name, time, no frame; runs grouped
@@ -109,6 +109,21 @@ replaced by `[code]`, as today for a block) and emphasis marks. The feed's previ
 Addresses, the Home page at `/` (now the first item of the navigation), the private conversation (one feed, no
 threads), the Node page (in the frame, no composer), dialogs, the toast, the copy icon, dark mode, the CSP.
 
+### D12. With `organisation-doors` (pull request 299)
+
+That change puts every project in one organisation and leaves "the web's own context switch" to a separate change:
+this one. The two meet in one function of `switcher.ts`, `orgOf(project)`: here it is the project's organisation when
+the node holds it, else the node's (shown under the node's name), which is what the grouping does today. When
+`organisation-doors` lands, `orgOf` reads its rule instead: the node's own organisation by its registry name, and an
+organisation the node has not joined listed by its name too (its projects local, as that change says). The spec's
+words fit both: "an organisation the node holds, or the node's other projects under the node's name" becomes, with
+that change, the organisations of the projects the web door shows and those the node holds. Whichever merges second rewrites its side: this
+one `orgOf`, that one its line "until it lands, the web shows every organisation it may, grouped as today" and its
+task on the web's grouping (`groupedNav` is gone after this change). Both changes touch no common spec file.
+
+The word: "workspace" stays what `organisation-doors` uses it for, a Slack workspace (a door). The web chat says
+"organisation" for what it switches between.
+
 ## Risks / Trade-offs
 
 - [The phone's keyboard behaves differently per browser] → D2's two paths; checked in Chromium's device mode here
@@ -116,7 +131,7 @@ threads), the Node page (in the frame, no composer), dialogs, the toast, the cop
 - [Opening a thread reloads the page] → the feed's position is restored (D5); the reload is a server render of a
   page the stream would draw anyway.
 - [A room with hundreds of threads renders them all] → as today; a "load earlier" is a later change if one is felt.
-- [Every workspace's lists in the DOM] → a few dozen links on the largest node; the cost of one hidden `<ul>`.
+- [Every organisation's lists in the DOM] → a few dozen links on the largest node; the cost of one hidden `<ul>`.
 - [Snapshot and page tests pin the old markup] → re-snapshotted on purpose in this change; the behaviour tests
   (stream, unread, buttons) keep their assertions.
 
