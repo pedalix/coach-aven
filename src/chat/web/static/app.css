@@ -290,6 +290,11 @@ body.out { min-height: 100vh; }
   .page-body { padding: 0.75rem 0.9rem 2rem; }
   .copy-btn { opacity: 0.7; }
 }
+/* Safari on a phone zooms the page into any field under 16px when it is focused, and stays zoomed: the page then runs
+   off the right edge, the composer's send button and the header out of sight. Every field is 16px on a touch screen. */
+@media (pointer: coarse) {
+  input, textarea, select, .composer textarea { font-size: 16px; }
+}
 @media (hover: none) {
   .copy-btn { opacity: 0.7; }
   .feed-item .replies.none { display: none; }
