@@ -72,7 +72,7 @@ new link only for a new browser. Another port than 8787: `AVEN_WEB_PORT=8790 qui
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="img/web-room-dark.png">
-  <img alt="The demo room with two threads: a question about the tests and a change request answered with a pull request" src="img/web-room-light.png" width="800">
+  <img alt="The demo room as a feed of two threads: a question about the tests and a change request answered with a pull request" src="img/web-room-light.png" width="800">
 </picture>
 
 **3. Ask.** Open the room `demo` and post a question about the repository — "what does this repository do, and how is

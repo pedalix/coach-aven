@@ -322,6 +322,12 @@ test('the stream: two viewers see the public message, only one the private reply
   assert.deepEqual(cards.map((f) => f.event), ['thread', 'thread']);
   assert.match((cards[0].data as { html: string }).html, /id="thread-root1"/);
 
+  // A room page with the thread in its panel: the feed's items and the panel thread's messages, on one stream.
+  const both = await get(`/stream?conv=room:alpha&panel=root1`, { cookie: c2.split(';')[0], 'last-event-id': String(start) });
+  const mixed = await frames(both, 4, 1500);
+  assert.deepEqual(mixed.map((f) => f.event), ['thread', 'msg', 'thread', 'noop'], 'the status: its feed item and its message; Ann\'s private reply: the feed item, nothing of it for Bo');
+  assert.match((mixed[0].data as { html: string }).html, /class="msg feed-item person open"/, 'the open thread marked in the feed');
+
   assert.equal((await get(`/stream?conv=pc:u1:alpha`, { cookie: c2.split(';')[0] })).status, 404, 'another person\'s private conversation is not streamed');
 });
 
@@ -361,6 +367,30 @@ test('pages: a room lists its threads newest first with the latest line; a threa
   assert.equal((await get('/r/alpha/t/nope', { cookie })).status, 404);
   assert.equal((await get('/r/hidden', { cookie })).status, 404);
   assert.equal((await get('/p/alpha', { cookie })).status, 200);
+});
+
+test('Scenarios: Two threads, A reply in an older thread, A bookmark of a thread — the feed in the order the roots were posted, a reply changes its line and not its place; a thread\'s address opens the room with the panel', async () => {
+  const cookie = sessionCookie('u2', 'Bo').split(';')[0];
+  const conv = h.history.conversation('room:alpha');
+  conv.append({ t: 'post', id: 'feedOld', by: { id: 'u1', name: 'Ann' }, text: 'the older task' });
+  for (const id of ['r1', 'r2', 'r3']) conv.append({ t: 'post', id: `feedOld-${id}`, thread: 'feedOld', by: { id: 'u1', name: 'Ann' }, text: `reply ${id}` });
+  conv.append({ t: 'post', id: 'feedNew', by: { id: 'u2', name: 'Bo' }, text: 'the newer task' });
+  const order = (html: string) => [...html.matchAll(/id="thread-(feed[A-Za-z]+)"/g)].map((m) => m[1]);
+  let html = await (await get('/r/alpha', { cookie })).text();
+  assert.deepEqual(order(html), ['feedOld', 'feedNew']);
+  assert.match(html, /id="thread-feedOld".*?<span class="count">3 replies<\/span> <span class="meta">last <time/s);
+  assert.ok(html.indexOf('id="thread-feedNew"') < html.indexOf('<form class="composer"'), 'the composer under the newest');
+  await h.driver.post({ conv: 'room:alpha', thread: 'feedOld' }, { kind: 'answer', markdown: 'Done.\n\n| a | b |\n|---|---|\n| 1 | 2 |' });
+  html = await (await get('/r/alpha', { cookie })).text();
+  assert.deepEqual(order(html), ['feedOld', 'feedNew'], 'the answer did not move its thread');
+  assert.match(html, /id="thread-feedOld".*?<span class="count">4 replies<\/span>.*?<span class="latest">Done\. a b 1 2<\/span>/s, 'its line, with a plain preview');
+  const panel = await (await get('/r/alpha/t/feedOld', { cookie })).text();
+  assert.match(panel, /<body class="in has-panel">/);
+  assert.match(panel, /<meta name="stream" content="\/stream\?conv=room%3Aalpha&amp;panel=feedOld">/);
+  assert.match(panel, /<section class="room" data-conv="room:alpha">.*id="thread-feedNew".*<section class="thread" data-conv="room:alpha" data-thread="feedOld">.*id="msg-feedOld-r3"/s, 'the feed, then the thread beside it');
+  assert.match(panel, /<form class="composer" autocomplete="off" data-thread="feedOld">/, 'the panel\'s composer replies in the thread');
+  assert.match(panel, /id="msg-feedOld-r2" data-id="feedOld-r2" data-thread="feedOld" data-author="u1" data-at="[^"]+">/);
+  assert.match(panel, /class="msg person cont u1" id="msg-feedOld-r1"/, 'Ann\'s replies within five minutes of her post under one header');
 });
 
 test('WEB_AUTH=none: the login sets the fixed local user; a logout clears the session', async () => {
@@ -479,7 +509,7 @@ test('/help shows the Home cheat-sheet to the caller; the composer gets the verb
   assert.match(html, /<meta name="max-file-mb" content="20">/);
   assert.match(html, /data-conv="room:alpha" data-threads="/);
   assert.match(html, /<meta name="now" content="20\d\d-\d\d-\d\dT[^"]+Z">/);
-  assert.match(html, /id="file-input" multiple/);
+  assert.match(html, /class="file-input" multiple/);
 });
 
 test('sign out ends the identity provider\'s session too: the cookie is cleared, the browser lands on our hand-off page, which refreshes to the end-session URL (never a redirect from the form\'s POST: Chrome holds those to form-action \'self\'), and the provider returns to /signed-out (no session needed)', async () => {
@@ -677,12 +707,14 @@ function orgsOf(o: { held?: boolean; signedIn?: string[] } = {}): OrgWeb {
   });
 }
 const three: RegistryRef = { current: { projects: [{ slug: 'shop', repos: ['Bluefin/shop'], organisation: 'bluefin' }, { slug: 'clientsite', repos: ['Harbor/site'], organisation: 'harbor' }, { slug: 'ops', repos: ['Org/ops'] }] } } as unknown as RegistryRef;
-async function opened(more: Parameters<typeof harness>[2], run: (o: { page(user: string, path?: string): Promise<string>; step(user: string, body: unknown): Promise<Response> }) => Promise<void>): Promise<void> {
+async function opened(more: Parameters<typeof harness>[2], run: (o: { page(user: string, path?: string): Promise<string>; get(user: string, path: string, kept?: string): Promise<Response>; step(user: string, body: unknown): Promise<Response> }) => Promise<void>): Promise<void> {
   const w = harness({}, fakeOidc(), more);
   const at = `http://127.0.0.1:${(await w.server.listen()).port}`;
   try {
     await run({
       page: async (user, path = '/') => (await fetch(`${at}${path}`, { headers: { cookie: sessionCookie(user) } })).text(),
+      // `kept`: the organisation the browser last showed (its cookie).
+      get: (user, path, kept) => fetch(`${at}${path}`, { headers: { cookie: `${sessionCookie(user).split(';')[0]}${kept ? `; aven_org=${kept}` : ''}` } }),
       step: (user, body) => {
         const cookie = sessionCookie(user);
         return fetch(`${at}/dialog`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', cookie, 'x-csrf': csrf(user, cookie) } });
@@ -696,15 +728,38 @@ const navOf = (html: string): string => /<nav class="side">.*?<\/nav>/s.exec(htm
 /** A page without what differs at every load: the CSRF token and the clock. */
 const steady = (html: string): string => html.replace(/<meta name="(csrf|now)" content="[^"]*">|name="csrf" value="[^"]*"/g, '');
 
-test('Scenario: Two organisations and a project of the node\'s own — each organisation lists its project\'s room and private conversation, then the node its own', async () => {
+const railOf = (html: string): string[] => [...(/<aside class="rail"[^>]*>(.*?)<\/aside>/s.exec(html)?.[1] ?? '').matchAll(/data-org-id="([^"]+)" title="([^"]+)"/g)].map((m) => `${m[1]} ${m[2]}`);
+/** The navigation's lists: which organisation, whether hidden, the links. */
+const listsOf = (nav: string) => [...nav.matchAll(/<section class="org-lists" data-group="([^"]+)"( hidden)?>(.*?)<\/section>/gs)].map((m) => [m[1], !m[2], [...m[3]!.matchAll(/href="([^"]+)"/g)].map((x) => x[1])]);
+
+test('Scenario: Two organisations and a project of the node\'s own — the switcher lists each, then the node; the navigation shows the chosen one\'s rooms and private conversations', async () => {
   await opened({ orgs: orgsOf(), reg: three }, async ({ page }) => {
-    const nav = navOf(await page('sam'));
-    const groups = [...nav.matchAll(/<details class="org" data-group="([^"]+)" open><summary><span class="name">([^<]+)<\/span><\/summary>(.*?)<\/details>/gs)].map((m) => [m[1], m[2], [...m[3]!.matchAll(/href="([^"]+)"/g)].map((x) => x[1])]);
-    assert.deepEqual(groups, [
-      ['org:bluefin', 'bluefin', ['/r/shop', '/p/shop']],
-      ['org:harbor', 'harbor', ['/r/clientsite', '/p/clientsite']],
-      ['node', 'server', ['/r/ops', '/p/ops']],
+    const html = await page('sam');
+    assert.deepEqual(railOf(html), ['org:bluefin bluefin — not signed in', 'org:harbor harbor', 'node server'], 'bluefin marked: Sam may sign in there and has not');
+    assert.deepEqual(listsOf(navOf(html)), [
+      ['org:bluefin', true, ['/r/shop', '/p/shop']],
+      ['org:harbor', false, ['/r/clientsite', '/p/clientsite']],
+      ['node', false, ['/r/ops', '/p/ops']],
     ]);
+    assert.match(navOf(html), /<summary><span class="name">bluefin<\/span>/, 'the menu is headed by the one chosen');
+  });
+});
+
+test('Scenarios: The choice is kept, A link into another organisation — a room shows its own, the root page the browser\'s last, `?org=` switches', async () => {
+  await opened({ orgs: orgsOf(), reg: three }, async (o) => {
+    const get = (path: string, kept?: string) => o.get('sam', path, kept);
+    const shown = async (r: Response) => listsOf(navOf(await r.text())).filter((l) => l[1]).map((l) => l[0]);
+    const kept = (r: Response) => /aven_org=([^;]*)/.exec(r.headers.get('set-cookie') ?? '')?.[1];
+    const room = await get('/r/clientsite', 'org:bluefin');
+    assert.equal(kept(room), 'org:harbor', 'a room of harbor chooses harbor, and the browser keeps it');
+    assert.deepEqual(await shown(room), ['org:harbor']);
+    const home = await get('/', 'org:harbor');
+    assert.deepEqual(await shown(home), ['org:harbor'], 'the root page shows the last choice');
+    assert.equal(kept(home), undefined, 'unchanged, so not written again');
+    const switched = await get('/?org=node', 'org:harbor');
+    assert.deepEqual(await shown(switched), ['node']);
+    assert.equal(kept(switched), 'node');
+    assert.deepEqual(await shown(await get('/', 'org:nowhere')), ['org:bluefin'], 'a choice among the viewer\'s own only');
   });
 });
 
@@ -712,7 +767,7 @@ test('Scenarios: An operator, Somebody else, Not signed in there, An organisatio
   const offered = (nav: string): string[][] => [...nav.matchAll(/data-org="([a-z]+)"(?: data-name="([^"]+)")?/g)].map((m) => [m[1]!, ...(m[2] ? [m[2]] : [])]);
   await opened({ orgs: orgsOf({ signedIn: ['web:owen'] }), reg: three }, async ({ page }) => {
     assert.deepEqual(offered(navOf(await page('owen'))), [['nodes', 'bluefin'], ['add']], 'Owen is signed in, keeps the key, and may add');
-    assert.ok(navOf(await page('owen', '/r/shop')).endsWith('Add organisation</button></nav>'), 'the navigation ends with it, on every page');
+    assert.match(navOf(await page('owen', '/r/shop')), /<details class="org-menu">.*Add organisation<\/button><form method="post" action="\/logout"/s, 'the menu ends with it, then Sign out, on every page');
     assert.match(navOf(await page('owen')), /<a class="btn small node-link" href="\/node">Node<\/a>/, 'and the page Node, for an operator');
     assert.doesNotMatch(navOf(await page('sam')), /node-link/);
     assert.deepEqual(offered(navOf(await page('sam'))), [['signin', 'bluefin']], 'nobody signs in to harbor, and Sam adds nothing');
@@ -805,7 +860,7 @@ test('Scenarios: The page and the JSON are one picture; Somebody the check refus
     assert.equal(refused.status, 403);
     const text = await refused.text();
     assert.match(text, /you may not see <code>node<\/code>.*<code>allow &lt;who&gt; see node<\/code>/s, 'why, and the command that changes it');
-    assert.doesNotMatch(/<main id="main">.*<\/main>/s.exec(text)![0], /bluefin|tracker|shop|web:sam/, 'nothing of the picture: the navigation is every page\'s');
+    assert.doesNotMatch(/<main class="main" id="main">.*<\/main>/s.exec(text)![0], /bluefin|tracker|shop|web:sam/, 'nothing of the picture: the navigation is every page\'s');
     assert.deepEqual(asked, ['owen', 'owen', 'sam', 'sam'], 'asked at every reading');
     assert.equal((await fetch(`${at}/api/node`)).status, 401, 'not signed in: JSON, no redirect');
   } finally {

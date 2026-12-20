@@ -35,7 +35,8 @@ import type { MessageView } from '../views.js';
 import { Html, h, markdownToHtml } from './webformat.js';
 import { nodePage, nodeRefusedPage } from './nodepage.js';
 import type { NodePicture } from '../../picture.js';
-import { bodyAt, deniedPage, farPlace, homePage, layout, linkLoginPage, loginPage, messageHtml, ownPrivate, ownRoom, privatePage, roomPage, signedOutPage, signingOutPage, threadCardHtml, threadPage, type Place, type Shell, type Viewer } from './pages.js';
+import { bodyAt, deniedPage, farPlace, homePage, layout, linkLoginPage, loginPage, messageHtml, ownPrivate, ownRoom, privatePage, roomPage, signedOutPage, signingOutPage, feedItemHtml, type Place, type Shell, type Viewer } from './pages.js';
+import { chosen, orgId, orgList, orgOf } from './switcher.js';
 import { LOGIN_COOKIE, LOGIN_MAX_AGE_MS, SESSION_COOKIE, SESSION_MAX_AGE_MS, checkCsrf, cookieHeader, csrfToken, isAllowed, open, openSession, parseCookies, seal, sealSession, type Oidc, type Session } from './auth.js';
 import { pkce } from '../../oidc.js';
 import { signButtons, verifyButton } from './buttons.js';
@@ -94,6 +95,9 @@ export const webNameOf = (store: Store) => (id: string): string | undefined => {
 };
 const POSTS_PER_MINUTE = 30;
 const STREAMS_PER_PERSON = 10; // open pages (live streams) one person may hold at once
+/** The organisation this browser last showed (switcher.ts): a preference among the viewer's own, not a credential. */
+const ORG_COOKIE = 'aven_org';
+const ORG_MAX_AGE_MS = 365 * 24 * 60 * 60_000;
 const MAX_TEXT = 20_000;
 // The router's verbs (src/chat/core/commands.ts), for the composer's suggestions; `help` is the web's own: the Home
 // cheat-sheet as a dialog (the router has no help verb — Slack has the App Home tab, Teams the Home card).
@@ -337,9 +341,20 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     return { activity, threadNews };
   };
   const farOf = (conv: string | undefined): string | undefined => (conv !== undefined && far?.find(conv) ? conv : undefined);
-  const page = (req: Req, res: Response, shell: Omit<Shell, 'viewer' | 'projects'>, content: ReturnType<typeof homePage>, status = 200) =>
+  // The organisation a page shows (web-chat-driver "One organisation at a time"): a room's own, else the browser's last
+  // choice — a cookie that only picks among the viewer's own (switcher.ts `chosen`), written whenever it changes.
+  const page = (req: Req, res: Response, shell: Omit<Shell, 'viewer' | 'projects'>, content: ReturnType<typeof homePage>, status = 200) => {
+    const orgs = deps.orgs?.nav(req.session!.user);
+    const farNav = far ? Object.fromEntries(far.orgs().map((o) => [o, far.in(o)])) : undefined;
+    const projects = rooms();
+    const kept = parseCookies(req.headers.cookie)[ORG_COOKIE];
+    const org = chosen(orgList(projects, orgs, farNav), shell.org, kept).id;
+    if (org !== kept) res.append('Set-Cookie', cookieHeader(ORG_COOKIE, org, { secure, maxAgeMs: ORG_MAX_AGE_MS }));
     // A page of another node's conversation has that conversation's buttons and no other, so it is signed for it (buttons.ts).
-    res.status(status).type('html').send(signButtons(cfg.sessionSecret, layout({ viewer: viewerOf(req.session!), projects: rooms(), ...(deps.orgs ? { orgs: deps.orgs.nav(req.session!.user) } : {}), ...(far ? { far: Object.fromEntries(far.orgs().map((o) => [o, far.in(o)])) } : {}), ...sidebarFor(req.session!.user), now: new Date(now()).toISOString(), verbs: VERBS, maxFileMb: cfg.maxFileMb, ...shell }, content), farOf(shell.stream?.conv)));
+    res.status(status).type('html').send(signButtons(cfg.sessionSecret, layout({ viewer: viewerOf(req.session!), projects, ...(orgs ? { orgs } : {}), ...(farNav ? { far: farNav } : {}), ...sidebarFor(req.session!.user), now: new Date(now()).toISOString(), verbs: VERBS, maxFileMb: cfg.maxFileMb, ...shell, org }, content), farOf(shell.stream?.conv)));
+  };
+  /** The organisation of one of this node's projects, for this viewer. */
+  const orgOfProject = (req: Req, p: ProjectConfig): string => orgOf(p, deps.orgs?.nav(req.session!.user));
   const notFound = (req: Req, res: Response, what: string) => page(req, res, { title: 'Not found' }, homePage(h404(what)), 404);
 
   // Sign out: our cookie goes, and so does the identity provider's session when it offers an end-session
@@ -365,7 +380,7 @@ export function createWebServer(deps: WebServerDeps): WebServer {
       mine.length ? (view.kind === 'home' ? { ...view, projects: mine, prefix: '' } : { kind: 'home', projects: mine, prefix: '' }) : view.kind === 'onboarding' ? view : { kind: 'onboarding' },
       (slug) => `/r/${encodeURIComponent(slug)}`,
     );
-    page(req, res, { title: 'Home' }, homePage(home));
+    page(req, res, { title: 'Home', home: true, ...(typeof req.query.org === 'string' ? { org: req.query.org } : {}) }, homePage(home));
   });
 
   // The node's picture (OpenSpec node-page): one operation, drawn as a page and handed over as JSON. Who may have it
@@ -385,19 +400,22 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     });
   }
 
-  /** A room's threads as this viewer may see them, newest activity first. */
+  /** A room's threads as this viewer may see them, the newest root first (a page that cannot hold them all keeps those). */
   const threadsOf = (conv: Conversation, viewer: string) => {
-    const news = roomNews(conv.all(), viewer);
+    const all = conv.all();
+    const news = roomNews(all, viewer);
+    const posted = new Map(all.map((m, i) => [m.id, i])); // the order the roots were posted in
     return conv
       .threads()
       .filter((t) => visibleFor(viewer, t.root.visibleTo))
+      .sort((a, b) => posted.get(b.root.id)! - posted.get(a.root.id)!)
       .map((summary) => ({ summary, last: lastVisible(conv.thread(summary.root.id), viewer), news: news.get(summary.root.id) }));
   };
   app.get('/r/:slug', (req: Req, res) => {
     const project = roomOf(String(req.params.slug));
     if (!project) return notFound(req, res, 'room');
     const conv = history.conversation(roomConv(project.slug));
-    page(req, res, { title: `#${project.slug}`, active: { slug: project.slug, kind: 'room' }, stream: { conv: conv.conv } }, roomPage(ownRoom(project), threadsOf(conv, req.session!.user), nameOf));
+    page(req, res, { title: `#${project.slug}`, active: { slug: project.slug, kind: 'room' }, stream: { conv: conv.conv }, org: orgOfProject(req, project) }, roomPage(ownRoom(project), threadsOf(conv, req.session!.user).reverse(), nameOf));
   });
 
   app.get('/r/:slug/t/:tid', (req: Req, res) => {
@@ -408,7 +426,8 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     if (!root || root.thread) return notFound(req, res, 'thread');
     const viewer = req.session!.user;
     const msgs = conv.thread(root.id).filter((m) => visibleFor(viewer, m.visibleTo));
-    page(req, res, { title: `#${project.slug} · thread`, active: { slug: project.slug, kind: 'room' }, stream: { conv: conv.conv, thread: root.id } }, threadPage(ownRoom(project), root.id, msgs, nameOf));
+    // The room with the thread in its panel: one page, one stream that keeps both live (`panel`, below).
+    page(req, res, { title: `#${project.slug} · thread`, active: { slug: project.slug, kind: 'room' }, stream: { conv: conv.conv, panel: root.id }, org: orgOfProject(req, project) }, roomPage(ownRoom(project), threadsOf(conv, viewer).reverse(), nameOf, { rootId: root.id, messages: msgs }));
   });
 
   // Another node's project (OpenSpec node-chat): the same two pages over the copy kept here. Its commands are typed on
@@ -424,13 +443,14 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     /** The newest that fit on one page; the page says when they are not all. */
     const fit = <T>(newest: T[]): T[] => {
       const some = fitting(newest);
-      if (at.far) at.far.cut = some.length < newest.length;
+      if (at.far && some.length < newest.length) at.far.cut = true;
       return some;
     };
-    if (tid === undefined) return page(req, res, { title, stream: { conv: room.conv }, verbs: [] }, roomPage(at, fit(threadsOf(conv, viewer)), nameOf));
+    const threads = (): ReturnType<typeof threadsOf> => fit(threadsOf(conv, viewer)).reverse();
+    if (tid === undefined) return page(req, res, { title, stream: { conv: room.conv }, verbs: [], org: orgId(room.org) }, roomPage(at, threads(), nameOf));
     const root = conv.message(tid);
     if (!root || root.thread) return notFound(req, res, 'thread');
-    page(req, res, { title: `${title} · thread`, stream: { conv: room.conv, thread: root.id }, verbs: [] }, threadPage(at, root.id, fit(conv.thread(root.id).filter((m) => visibleFor(viewer, m.visibleTo)).reverse()).reverse(), nameOf));
+    page(req, res, { title: `${title} · thread`, stream: { conv: room.conv, panel: root.id }, verbs: [], org: orgId(room.org) }, roomPage(at, threads(), nameOf, { rootId: root.id, messages: fit(conv.thread(root.id).filter((m) => visibleFor(viewer, m.visibleTo)).reverse()).reverse() }));
   });
 
   app.get('/p/:slug', (req: Req, res) => {
@@ -438,18 +458,20 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     if (!project) return notFound(req, res, 'room');
     const viewer = viewerOf(req.session!);
     const conv = history.conversation(privateConv(viewer.user, project.slug));
-    page(req, res, { title: `${project.slug} · private`, active: { slug: project.slug, kind: 'private' }, stream: { conv: conv.conv } }, privatePage(project, viewer, conv.all().filter((m) => visibleFor(viewer.user, m.visibleTo)), nameOf));
+    page(req, res, { title: `${project.slug} · private`, active: { slug: project.slug, kind: 'private' }, stream: { conv: conv.conv }, org: orgOfProject(req, project) }, privatePage(project, viewer, conv.all().filter((m) => visibleFor(viewer.user, m.visibleTo)), nameOf));
   });
 
   // ── the live stream ─────────────────────────────────────────────────────────────────────────────
   // One Server-Sent Events connection per open page: the conversation's events after `Last-Event-ID`
   // (replayed on a reconnect), re-rendered for THIS viewer (a private reply reaches its person only),
-  // and the person's own pushes (dialogs). A room page gets thread cards, a thread or private page
-  // gets message elements. Every page also gets the sidebar's news as it lands (`side`).
+  // and the person's own pushes (dialogs). A room page gets its feed's items (`thread`), a private page message
+  // elements (`msg`), a room page with a thread in its panel (`panel`) both: the feed's items and the panel thread's
+  // messages. Every page also gets the sidebar's news as it lands (`side`).
   const streams = new Map<string, number>(); // person → open streams
   app.get('/stream', (req: Req, res) => {
     const conv = typeof req.query.conv === 'string' ? req.query.conv : '';
     const thread = typeof req.query.thread === 'string' ? req.query.thread : undefined;
+    const panel = typeof req.query.panel === 'string' ? req.query.panel : undefined;
     const person = req.session!.user;
     const room = far?.find(conv);
     const parsed = parseConv(conv);
@@ -481,15 +503,15 @@ export function createWebServer(deps: WebServerDeps): WebServer {
       if (!m) return;
       const root = m.thread ?? m.id;
       if (parsed?.kind !== 'private' && !thread) {
-        // The room list: the thread this event touched, re-rendered (a private root stays its person's).
+        // The feed: the thread this event touched, re-rendered (a private root stays its person's).
         const rootMsg = c.message(root);
         if (!rootMsg || !visibleFor(viewer, rootMsg.visibleTo)) return send('noop', ev.seq, {});
         const summary = c.threads().find((t) => t.root.id === root);
         if (!summary) return send('noop', ev.seq, {});
         const msgs = c.thread(root);
-        return send('thread', ev.seq, { id: root, html: threadCardHtml(at, summary, lastVisible(msgs, viewer), nameOf, roomNews(msgs, viewer).get(root)).html });
-      }
-      if (thread && root !== thread) return send('noop', ev.seq, {}); // another thread of the room
+        send('thread', ev.seq, { id: root, html: feedItemHtml(at, summary, lastVisible(msgs, viewer), nameOf, roomNews(msgs, viewer).get(root), panel).html });
+        if (root !== panel) return; // the panel's thread goes on below, as a thread page's message
+      } else if (thread && root !== thread) return send('noop', ev.seq, {}); // another thread of the room
       if (!visibleFor(viewer, m.visibleTo)) return send('noop', ev.seq, {}); // someone else's private reply (the id still advances)
       // `text` and `own`: for the client's notification while the tab is hidden (a person's own post never notifies).
       // `at`: the message's last change on the server's clock — what the client records as seen while the page is in view.

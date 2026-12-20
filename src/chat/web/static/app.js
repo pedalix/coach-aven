@@ -1,36 +1,58 @@
-// The web chat's client (OpenSpec web-chat-driver, design D1): a few hundred lines, no framework. It
-// listens to the page's live stream and swaps fragments in, posts the composer, forwards button clicks
-// as actions and dialog forms as submissions — all to same-origin endpoints with the session's CSRF
-// token. Nothing here renders agent text: the server sends finished, sanitized HTML.
+// The web chat's client (OpenSpec web-chat-driver, design D1; the frame of web-messenger-layout): a few hundred lines,
+// no framework. It listens to the page's live stream and swaps fragments in, keeps each feed at its newest message,
+// posts the composers, forwards button clicks as actions and dialog forms as submissions — all to same-origin
+// endpoints with the session's CSRF token. Nothing here renders agent text: the server sends finished, sanitized HTML.
+// A page holds one conversation, or a room and one of its threads in the panel beside it: everything that belongs to a
+// conversation is found from its <section data-conv>, never by a page-wide id.
 (function () {
   'use strict';
   var meta = function (name) { var m = document.querySelector('meta[name="' + name + '"]'); return m ? m.getAttribute('content') : null; };
   var csrf = meta('csrf');
   var streamUrl = meta('stream');
+  var body = document.body;
   var main = document.getElementById('main');
-  var section = main && main.querySelector('[data-conv]');
-  var conv = section ? section.getAttribute('data-conv') : null;
-  var thread = section ? section.getAttribute('data-thread') : null;
+  var sections = main ? Array.prototype.slice.call(main.querySelectorAll('section[data-conv]')) : [];
+  var roomSection = sections.filter(function (s) { return s.classList.contains('room'); })[0] || null;
+  var threadSection = sections.filter(function (s) { return s.hasAttribute('data-thread'); })[0] || null;
+  var conv = sections.length ? sections[0].getAttribute('data-conv') : null;
+  var thread = threadSection ? threadSection.getAttribute('data-thread') : null; // the thread this page shows, if any
   var dlg = document.getElementById('dlg');
   var toastEl = document.getElementById('toast');
   var verbs = (meta('verbs') || '').split(' ').filter(Boolean);
   var maxFileMb = Number(meta('max-file-mb') || '20');
+  var coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches; // a touch keyboard: Enter is a new line
+  var narrow = function () { return window.matchMedia && window.matchMedia('(max-width: 760px)').matches; };
+  // A room's own address, whatever thread its panel shows: where a new thread opens and the feed's position is kept.
+  var roomPath = location.pathname.replace(/\/t\/[^/]+\/?$/, '').replace(/\/$/, '');
+
+  // ── the viewport (design D2): a browser whose keyboard does not resize the layout (Safari on iOS) gets the visual
+  // viewport's height and offset, so the composer sits above the keyboard; at another zoom than 1 nothing is forced.
+  var vv = window.visualViewport;
+  function fitViewport() {
+    if (!vv || Math.abs(vv.scale - 1) > 0.01) return;
+    var r = document.documentElement.style;
+    r.setProperty('--app-h', vv.height + 'px');
+    r.setProperty('--app-top', vv.offsetTop + 'px');
+  }
+  if (vv && body.classList.contains('in')) { vv.addEventListener('resize', fitViewport); vv.addEventListener('scroll', fitViewport); fitViewport(); }
 
   // ── seen / unread (per browser, localStorage; OpenSpec web-chat-driver "Unread counts") ──
   // The server says when each message became news for this viewer (unread.ts) and stamps the page with its clock
   // (meta "now"); this browser keeps, per thread and per private conversation, the server time it last saw it at.
-  // A room's sidebar link counts its threads with news after that, a thread card its messages, a private
-  // conversation gets a dot. Opening a thread (or the private page) marks it seen; opening the room marks nothing.
+  // A room's sidebar link counts its threads with news after that, a feed item its messages, a private
+  // conversation gets a dot, an organisation on the rail the sum of its own. Opening a thread (or the private page)
+  // marks it seen; opening the room marks nothing.
   // "aven.since": the first page this browser loaded with counts — older news is not unread, so a new browser (or
   // the first load after this shipped) starts clean.
   var SEEN_KEY = 'aven.seen';
   var SINCE_KEY = 'aven.since';
   var SEEN_MAX = 1000; // entries kept; the oldest go first
-  var CARD_NEWS = 20; // the server's cap per card (unread.ts): all of them unread shows "20+"
+  var CARD_NEWS = 20; // the server's cap per feed item (unread.ts): all of them unread shows "20+"
   var SIDEBAR_THREADS = 50; // the server's cap per room link (unread.ts)
   var serverNow = meta('now') || '';
   var latestAt = serverNow; // the newest server time this page has shown
-  var seenKey = thread && conv ? conv + '#' + thread : (section && section.classList.contains('private') ? conv : null);
+  var seenKey = thread && conv ? conv + '#' + thread : (sections[0] && sections[0].classList.contains('private') ? conv : null);
+  try { localStorage.removeItem('aven.folded'); } catch (e) {} // the collapsible groups this layout replaced
   function seenMap() { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '{}'); } catch (e) { return {}; } }
   var since = (function () { try { var s = localStorage.getItem(SINCE_KEY); if (!s && serverNow) { localStorage.setItem(SINCE_KEY, serverNow); s = serverNow; } return s || ''; } catch (e) { return ''; } })();
   function seenOf(m, key) { var s = m[key] || ''; return s > since ? s : since; }
@@ -47,6 +69,7 @@
     paintUnread();
   }
   function setBadge(el, text) {
+    if (!el) return;
     var b = el.querySelector(':scope > .badge');
     if (!text) { if (b) b.remove(); return; }
     if (!b) { b = document.createElement('span'); b.className = 'badge'; el.appendChild(b); }
@@ -69,39 +92,56 @@
       var c = a.getAttribute('data-conv');
       a.classList.toggle('unread', !!last && last > seenOf(m, c) && c !== seenKey);
     });
-    document.querySelectorAll('.thread-card[data-seen-key]').forEach(function (card) {
-      var news = words(card.getAttribute('data-news'));
-      var seen = seenOf(m, card.getAttribute('data-seen-key'));
-      var n = news.filter(function (t) { return t > seen; }).length;
-      var title = card.querySelector('.title');
-      card.classList.toggle('unread', n > 0);
-      if (title) setBadge(title, n ? (n === news.length && n >= CARD_NEWS ? CARD_NEWS + '+' : n) + ' new' : '');
+    document.querySelectorAll('.feed-item[data-seen-key]').forEach(function (item) {
+      var news = words(item.getAttribute('data-news'));
+      var key = item.getAttribute('data-seen-key');
+      var seen = seenOf(m, key);
+      var n = key === seenKey ? 0 : news.filter(function (t) { return t > seen; }).length;
+      item.classList.toggle('unread', n > 0);
+      setBadge(item.querySelector('.replies'), n ? (n === news.length && n >= CARD_NEWS ? CARD_NEWS + '+' : n) + ' new' : '');
     });
-    // An organisation's heading carries the sum of its links' unread; app.css shows it while the group is collapsed.
-    document.querySelectorAll('nav.side details.org').forEach(function (g) {
-      var n = g.querySelectorAll('a[data-last].unread').length;
-      g.querySelectorAll('a[data-threads] > .badge').forEach(function (b) { n += Number(b.textContent) || 0; });
-      setBadge(g.querySelector('summary'), n ? String(n) : '');
+    // An organisation on the rail carries the sum of its lists' unread, the hidden ones' included.
+    document.querySelectorAll('.rail .org-pick[data-org-id]').forEach(function (pick) {
+      var lists = Array.prototype.find.call(document.querySelectorAll('nav.side .org-lists[data-group]'), function (x) { return x.getAttribute('data-group') === pick.getAttribute('data-org-id'); });
+      var n = 0;
+      if (lists) {
+        n = lists.querySelectorAll('a[data-last].unread').length;
+        lists.querySelectorAll('a[data-threads] > .badge').forEach(function (b) { n += Number(b.textContent) || 0; });
+      }
+      setBadge(pick, n ? String(n) : '');
     });
   }
-  // Which organisations' groups are collapsed: this browser's own, kept across pages and reloads.
-  var FOLDED_KEY = 'aven.folded';
-  function folded() { try { var f = JSON.parse(localStorage.getItem(FOLDED_KEY) || '[]'); return Array.isArray(f) ? f : []; } catch (e) { return []; } }
-  document.querySelectorAll('nav.side details.org').forEach(function (g) {
-    var id = g.getAttribute('data-group');
-    if (folded().indexOf(id) >= 0) g.open = false;
-    g.addEventListener('toggle', function () {
-      var f = folded().filter(function (x) { return x !== id; });
-      if (!g.open) f.push(id);
-      try { localStorage.setItem(FOLDED_KEY, JSON.stringify(f)); } catch (e) {}
-    });
-  });
   paintUnread();
   markSeen(seenKey, latestAt);
 
+  // ── the organisations (design D4): a switch goes back to the last page this browser opened there ──
+  var LAST_KEY = 'aven.last.';
+  // Only a conversation's page is remembered: its address names its organisation. Home, the page Node or a 404 show
+  // whichever one the browser chose last, so going back to one of them could land in another organisation.
+  var shown = document.querySelector('nav.side .org-lists:not([hidden])');
+  if (shown && sections.length) { try { localStorage.setItem(LAST_KEY + shown.getAttribute('data-group'), location.pathname); } catch (e) {} }
+  document.querySelectorAll('.rail .org-pick[data-org-id]').forEach(function (pick) {
+    pick.addEventListener('click', function (e) {
+      if (pick.classList.contains('active')) { e.preventDefault(); return; }
+      var last = null;
+      try { last = localStorage.getItem(LAST_KEY + pick.getAttribute('data-org-id')); } catch (err) {}
+      if (last && last.charAt(0) === '/' && last.charAt(1) !== '/') { e.preventDefault(); location.href = last; }
+    });
+  });
+
+  // ── the navigation on a narrow screen (design D6): a layer, opened from every header; Home opens with it ──
+  if (body.classList.contains('nav-home') && narrow()) body.classList.add('nav-open');
+  document.addEventListener('click', function (e) {
+    var t = e.target instanceof Element ? e.target : null;
+    if (t && t.closest('[data-nav]')) { body.classList.toggle('nav-open'); return; }
+    // The organisation's menu closes on a click anywhere else.
+    var menu = document.querySelector('details.org-menu[open]');
+    if (menu && t && !t.closest('details.org-menu')) menu.open = false;
+  });
+
   // ── browser notifications while the tab is hidden (opt-in: the 🔔 button asks for the permission) ──
   var notifyBtn = document.getElementById('notify');
-  function paintNotify() { if (!notifyBtn) return; var on = window.Notification && Notification.permission === 'granted'; notifyBtn.classList.toggle('on', !!on); notifyBtn.textContent = on ? '🔔 On' : '🔔 Notify'; }
+  function paintNotify() { if (!notifyBtn) return; var on = window.Notification && Notification.permission === 'granted'; notifyBtn.classList.toggle('on', !!on); notifyBtn.textContent = on ? '🔔 Notifications on' : '🔔 Notify'; }
   if (notifyBtn) {
     if (!window.Notification) notifyBtn.hidden = true;
     else notifyBtn.addEventListener('click', function () { Notification.requestPermission().then(paintNotify); });
@@ -112,8 +152,7 @@
     try { var n = new Notification('CoachAven', { body: text.slice(0, 160), tag: 'aven-' + (conv || 'home') }); n.onclick = function () { window.focus(); n.close(); }; } catch (e) {}
   }
 
-  function sayIn(id, text) {
-    var el = document.getElementById(id);
+  function sayIn(el, text) {
     if (!el) return false;
     el.textContent = text || '';
     el.hidden = !text;
@@ -127,31 +166,75 @@
     toast.t = setTimeout(function () { toastEl.hidden = true; }, ms || 3000);
   }
 
-  function post(path, body) {
-    return fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf': csrf || '' }, body: JSON.stringify(body), credentials: 'same-origin' })
+  function post(path, data) {
+    return fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf': csrf || '' }, body: JSON.stringify(data), credentials: 'same-origin' })
       .then(function (r) {
         if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname); throw new Error('signed out'); }
         return r.json().then(function (j) { if (!r.ok) throw new Error(j && j.error ? j.error : ('HTTP ' + r.status)); return j; });
       });
   }
 
+  // ── the feeds (design D3): each keeps its newest message in view while the viewer is at its end ──
+  // `stuck`: the viewer is at the end. While stuck, anything that changes the feed's size — a message, a late image
+  // or font, the keyboard — scrolls back to the end; while reading further up, a message shows "New messages".
+  function feedOf(section) {
+    var el = section && section.querySelector('[data-feed]');
+    if (!el) return null;
+    var btn = section.querySelector('.new-msgs');
+    var f = { el: el, stuck: true };
+    f.atEnd = function () { return el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
+    f.toEnd = function () { el.scrollTop = el.scrollHeight; f.stuck = true; if (btn) btn.hidden = true; };
+    f.arrived = function () { if (f.stuck) f.toEnd(); else if (btn) btn.hidden = false; };
+    el.addEventListener('scroll', function () { f.stuck = f.atEnd(); if (f.stuck && btn) btn.hidden = true; }, { passive: true });
+    if (btn) btn.addEventListener('click', f.toEnd);
+    if (window.ResizeObserver) {
+      var ro = new ResizeObserver(function () { if (f.stuck) el.scrollTop = el.scrollHeight; });
+      ro.observe(el);
+      if (el.firstElementChild) ro.observe(el.firstElementChild);
+    }
+    return f;
+  }
+  var feeds = sections.map(function (s) { return feedOf(s); });
+  function feedIn(section) { var i = sections.indexOf(section); return i >= 0 ? feeds[i] : null; }
+  // A room's feed keeps where the viewer was across opening one of its threads (a page load, design D5).
+  var POS_KEY = 'aven.feed.';
+  var roomFeed = feedIn(roomSection);
+  feeds.forEach(function (f) { if (f) f.toEnd(); });
+  if (roomFeed) {
+    try {
+      var kept = JSON.parse(sessionStorage.getItem(POS_KEY + roomPath) || 'null');
+      if (kept && !kept.stuck && typeof kept.top === 'number') { roomFeed.el.scrollTop = kept.top; roomFeed.stuck = roomFeed.atEnd(); }
+    } catch (e) {}
+    window.addEventListener('pagehide', function () {
+      try { sessionStorage.setItem(POS_KEY + roomPath, JSON.stringify({ top: roomFeed.el.scrollTop, stuck: roomFeed.stuck })); } catch (e) {}
+    });
+  }
+
   // ── fragments ──
+  var RUN_MS = 5 * 60000; // look.ts RUN_MS: a run of one author's messages within it is drawn under one header
+  function paintRun(el) {
+    if (!el || !el.classList.contains('msg')) return;
+    var p = el.previousElementSibling;
+    var gap = p ? Date.parse(el.getAttribute('data-at')) - Date.parse(p.getAttribute('data-at')) : NaN;
+    el.classList.toggle('cont', !!p && p.classList.contains('msg') && p.getAttribute('data-author') === el.getAttribute('data-author') && gap >= 0 && gap < RUN_MS);
+  }
   function replaceOrAppend(containerId, elId, html) {
     var tmp = document.createElement('template');
     tmp.innerHTML = html.trim();
     var el = tmp.content.firstElementChild;
     if (!el) return;
     var cur = document.getElementById(elId);
-    if (cur) { cur.replaceWith(el); return el; }
-    var box = document.getElementById(containerId);
-    if (!box) return;
-    var empty = box.querySelector('.empty');
-    if (empty) empty.remove();
-    if (containerId === 'threads') box.prepend(el); else box.appendChild(el);
+    if (cur) cur.replaceWith(el);
+    else {
+      var box = document.getElementById(containerId);
+      if (!box) return;
+      var empty = box.querySelector('.empty');
+      if (empty) empty.remove();
+      box.appendChild(el);
+    }
+    if (containerId === 'messages') { paintRun(el); paintRun(el.nextElementSibling); }
     return el;
   }
-  function nearBottom() { return (window.innerHeight + window.scrollY) >= (document.body.offsetHeight - 240); }
-  function scrollBottom() { window.scrollTo(0, document.body.scrollHeight); }
 
   // ── the stream ──
   var unread = 0;
@@ -170,22 +253,21 @@
     var es = new EventSource(streamUrl);
     es.addEventListener('msg', function (e) {
       var d = JSON.parse(e.data);
-      var stick = nearBottom();
       replaceOrAppend('messages', 'msg-' + d.id, d.html);
-      if (stick) scrollBottom();
+      var f = feedIn(threadSection || sections[0]);
+      if (f) f.arrived();
       noteActivity();
       if (!d.own) notify(d.text);
       if (d.at && d.at > latestAt) latestAt = d.at;
       if (!document.hidden) markSeen(seenKey, latestAt);
     });
+    // A thread of the room, re-rendered: a new one goes under the newest, an old one changes in its place.
     es.addEventListener('thread', function (e) {
       var d = JSON.parse(e.data);
-      var el = replaceOrAppend('threads', 'thread-' + d.id, d.html);
-      // Fresh activity moves the thread to the top, as the server orders them.
-      var box = document.getElementById('threads');
-      if (el && box && box.firstElementChild !== el) box.prepend(el);
+      replaceOrAppend('threads', 'thread-' + d.id, d.html);
+      if (roomFeed) roomFeed.arrived();
       paintUnread();
-      noteActivity();
+      if (d.id !== thread) noteActivity(); // the panel's own thread notes its message instead
     });
     // The sidebar, live: a room's thread or a private conversation got news somewhere (unread.ts sideNews).
     es.addEventListener('side', function (e) {
@@ -208,8 +290,12 @@
       paintUnread();
     });
     // Another node's room: why nothing comes from there now, or nothing while it does (node-chat).
-    // Once it does, "offline, nothing was sent" is no longer why the text still waits in the composer.
-    es.addEventListener('state', function (e) { var why = JSON.parse(e.data).text; sayIn('far-state', why); if (!why) sayIn('not-sent', ''); });
+    // Once it does, "offline, nothing was sent" is no longer why the text still waits in a composer.
+    es.addEventListener('state', function (e) {
+      var why = JSON.parse(e.data).text;
+      sayIn(document.getElementById('far-state'), why);
+      if (!why) document.querySelectorAll('.composer .not-sent').forEach(function (n) { sayIn(n, ''); });
+    });
     es.addEventListener('dialog', function (e) { showDialog(JSON.parse(e.data)); });
     es.onerror = function () { toast('Connection lost — reconnecting…', 2500); };
     es.onopen = function () { if (es.wasDown) toast('Reconnected', 1500); es.wasDown = true; };
@@ -265,108 +351,120 @@
       orgStep(form.getAttribute('data-org'), formValues(form));
       return;
     }
-    if (form.id === 'composer') {
+    if (form.classList.contains('composer') && form.composer) {
       e.preventDefault();
-      send(form);
+      form.composer.send();
     }
   });
 
-  // ── the composer: text, files (picked, dropped or pasted), `/` suggestions ──
-  var pending = []; // files picked but not sent yet
-  var pendingEl = document.getElementById('pending');
+  // ── the composers: text, files (picked, dropped or pasted), `/` suggestions; one per conversation on the page ──
   function fmtSize(b) { return b < 1024 ? b + ' B' : b < 1048576 ? Math.round(b / 1024) + ' KB' : (b / 1048576).toFixed(1) + ' MB'; }
-  function paintPending() {
-    if (!pendingEl) return;
-    pendingEl.innerHTML = '';
-    pending.forEach(function (f, i) {
-      var li = document.createElement('li');
-      li.textContent = '📎 ' + f.name + ' · ' + fmtSize(f.size) + ' ';
-      var x = document.createElement('button'); x.type = 'button'; x.className = 'btn small'; x.textContent = '✕'; x.title = 'Remove';
-      x.addEventListener('click', function () { pending.splice(i, 1); paintPending(); });
-      li.appendChild(x);
-      pendingEl.appendChild(li);
-    });
-    pendingEl.hidden = !pending.length;
-  }
-  // The limit is checked here, before any byte leaves the browser: the post is not sent and the file is named.
-  function addFiles(list) {
-    if (!document.getElementById('file-input')) { toast('Files cannot be sent to a project of another node', 5000); return; }
-    Array.prototype.forEach.call(list, function (f) {
-      if (!f || !f.name) return;
-      if (f.size > maxFileMb * 1048576) { toast(f.name + ' is too large (limit ' + maxFileMb + ' MB)', 5000); return; }
-      if (pending.length >= 10) { toast('At most 10 files per message', 4000); return; }
-      pending.push(f);
-    });
-    paintPending();
-  }
-  function upload(f) {
-    return fetch('/upload?conv=' + encodeURIComponent(conv) + '&name=' + encodeURIComponent(f.name), { method: 'PUT', headers: { 'content-type': f.type || 'application/octet-stream', 'x-csrf': csrf || '' }, body: f, credentials: 'same-origin' })
-      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j && j.error ? j.error : ('HTTP ' + r.status)); return j.id; }); });
-  }
-  function send(form) {
+  function setupComposer(form) {
+    var section = form.closest('section[data-conv]');
+    var formConv = section ? section.getAttribute('data-conv') : conv;
+    var formThread = form.getAttribute('data-thread');
     var ta = form.querySelector('textarea');
-    var text = ta.value.trim();
-    if ((!text && !pending.length) || !conv) return;
-    ta.disabled = true;
-    var far = conv.indexOf('far:') === 0; // another node's project: its node answers, which may take a moment
-    if (far) { sayIn('not-sent', ''); toast('Sending…', 40000); }
-    var files = pending.slice();
-    var ids = [];
-    var chain = Promise.resolve();
-    files.forEach(function (f, i) {
-      chain = chain.then(function () { toast('Uploading ' + (i + 1) + '/' + files.length + ': ' + f.name, 60000); return upload(f).then(function (id) { ids.push(id); }); });
-    });
-    chain
-      .then(function () { return post('/post', { conv: conv, thread: thread, text: text, files: ids }); })
-      .then(function (r) {
-        ta.value = '';
-        ta.disabled = false;
-        pending = []; paintPending();
-        if (toastEl) toastEl.hidden = true;
-        ta.focus();
-        // A top-level room post opens its thread: go there.
-        if (!thread && (far || conv.indexOf('room:') === 0) && r.thread) location.href = location.pathname.replace(/\/$/, '') + '/t/' + encodeURIComponent(r.thread);
-        else scrollBottom();
-      })
-      .catch(function (err) {
-        ta.disabled = false;
-        // The text is still there; in another node's room the reason stays beside it until the next try.
-        if (sayIn('not-sent', err.message)) toastEl.hidden = true; else toast(err.message, 5000);
+    var pendingEl = form.querySelector('.pending-files');
+    var suggestEl = form.querySelector('.suggest');
+    var notSent = form.querySelector('.not-sent');
+    var input = form.querySelector('.file-input');
+    var pending = []; // files picked but not sent yet
+    function grow() { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, Math.round(window.innerHeight * 0.4)) + 'px'; }
+    function paintPending() {
+      if (!pendingEl) return;
+      pendingEl.innerHTML = '';
+      pending.forEach(function (f, i) {
+        var li = document.createElement('li');
+        li.textContent = '📎 ' + f.name + ' · ' + fmtSize(f.size) + ' ';
+        var x = document.createElement('button'); x.type = 'button'; x.className = 'btn small'; x.textContent = '✕'; x.title = 'Remove';
+        x.addEventListener('click', function () { pending.splice(i, 1); paintPending(); });
+        li.appendChild(x);
+        pendingEl.appendChild(li);
       });
-  }
-  // `/verb` suggestions: a list under the textarea while the text is a lone slash-word; click or Tab completes.
-  var suggestEl = document.getElementById('suggest');
-  function paintSuggest(ta) {
-    if (!suggestEl) return;
-    var m = /^\/([a-z]*)$/i.exec(ta.value);
-    if (!m) { suggestEl.hidden = true; return; }
-    var hits = verbs.filter(function (v) { return v.indexOf(m[1].toLowerCase()) === 0; });
-    suggestEl.innerHTML = '';
-    hits.forEach(function (v) {
-      var li = document.createElement('li');
-      var b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = '/' + v;
-      b.addEventListener('click', function () { ta.value = '/' + v + ' '; suggestEl.hidden = true; ta.focus(); });
-      li.appendChild(b); suggestEl.appendChild(li);
-    });
-    suggestEl.hidden = !hits.length;
-  }
-  var composer = document.getElementById('composer');
-  if (composer) {
-    var ta = composer.querySelector('textarea');
+      pendingEl.hidden = !pending.length;
+    }
+    // The limit is checked here, before any byte leaves the browser: the post is not sent and the file is named.
+    function addFiles(list) {
+      if (!input) { toast('Files cannot be sent to a project of another node', 5000); return; }
+      Array.prototype.forEach.call(list, function (f) {
+        if (!f || !f.name) return;
+        if (f.size > maxFileMb * 1048576) { toast(f.name + ' is too large (limit ' + maxFileMb + ' MB)', 5000); return; }
+        if (pending.length >= 10) { toast('At most 10 files per message', 4000); return; }
+        pending.push(f);
+      });
+      paintPending();
+    }
+    function upload(f) {
+      return fetch('/upload?conv=' + encodeURIComponent(formConv) + '&name=' + encodeURIComponent(f.name), { method: 'PUT', headers: { 'content-type': f.type || 'application/octet-stream', 'x-csrf': csrf || '' }, body: f, credentials: 'same-origin' })
+        .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j && j.error ? j.error : ('HTTP ' + r.status)); return j.id; }); });
+    }
+    function send() {
+      var text = ta.value.trim();
+      if ((!text && !pending.length) || !formConv) return;
+      ta.disabled = true;
+      var far = formConv.indexOf('far:') === 0; // another node's project: its node answers, which may take a moment
+      if (far) { sayIn(notSent, ''); toast('Sending…', 40000); }
+      var files = pending.slice();
+      var ids = [];
+      var chain = Promise.resolve();
+      files.forEach(function (f, i) {
+        chain = chain.then(function () { toast('Uploading ' + (i + 1) + '/' + files.length + ': ' + f.name, 60000); return upload(f).then(function (id) { ids.push(id); }); });
+      });
+      chain
+        .then(function () { return post('/post', { conv: formConv, thread: formThread, text: text, files: ids }); })
+        .then(function (r) {
+          ta.value = '';
+          ta.disabled = false;
+          grow();
+          pending = []; paintPending();
+          if (toastEl) toastEl.hidden = true;
+          if (!coarse) ta.focus();
+          // A post in the room opens its thread, beside the room (or instead of it, on a narrow screen).
+          if (!formThread && (far || formConv.indexOf('room:') === 0) && r.thread) location.href = roomPath + '/t/' + encodeURIComponent(r.thread);
+          else { var f = feedIn(section); if (f) f.toEnd(); }
+        })
+        .catch(function (err) {
+          ta.disabled = false;
+          // The text is still there; in another node's room the reason stays beside it until the next try.
+          if (sayIn(notSent, err.message)) toastEl.hidden = true; else toast(err.message, 5000);
+        });
+    }
+    // `/verb` suggestions: a list over the box while the text is a lone slash-word; click or Tab completes.
+    function paintSuggest() {
+      if (!suggestEl) return;
+      var m = /^\/([a-z]*)$/i.exec(ta.value);
+      if (!m) { suggestEl.hidden = true; return; }
+      var hits = verbs.filter(function (v) { return v.indexOf(m[1].toLowerCase()) === 0; });
+      suggestEl.innerHTML = '';
+      hits.forEach(function (v) {
+        var li = document.createElement('li');
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = '/' + v;
+        b.addEventListener('click', function () { ta.value = '/' + v + ' '; suggestEl.hidden = true; ta.focus(); });
+        li.appendChild(b); suggestEl.appendChild(li);
+      });
+      suggestEl.hidden = !hits.length;
+    }
     ta.addEventListener('keydown', function (e) {
       if (e.key === 'Tab' && suggestEl && !suggestEl.hidden) { var first = suggestEl.querySelector('button'); if (first) { e.preventDefault(); first.click(); return; } }
       if (e.key === 'Escape' && suggestEl) suggestEl.hidden = true;
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(composer); }
+      // Enter sends where there is a keyboard; on a touch keyboard it is a new line and ➤ sends (design D9).
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !coarse) { e.preventDefault(); send(); }
     });
-    ta.addEventListener('input', function () { paintSuggest(ta); });
+    ta.addEventListener('input', function () { paintSuggest(); grow(); });
     ta.addEventListener('paste', function (e) { var items = e.clipboardData && e.clipboardData.files; if (items && items.length) { e.preventDefault(); addFiles(items); } });
-    var input = document.getElementById('file-input');
+    // The keyboard opening shrinks the feed: the ResizeObserver keeps it at its end while the viewer was there.
     if (input) input.addEventListener('change', function () { addFiles(input.files); input.value = ''; });
-    composer.addEventListener('dragover', function (e) { e.preventDefault(); composer.classList.add('drop'); });
-    composer.addEventListener('dragleave', function () { composer.classList.remove('drop'); });
-    composer.addEventListener('drop', function (e) { e.preventDefault(); composer.classList.remove('drop'); if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files); });
-    ta.focus();
+    form.addEventListener('dragover', function (e) { e.preventDefault(); form.classList.add('drop'); });
+    form.addEventListener('dragleave', function () { form.classList.remove('drop'); });
+    form.addEventListener('drop', function (e) { e.preventDefault(); form.classList.remove('drop'); if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files); });
+    form.composer = { send: send, ta: ta };
   }
+  var composers = Array.prototype.slice.call(document.querySelectorAll('form.composer'));
+  composers.forEach(setupComposer);
+  // Where to type first: the thread's composer when the page shows one, else the conversation's. Not on a touch screen,
+  // where focusing opens the keyboard over what the person came to read.
+  var firstComposer = (threadSection && threadSection.querySelector('form.composer')) || composers[0];
+  if (firstComposer && !coarse) firstComposer.composer.ta.focus({ preventScroll: true });
 
   // ── actions ──
   document.addEventListener('click', function (e) {
@@ -391,11 +489,14 @@
     if (!btn) return;
     e.preventDefault();
     if (btn.classList.contains('confirm') && !window.confirm('Are you sure? This cannot be undone.')) return;
+    // The conversation and thread a button is in: its message's, in the section it is drawn in. A thread's root in the
+    // room's feed is its own thread; a click inside a dialog (a ticket's buttons) has neither, and the page is the context.
     var article = btn.closest('article.msg');
-    var body = { action: btn.getAttribute('data-action'), value: btn.getAttribute('data-value') || '', sig: btn.getAttribute('data-sig') || '', conv: conv, thread: thread || (article ? article.getAttribute('data-thread') : null), msg: article ? article.getAttribute('data-id') : null };
-    // A click inside a dialog (a ticket's buttons) has no message element; the dialog is the context.
+    var sec = btn.closest('section[data-conv]');
+    var inThread = article ? (article.getAttribute('data-thread') || (sec && sec.classList.contains('room') ? article.getAttribute('data-id') : null)) : null;
+    var data = { action: btn.getAttribute('data-action'), value: btn.getAttribute('data-value') || '', sig: btn.getAttribute('data-sig') || '', conv: sec ? sec.getAttribute('data-conv') : conv, thread: inThread || (sec ? sec.getAttribute('data-thread') : thread), msg: article ? article.getAttribute('data-id') : null };
     btn.disabled = true;
-    post('/action', body)
+    post('/action', data)
       .then(function (r) {
         btn.disabled = false;
         // A press on a page with no stream (a proposal on the page Node): what it answered, then the page as it now is.
@@ -404,6 +505,4 @@
       })
       .catch(function (err) { btn.disabled = false; toast(err.message, 5000); });
   });
-
-  if (thread || (conv && conv.indexOf('pc:') === 0)) scrollBottom();
 })();
