@@ -21,6 +21,7 @@ import { validateComposerAuth, type ComposerAuthConfig } from './composerauth.js
 import { nodeToolsOf, parseNodeTools, parsePluggedTools, toolTokensInSandboxes, type NodeTool } from './nodetools.js';
 import { orgNameError } from './org/entry.js';
 import { bindingErrors, chatEntryError } from './chat/whatsapp/chats.js';
+import { hostProjectProblems, isHostProject } from './hostproject.js';
 
 // Registry of the projects the bot serves. ONE bot, MANY channels: each Slack channel
 // is bound to a project, and each project gets its OWN isolated sandbox (proj-<slug>).
@@ -110,6 +111,9 @@ export interface ProjectConfig {
   // Daytona driver's removal — loadProjects refuses any other value (OpenSpec retire-daytona-driver
   // D3). The templates still write "ssh-docker": v0.42.0 and earlier releases default to daytona.
   driver?: SandboxDriverKind;
+  // `"driver": "host"` only (OpenSpec host-driver, hostproject.ts): the directory on the machine its sessions start
+  // in — absolute, or under `~/` (the machine user's home); absent → that home.
+  hostDir?: string;
   // Pin THIS project's sandbox Claude Code CLI (x.y.z), overriding CLAUDE_CLI_VERSION — the
   // canary knob: roll a new version on one low-traffic project first (cliversion.ts).
   cliVersion?: string;
@@ -288,8 +292,14 @@ export function parseRegistry(json: string, path: string, env: Record<string, st
     );
   }
   for (const p of reg.projects) {
-    if (!p.slug || !Array.isArray(p.repos) || p.repos.length === 0) {
+    // A host project clones nothing (hostproject.ts): no repos, and the field may be left out — it reads as [].
+    if (p.slug && isHostProject(p) && p.repos === undefined) p.repos = [];
+    if (!p.slug || !Array.isArray(p.repos) || (p.repos.length === 0 && !isHostProject(p))) {
       throw new Error(`${path}: each project needs a "slug" and at least one repo in "repos"`);
+    }
+    const hostErrors = hostProjectProblems(p);
+    if (hostErrors.length) {
+      throw new Error(`${path}: project "${p.slug}" ${isHostProject(p) ? 'runs on the host driver and may not have ' : 'may not have '}${hostErrors.join('; ')}`);
     }
     // An unsupported host, or two repos that would share one checkout directory (bitbucket-repos).
     const repoErrors = repoProblems(p.repos);
@@ -332,13 +342,13 @@ export function parseRegistry(json: string, path: string, env: Record<string, st
         throw new Error(`${path}: project "${p.slug}" deliverTo must be an array of chat drivers (${CHAT_DRIVERS.join(', ')}), got ${JSON.stringify(p.deliverTo)}`);
       }
     }
-    // ssh-docker is the only sandbox driver (OpenSpec retire-daytona-driver D3): any other value — `daytona`,
+    // ssh-docker and host (OpenSpec host-driver) are the drivers (retire-daytona-driver D3): any other value — `daytona`,
     // or a typo, which used to select Daytona silently — fails the boot (and `/aven reload`) rather than move
     // the project to a new, empty sandbox. A JSON null is an absent field, as the selection always read it.
     const driver: unknown = p.driver;
-    if (driver != null && driver !== 'ssh-docker') {
+    if (driver != null && driver !== 'ssh-docker' && driver !== 'host') {
       throw new Error(
-        `${path}: project "${p.slug}" driver ${JSON.stringify(driver)}: the Daytona driver was removed after v0.42.0; ssh-docker is the only sandbox driver`,
+        `${path}: project "${p.slug}" driver ${JSON.stringify(driver)}: the Daytona driver was removed after v0.42.0; the drivers are ssh-docker and host`,
       );
     }
     // Validate at boot: a bad mount or a privileged:false/dind:true contradiction must fail

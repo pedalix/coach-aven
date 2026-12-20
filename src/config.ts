@@ -238,7 +238,9 @@ export const DEFAULT_BOT_SCOPES = [
 // project via projects.config.json's `driver` field — both optional, any other value refused
 // (sandboxDriverEnv, loadProjects), and both still written out in the templates: v0.42.0 and every
 // earlier release default to daytona, so the line keeps a rollback safe.
-export type SandboxDriverKind = 'ssh-docker';
+// `host` (OpenSpec host-driver, src/hostdriver.ts) is no sandbox: a project that names it runs its sessions
+// straight on the machine HOST_SSH names, as that machine's user. Only a project's `driver` takes it.
+export type SandboxDriverKind = 'ssh-docker' | 'host';
 
 export interface Config {
   // ssh-docker: `host` is an ssh target (user@host or an ~/.ssh/config alias; key auth,
@@ -249,6 +251,10 @@ export interface Config {
   // `limits`: SANDBOX_LIMIT_MEMORY / SANDBOX_LIMIT_CPUS — what one project's container may use (sandboxlimits.ts);
   // absent when neither is set, and the driver then sets and changes no limit.
   sshDocker?: { host: string; runtime: 'sysbox-runc' | 'privileged'; limits?: SandboxLimits };
+  // HOST_SSH: the machine a `"driver": "host"` project runs on — an ssh target (user@host or an ~/.ssh/config alias;
+  // key auth, BatchMode), or `local` for the bot's own machine when the bot runs there outside a container.
+  // Absent: such a project's first turn fails naming the setting (hostdriver.ts), as ssh-docker without SANDBOX_HOST.
+  hostSsh?: string;
   sandboxDriver: SandboxDriverKind;
   // SANDBOX_IMAGE: the image a project container is created from unless
   // the project names its own (`sandbox.image`).
@@ -573,6 +579,7 @@ export function loadConfig(): Config {
   const projectsConfigPath = settingPath(process.env.PROJECTS_CONFIG_PATH) ?? projectsConfigDefault();
   return {
     sshDocker: sandboxHost ? { host: sandboxHost, runtime: sshRuntime, ...(limits ? { limits } : {}) } : undefined,
+    ...(process.env.HOST_SSH?.trim() ? { hostSsh: process.env.HOST_SSH.trim() } : {}),
     sandboxDriver,
     snapshot: { image },
     sandbox: {
@@ -645,6 +652,8 @@ export function loadConfig(): Config {
  */
 export function sandboxDriverEnv(raw: string | undefined): SandboxDriverKind {
   if (!raw || raw === 'ssh-docker') return 'ssh-docker';
+  // `host` is a project's choice, never an installation's: every project of the node would run on its machine.
+  if (raw === 'host') throw new Error('SANDBOX_DRIVER=host: the host driver is chosen per project, with its "driver": "host"; SANDBOX_DRIVER takes only ssh-docker');
   throw new Error(`SANDBOX_DRIVER=${raw}: the Daytona driver was removed after v0.42.0; ssh-docker is the only sandbox driver`);
 }
 

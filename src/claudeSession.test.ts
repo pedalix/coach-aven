@@ -749,3 +749,17 @@ test('claudeLaunch — a project\'s identity moves the author, the committer and
   // No identity: the default's command, byte for byte.
   assert.equal(claudeLaunch({}).command('/w'), claudeLaunch({ identity: DEFAULT_GIT_IDENTITY }).command('/w'));
 });
+
+// A host project's spawn (OpenSpec host-driver): the machine user's own claude, login, identity, settings and MCP
+// servers — so none of the sandbox's prefix, attribution or --strict-mcp-config; the flags the bot reads by stay.
+test('claudeLaunch — host: no pinned PATH, credit, identity, IS_SANDBOX or --strict-mcp-config; everything quoted', () => {
+  const l = claudeLaunch({ host: true, model: 'opus', resumeSessionId: 'sess-1', systemPrompt: "it's", avenSession: 'a:b', credit: 'api-key', extraArgs: ['--replay-user-messages'] });
+  assert.equal(
+    l.command('/Users/mira/code'),
+    `cd '/Users/mira/code' && exec env AVEN_SESSION='a:b' claude '--output-format' 'stream-json' '--input-format' 'stream-json' '--verbose' ` +
+      `'--dangerously-skip-permissions' '--permission-prompt-tool' 'stdio' '--model' 'opus' '--resume' 'sess-1' ` +
+      `'--append-system-prompt' 'it'\\''s' '--replay-user-messages'`,
+  );
+  assert.deepEqual(l.env, { AVEN_SESSION: 'a:b' });
+  assert.ok(!l.args.includes('--strict-mcp-config') && !l.args.includes('--settings'));
+});

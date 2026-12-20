@@ -29,7 +29,7 @@ function fakeSandbox(files: Record<string, string>, o: { failList?: boolean; fai
   const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
   const exec: MirrorExec = async (command) => {
     calls.push(command);
-    if (command.includes('base64 -w0')) {
+    if (command.includes('base64 <')) {
       const names = [.../'([^']+)'/g[Symbol.matchAll](/for f in (.*?); do/.exec(command)![1])].map((m) => m[1]);
       if (o.failRead && names.includes(o.failRead)) return { exitCode: 1, result: '' };
       return { exitCode: 0, result: names.filter((n) => n in files).map((n) => `${n} ${Buffer.from(files[n]).toString('base64')}\n`).join('') };
@@ -37,7 +37,7 @@ function fakeSandbox(files: Record<string, string>, o: { failList?: boolean; fai
     if (o.failList) return { exitCode: 1, result: '' };
     return { exitCode: 0, result: Object.entries(files).map(([n, c]) => `${sha(c)}  ${n}`).join('\n') };
   };
-  return { exec, calls, reads: () => calls.filter((c) => c.includes('base64 -w0')) };
+  return { exec, calls, reads: () => calls.filter((c) => c.includes('base64 <')) };
 }
 
 test('the journal keeps an empty file (an emptied topic is real state, not a drop)', async () => {
@@ -104,7 +104,7 @@ test('hashListScript / parseHashListing — one line per file; unsafe names and 
 });
 
 test('readBackScript / parseReadBack — the changed files in one exec; an empty file, an unsafe name', () => {
-  assert.equal(readBackScript('/mem', ['a.md', "it's.md"]), `cd '/mem' || exit 1; for f in 'a.md' 'it'\\''s.md'; do [ -f "$f" ] || continue; printf '%s ' "$f"; base64 -w0 -- "$f" || exit 1; echo; done`);
+  assert.equal(readBackScript('/mem', ['a.md', "it's.md"]), `cd '/mem' || exit 1; for f in 'a.md' 'it'\\''s.md'; do [ -f "$f" ] || continue; b=$(base64 < "$f") || exit 1; printf '%s %s\\n' "$f" "$(printf '%s' "$b" | tr -d '\\n')"; done`);
   const got = parseReadBack(`a.md ${Buffer.from('A\n').toString('base64')}\nempty.md \n../x QQ==\n`);
   assert.deepEqual(Object.keys(got), ['a.md', 'empty.md']);
   assert.equal(got['a.md'].toString(), 'A\n');

@@ -421,7 +421,7 @@ async function caldoraMemory(): Promise<{ dir: string; restore: () => void }> {
   const files: Record<string, string> = { 'MEMORY.md': '- [Refunds](refunds.md)\n', 'refunds.md': REFUNDS };
   const sha = (s: string) => createHash('sha256').update(s).digest('hex');
   const exec: MirrorExec = async (command) => {
-    if (command.includes('base64 -w0')) {
+    if (command.includes('base64 <')) {
       const names = [.../'([^']+)'/g[Symbol.matchAll](/for f in (.*?); do/.exec(command)![1]!)].map((m) => m[1]!);
       return { exitCode: 0, result: names.filter((n) => n in files).map((n) => `${n} ${Buffer.from(files[n]!).toString('base64')}\n`).join('') };
     }

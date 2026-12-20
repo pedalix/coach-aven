@@ -39,6 +39,7 @@ import { dueTickets, headerExtras, type Ticket, type Tracker } from './trackers/
 import { listOpenPRs, getPrMeta, ciStatusForSha, listReviews, gitIdentityOf } from './github.js';
 import { projectGitHub, type ProjectGitHubAuth } from './githubaccess.js';
 import { createDriver, type SandboxDriver } from './driver.js';
+import { isHostProject } from './hostproject.js';
 import type { SandboxDriverKind } from './config.js';
 import { STREAM_HARD_MAX_MS, STREAM_MAX_MS } from './claudeSession.js';
 import { resolveSandboxOptions } from './sandboxopts.js';
@@ -331,6 +332,9 @@ export function createPollers(
   // since its last pass, then the memory tidy in the same awake sandbox. A busy project is left for the next
   // minute of the hour; a failed janitor does not stop the tidy.
   async function nightPass(project: ProjectConfig, day: string, lastTurnAt: string | undefined): Promise<void> {
+    // A host project (OpenSpec host-driver) has no pass: the janitor prunes Docker and pins a CLI on a sandbox — on a
+    // person's own machine it would do both to theirs — and the tidy is a turn nobody spoke, which its gate refuses.
+    if (isHostProject(project)) return;
     if (passDue({ lastPassAt: store.getProjectSettings(project.slug).housekeeping?.at, lastTurnAt })) {
       if ((await housekeepProject(project)) === 'busy') return;
     }
@@ -371,6 +375,10 @@ export function createPollers(
   const housekeepingNow = new Set<string>();
   async function housekeepProject(project: ProjectConfig): Promise<'busy' | 'ran' | 'asleep' | 'failed'> {
     const slug = project.slug;
+    if (isHostProject(project)) {
+      store.patchProjectSettings(slug, { housekeeping: { at: new Date().toISOString(), summary: 'a host project — nothing to tidy on its machine' } });
+      return 'asleep';
+    }
     if (housekeepingNow.has(slug) || engine.projectBusy(slug)) return 'busy';
     housekeepingNow.add(slug);
     const done = (summary: string): void => void store.patchProjectSettings(slug, { housekeeping: { at: new Date().toISOString(), summary } });
