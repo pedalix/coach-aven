@@ -54,7 +54,9 @@ body.resizing iframe { pointer-events: none; }
 html.panel-full .split { grid-template-columns: minmax(0, 1fr); }
 html.panel-full .split > section.room, html.panel-full .divider { display: none; }
 html.panel-full .split > section.thread { border-left: 0; }
-html.panel-full .thread .messages, html.panel-full .thread .composer { width: 100%; max-width: 1100px; margin-left: auto; margin-right: auto; }
+/* Text fills the pane it is given (a person widened the thread to see more); only the whole width keeps one centred
+   column, the messages and the composer at the same edges, so a line stays one the eye can follow. */
+html.panel-full .thread .messages, html.panel-full .thread .composer { width: 100%; max-width: 960px; margin-left: auto; margin-right: auto; }
 .expand[aria-pressed="true"] { color: var(--accent); background: var(--hover); }
 
 
@@ -142,8 +144,6 @@ nav.side li a.active .i, nav.side .home-link.active .i { color: var(--ink); }
 .msg .body > :first-child { margin-top: 0; }
 .msg .body > :last-child { margin-bottom: 0; }
 .msg .body p { margin: 0.3rem 0; }
-/* Prose at a length a person reads (~72 characters); code, tables, cards and images keep the width. */
-.msg .body :is(p, ul, ol, blockquote, h1, h2, h3, h4) { max-width: 72ch; }
 .marks .mark { margin-left: 0.15rem; }
 .tag { font-size: 0.75em; padding: 0.05em 0.5em; border-radius: 999px; background: var(--private); border: 1px solid var(--line); color: var(--muted); vertical-align: middle; font-weight: 400; }
 .meta { color: var(--muted); font-size: 0.9em; }
