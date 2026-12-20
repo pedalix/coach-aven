@@ -82,4 +82,6 @@ test('the h template escapes values and embeds Html; plainText strips markup and
   assert.equal(escapeHtml("<'>"), '&lt;&#39;&gt;');
   assert.equal(plainText('# Title\n\n*Working* — `code` and [link](https://x.example) ![i](https://x.example/a.png)\n```js\nx\n```'), 'Title Working — code and link i [code]');
   assert.equal(plainText('a'.repeat(200), 20).length, 20);
+  // A thread's preview is plain text: a table reads as its words, a rule and a separator row go.
+  assert.equal(plainText('Done.\n\n| file | change |\n|---|:---:|\n| src/math.ts | guard |\n\n---\n\n```ts\nx\n```\n**Tests** pass'), 'Done. file change src/math.ts guard [code] Tests pass');
 });

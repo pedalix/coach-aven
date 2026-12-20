@@ -96,7 +96,8 @@ export function mrkdwnToHtml(text: string, nameOf?: (id: string) => string | und
 
 /** How much of a text its one line is made from: the patterns below take time with the square of it, on text made for that. */
 const PLAIN_FROM = 4_000;
-/** One line of plain text for a notification, a thread card, a page title: markup stripped, whitespace collapsed, cut. */
+/** One line of plain text for a notification, a thread's preview, a page title: markup stripped (a table's pipes and
+ *  separator rows too: a preview reads as words), whitespace collapsed, cut. */
 export function plainText(text: string, max = 160): string {
   const t = mrkdwnToTeams(mentionsToText(text.slice(0, PLAIN_FROM)))
     .replace(/```[\s\S]*?(?:```|$)/g, ' [code] ')
@@ -105,6 +106,8 @@ export function plainText(text: string, max = 160): string {
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/^\s{0,3}#{1,6}\s+/gm, '')
     .replace(/^\s*>\s?/gm, '')
+    .replace(/^[ \t|:-]*-[ \t|:-]*$/gm, '')
+    .replace(/\|/g, ' ')
     .replace(/(\*\*|__|[*_~])/g, '')
     .replace(/\s+/g, ' ')
     .trim();

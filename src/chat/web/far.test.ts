@@ -119,8 +119,8 @@ const convOf = (html: string): string => /<section class="(?:room|thread)" data-
 test('Two nodes of one organisation — Bluefin lists the node\'s own project, then `shop` with `server` beside it, and it opens its room', async (t) => {
   const l = await laptop(t);
   const home = nav((await l.as('owen').page('/')).html);
-  const bluefin = /data-group="org:bluefin".*?<\/details>/s.exec(home)![0];
-  assert.deepEqual([...bluefin.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), ['/r/caldora', '/p/caldora', ROOM]);
+  const bluefin = /data-group="org:bluefin".*?<\/section>/s.exec(home)![0];
+  assert.deepEqual([...bluefin.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), ['/r/caldora', ROOM, '/p/caldora'], 'the rooms, this node\'s then other nodes\', then the private conversations');
   assert.match(bluefin, /#shop <span class="far">server<\/span>/);
   const room = await l.as('owen').page(ROOM);
   assert.equal(room.status, 200);
@@ -135,7 +135,7 @@ test('Two nodes of one organisation — Bluefin lists the node\'s own project, t
 
 test('An organisation with nothing to show — a node alone, offline, or opening nothing with the rule to write there', async (t) => {
   const l = await laptop(t);
-  const group = async (org: string): Promise<string> => new RegExp(`data-group="org:${org}".*?</details>`, 's').exec((await l.as('owen').page('/')).html)![0];
+  const group = async (org: string): Promise<string> => new RegExp(`data-group="org:${org}".*?</section>`, 's').exec((await l.as('owen').page('/')).html)![0];
   assert.match(await group('harbor'), /No other node yet; one that has just joined shows within a minute\. Admit one under <strong>Nodes<\/strong>/);
   l.w.orgs = [{ name: 'harbor', id: 'id-h', nodes: ['server'] }];
   l.w.cards = [];

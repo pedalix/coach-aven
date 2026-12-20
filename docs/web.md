@@ -9,14 +9,22 @@ same pollers. Mechanism only — your hostname, issuer and client ids live in yo
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="img/web-thread-dark.png">
-  <img alt="A thread in the web chat: asked to make divide() reject a zero divisor, the agent shows the change, says what its tests cover and links the pull request it opened" src="img/web-thread-light.png" width="800">
+  <img alt="The web chat: a room's threads as a feed and, beside it, the thread where the agent, asked to make divide() reject a zero divisor, shows the change, says what its tests cover and links the pull request it opened" src="img/web-thread-light.png" width="800">
 </picture>
 
 ## The model
 
-- **Rooms and threads.** Every project is a room (`webRoom: false` on a project hides it). A top-level post in a room
-  starts a thread and a turn — no mention needed; a post beginning with `!` is a note and starts nothing. Replies in a
-  thread continue that thread's session. Everyone who is signed in sees every room.
+- **The frame** is a team messenger's: the organisations on a rail at the left (when there is more than one), the
+  navigation of the one chosen — its menu, Home, its rooms and private conversations — and the conversation. Only the
+  messages scroll; the header and the composer stay. A conversation opens at its newest message and stays there as
+  messages arrive; reading further up, "New messages" takes you back down. On a phone one part takes the screen at a
+  time: ☰ in every header opens the navigation, ← takes a thread back to its room, and Enter is a new line (➤ sends).
+- **Rooms and threads.** Every project is a room (`webRoom: false` on a project hides it). A post in a room starts a
+  thread and a turn — no mention needed; a post beginning with `!` is a note and starts nothing. The room is a feed of
+  its threads' first messages, oldest at the top and the composer under the newest, each with its replies line (how
+  many, the last one's time and words, how many are new). A thread opens in a panel beside its room (on a phone, in its
+  place); a thread's address opens both. Replies in a thread continue that thread's session. Everyone who is signed in
+  sees every room.
 - **Private conversations.** Each person has one private conversation per project (the Slack DM): only they see it.
 - **Commands** are `/<verb> …` typed in any room, thread or private conversation (`/aven <verb>` is accepted too), and
   their replies are visible to the person who typed them alone. `/<question>` that is not a verb is a private question,
@@ -94,18 +102,23 @@ another local dev server on the same machine receives the session cookie too.
 With `RULES=1` the navigation shows the organisations the node is in (what an organisation is, and the same at the
 command line: [`runtime-config.md`](runtime-config.md#organisations-orgsjson-signins)).
 
-- **Groups.** One collapsible group per organisation, with the rooms and private conversations of the projects whose
-  registry entry names it, then the node's other projects under the node's own name. Which groups are collapsed is this
-  browser's; a collapsed one shows the sum of its unread. Under the node's own come the projects other nodes open to it
-  (below). An organisation with nothing to list says why, one line per reason. A node in no organisation keeps the two
-  plain lists.
-- **Add organisation**, at the end, for the node's operators (`WEB_OPERATORS`; under `link` the one local user). It
+- **One at a time.** The rail lists each organisation, with the sum of its unread, then the node's other projects
+  under the node's own name; the navigation shows the rooms and private conversations of the one chosen — of the
+  projects whose registry entry names it, then the projects other nodes open to it (below). A room's page shows its
+  own organisation; any other page the one this browser chose last (a cookie, `?org=` switches), and a switch goes back
+  to the last page this browser opened there. An organisation with nothing to list says why, one line per reason. A
+  node in no organisation has one list and no rail. ("Workspace" stays a Slack workspace, the door of
+  `organisation-doors`; the web says organisation.)
+- **The organisation's menu** — its name at the top of the navigation — holds your name, 🔔 Notify, *Sign out* and the
+  buttons below, each for whom it is offered.
+- **Add organisation**, in the menu, for the node's operators (`WEB_OPERATORS`; under `link` the one local user). It
   shows this node's code, to give to whoever operates the organisation, and takes the admission they send back: the
   entry and the organisation's id are shown, and nothing is joined before you confirm that the id is the one the other
   node shows. It also creates an organisation, whose key this node then keeps.
-- **Nodes**, beside an organisation whose key this node keeps, for its operators: admit a node by its code and copy its
+- **Nodes**, in the menu of an organisation whose key this node keeps, for its operators: admit a node by its code and copy its
   admission, or remove one.
-- **Sign in**, beside an organisation that names an identity provider, for every viewer who is not signed in there. The
+- **Sign in**, in the menu of an organisation that names an identity provider, for every viewer who is not signed in
+  there (the rail marks it with a dot). The
   sign-in is the viewer's own in this chat; `/logout <organisation>` ends it. The node must be on a hub, whose page the
   browser comes back through.
 
@@ -186,7 +199,7 @@ project may run any chat, Slack only included. Nothing of these conversations is
 | files on a message | 📎 Attach, drop or paste in the composer: up to 10 files, each under `WEB_MAX_FILE_MB`, of the types the agent can read (images, PDF, text, office documents) — a file over the limit or of another type is named and the message is not sent. Stored beside the conversation; a download needs the session and is served as an attachment. With `OUTBOUND_FILES=1` the agent's own files (a chart, a CSV) arrive the same way in the thread, images shown inline ([capabilities](chat-drivers.md)) |
 | routines, reviews, held cards | the same deliveries into the project's room (a routine opens a thread, replies there continue its session); autofix and YouTrack investigations later; ops alerts have no web channel yet |
 | `/aven users` | the same: everyone who logs in may drive (open mode); the operators (`WEB_OPERATORS`) are the admins |
-| notifications | the tab's title counts activity while it is in the background; a room's sidebar link counts its threads with news this browser has not seen (live, on any open page), and each thread card in the room the new messages in it (another person's post, a finished bot message; never a status tick) until the thread is opened; a private conversation gets a dot; 🔔 Notify (once allowed) shows a browser notification for a bot answer while the tab is hidden |
+| notifications | the tab's title counts activity while it is in the background; a room's sidebar link counts its threads with news this browser has not seen (live, on any open page), and each thread's replies line in the room the new messages in it (another person's post, a finished bot message; never a status tick) until the thread is opened; a private conversation gets a dot; 🔔 Notify (once allowed) shows a browser notification for a bot answer while the tab is hidden |
 
 ## Security baseline
 

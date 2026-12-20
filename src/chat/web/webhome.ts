@@ -13,8 +13,8 @@ export const WEB_LACKS: Record<string, string> = {
 
 export function webHomeBullets(opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean; organisations?: readonly string[] } = {}): string[] {
   return [
-    '• *Start a task* — post in a project\'s room: every top-level post starts a thread, no mention needed. Reply in the thread to continue; I remember the conversation.',
-    '• *Ask privately* — each project has a 🔒 private conversation in the sidebar that only you see. Or type `/<your question>` anywhere: I answer where you are, for you alone.',
+    '• *Start a task* — post in a project\'s room: every post there starts a thread, no mention needed, and the thread opens beside the room (on a phone, in its place; ← goes back). Reply in the thread to continue; I remember the conversation. ☰ in the header opens your rooms on a phone.',
+    '• *Ask privately* — each project has a 🔒 private conversation in the navigation that only you see. Or type `/<your question>` anywhere: I answer where you are, for you alone.',
     '• *Jot a note* — start a post with `!` and I stay out of it.',
     '• *Share files* — 📎 Attach, drop or paste screenshots, PDFs, text or office documents into a post (up to 10 files); I read them as part of the task. A file I cannot use is named before anything is sent.' +
       (opts.outboundFiles ? ' Files come back too: ask for a chart, a screenshot or a CSV and it lands in the thread, images shown right there.' : ''),
@@ -28,7 +28,7 @@ export function webHomeBullets(opts: { messaging?: boolean; outboundFiles?: bool
     '• *Upkeep* — memory is tidied at night by itself when my own check finds problems in it; the sandbox of a project that worked is cleaned at night too — `/housekeeping` for the last pass, `/housekeeping now` to run one.',
     '• *Check or restart a thread* — *⚙️ Session* on a finished answer shows the session, repos, tools and PR, with *🔄 Restart session* to start the next message fresh.',
     '• *Tell me if it landed* — *👍 Helped* / *👎 Missed* on every answer; a thumbs-down asks what went wrong.',
-    '• *Notifications* — *🔔 Notify* (once your browser allows it) shows a notification for an answer while the tab is hidden; the tab title counts new activity.',
+    '• *Notifications* — *🔔 Notify* in the organisation\'s menu (once your browser allows it) shows a notification for an answer while the tab is hidden; the tab title counts new activity.',
     '• *Who may use me* — `/users`: everyone who signs in; the operators administer it.',
     '• *Operators* — `/usage [days]` for tokens, cost and turns per project and how many answers helped; `/reload` re-reads the project registry (new conversations); `/grant workflows [30m|2h]` in a project\'s room lets my GitHub token change CI workflows for a while, `/grant actions [30m|2h]` start, re-run and cancel workflow runs (`/grant` lists, `/grant <capability> off` ends one).',
     ...(opts.operatorControls
@@ -41,7 +41,7 @@ export function webHomeBullets(opts: { messaging?: boolean; outboundFiles?: bool
     // mentioned here, so the rules' example names a session and everyone signed in (`web:*`), never one person.
     ...(opts.rules
       ? [
-          '• *Rules* — what people and sessions may do on this node is one table of rules. `/rules` lists those that reach this room\'s project, `/rules node` those of the whole node. `/allow session:<id> call tool:sources for 30m` writes one (a session\'s id and owner are on its *⚙️ Session* card), and `/revoke web:* write project:shop` takes one out, a derived one too. Another node\'s thing is written `<kind>:<node>/<name>`: `/allow project:vm/clientsite call tool:tracker` lets the sessions of `clientsite` on `vm` call this node\'s `tracker`. Who may: the operators, a session\'s owner for that session, and whoever a rule lets change the thing; the answer is yours alone. The whole node on one page — its organisations, each project with what its agent reaches and who reaches it, and every rule in force — is the link Node in the sidebar, for an operator; whoever a rule lets see the node opens the address /node.',
+          '• *Rules* — what people and sessions may do on this node is one table of rules. `/rules` lists those that reach this room\'s project, `/rules node` those of the whole node. `/allow session:<id> call tool:sources for 30m` writes one (a session\'s id and owner are on its *⚙️ Session* card), and `/revoke web:* write project:shop` takes one out, a derived one too. Another node\'s thing is written `<kind>:<node>/<name>`: `/allow project:vm/clientsite call tool:tracker` lets the sessions of `clientsite` on `vm` call this node\'s `tracker`. Who may: the operators, a session\'s owner for that session, and whoever a rule lets change the thing; the answer is yours alone. The whole node on one page — its organisations, each project with what its agent reaches and who reaches it, and every rule in force — is the link Node in the organisation\'s menu (its name at the top of the navigation), for an operator; whoever a rule lets see the node opens the address /node.',
         ]
       : []),
     ...(opts.writes
@@ -52,7 +52,7 @@ export function webHomeBullets(opts: { messaging?: boolean; outboundFiles?: bool
     // The organisations the node holds (OpenSpec organisation-membership): signing in is the viewer's, the rest its operators'.
     ...(opts.organisations?.length
       ? [
-          `• *Organisations* — this node is in ${opts.organisations.map((o) => `\`${o}\``).join(', ')}; each lists its rooms in the sidebar, with the projects its other nodes open to this one: write there as in any room, and the agent of that node answers (no files or commands there). *Sign in* beside one, or \`/login <organisation>\`, signs you in there, so that other nodes know it is you who asks; \`/logout <organisation>\` signs you out, and \`/login\` alone says who you are in each. An operator joins or creates one with *Add organisation* in the sidebar, and admits or removes nodes there where the organisation's key is kept.`,
+          `• *Organisations* — this node is in ${opts.organisations.map((o) => `\`${o}\``).join(', ')}; each is one entry on the rail at the left, and the navigation shows the rooms of the one you chose, with the projects its other nodes open to this one: write there as in any room, and the agent of that node answers (no files or commands there). *Sign in* in its menu, or \`/login <organisation>\`, signs you in there, so that other nodes know it is you who asks; \`/logout <organisation>\` signs you out, and \`/login\` alone says who you are in each. An operator joins or creates one with *Add organisation* in the menu, and admits or removes nodes there where the organisation's key is kept.`,
         ]
       : []),
     ...(opts.messaging

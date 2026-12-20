@@ -76,8 +76,8 @@ Under 760px `body.has-panel` hides the feed and shows the panel full width, its 
 
 Under 760px the rail and the navigation are a full-screen layer opened by the header's menu button
 (`body.nav-open`) and closed by choosing a conversation or the button again; the Home page opens with it open,
-because on a phone the list of rooms is the start. The organisation switcher is the row of organisations at the top of the
-layer.
+because on a phone the list of rooms is the start. The rail of organisations
+stays at the layer's left, as on a wide screen.
 
 ### D7. The organisation menu is a `<details>` dropdown
 
