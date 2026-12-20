@@ -35,3 +35,11 @@ test('threadState — a standing status works, an open question asks, a failed r
   assert.equal(threadState([{ marks: ['failed'] }]), 'failed');
   assert.equal(threadState([root, { thread: 'r', marks: [], view: { kind: 'answer', markdown: 'done' } }]), undefined);
 });
+
+test('roomDigest — the most recently active thread, and the counts at work and waiting', async () => {
+  const { roomDigest } = await import('./look.js');
+  const t = (id: string, lastAt: string, state?: 'working' | 'asking' | 'failed') => ({ id, summary: { lastAt }, ...(state ? { state } : {}) });
+  const d = roomDigest([t('a', '2026-12-20T09:00:00Z', 'working'), t('b', '2026-12-20T11:00:00Z'), t('c', '2026-12-20T10:00:00Z', 'asking'), t('d', '2026-12-20T08:00:00Z', 'working')]);
+  assert.deepEqual([d.latest?.id, d.working, d.asking], ['b', 2, 1]);
+  assert.deepEqual(roomDigest([]), { working: 0, asking: 0 });
+});

@@ -342,7 +342,8 @@ export function renderOrgDialog(v: OrgDialog, c: RenderCtx = {}): { title: strin
 // The web's own cheat-sheet (webhome.ts — a dedicated application: rooms, no mentions, no DM picker, one
 // organization), with the room links the web serves.
 
-export function renderHomeView(v: HomeView, rooms: (slug: string) => string | undefined = () => undefined): Html {
+/** `list: false`: without its list of projects — the web's Home lists them itself, with their activity, above it. */
+export function renderHomeView(v: HomeView, rooms: (slug: string) => string | undefined = () => undefined, opts: { list?: boolean } = {}): Html {
   // `empty`: a node that holds no project yet (views.ts). A command needs a room to be typed in, and there is none,
   // so the first project comes from the node's command line.
   if (v.kind === 'onboarding' && v.empty) {
@@ -360,5 +361,6 @@ export function renderHomeView(v: HomeView, rooms: (slug: string) => string | un
     : v.notice
       ? h`<div class="note">${mrkdwnToHtml(v.notice)}</div>`
       : raw('');
-  return h`<h2>CoachAven — your coding agent</h2><h3>Projects</h3><ul class="projects">${projects.length ? projects : h`<li><em>none</em></li>`}</ul><h3>How to use me</h3><ul class="cheatsheet">${bullets}</ul><p class="meta"><em>Commands are <code>/verb …</code> in any room, thread or private conversation; their replies are for you alone.</em></p>${op}`;
+  const list = opts.list === false ? '' : h`<h3>Projects</h3><ul class="projects">${projects.length ? projects : h`<li><em>none</em></li>`}</ul>`;
+  return h`<h2>CoachAven — your coding agent</h2>${list}<h3>How to use me</h3><ul class="cheatsheet">${bullets}</ul><p class="meta"><em>Commands are <code>/verb …</code> in any room, thread or private conversation; their replies are for you alone.</em></p>${op}`;
 }

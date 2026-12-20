@@ -8,22 +8,28 @@
   'use strict';
   var meta = function (name) { var m = document.querySelector('meta[name="' + name + '"]'); return m ? m.getAttribute('content') : null; };
   var csrf = meta('csrf');
-  var streamUrl = meta('stream');
+  var streamUrl;
   var body = document.body;
   var main = document.getElementById('main');
-  var sections = main ? Array.prototype.slice.call(main.querySelectorAll('section[data-conv]')) : [];
-  var roomSection = sections.filter(function (s) { return s.classList.contains('room'); })[0] || null;
-  var threadSection = sections.filter(function (s) { return s.hasAttribute('data-thread'); })[0] || null;
-  var conv = sections.length ? sections[0].getAttribute('data-conv') : null;
-  var thread = threadSection ? threadSection.getAttribute('data-thread') : null; // the thread this page shows, if any
+  // What the page shows — read again after a thread is swapped in (`bindMain`, below), never cached past that.
+  var sections = [], roomSection = null, threadSection = null, conv = null, thread = null, roomPath = '';
+  function readMain() {
+    streamUrl = meta('stream');
+    sections = main ? Array.prototype.slice.call(main.querySelectorAll('section[data-conv]')) : [];
+    roomSection = sections.filter(function (s) { return s.classList.contains('room'); })[0] || null;
+    threadSection = sections.filter(function (s) { return s.hasAttribute('data-thread'); })[0] || null;
+    conv = sections.length ? sections[0].getAttribute('data-conv') : null;
+    thread = threadSection ? threadSection.getAttribute('data-thread') : null; // the thread this page shows, if any
+    // A room's own address, whatever thread its panel shows: where a new thread opens and the feed's position is kept.
+    roomPath = location.pathname.replace(/\/t\/[^/]+\/?$/, '').replace(/\/$/, '');
+    seenKey = thread && conv ? conv + '#' + thread : (sections[0] && sections[0].classList.contains('private') ? conv : null);
+  }
   var dlg = document.getElementById('dlg');
   var toastEl = document.getElementById('toast');
   var verbs = (meta('verbs') || '').split(' ').filter(Boolean);
   var maxFileMb = Number(meta('max-file-mb') || '20');
   var coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches; // a touch keyboard: Enter is a new line
   var narrow = function () { return window.matchMedia && window.matchMedia('(max-width: 760px)').matches; };
-  // A room's own address, whatever thread its panel shows: where a new thread opens and the feed's position is kept.
-  var roomPath = location.pathname.replace(/\/t\/[^/]+\/?$/, '').replace(/\/$/, '');
 
   // ── the viewport (design D2): a browser whose keyboard does not resize the layout (Safari on iOS) gets the visual
   // viewport's height and offset, so the composer sits above the keyboard; at another zoom than 1 nothing is forced.
@@ -51,7 +57,7 @@
   var SIDEBAR_THREADS = 50; // the server's cap per room link (unread.ts)
   var serverNow = meta('now') || '';
   var latestAt = serverNow; // the newest server time this page has shown
-  var seenKey = thread && conv ? conv + '#' + thread : (sections[0] && sections[0].classList.contains('private') ? conv : null);
+  var seenKey = null;
   try { localStorage.removeItem('aven.folded'); } catch (e) {} // the collapsible groups this layout replaced
   function seenMap() { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '{}'); } catch (e) { return {}; } }
   var since = (function () { try { var s = localStorage.getItem(SINCE_KEY); if (!s && serverNow) { localStorage.setItem(SINCE_KEY, serverNow); s = serverNow; } return s || ''; } catch (e) { return ''; } })();
@@ -111,15 +117,14 @@
       setBadge(pick, n ? String(n) : '');
     });
   }
-  paintUnread();
-  markSeen(seenKey, latestAt);
-
   // ── the organisations (design D4): a switch goes back to the last page this browser opened there ──
   var LAST_KEY = 'aven.last.';
   // Only a conversation's page is remembered: its address names its organisation. Home, the page Node or a 404 show
   // whichever one the browser chose last, so going back to one of them could land in another organisation.
-  var shown = document.querySelector('nav.side .org-lists:not([hidden])');
-  if (shown && sections.length) { try { localStorage.setItem(LAST_KEY + shown.getAttribute('data-group'), location.pathname); } catch (e) {} }
+  function rememberLast() {
+    var shown = document.querySelector('nav.side .org-lists:not([hidden])');
+    if (shown && sections.length) { try { localStorage.setItem(LAST_KEY + shown.getAttribute('data-group'), location.pathname); } catch (e) {} }
+  }
   document.querySelectorAll('.rail .org-pick[data-org-id]').forEach(function (pick) {
     pick.addEventListener('click', function (e) {
       if (pick.classList.contains('active')) { e.preventDefault(); return; }
@@ -128,6 +133,10 @@
       if (last && last.charAt(0) === '/' && last.charAt(1) !== '/') { e.preventDefault(); location.href = last; }
     });
   });
+
+  // ── Home's cheat-sheet: open on this browser's first visit, folded after (web-chat-driver "Home lists …") ──
+  var manual = document.querySelector('details.manual');
+  if (manual) { try { if (!localStorage.getItem('aven.manual.seen')) { manual.open = true; localStorage.setItem('aven.manual.seen', '1'); } } catch (e) {} }
 
   // ── the navigation on a narrow screen (design D6): a layer, opened from every header; Home opens with it ──
   if (body.classList.contains('nav-home') && narrow()) body.classList.add('nav-open');
@@ -181,7 +190,7 @@
     var el = section && section.querySelector('[data-feed]');
     if (!el) return null;
     var btn = section.querySelector('.new-msgs');
-    var f = { el: el, stuck: true };
+    var f = { el: el, stuck: true, ro: null };
     // A scroll this code made is not the viewer leaving the end: its event lands after the feed may have grown (a
     // late font, the local times, a day line), and would read as "scrolled up". Only a scroll of the viewer's counts.
     var ours = 0;
@@ -196,27 +205,32 @@
     }, { passive: true });
     if (btn) btn.addEventListener('click', f.toEnd);
     if (window.ResizeObserver) {
-      var ro = new ResizeObserver(function () { if (f.stuck) jump(); });
+      var ro = f.ro = new ResizeObserver(function () { if (f.stuck) jump(); });
       ro.observe(el);
       if (el.firstElementChild) ro.observe(el.firstElementChild);
     }
     return f;
   }
-  var feeds = sections.map(function (s) { return feedOf(s); });
+  var feeds = [];
   function feedIn(section) { var i = sections.indexOf(section); return i >= 0 ? feeds[i] : null; }
-  // A room's feed keeps where the viewer was across opening one of its threads (a page load, design D5).
+  // A room's feed keeps where the viewer was across opening one of its threads: a page load (kept in sessionStorage)
+  // or a swap (`kept`, handed over by `swapTo`).
   var POS_KEY = 'aven.feed.';
-  var roomFeed = feedIn(roomSection);
-  feeds.forEach(function (f) { if (f) f.toEnd(); });
-  if (roomFeed) {
-    try {
-      var kept = JSON.parse(sessionStorage.getItem(POS_KEY + roomPath) || 'null');
-      if (kept && !kept.stuck && typeof kept.top === 'number') { roomFeed.el.scrollTop = kept.top; roomFeed.stuck = roomFeed.atEnd(); }
-    } catch (e) {}
-    window.addEventListener('pagehide', function () {
-      try { sessionStorage.setItem(POS_KEY + roomPath, JSON.stringify({ top: roomFeed.el.scrollTop, stuck: roomFeed.stuck })); } catch (e) {}
-    });
+  var roomFeed = null;
+  function roomPlace() { return roomFeed ? { top: roomFeed.el.scrollTop, stuck: roomFeed.stuck } : null; }
+  function bindFeeds(kept) {
+    feeds.forEach(function (f) { if (f && f.ro) f.ro.disconnect(); });
+    feeds = sections.map(function (s) { return feedOf(s); });
+    roomFeed = feedIn(roomSection);
+    feeds.forEach(function (f) { if (f) f.toEnd(); });
+    if (!roomFeed) return;
+    if (!kept) { try { kept = JSON.parse(sessionStorage.getItem(POS_KEY + roomPath) || 'null'); } catch (e) {} }
+    if (kept && !kept.stuck && typeof kept.top === 'number') { roomFeed.el.scrollTop = kept.top; roomFeed.stuck = roomFeed.atEnd(); }
   }
+  window.addEventListener('pagehide', function () {
+    var p = roomPlace();
+    if (p) { try { sessionStorage.setItem(POS_KEY + roomPath, JSON.stringify(p)); } catch (e) {} }
+  });
 
   // ── the thread panel's width (web-chat-driver "The thread panel's width is the viewer's"): the share of the page
   // the viewer dragged the divider to, and whether the thread takes it all — this browser's, kept for the next thread.
@@ -225,9 +239,7 @@
   var PANEL_FULL = 'aven.panel.full';
   var MIN_SHARE = 0.25, MAX_SHARE = 0.8;
   var html = document.documentElement;
-  var split = main && main.querySelector('.split');
-  var divider = split && split.querySelector('.divider');
-  var expandBtn = threadSection && threadSection.querySelector('[data-expand]');
+  var split = null, divider = null, expandBtn = null;
   function keepShare(f) { try { if (f) localStorage.setItem(PANEL_W, String(f)); else localStorage.removeItem(PANEL_W); } catch (e) {} }
   function setShare(f) {
     if (f === null) { html.style.removeProperty('--panel-w'); return null; }
@@ -248,6 +260,10 @@
     expandBtn.title = on ? 'Show the room beside the thread' : 'Thread on the whole width';
     expandBtn.setAttribute('aria-label', expandBtn.title);
   }
+  function bindPanel() {
+  split = main && main.querySelector('.split');
+  divider = split && split.querySelector('.divider');
+  expandBtn = threadSection && threadSection.querySelector('[data-expand]');
   paintExpand();
   if (split && divider) {
     var share = null;
@@ -282,6 +298,7 @@
     });
   }
   if (expandBtn) expandBtn.addEventListener('click', function () { setFull(!isFull()); });
+  }
   // Escape: out of the whole width first; then, with nothing typed and no dialog or menu open, back to the room.
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape' || !threadSection || e.defaultPrevented) return;
@@ -289,7 +306,7 @@
     var t = e.target;
     if (t instanceof HTMLTextAreaElement && t.value.trim()) return;
     if (isFull() && window.matchMedia && window.matchMedia('(min-width: 1201px)').matches) { setFull(false); return; }
-    location.href = roomPath;
+    go(roomPath);
   });
 
   // ── times and days, in the viewer's own clock: the server writes UTC; each <time> gets the local hour, its title
@@ -327,9 +344,11 @@
     line.textContent = dayLabel(d);
     el.parentNode.insertBefore(line, el);
   }
-  paintTimes();
-  document.querySelectorAll('#messages > .msg, #threads > .msg').forEach(paintDay);
-  document.querySelectorAll('#messages > .msg').forEach(paintRun); // a day's first message keeps its header
+  function paintMain() {
+    paintTimes(main);
+    document.querySelectorAll('#messages > .msg, #threads > .msg').forEach(paintDay);
+    document.querySelectorAll('#messages > .msg').forEach(paintRun); // a day's first message keeps its header
+  }
 
   // ── fragments ──
   var RUN_MS = 5 * 60000; // look.ts RUN_MS: a run of one author's messages within it is drawn under one header
@@ -372,8 +391,12 @@
   document.addEventListener('visibilitychange', onVisible);
   function noteActivity() { if (document.hidden) { unread++; document.title = '(' + unread + ') ' + baseTitle; } }
 
-  if (streamUrl && window.EventSource) {
-    var es = new EventSource(streamUrl);
+  // One stream per page: a swap closes the old one and opens the new page's (its `panel` names the new thread).
+  var es = null;
+  function openStream() {
+    if (es) { es.close(); es = null; }
+    if (!streamUrl || !window.EventSource) return;
+    es = new EventSource(streamUrl);
     es.addEventListener('msg', function (e) {
       var d = JSON.parse(e.data);
       replaceOrAppend('messages', 'msg-' + d.id, d.html);
@@ -421,7 +444,8 @@
     });
     es.addEventListener('dialog', function (e) { showDialog(JSON.parse(e.data)); });
     es.onerror = function () { toast('Connection lost — reconnecting…', 2500); };
-    es.onopen = function () { if (es.wasDown) toast('Reconnected', 1500); es.wasDown = true; };
+    var mine = es;
+    es.onopen = function () { if (mine.wasDown) toast('Reconnected', 1500); mine.wasDown = true; };
   }
 
   // ── dialogs ──
@@ -543,7 +567,7 @@
           if (toastEl) toastEl.hidden = true;
           if (!coarse) ta.focus();
           // A post in the room opens its thread, beside the room (or instead of it, on a narrow screen).
-          if (!formThread && (far || formConv.indexOf('room:') === 0) && r.thread) location.href = roomPath + '/t/' + encodeURIComponent(r.thread);
+          if (!formThread && (far || formConv.indexOf('room:') === 0) && r.thread) go(roomPath + '/t/' + encodeURIComponent(r.thread));
           else { var f = feedIn(section); if (f) f.toEnd(); }
         })
         .catch(function (err) {
@@ -582,12 +606,14 @@
     form.addEventListener('drop', function (e) { e.preventDefault(); form.classList.remove('drop'); if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files); });
     form.composer = { send: send, ta: ta };
   }
-  var composers = Array.prototype.slice.call(document.querySelectorAll('form.composer'));
+  function bindComposers() {
+  var composers = Array.prototype.slice.call(main.querySelectorAll('form.composer'));
   composers.forEach(setupComposer);
   // Where to type first: the thread's composer when the page shows one, else the conversation's. Not on a touch screen,
   // where focusing opens the keyboard over what the person came to read.
   var firstComposer = (threadSection && threadSection.querySelector('form.composer')) || composers[0];
   if (firstComposer && !coarse) firstComposer.composer.ta.focus({ preventScroll: true });
+  }
 
   // ── a touch screen: a tap on a thread's message in the feed opens the thread (there is no hover to show the way) ──
   if (coarse) document.addEventListener('click', function (e) {
@@ -596,7 +622,7 @@
     if (!item || t.closest('a, button, input, textarea, label, summary, pre, .actions, .card')) return;
     if (String(window.getSelection && window.getSelection()) !== '') return;
     var to = item.querySelector('a.replies');
-    if (to) location.href = to.getAttribute('href');
+    if (to) go(to.getAttribute('href'));
   });
 
   // ── actions ──
@@ -638,4 +664,72 @@
       })
       .catch(function (err) { btn.disabled = false; toast(err.message, 5000); });
   });
+  // ── a thread swapped in (web-chat-driver "A thread opens without a page load"): opening, changing or closing a
+  // thread of the room on screen fetches that page as it would load, puts its <main> in place of this one and binds it
+  // again — the navigation, the rail, the scroll of the room's feed and the browser's history stay; the stream is
+  // reopened for the new thread. Anything else is a page load, and so is a swap that fails.
+  var shownPath = location.pathname;
+  function bindMain(kept) {
+    readMain();
+    shownPath = location.pathname;
+    baseTitle = document.title.replace(/^\(\d+\) /, '');
+    latestAt = meta('now') || latestAt;
+    paintUnread();
+    markSeen(seenKey, latestAt);
+    rememberLast();
+    bindPanel();
+    paintMain();
+    bindFeeds(kept);
+    bindComposers();
+    openStream();
+  }
+  function roomOfPath(path) { return path.replace(/\/t\/[^/]+\/?$/, '').replace(/\/$/, ''); }
+  function sameRoom(url) { return !!roomSection && url.origin === location.origin && roomOfPath(url.pathname) === roomPath; }
+  var swapping = 0;
+  function swapTo(path, push) {
+    var n = ++swapping;
+    var kept = roomPlace();
+    fetch(path, { credentials: 'same-origin', headers: { accept: 'text/html' } })
+      .then(function (r) { if (!r.ok || r.redirected) throw new Error('not this page'); return r.text(); })
+      .then(function (text) {
+        if (n !== swapping) return; // a later click won
+        var doc = new DOMParser().parseFromString(text, 'text/html');
+        var next = doc.getElementById('main');
+        if (!next || !next.querySelector('section.room')) throw new Error('not a room');
+        ['stream', 'now'].forEach(function (k) {
+          var cur = document.querySelector('meta[name="' + k + '"]');
+          var got = doc.querySelector('meta[name="' + k + '"]');
+          if (cur && got) cur.setAttribute('content', got.getAttribute('content'));
+          else if (got) document.head.appendChild(got.cloneNode());
+          else if (cur) cur.remove();
+        });
+        body.classList.toggle('has-panel', doc.body.classList.contains('has-panel'));
+        document.title = doc.title;
+        if (push) history.pushState({ swap: true }, '', path);
+        main.innerHTML = next.innerHTML;
+        bindMain(kept);
+      })
+      .catch(function () { location.href = path; });
+  }
+  function go(path) {
+    var url = new URL(path, location.href);
+    if (sameRoom(url) && window.DOMParser && history.pushState) { if (url.pathname !== location.pathname) swapTo(url.pathname, true); }
+    else location.href = url.pathname;
+  }
+  document.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var a = e.target instanceof Element ? e.target.closest('a[href]') : null;
+    if (!a || a.target || a.hasAttribute('download') || !main || !main.contains(a)) return;
+    var url = new URL(a.getAttribute('href'), location.href);
+    if (url.pathname === location.pathname || !sameRoom(url) || !window.DOMParser || !history.pushState) return;
+    e.preventDefault();
+    swapTo(url.pathname, true);
+  });
+  // Back and forward: within the room, the page swapped again; a hash jump (the thread's title) changes nothing.
+  window.addEventListener('popstate', function () {
+    if (location.pathname === shownPath) return;
+    if (sameRoom(new URL(location.href))) swapTo(location.pathname, false); else location.reload();
+  });
+  if (history.replaceState) history.replaceState({ swap: true }, '');
+  bindMain();
 })();

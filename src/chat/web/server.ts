@@ -35,9 +35,9 @@ import type { MessageView } from '../views.js';
 import { Html, h, markdownToHtml } from './webformat.js';
 import { nodePage, nodeRefusedPage } from './nodepage.js';
 import type { NodePicture } from '../../picture.js';
-import { bodyAt, deniedPage, farPlace, homePage, layout, linkLoginPage, loginPage, messageHtml, ownPrivate, ownRoom, privatePage, roomPage, signedOutPage, signingOutPage, feedItemHtml, type Place, type Shell, type Viewer } from './pages.js';
+import { bodyAt, deniedPage, farPlace, homePage, layout, linkLoginPage, loginPage, messageHtml, ownPrivate, ownRoom, privatePage, roomPage, signedOutPage, signingOutPage, feedItemHtml, homeManual, homeProjectsHtml, type HomeRow, type Place, type Shell, type Viewer } from './pages.js';
 import { chosen, orgId, orgList, orgOf } from './switcher.js';
-import { threadState } from './look.js';
+import { roomDigest, threadState } from './look.js';
 import { LOGIN_COOKIE, LOGIN_MAX_AGE_MS, SESSION_COOKIE, SESSION_MAX_AGE_MS, checkCsrf, cookieHeader, csrfToken, isAllowed, open, openSession, parseCookies, seal, sealSession, type Oidc, type Session } from './auth.js';
 import { pkce } from '../../oidc.js';
 import { signButtons, verifyButton } from './buttons.js';
@@ -345,12 +345,16 @@ export function createWebServer(deps: WebServerDeps): WebServer {
   const farOf = (conv: string | undefined): string | undefined => (conv !== undefined && far?.find(conv) ? conv : undefined);
   // The organisation a page shows (web-chat-driver "One organisation at a time"): a room's own, else the browser's last
   // choice — a cookie that only picks among the viewer's own (switcher.ts `chosen`), written whenever it changes.
-  const page = (req: Req, res: Response, shell: Omit<Shell, 'viewer' | 'projects'>, content: ReturnType<typeof homePage>, status = 200) => {
+  const orgCtx = (req: Req, want: string | undefined) => {
     const orgs = deps.orgs?.nav(req.session!.user);
     const farNav = far ? Object.fromEntries(far.orgs().map((o) => [o, far.in(o)])) : undefined;
     const projects = rooms();
     const kept = parseCookies(req.headers.cookie)[ORG_COOKIE];
-    const org = chosen(orgList(projects, orgs, farNav), shell.org, kept).id;
+    return { orgs, farNav, projects, kept, cur: chosen(orgList(projects, orgs, farNav), want, kept) };
+  };
+  const page = (req: Req, res: Response, shell: Omit<Shell, 'viewer' | 'projects'>, content: ReturnType<typeof homePage>, status = 200) => {
+    const { orgs, farNav, projects, kept, cur } = orgCtx(req, shell.org);
+    const org = cur.id;
     if (org !== kept) res.append('Set-Cookie', cookieHeader(ORG_COOKIE, org, { secure, maxAgeMs: ORG_MAX_AGE_MS }));
     // A page of another node's conversation has that conversation's buttons and no other, so it is signed for it (buttons.ts).
     res.status(status).type('html').send(signButtons(cfg.sessionSecret, layout({ viewer: viewerOf(req.session!), projects, ...(orgs ? { orgs } : {}), ...(farNav ? { far: farNav } : {}), ...sidebarFor(req.session!.user), now: new Date(now()).toISOString(), verbs: VERBS, maxFileMb: cfg.maxFileMb, ...shell, org }, content), farOf(shell.stream?.conv)));
@@ -377,12 +381,23 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     // What a Home carries is the core's decision (the flags, the operator's section — interactions.ts homeView), the
     // same view `/home` shows; the page lists its own rooms (a project with `webRoom: false` has none).
     const view = deps.core.homeView({ tenant: cfg.org, user: req.session!.user });
-    const home = renderHomeView(
-      // No room: the core's own onboarding view when it has one to give (a node with no project yet), else the plain one.
-      mine.length ? (view.kind === 'home' ? { ...view, projects: mine, prefix: '' } : { kind: 'home', projects: mine, prefix: '' }) : view.kind === 'onboarding' ? view : { kind: 'onboarding' },
-      (slug) => `/r/${encodeURIComponent(slug)}`,
-    );
-    page(req, res, { title: 'Home', home: true, ...(typeof req.query.org === 'string' ? { org: req.query.org } : {}) }, homePage(home));
+    const want = typeof req.query.org === 'string' ? req.query.org : undefined;
+    const roomUrl = (slug: string) => `/r/${encodeURIComponent(slug)}`;
+    // No room: the core's own onboarding view when it has one to give (a node with no project yet), else the plain one.
+    if (!mine.length) return page(req, res, { title: 'Home', home: true, ...(want ? { org: want } : {}) }, homePage(renderHomeView(view.kind === 'onboarding' ? view : { kind: 'onboarding' }, roomUrl)));
+    // The organisation shown: its projects, each with what its room holds now (look.ts roomDigest), then the cheat-sheet.
+    const user = req.session!.user;
+    const { cur } = orgCtx(req, want);
+    const digest = (at: Place, conv: Conversation, as: string, priv?: string): HomeRow => {
+      const { latest, working, asking } = roomDigest(threadsOf(conv, as));
+      return { at, ...(priv ? { private: priv } : {}), ...(latest ? { latest: { summary: latest.summary, ...(latest.state ? { state: latest.state } : {}) } } : {}), working, asking };
+    };
+    const rows = [
+      ...cur.projects.map((p) => digest(ownRoom(p), history.conversation(roomConv(p.slug)), user, `/p/${encodeURIComponent(p.slug)}`)),
+      ...(cur.far?.rooms ?? []).map((r) => digest(farPlace(r), far!.copies.conversation(r.conv), farViewer(user))),
+    ];
+    const manual = renderHomeView(view.kind === 'home' ? { ...view, projects: mine, prefix: '' } : { kind: 'home', projects: mine, prefix: '' }, roomUrl, { list: false });
+    page(req, res, { title: 'Home', home: true, org: cur.id }, homePage(h`${homeProjectsHtml(rows, nameOf)}${homeManual(manual)}`));
   });
 
   // The node's picture (OpenSpec node-page): one operation, drawn as a page and handed over as JSON. Who may have it
