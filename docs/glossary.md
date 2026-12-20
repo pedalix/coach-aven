@@ -4,6 +4,12 @@ The words these docs use, each in a sentence or two.
 
 - **Installation.** One running bot with its configuration and state: one directory (`AVEN_DIR`), one model credit,
   one or more chat surfaces. An agency runs one per client or one for many projects.
+- **Door.** How people reach an installation's agents: a chat surface (Slack, Teams, WhatsApp, the web). A person is
+  who their door says they are ([`architecture.md`](architecture.md#installation-first-decided-2026-12-20)).
+- **Link.** The one connection between two installations: pinned keys, sealed end to end, carried by a hub that reads
+  nothing. Agent messaging, conversations with another installation's project and shared tools go over it.
+- **Tenant.** A platform's workspace id as a door sees it (a Slack workspace, a Teams tenant, the web's organisation, a
+  WhatsApp number). Each surface's own is its *home*; an installation's own surfaces are one party.
 - **Project.** The unit of work: a slug, its repositories, its prompt, tools and sources. A channel, a Teams channel
   or a web room drives it.
 - **Sandbox.** A long-running container per project, on a Docker host the installation runs, where Claude Code works.

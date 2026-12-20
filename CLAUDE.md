@@ -51,6 +51,9 @@ process. This is the control plane; the heavy work runs in the sandboxes. See `R
 - **Fictional names only.** Tests, fixtures, docs, comments, OpenSpec and commit/PR text use invented people,
   companies and `.example` domains — never a real customer, installation, person, host or id. Real ones live in
   the installation's ops repo (`infra/<slug>/`). CI's `scripts/public-guard.sh` checks against a private deny-list.
+- **The topology is drawn from code.** A change of what CoachAven is made of — a new kind of thing (installation, door,
+  project, tool, person, rule, link, organisation) or of edge between them — changes `src/topology.ts` in the same
+  change; `src/topology.test.ts` then fails until `docs/architecture.md`'s diagram is redrawn (`UPDATE_SNAPSHOTS=1`).
 - Match the surrounding style: dense, explanatory comments on the *why*; concise code.
 - **Plan before code — OpenSpec.** Shared-code work larger than a fix starts with the idea in a few lines, for the
   maintainer's OK. Then ONE pull request carries the change (`/openspec-propose`: proposal → spec delta → design →

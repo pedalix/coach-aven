@@ -1,11 +1,88 @@
 # Target architecture
 
-**The target, not what runs today** (written 2026-12-10). How much of it runs is in
+**The target, not what runs today** (written 2026-12-10; [*Installation first*](#installation-first-decided-2026-12-20), 2026-12-20, comes first and wins where they differ). How much of it runs is in
 [What is built](#what-is-built) below (2026-12-14); what ran before it, in [`why.md`](why.md) and
 [`security.md`](security.md); why this target, in [`vision.md`](vision.md). A part that is not built
 is not approved for building until the maintainer says so for that part. Every decision in the table carries its status. Two kinds of operators appear on this
 page: a *node's operators* run that machine, and an *organisation's operators* are a group at its
 identity provider, where it has one. The *maintainer* is neither: whoever decides what CoachAven builds.
+
+## Installation first (decided 2026-12-20)
+
+This section comes before the rest and wins where they differ. The maintainer's word of 2026-12-20, after the WhatsApp
+surface and a long look at tenants, organisations and doors: the network of nodes with organisations on top is more
+than any use in sight needs. What CoachAven is, in three words:
+
+- **Installation** — the unit of trust: one client, or one owner. Its projects, agents, sandboxes, memory, tools,
+  secrets and rules, all decided inside it. A secret never leaves it.
+- **Door** — how people reach its agents: Slack, Teams, WhatsApp, the web. Doors are interchangeable and open only
+  outgoing connections where the platform allows it: Slack (Socket Mode), WhatsApp (a linked device) and the link
+  dial out; a web door is reached through a tunnel, not an open port. Teams is the one that needs a public address.
+  A person is who their door says they are; a project may name the people who drive it.
+- **Link** — the one primitive between installations: a pair with pinned keys, sealed end to end, carried by a hub
+  that reads nothing. Over a link go an agent's ask of another agent (agent messaging), a person's conversation with
+  another installation's project (node-chat), and a call of another installation's tool (shared tools).
+
+**An organisation is a group of links**, signed by one key so that twenty installations need not be paired by hand.
+It is a convenience over links, not their precondition. **An identity provider** is needed only where a person must
+prove themselves on another installation; it is a layer on top, never a requirement.
+
+What this changes against the target below: today messaging pairs installations one by one (`hub.peers.json`) while
+node-chat and shared tools need an organisation (its key and admissions). The two become one mechanism, the link,
+with an organisation as an optional way of making links. Nothing built is removed by this decision; the parts of the
+target below that only an organisation's network needs (a sign-in at a provider on every node, rules naming an
+organisation's people, the picture across an organisation) are not built further until a use asks for them.
+
+### The topology
+
+The kinds of things and the edges between them. The diagram is rendered from `src/topology.ts` and pinned by
+`src/topology.test.ts`: a change of a kind or an edge in the code fails the test until this picture shows it
+(`UPDATE_SNAPSHOTS=1 npm test -- src/topology.test.ts` redraws it). The web chat's topology page, a later change,
+draws a live instance of the same kinds: every installation the viewer reaches, its doors, projects and tools, the
+links, and the rules that decide who may write where.
+
+<!-- topology:start -->
+```mermaid
+flowchart LR
+  subgraph installation["Installation (the unit of trust)"]
+    door["Door (Slack, Teams, WhatsApp, web)"]
+    project["Project (agent, sandbox, memory)"]
+    tool["Tool (and its secret)"]
+    rule["Rule"]
+  end
+  person["Person (as a door knows them)"]
+  link["Link (a pair of installations, sealed)"]
+  organisation["Organisation (a group of links)"]
+  provider["Identity provider"]
+  person -->|comes in through| door
+  door -->|reaches| project
+  tool -->|plugged into| project
+  rule -->|decides who may what on| project
+  link -->|joins two| installation
+  project -->|asks an agent of, over a link| project
+  door -.->|reaches another installation's, over a link| project
+  project -.->|calls another installation's, over a link| tool
+  organisation -.->|groups| link
+  provider -.->|proves on another installation| person
+```
+<!-- topology:end -->
+
+### The way there
+
+Each step is its own change, with the maintainer's go after an independent review of its spec:
+
+| # | Step | What it gives |
+|---|---|---|
+| 0 | A project listed for an installation's own surfaces is one party's, not shared (`own-doors-one-party`) | An owner's assistant project keeps agent messaging |
+| 1 | This section | One picture |
+| 2 | One link mechanism: messaging pairs and organisation links become one; pairing in one step | An installation joined to the owner's window by one command |
+| 3 | The topology page in the web chat, read-only, from live data | Who may do what, where, at a glance |
+| 4 | A project's people, a closed list | Slack Connect guests and other doors' people kept to their projects |
+| 5 | Tenants retired: Slack OAuth installs, the `workspaces` block, the shared-project check | A smaller configuration |
+| 6 | A conversation over a link does what a local one does (files, commands, steps, session, ratings) | Another installation's projects from one window, as one's own |
+| 7 | A web door without an open port | A web door for a client without a public attack surface |
+| 8 | An ops agent per installation, and an owner's fleet agent over links | "How are all clients doing?" in one question |
+| 9 | Changes from the topology page, as proposals | Rewire tools and projects from the picture |
 
 ## The whole thing in four words
 
@@ -273,6 +350,7 @@ org` verbs are still the command line's own, and no operation is a tool of the n
 | Decision | Status |
 |---|---|
 | No model in the control plane: deterministic code; a node asks, a person approves. | Settled (an invariant, [`how-we-work.md`](how-we-work.md)). |
+| Installation first: the installation is the unit of trust, doors open outgoing connections, the link is the one primitive between installations, an organisation is an optional group of links and an identity provider an optional layer ([*Installation first*](#installation-first-decided-2026-12-20)). | Set by the maintainer (2026-12-20). |
 | The hub vouches for nobody and is not a certificate authority. Installations outside any organisation keep pinning each other pair by pair. | Settled (2026-10-26). |
 | Anyone can run their own hub; a public one is offered. On either it is a relay, with a list by which an organisation's nodes find each other. | Settled by the maintainer (2026-12-10); without the directory of organisations since 2026-12-11. |
 | Adding a node to an organisation and signing a person in on a node are two things. A node joins by a key, not by a person's sign-in. *Replaced:* the provider as the trust root, with a person's sign-in making the node a member, and the hub's directory that told a newcomer the provider. It made every organisation need a provider whose sign-ins renew unattended, and dropped a server whenever a person's sign-in ended. | Set by the maintainer (2026-12-11). |
