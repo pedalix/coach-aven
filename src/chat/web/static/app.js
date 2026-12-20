@@ -116,8 +116,10 @@
 
   // ── the organisations (design D4): a switch goes back to the last page this browser opened there ──
   var LAST_KEY = 'aven.last.';
+  // Only a conversation's page is remembered: its address names its organisation. Home, the page Node or a 404 show
+  // whichever one the browser chose last, so going back to one of them could land in another organisation.
   var shown = document.querySelector('nav.side .org-lists:not([hidden])');
-  if (shown && !/[?&]org=/.test(location.search)) { try { localStorage.setItem(LAST_KEY + shown.getAttribute('data-group'), location.pathname); } catch (e) {} }
+  if (shown && sections.length) { try { localStorage.setItem(LAST_KEY + shown.getAttribute('data-group'), location.pathname); } catch (e) {} }
   document.querySelectorAll('.rail .org-pick[data-org-id]').forEach(function (pick) {
     pick.addEventListener('click', function (e) {
       if (pick.classList.contains('active')) { e.preventDefault(); return; }
