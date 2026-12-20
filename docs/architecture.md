@@ -75,8 +75,8 @@ Each step is its own change, with the maintainer's go after an independent revie
 |---|---|---|
 | 0 | A project listed for an installation's own surfaces is one party's, not shared (`own-doors-one-party`) | An owner's assistant project keeps agent messaging |
 | 1 | This section | One picture |
-| 2 | One link mechanism: messaging pairs and organisation links become one; pairing in one step | An installation joined to the owner's window by one command |
-| 3 | The topology page in the web chat, read-only, from live data | Who may do what, where, at a glance |
+| 2 | One link mechanism: a link is a pinned pair, an organisation one way of making links; pairing by a code each way (`one-link`) | An installation joined to the owner's window by two pastes, no organisation needed |
+| 3 | The live topology map in the web chat (a graph library; read-only, with the live stream of turns, asks and calls drawn on it) | Who may do what, where, and what is running, at a glance |
 | 4 | A project's people, a closed list | Slack Connect guests and other doors' people kept to their projects |
 | 5 | Tenants retired: Slack OAuth installs, the `workspaces` block, the shared-project check | A smaller configuration |
 | 6 | A conversation over a link does what a local one does (files, commands, steps, session, ratings) | Another installation's projects from one window, as one's own |
