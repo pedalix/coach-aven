@@ -707,11 +707,12 @@ function orgsOf(o: { held?: boolean; signedIn?: string[] } = {}): OrgWeb {
   });
 }
 const three: RegistryRef = { current: { projects: [{ slug: 'shop', repos: ['Bluefin/shop'], organisation: 'bluefin' }, { slug: 'clientsite', repos: ['Harbor/site'], organisation: 'harbor' }, { slug: 'ops', repos: ['Org/ops'] }] } } as unknown as RegistryRef;
-async function opened(more: Parameters<typeof harness>[2], run: (o: { page(user: string, path?: string): Promise<string>; get(user: string, path: string, kept?: string): Promise<Response>; step(user: string, body: unknown): Promise<Response> }) => Promise<void>): Promise<void> {
+async function opened(more: Parameters<typeof harness>[2], run: (o: { w: ReturnType<typeof harness>; page(user: string, path?: string): Promise<string>; get(user: string, path: string, kept?: string): Promise<Response>; step(user: string, body: unknown): Promise<Response> }) => Promise<void>): Promise<void> {
   const w = harness({}, fakeOidc(), more);
   const at = `http://127.0.0.1:${(await w.server.listen()).port}`;
   try {
     await run({
+      w,
       page: async (user, path = '/') => (await fetch(`${at}${path}`, { headers: { cookie: sessionCookie(user) } })).text(),
       // `kept`: the organisation the browser last showed (its cookie).
       get: (user, path, kept) => fetch(`${at}${path}`, { headers: { cookie: `${sessionCookie(user).split(';')[0]}${kept ? `; aven_org=${kept}` : ''}` } }),
@@ -911,4 +912,25 @@ test('without the rules there is no page Node and no JSON of it', async () => {
   } finally {
     await w.server.close();
   }
+});
+
+test('Home lists the organisation\'s projects: each with its room, private conversation, latest thread and where its threads stand; the cheat-sheet folded below; another organisation\'s projects not', async () => {
+  await opened({ orgs: orgsOf(), reg: three }, async ({ w, get }) => {
+    const shop = w.history.conversation('room:shop');
+    shop.append({ t: 'post', id: 'old', by: { id: 'u1', name: 'Ann' }, text: 'tidy the cart' });
+    shop.append({ t: 'post', id: 'new', by: { id: 'u2', name: 'Bob' }, text: 'Why is **checkout** slow?' });
+    shop.append({ t: 'post', id: 'new-s', thread: 'new', view: { kind: 'status', line: 'Working', turnId: 't', notify: '' } });
+    const html = await (await get('sam', '/', 'org:bluefin')).text();
+    const home = /<section class="home">.*<\/section>/s.exec(html)![0];
+    const rows = [...home.matchAll(/<div class="proj">.*?<\/div><(?:a class="proj-latest"|p class="meta proj-none").*?<\/(?:a|p)><\/div>/gs)].map((m) => m[0]);
+    assert.equal(rows.length, 1, 'bluefin\'s one project; harbor\'s and the node\'s are not listed');
+    assert.match(rows[0]!, /<a class="proj-name" href="\/r\/shop">#shop<\/a>/);
+    assert.match(rows[0]!, /<span class="state working">.*1 working<\/span>/);
+    assert.match(rows[0]!, /<a class="proj-private" href="\/p\/shop">/);
+    assert.match(rows[0]!, /<a class="proj-latest" href="\/r\/shop\/t\/new">.*<span class="who">Bob<\/span> Why is checkout slow\?<\/span><span class="state working">/s, 'the latest thread, its words plain, where it stands');
+    assert.match(home, /<details class="manual"><summary>How to use CoachAven<\/summary><h2>CoachAven — your coding agent<\/h2><h3>How to use me<\/h3>/, 'the cheat-sheet folded, without its own list of projects');
+    const harbor = await (await get('sam', '/?org=org:harbor')).text();
+    assert.match(harbor, /<a class="proj-name" href="\/r\/clientsite">#clientsite<\/a>.*No threads yet/s);
+    assert.doesNotMatch(/<section class="home">.*<\/section>/s.exec(harbor)![0], /#shop/);
+  });
 });

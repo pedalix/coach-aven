@@ -27,8 +27,13 @@ same pollers. Mechanism only — your hostname, issuer and client ids live in yo
   place, and under 1200px wide too); a thread's address opens both. Drag the border between them to share the width
   (double-click: back to the default), or ⤢ in the thread's header for the whole width (again, or Escape, to give it
   back): this browser keeps both. A thread's header says the task it was started with; its line in the room says
-  *Working*, *Needs you* (an agent question waits) or *Failed*. Replies in a thread continue that thread's session.
+  *Working*, *Needs you* (an agent question waits) or *Failed*. Opening, changing or closing a thread of the room on
+  screen does not load the page again: the room keeps its place, back and forward work, the thread stays live. Replies
+  in a thread continue that thread's session.
   Everyone who is signed in sees every room.
+- **Home** lists the projects of the organisation shown: each with its room, how many threads are working or need a
+  person, its private conversation, and its latest thread a click away. The cheat-sheet (the same as Slack's Home) is
+  folded under it, open on a browser's first visit.
 - **Private conversations.** Each person has one private conversation per project (the Slack DM): only they see it.
 - **Commands** are `/<verb> …` typed in any room, thread or private conversation (`/aven <verb>` is accepted too), and
   their replies are visible to the person who typed them alone. `/<question>` that is not a verb is a private question,

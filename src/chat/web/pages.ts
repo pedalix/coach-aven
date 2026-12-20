@@ -253,6 +253,37 @@ export function homePage(content: Html): Html {
   return h`<section class="home">${content}</section>`;
 }
 
+/** A project on Home: its room (here or on another node), its private conversation, what its room holds now. */
+export interface HomeRow {
+  at: Place;
+  private?: string;
+  latest?: { summary: ThreadSummary; state?: ThreadState };
+  working: number;
+  asking: number;
+}
+
+/**
+ * Home's list (web-chat-driver "Home lists the organisation's projects"): per project of the organisation shown, its
+ * room, how many threads are at work and wait for a person, its private conversation, and its most recently active
+ * thread — who started it, what about, where it stands, when — a click away.
+ */
+export function homeProjectsHtml(rows: HomeRow[], nameOf: NameOf): Html {
+  if (!rows.length) return h`<p class="meta">This organisation has no project on this node yet.</p>`;
+  return h`<div class="home-projects">${rows.map((r) => {
+    const name = h`<a class="proj-name" href="${r.at.path}">#${r.at.slug}</a>${r.at.far ? h` <span class="far">${r.at.far.node}</span>` : h` <span class="meta proj-about">${r.at.about}</span>`}`;
+    const states = h`${r.working ? h`<span class="state working"><span class="spinner" aria-hidden="true"></span>${String(r.working)} working</span>` : ''}${r.asking ? h`<span class="state asking">${String(r.asking)} ${r.asking === 1 ? 'needs' : 'need'} you</span>` : ''}`;
+    const priv = r.private ? h`<a class="proj-private" href="${r.private}">${ICON.lock} Private</a>` : '';
+    const root = r.latest?.summary.root;
+    const latest = root && r.latest
+      ? h`<a class="proj-latest" href="${r.at.path}/t/${encodeURIComponent(root.id)}">${avatarHtml(root, whoOf(root, nameOf))}<span class="proj-latest-text"><span class="who">${whoOf(root, nameOf)}</span> ${root.by ? plainText(root.text ?? '', 140) : bodyAt(r.at, root, nameOf).text.slice(0, 140)}</span>${r.latest.state ? STATE_LABEL[r.latest.state] : ''}${time(r.latest.summary.lastAt)}</a>`
+      : h`<p class="meta proj-none">No threads yet — the first post in the room starts one.</p>`;
+    return h`<div class="proj"><div class="proj-head">${name}${states}${priv}</div>${latest}</div>`;
+  })}</div>`;
+}
+
+/** Home's cheat-sheet, folded: open on this browser's first visit (app.js), a click away after. */
+export const homeManual = (content: Html): Html => h`<details class="manual"><summary>How to use CoachAven</summary>${content}</details>`;
+
 export function loginPage(error?: string): Html {
   return h`<section class="login"><h1>CoachAven</h1><p>Sign in to reach your projects' agent.</p>${error ? h`<p class="error">${error}</p>` : ''}<p><a class="btn primary" href="/login">Sign in</a></p></section>`;
 }

@@ -249,6 +249,26 @@ form.inline { display: inline; }
 .node-page details.node-project h4 { margin: 0.75rem 0 0.25rem; }
 .node-page .warn { color: var(--danger); }
 .page-head h1, .home h1 { margin: 0 0 0.25rem; font-size: 1.4rem; }
+/* Home: one row per project of the organisation shown, then the cheat-sheet folded. */
+.home-projects { display: flex; flex-direction: column; gap: 0.6rem; margin: 0 0 1.5rem; }
+.proj { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 0.6rem 0.75rem; }
+.proj-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.proj-name { font-weight: 700; font-size: 1.02rem; color: var(--ink); text-decoration: none; }
+.proj-name:hover { text-decoration: underline; }
+.proj-head .far, .proj-about { color: var(--muted); font-size: 0.85rem; overflow-wrap: anywhere; }
+.proj-private { margin-left: auto; display: inline-flex; align-items: center; gap: 0.3rem; color: var(--muted); font-size: 0.85rem; text-decoration: none; }
+.proj-private .i { width: 14px; height: 14px; }
+.proj-private:hover { color: var(--ink); }
+.proj-latest { display: flex; align-items: center; gap: 0.55rem; margin-top: 0.45rem; padding: 0.35rem 0.4rem; border-radius: 8px; color: var(--ink); text-decoration: none; }
+.proj-latest:hover { background: var(--hover); }
+.proj-latest .avatar { width: 1.6rem; height: 1.6rem; margin: 0; border-radius: 6px; font-size: 0.65rem; flex: none; }
+.proj-latest-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.proj-latest-text .who { font-weight: 600; }
+.proj-latest time { flex: none; color: var(--muted); font-size: 0.8rem; }
+.proj-none { margin: 0.4rem 0 0; }
+details.manual { border-top: 1px solid var(--line); padding-top: 0.75rem; }
+details.manual > summary { cursor: pointer; font-weight: 600; color: var(--muted); }
+details.manual[open] > summary { margin-bottom: 0.5rem; }
 
 dialog#dlg { width: min(720px, 94vw); max-height: 85vh; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); padding: 1rem 1.25rem; }
 dialog#dlg::backdrop { background: rgba(0, 0, 0, 0.35); }

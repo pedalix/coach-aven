@@ -49,3 +49,13 @@ export function threadState(messages: readonly Pick<Message, 'view' | 'marks' | 
   if (messages.some((m) => !m.thread && m.marks.includes('failed'))) return 'failed';
   return undefined;
 }
+
+/**
+ * A room on Home (web-chat-driver "Home lists the organisation's projects"): its most recently active thread, and how
+ * many of its threads are at work and wait for a person. `threads` as the room's page has them (the viewer's own view).
+ */
+export function roomDigest<T extends { summary: { lastAt: string }; state?: ThreadState }>(threads: readonly T[]): { latest?: T; working: number; asking: number } {
+  let latest: T | undefined;
+  for (const t of threads) if (!latest || t.summary.lastAt > latest.summary.lastAt) latest = t;
+  return { ...(latest ? { latest } : {}), working: threads.filter((t) => t.state === 'working').length, asking: threads.filter((t) => t.state === 'asking').length };
+}
