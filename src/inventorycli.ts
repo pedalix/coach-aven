@@ -19,7 +19,7 @@ import { configWritesEnv, operatorControlsEnv, rulesEnv, webConfigFrom, type Web
 import { configFingerprint, inventory, inventoryText, onlyProject, type HasSecret, type InventoryDocument, type InventorySettings, type InventoryState, type KeptAnswer } from './inventory.js';
 import { readContexts, type Context } from './org/orgs.js';
 import { cataloguePath, installDir, projectsConfigDefault, settingPath, statePath } from './paths.js';
-import { loadProjects, type ProjectsRegistry } from './projects.js';
+import { loadProjects, setOwnTenants, type ProjectsRegistry } from './projects.js';
 import { secretValue } from './secrets.js';
 import { Store } from './state.js';
 
@@ -57,7 +57,7 @@ export function inventorySettings(env: Env): InventorySettings {
     operatorControls: operatorControlsEnv(env.OPERATOR_CONTROLS),
     ...(env.CLAUDE_MODEL ? { claudeModel: env.CLAUDE_MODEL } : {}),
     ...(env.CLAUDE_CLI_VERSION ? { cliVersion: env.CLAUDE_CLI_VERSION } : {}),
-    homeTenants: [...new Set([env.SLACK_HOME_TEAM_ID, env.TEAMS_TENANT_ID, web?.org].filter((t): t is string => !!t))],
+    homeTenants: [...new Set([env.SLACK_HOME_TEAM_ID, env.TEAMS_TENANT_ID, web?.org, env.WHATSAPP_NUMBER?.replace(/[^0-9]/g, '')].filter((t): t is string => !!t))],
     // As the drivers pass them to the operator rule (chat/teams/app.ts, chat/web/app.ts — `local` is the link mode's one user).
     configuredOperators: [...list('TEAMS_OPERATORS'), ...(web?.operators ?? []), ...(web?.auth === 'link' ? ['local'] : [])],
     slack: !!env.SLACK_APP_TOKEN,
@@ -101,6 +101,9 @@ export async function runInventory(args: { slug?: string; json?: boolean }, io: 
   try {
     path = settingPath(io.env.PROJECTS_CONFIG_PATH, io.env) ?? projectsConfigDefault(io.env);
     // Its own message, the one the bot stops its start with; and the bot's own judgment of an empty list (it loads where the bot writes the file).
+    // The installation's own surfaces are one party for the shared-project check, as in the bot (root.ts): here they are
+    // what the settings name, since no surface resolves a home without the bot.
+    setOwnTenants(() => inventorySettings(io.env).homeTenants);
     reg = quietly(io.err, () => loadProjects(path, io.env, { mayBeEmpty: configWritesEnv(io.env, path).on }));
     // The files the registry was just read from, to compare with the load the bot recorded (configLoaded in
     // state.json); a file the loader skips but cannot be read either (a prompt of an unlisted slug) fails here.

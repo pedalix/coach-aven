@@ -224,6 +224,27 @@ export interface RegistryRef {
  */
 export interface LoadOptions {
   mayBeEmpty?: boolean;
+  // False: skip the shared-project check (sharingParties) for this load. The chat's first load at start does, because
+  // the surfaces have not resolved their home tenants yet; it loads again with the check once they have (root.ts).
+  sharedCheck?: boolean;
+}
+
+// The tenants that are this installation's own: the home of each of its surfaces (the Slack workspace, the Teams
+// tenant, the web's organisation, the WhatsApp number). A project several of them list is still one party's — the
+// installation's — and keeps its messaging; only a second party (another workspace) makes it shared. Set by the chat's
+// composition root once the surfaces resolved their homes, and by the inventory from the settings; empty until then.
+let ownTenants: () => readonly string[] = () => [];
+export function setOwnTenants(f: () => readonly string[]): void {
+  ownTenants = f;
+}
+
+/**
+ * The parties that share a project: each tenant whose `workspaces` entry lists it, the installation's own tenants
+ * counted once together. Two or more parties: the project's domain would be ambiguous (agent-messaging D14).
+ */
+export function sharingParties(reg: ProjectsRegistry, slug: string, own: readonly string[] = ownTenants()): string[] {
+  const mine = new Set(own);
+  return [...new Set(sharingTenants(reg, slug).map((t) => (mine.has(t) ? 'own' : t)))];
 }
 
 // The registry in force: the file read, then parseRegistry's checks, then the prompts beside it. Boot and
@@ -419,13 +440,13 @@ export function parseRegistry(json: string, path: string, env: Record<string, st
         if (!known.has(s)) throw new Error(`${path}: workspaces["${tenant}"] references unknown project "${s}"`);
       }
     }
-    // A project several tenants share has no single domain (design D14), so it cannot take part in
-    // messaging: its block is dropped, loudly, and the project behaves as before.
+    // A project several parties share has no single domain (design D14), so it cannot take part in messaging: its
+    // block is dropped, loudly, and the project behaves as before. The installation's own surfaces are one party.
     for (const p of reg.projects) {
-      if (p.messaging === undefined) continue;
-      const tenants = sharingTenants(reg, p.slug);
-      if (tenants.length > 1) {
-        log.error(`${path}: project "${p.slug}" is shared by ${tenants.length} tenants — its messaging configuration is refused (a shared project's domain would be ambiguous)`);
+      if (p.messaging === undefined || opts.sharedCheck === false) continue;
+      const parties = sharingParties(reg, p.slug);
+      if (parties.length > 1) {
+        log.error(`${path}: project "${p.slug}" is shared by ${parties.length} tenants — its messaging configuration is refused (a shared project's domain would be ambiguous)`);
         delete p.messaging;
       }
     }
