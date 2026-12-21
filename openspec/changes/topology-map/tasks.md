@@ -2,15 +2,15 @@
 
 ## 1. The picture and the model
 
+- [x] 1.0 Before any code: step 2 is merged (PR 308); this design is checked against it and corrected (links are member nodes of an organisation, a pin is agent tasks only, `nodes:<org>` stays the rule form, `far` stays per organisation)
 - [ ] 1.1 `doorsPart` in `src/picture.ts`: the surfaces run and each project's bindings (an explicit channel, or the resolver's name binding through `prefixFor`; WhatsApp as a count); `src/picture.test.ts`
-- [ ] 1.0 Before any code: step 2 is merged; check this design against it (its link table, what a link opens, the rule form for a linked installation, how other nodes' projects are listed) and correct the change where names or sources differ
-- [ ] 1.2 `linksPart`: step 2's links, each with the organisations that group it and what it opens (projects, tools), no keys; `src/picture.test.ts`
-- [ ] 1.3 `Plane.picture` fills both from what the bot loaded; a registry reload shows in the next picture; `src/picture.test.ts`, `src/chat/web/server.test.ts` (`/api/node` unchanged otherwise)
+- [ ] 1.2 `pins` (names of `hub.peers.json`, no keys) and `own` on the own organisation's part; `src/picture.test.ts`
+- [ ] 1.3 `Plane.picture` fills them from what the bot loaded; a registry reload shows in the next picture; `src/picture.test.ts`, `src/chat/web/server.test.ts` (`/api/node` unchanged otherwise)
 - [ ] 1.4 `topology.ts`: the edge "asks an agent of, on the same installation"; `UPDATE_SNAPSHOTS=1 npm test -- src/topology.test.ts` redraws `docs/architecture.md`'s diagram, and `npm test` passes on it
 
 ## 2. The map, pure
 
-- [ ] 2.1 `src/topologymap.ts` `topologyMap(picture, far?)`: elements with the model's kinds and stable ids (`project:<slug>/mcp:<name>` for a project's own entries), rule sets per project, rows on a tool in its details, links and organisations as elements, the details (who opens and writes through which door from the rule rows alone; a rule's source; a secret's set/unset; the warning mark of an unset one); `src/topologymap.test.ts` over a fictional fixture node
+- [ ] 2.1 `src/topologymap.ts` `topologyMap(picture, far?)`: elements with the model's kinds and stable ids (`project:<slug>/mcp:<name>` for a project's own entries), rule sets per project, rows on a tool in its details, links (one per organisation and other member node) and organisations as elements, pinned peers as installations without a link, the details (who opens and writes through which door from the rule rows alone; a rule's source; a secret's set/unset; the warning mark of an unset one); `src/topologymap.test.ts` over a fictional fixture node
 - [ ] 2.2 The kinds test: every element and edge kind of a full fixture map is in `ENTITIES`/`EDGES`, and a foreign kind fails naming it; `src/topologymap.test.ts`
 - [ ] 2.3 The no-value test: a fixture with header, environment and secret values set produces a map whose JSON holds none of them; `src/topologymap.test.ts`
 

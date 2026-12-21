@@ -15,11 +15,12 @@ whiteboard. Changes made from the map are step 9, not this one.
 
 ## What Changes
 
-- **The picture names the doors and the links.** `NodePicture` (`src/picture.ts`) gains two parts within schema 1:
-  `doors` and `links`. `doors` lists the chat surfaces this bot runs and, for each project, what binds it to each
-  one: a Slack channel, a Teams channel, a web room, and a count of WhatsApp chats (never the numbers). `links`
-  lists the installations this node is linked to: for each, the organisations it is grouped in and what it opens to
-  this node, as step 2 keeps them. Both parts are read from what the bot already loads. Nothing new is stored.
+- **The picture names the doors and the pinned peers.** `NodePicture` (`src/picture.ts`) gains, within schema 1,
+  `doors`, `pins` and a mark on the node's own organisation. `doors` lists the chat surfaces this bot runs and, for each project, what binds it to each
+  one: a Slack channel, a Teams channel, a web room, and a count of WhatsApp chats (never the numbers). `pins`
+  names the installations of `hub.peers.json` (agent tasks only), without keys. The links need no new part. Since step
+  2 (PR 308), a link is two installations in one organisation, and the picture's `organisations` already name every
+  member node. Everything is read from what the bot already loads. Nothing new is stored.
 - **One pure module builds the map** (`src/topologymap.ts`). It turns the picture into graph elements, plus the
   projects other nodes open to this one where the web chat already keeps that list. Every element and every edge
   carries a kind from `topology.ts`: a kind the model lacks fails a test. The module also builds each element's
@@ -83,10 +84,8 @@ whiteboard. Changes made from the map are step 9, not this one.
     - the composition roots that pass the activity instance;
     - `src/chat/web/server.ts`, `app.ts`, `nodepage.ts`, `webhome.ts`, `static/app.css`;
     - `package.json` and the lock file (`cytoscape`).
-- **Step 2 (one link mechanism, in another session) merges first.** The maintainer decided this on 2026-12-21:
-  step 2 is being rewritten, and this change waits for it.
-  - The picture's `links` read step 2's links and what each opens.
-  - This change's design is checked against step 2 as merged before the code starts (design D3).
+- **Step 2 merged first** (PR 308, `own-organisation`, 2026-12-21), as the maintainer decided. This design was
+  checked against it (design D3): links are member nodes of an organisation, and a pin is agent tasks only.
 - **Documents:** `docs/web.md` (*The map*), `docs/architecture.md` (step 3 and the topology section's "a later
   change"), `docs/rules.md` (what `see node` shows).
 - **Model** (`openspec/model/`): every reading is one ask, `see` on the node, decided by the node's check and

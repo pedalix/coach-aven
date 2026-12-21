@@ -11,13 +11,17 @@ layer to it and decides nothing the block marks open.
   - The page *Node* draws the node's picture (`src/picture.ts`, `/api/node`): the organisations, the inventory
     (projects with their MCP entries, plugged tools, served servers and reach; the node's tools; the kept answers of
     other nodes) and the rule rows (`source` for a derived rule, `by`/`since` for a written one).
-  - Two things the picture does not name: which chat surfaces run and what binds a project to each, and the
-    links to other installations. Today two mechanisms join installations: the messaging pairs of `hub.peers.json`
-    and an organisation's member nodes. Step 2 makes them one mechanism, the link, and this change waits for it
-    (D3).
+  - **Links come from step 2, merged on 2026-12-21** (`own-organisation`, PR 308). A link is two installations in
+    one organisation, and every installation with the rules holds its own organisation. The picture's
+    `organisations` already name each organisation's member nodes (`nodes` where the key is kept here, `met`
+    elsewhere), so the links are read from there. Pins in `hub.peers.json` still carry agent tasks only, decided by
+    the accept list; they are not links.
+  - **Two things the picture does not name:** which chat surfaces run and what binds a project to each, and the
+    pinned peers. It also does not mark which organisation is the node's own (`own` in `orgs.json`, read by
+    `orgStatus`).
   - The projects other nodes open to this one are kept by the web chat (`FarRooms.in(org).rooms`).
 - **Where activity is visible today, scattered:**
-  - the turn engine: a turn's start and end (`running` in `src/turn.ts`);
+  - the turn engine: a turn's start and end (`current` in `doTurn`, `asking` for `runAsk`, in `src/turn.ts`);
   - the CLI stream: every `tool_use`, including `mcp__<server>__<tool>`, in `src/claudeSession.ts`;
   - the node's check: one decided ask per call, written as a record line at `authority.ts`;
   - the messaging service: task states, and held messages (`putHeld`, `deleteHeld`).
@@ -67,10 +71,20 @@ in untested static JavaScript and drift from `topology.ts`.
   require that every model kind be drawn.
 - **How each kind is drawn:**
   - **The installation.** This node is a compound element. Doors, projects, tools and rule sets sit inside it.
-  - **Another installation.** Each one met through a link is its own compound element. Inside it are the projects
-    and tools it opens to this node, as kept.
-  - **A link.** A small element between the two installations, with two `link>installation` edges ("joins two"),
-    as the model has it. An organisation is an element with a `groups` edge to each of its links.
+  - **Another installation.** Each member node of an organisation this node holds is its own compound element,
+    once, even when it is in two organisations with this node. Inside it are the projects and tools it opens to this
+    node: tools from the kept answers, projects from the web chat's list (`FarRooms.in(org)`).
+  - **A link.** One per organisation and other member node: a link is two installations in one organisation
+    (`topology.ts`, as step 2 set it). It is a small element with two `link>installation` edges ("joins two"), and
+    its organisation's element has the edge `organisation>link` ("makes, by admitting a second installation").
+    - Which member nodes: where the key is kept here, the admitted nodes that are not removed; elsewhere, the
+      member nodes this node has met.
+    - An organisation with no other member (an own organisation nobody joined) is drawn with no link. Its details say
+      it is the node's own.
+  - **A pinned peer** (`hub.peers.json`) that is no member node is drawn as an installation element with no link
+    and no edge. The model has no kind for a pin, and a pin is not a link. Its details say "agent tasks only, decided
+    by the accept list", and its tasks light it and the asking project (D7). A pinned peer that is also a member node
+    is the member node's element, with that line added to its details.
   - **Tools.** Two kinds of element, both of kind `tool`:
     - the node's own tools (the registry's `tools` list), id `tool:<name>`, with a `tool>project` edge to each
       project that plugs one;
@@ -90,13 +104,14 @@ in untested static JavaScript and drift from `topology.ts`.
     door their `who` names:
     - a door's people under that door;
     - `mcp:` under the people's MCP endpoint;
-    - `node-chat:*`, `nodes:<org>` and step 2's `link:<name>` under "over a link";
+    - `node-chat:*` and `nodes:<org>` under "over a link" (step 2 added no other form);
     - a session or a project under "agents";
     - anything else under "other".
 
     `open` (starting a conversation, which is what `messaging.accept` gives) and `write` are listed apart.
   - **Edges between agents.** The model's `project>project` edge is "asks an agent of, over a link". It is drawn
-    where a project's `messaging.accept` admits an agent of another installation. Agents of one installation also
+    where a rule lets another installation's agent open the project (a member node's task is decided by the rules
+    since step 2), or where `messaging.accept` admits a pinned peer's agent. Agents of one installation also
     ask each other. `topology.ts` gains the edge `project>project` "asks an agent of, on the same installation",
     and `topology.test.ts` redraws the document's diagram. The map does not stretch the over-a-link edge to cover
     local asks. (The maintainer left this to the design, 2026-12-21.)
@@ -105,9 +120,10 @@ in untested static JavaScript and drift from `topology.ts`.
   - **Other nodes' tools.** `project>tool` edges over a link are drawn to each plugged tool another node holds,
     marked when that node's kept answer no longer lists it.
 - **Ids** are stable strings that do not depend on order: `project:shop`, `project:shop/mcp:github`,
-  `tool:tracker`, `door:web`, `node:vm`, `node:vm/tool:monitoring`, `link:vm`, `org:bluefin`, `rules:shop`. Marks address them across reconnects.
+  `tool:tracker`, `door:web`, `node:vm`, `node:vm/tool:monitoring`, `link:bluefin/vm`, `org:bluefin`,
+  `rules:shop`. Marks address them across reconnects.
 
-### D3. The picture gains `doors` and `links`, read from what is loaded
+### D3. The picture gains `doors`, `pins` and the own mark, read from what is loaded
 
 - **`doors`.** It lists the surfaces the bot runs: its run mode's surface plus `CHAT_SURFACES`. For each project it
   gives what binds the project to each surface:
@@ -116,22 +132,20 @@ in untested static JavaScript and drift from `topology.ts`.
   - Teams: `teamsChannel`, or else the name binding, as for Slack;
   - the web room, unless `webRoom: false`;
   - the number of entries in `whatsapp` (a number or a group id is a person's or a group's: never shown).
-- **`links`** lists one entry per linked installation, in the words of *Installation first*:
-  - its name;
-  - the organisations whose group of links it is in, if any;
-  - what it opens to this node: its projects and its tools.
+- **`pins`** lists the names in `hub.peers.json`, without their keys: the installations this node sends agent tasks
+  to outside any organisation.
+- **`own`** on an organisation's part marks the node's own organisation, from the mark step 2 keeps.
+- **Links are not a new part.** Step 2 made a link two installations in one organisation, and `organisations`
+  already names every member node. The map derives the links from it (D2). A second list in the picture would be a
+  second answer to the same question.
+- **Checked against step 2 as merged** (task 1.0, 2026-12-21):
+  - links are member nodes of an organisation;
+  - what a linked installation opens is what organisations already keep: the catalogue's kept answers (tools) and
+    node-chat's list (projects), both per organisation, so `far` stays keyed by organisation;
+  - the rule form for another installation is still `nodes:<org>`;
+  - a pin still carries agent tasks only.
 
-  It carries no key.
-- **Built on step 2. Merge order: step 2 first** (the maintainer, 2026-12-21: step 2 is being rewritten, and this
-  change waits for it).
-  - `linksPart` reads step 2's one answer to "which installations are linked, and what does each open". It does not
-    read `hub.peers.json` and the organisations' member nodes as two sources.
-  - What a linked installation opens, including one linked outside any organisation, is kept by step 2. This change
-    stores nothing of it.
-  - The other nodes' projects (`far`) are keyed by link, not by organisation, as step 2 lists them.
-  - A rule's `who` that names a linked installation goes under "over a link" (D2), in whatever form step 2 gives it.
-  - When step 2 is merged, this design is checked against it before the code starts: a name of a function, file or
-    rule form used here is step 2's, not this text's.
+  Nothing in this change stores what another installation opens.
 - Both are fields added within `PICTURE_SCHEMA` 1. A reader that does not know them ignores them, as the head
   comment of `inventory.ts` promises for its own additions.
 
