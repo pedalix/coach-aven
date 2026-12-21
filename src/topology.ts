@@ -22,7 +22,7 @@ export interface EdgeKind {
 
 export const ENTITIES: EntityKind[] = [
   { id: 'installation', label: 'Installation (the unit of trust)' },
-  { id: 'door', label: 'Door (Slack, Teams, WhatsApp, web)', partOf: 'installation' },
+  { id: 'door', label: 'Door (Slack, Teams, WhatsApp, web, hooks)', partOf: 'installation' },
   { id: 'project', label: 'Project (agent, sandbox, memory)', partOf: 'installation' },
   { id: 'tool', label: 'Tool (and its secret)', partOf: 'installation' },
   { id: 'person', label: 'Person (as a door knows them)' },

@@ -18,7 +18,9 @@ than any use in sight needs. What CoachAven is, in three words:
 - **Door** — how people reach its agents: Slack, Teams, WhatsApp, the web. Doors are interchangeable and open only
   outgoing connections where the platform allows it: Slack (Socket Mode), WhatsApp (a linked device) and the link
   dial out; a web door is reached through a tunnel, not an open port. Teams is the one that needs a public address.
-  A person is who their door says they are; a project may name the people who drive it.
+  A person is who their door says they are; a project may name the people who drive it. A hook is the one door
+  through which a system, not a person, starts a run: a signed request through a tunnel to a loopback port, which
+  carries `/hooks/` alone (`docs/runtime-config.md` → *Hooks*).
 - **Link** — the one primitive between installations: two installations in one organisation, sealed end to end, carried by a hub
   that reads nothing. Over a link go an agent's ask of another agent (agent messaging), a person's conversation with
   another installation's project (node-chat), and a call of another installation's tool (shared tools).
@@ -49,7 +51,7 @@ edges.
 ```mermaid
 flowchart LR
   subgraph installation["Installation (the unit of trust)"]
-    door["Door (Slack, Teams, WhatsApp, web)"]
+    door["Door (Slack, Teams, WhatsApp, web, hooks)"]
     project["Project (agent, sandbox, memory)"]
     tool["Tool (and its secret)"]
     rule["Rule"]

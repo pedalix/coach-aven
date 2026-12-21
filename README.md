@@ -72,6 +72,7 @@ Start here:
  Slack ⇄ Socket Mode (the bot dials out: no public endpoint needed)
  Teams ⇄ HTTPS (Microsoft dials in: a public endpoint behind your reverse proxy)
  Web   ⇄ HTTPS (the installation serves it: OIDC login, or a sign-in link on localhost)
+ Hooks ⇐ HTTPS (optional: another system signs a request; a tunnel to a loopback port)
    │       one chat driver per installation
  orchestrator  (Node, one process; state.json; pollers for routines / PR review / tickets)
    │  sandbox driver: containers on a Docker host you own, over SSH (or this host's own Docker)

@@ -16,7 +16,8 @@ CoachAven is just the **control plane**: one long-lived Node process that holds 
 (Slack Socket Mode dials *out*; Teams and the web chat listen on loopback behind the host's proxy) and
 drives sandboxes (containers on a Docker host, over SSH or on this very box — `docs/sandbox-drivers.md`).
 All the heavy work (Claude Code, Sail stacks, builds) happens **inside the sandboxes**, so the footprint
-here is tiny: no nginx, no ports, no TLS of its own.
+here is tiny: no nginx, no ports, no TLS of its own (hooks, when an installation turns them on, listen on a
+loopback port that a tunnel reaches: [`runtime-config.md`](../../docs/runtime-config.md#hooks-hooks_listen-hook_slug_name_secret)).
 
 ```
    Slack  ⇄ (outbound WebSocket, Socket Mode)
