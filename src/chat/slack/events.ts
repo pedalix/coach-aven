@@ -18,7 +18,7 @@ import type { Store } from '../../state.js';
 import type { RegistryRef } from '../../projects.js';
 import { tenantOf } from '../../teamkeys.js';
 import { RecentSet } from '../../recent.js';
-import { eventLog } from '../../eventlog.js';
+import { eventLog, envelopeMeta, type EventLog } from '../../eventlog.js';
 import type { TurnEngine } from '../../turn.js';
 import type { Channels } from '../../channels.js';
 import { extractSlackFiles, hydrateSlackFiles, type FileInfoFn, type SlackFile } from '../../slackfiles.js';
@@ -28,6 +28,7 @@ import {
   FB_CALLBACK,
   FB_REASON,
   FB_NOTE,
+  notConfiguredText,
 } from './blocks.js';
 import { log } from '../../log.js';
 import type { Messaging } from '../../messaging/service.js';
@@ -74,6 +75,43 @@ const fileInfo =
       return null;
     }
   };
+
+/**
+ * The tenant gate (OAuth mode only; `servedTenant` is the predicate of app.ts). A workspace the installation does not
+ * serve reaches only the lifecycle events and the surfaces whose handlers answer "not configured" themselves (App Home,
+ * slash commands, buttons, dialogs: middleware cannot ack()). A person's mention or message there gets that notice,
+ * once per channel an hour. A bot's or an incoming webhook's (a bot id, or the bot_message subtype) gets none — a
+ * reply to a bot invites ping-pong — only an event-log line. Everything else is dropped with a log line.
+ */
+export function registerTenantGate(app: bolt.App, servedTenant: (tenantId: string | undefined) => boolean, journal: Pick<EventLog, 'append'> | undefined = eventLog): void {
+  const politeReplied = new RecentSet(60 * 60_000); // channel → polite-reply cooldown
+  app.use(async ({ context, body, client, next }) => {
+    const tenant = tenantOf(context as { teamId?: string; enterpriseId?: string; isEnterpriseInstall?: boolean });
+    if (servedTenant(tenant)) return next();
+    // Fail closed when home itself is unresolved (first boot): serve nobody.
+    const b = body as { command?: string; type?: string; event?: { type?: string; channel?: string; bot_id?: string; subtype?: string } };
+    const evType = b.event?.type;
+    // Lifecycle events must reach their handlers from ANY tenant — an uninstall from
+    // an unserved-but-installed workspace is exactly the cleanup signal we want.
+    if (evType === 'app_uninstalled' || evType === 'tokens_revoked') return next();
+    // Surfaces whose handlers give the polite "not configured" answer themselves:
+    if (evType === 'app_home_opened') return next(); // onboarding Home view (below)
+    if (b.command || b.type === 'block_actions' || b.type === 'view_submission') return next(); // ack() lives there
+    if ((evType === 'app_mention' || evType === 'message') && b.event?.channel) {
+      if (b.event.bot_id || b.event.subtype === 'bot_message') {
+        journal?.append({ ...envelopeMeta(body, context as { teamId?: string }), decision: 'gated' });
+        return;
+      }
+      const ch = b.event.channel;
+      if (politeReplied.claim(ch)) {
+        await client.chat.postMessage({ channel: ch, text: notConfiguredText() }).catch(() => {});
+      }
+      return; // handled here — do not fall through to the handlers
+    }
+    journal?.append({ ...envelopeMeta(body, context as { teamId?: string }), decision: 'gated' });
+    log.warn(`tenant gate: dropped a ${evType ?? b.type ?? 'unknown'} event from unserved tenant ${tenant ?? '(unknown)'}`);
+  });
+}
 
 export function registerEvents(app: bolt.App, deps: EventDeps): void {
   const { cfg, store, reg, engine, channels, botUserId, homeTeamId, servedTenant } = deps;
@@ -130,7 +168,25 @@ export function registerEvents(app: bolt.App, deps: EventDeps): void {
 
   // ── @mention → the message core (public thread, one session per thread) ─────────
   app.event('app_mention', async ({ event, client, context }) => {
-    const e = event as { channel: string; ts: string; thread_ts?: string; text?: string; user?: string; files?: unknown[] };
+    const e = event as { channel: string; ts: string; thread_ts?: string; text?: string; user?: string; bot_id?: string; subtype?: string; files?: unknown[] };
+    // A mention written by a bot (another app or an incoming webhook: what Slack marks with a bot id or the
+    // bot_message subtype) is not a command: an open workspace lets anyone drive, a user-less webhook post
+    // included, and a reply to a bot invites ping-pong.
+    // So no turn and no reply, one event-log line for the operator. Our own posts never get here (Bolt's ignoreSelf).
+    if (e.bot_id || e.subtype === 'bot_message') {
+      eventLog?.append({
+        at: new Date().toISOString(),
+        kind: 'app_mention',
+        team: context.teamId,
+        channel: e.channel,
+        ts: e.ts,
+        ...(e.subtype ? { subtype: e.subtype } : {}),
+        ...(e.user ? { user: e.user } : {}),
+        ...(e.bot_id ? { botId: e.bot_id } : {}),
+        decision: 'bot-mention',
+      });
+      return;
+    }
     await messages.onMention(
       {
         conv: e.channel,

@@ -16,12 +16,10 @@ import type { PreparedSurface, SharedDeps, SurfacePlugin, WiredSurface } from '.
 import type { Store } from '../../state.js';
 import { entrySlugs, type RegistryRef } from '../../projects.js';
 import { createInstallationStore } from './installations.js';
-import { tenantOf } from '../../teamkeys.js';
-import { RecentSet } from '../../recent.js';
 import { eventLog, eventLogRaw, envelopeMeta } from '../../eventlog.js';
 import { registerCommands } from './commands.js';
-import { registerEvents } from './events.js';
-import { summary, notConfiguredText, type AlertLevel } from './blocks.js';
+import { registerEvents, registerTenantGate } from './events.js';
+import { summary, type AlertLevel } from './blocks.js';
 import { log } from '../../log.js';
 import { openTasksOf } from '../core/rulescommands.js';
 
@@ -170,8 +168,9 @@ export const slackSurface: SurfacePlugin = {
     // A tenant is SERVED iff the workspaces block grants it projects (home always is).
     // SLACK_ALLOWED_TEAMS stays honored as a transitional union. Unserved-but-installed
     // tenants aren't silently dropped anymore: App Home and slash/actions pass through
-    // (their handlers render "not configured" — middleware can't ack()), and a mention/DM
-    // gets ONE polite reply per channel per hour. Static-token mode has exactly one
+    // (their handlers render "not configured" — middleware can't ack()), and a person's
+    // mention/DM gets ONE polite reply per channel per hour; a bot's or webhook's gets none
+    // (registerTenantGate in events.ts). Static-token mode has exactly one
     // workspace by construction — always served.
     // The predicate is hot-path cheap (no project list materialized) and FAIL-CLOSED:
     // an unresolved home tenant (first OAuth boot, empty store) serves nobody. Shared
@@ -189,31 +188,7 @@ export const slackSurface: SurfacePlugin = {
           (reg.current.workspaces ? (entrySlugs(reg.current.workspaces[tenant])?.length ?? 0) > 0 : false))
       );
     };
-    if (oauth) {
-      const politeReplied = new RecentSet(60 * 60_000); // channel → polite-reply cooldown
-      app.use(async ({ context, body, client, next }) => {
-        const tenant = tenantOf(context as { teamId?: string; enterpriseId?: string; isEnterpriseInstall?: boolean });
-        if (servedTenant(tenant)) return next();
-        // Fail closed when home itself is unresolved (first boot): serve nobody.
-        const b = body as { command?: string; type?: string; event?: { type?: string; channel?: string } };
-        const evType = b.event?.type;
-        // Lifecycle events must reach their handlers from ANY tenant — an uninstall from
-        // an unserved-but-installed workspace is exactly the cleanup signal we want.
-        if (evType === 'app_uninstalled' || evType === 'tokens_revoked') return next();
-        // Surfaces whose handlers give the polite "not configured" answer themselves:
-        if (evType === 'app_home_opened') return next(); // onboarding Home view (events.ts)
-        if (b.command || b.type === 'block_actions' || b.type === 'view_submission') return next(); // ack() lives there
-        if ((evType === 'app_mention' || evType === 'message') && b.event?.channel) {
-          const ch = b.event.channel;
-          if (politeReplied.claim(ch)) {
-            await client.chat.postMessage({ channel: ch, text: notConfiguredText() }).catch(() => {});
-          }
-          return; // handled here — do not fall through to the handlers
-        }
-        eventLog?.append({ ...envelopeMeta(body, context as { teamId?: string }), decision: 'gated' });
-        log.warn(`tenant gate: dropped a ${evType ?? b.type ?? 'unknown'} event from unserved tenant ${tenant ?? '(unknown)'}`);
-      });
-    }
+    if (oauth) registerTenantGate(app, servedTenant);
 
     // Operator error alerts → a Slack channel (set AVEN_ALERT_CHANNEL to a channel id the bot is
     // in). Free-tier Sentry can't alert to Slack; the bot is already a Slack app, so it self-reports.

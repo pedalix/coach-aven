@@ -28,7 +28,7 @@ export interface EnvelopeMeta {
   user?: string;
   botId?: string; // present on bot-authored messages (the ignore path)
   extShared?: boolean; // is_ext_shared_channel — the Slack Connect marker
-  decision?: string; // appended by the pipeline: 'gated', 'claim-lost', … (absent = delivered to handlers)
+  decision?: string; // appended by the pipeline: 'gated', 'claim-lost', 'bot-mention', … (absent = delivered to handlers)
   // FULL-capture mode only (AVEN_EVENT_LOG=full): the raw envelope body, verbatim —
   // including message text and button values. For trusted-workspace phases where the
   // goal is a complete twin-fixture dataset; the default '1' mode never sets this.
