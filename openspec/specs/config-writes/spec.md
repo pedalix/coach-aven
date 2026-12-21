@@ -31,7 +31,7 @@ A change to a node's projects SHALL be one of four edits: `add` a project, plug 
 - **THEN** `laptop` answers `not allowed`, nothing is written, and its record keeps the refusal
 
 ### Requirement: A project is added by a change on its node
-`add`, and the `undo` of one, SHALL be a `change` ask on `node`, so whoever may change the node may add a project to it. The organisation named by `in context:<org>` SHALL be a field of the edit, not the thing asked about: one the node holds, and, for an ask from another node, none or the one the ask is made in. Such an ask SHALL undo only the add of a project of that organisation or of none.
+`add`, and the `undo` of one, SHALL be a `change` ask on `node`, so whoever may change the node may add a project to it. The organisation named by `in context:<org>` SHALL be a field of the edit, not the thing asked about: one the node holds, and, for an ask from another node, the one the ask is made in. Such an ask SHALL undo only the add of a project of that organisation.
 
 #### Scenario: On the new machine
 - **WHEN** Owen, the operator of `vm`, runs `aven add project:clientsite in context:bluefin repo:bluefin/clientsite plug tool:server/monitoring` there, and `server` opens `monitoring` to Bluefin
@@ -52,6 +52,10 @@ A change to a node's projects SHALL be one of four edits: `add` a project, plug 
 #### Scenario: Not another organisation's project
 - **WHEN** Owen added `harborsite` to Harbor's context on `laptop`, a rule there lets Bluefin's operators change `node`, and Mira asks from `server`, in Bluefin's name, to undo that add
 - **THEN** `laptop` refuses it as for a project it does not have, and nothing is written
+
+#### Scenario: From afar, never into the node's own organisation
+- **WHEN** a rule on `laptop` lets Bluefin's operators change `node`, `laptop`'s own organisation is `laptop`, and Mira asks from `server`, in Bluefin's name, to add `clientsite` naming no context
+- **THEN** `clientsite` is added with `"organisation": "bluefin"`, never into `laptop`'s own organisation
 
 ### Requirement: An added project has its slug, its repositories and its plugs
 `add` SHALL write the slug, the repositories and the tools it plugs, each checked as `plug` is, and leave every other field at the registry's default. It SHALL refuse a slug the node has, or still has a sandbox for; from another node the refusal SHALL name neither. Its answer SHALL say where the project is reached, or that nothing reaches it yet.
