@@ -33,6 +33,7 @@ import { FeedbackLog, joinUsage, feedbackSummaryText, tallyFor, type FeedbackRec
 import { log } from './log.js';
 import { captureError, Sentry } from './sentry.js';
 import { emit } from './messaging/events.js';
+import type { ActivityBus } from './activity.js';
 
 // Pending AskUserQuestion prompts: the agent asked, we posted option buttons, and
 // we're waiting for clicks. Keyed by a questionId carried on each button. `picks` maps
@@ -92,6 +93,7 @@ export interface TurnEngine {
   hasKey(key: string): boolean; // a turn queued/running under this conversation key?
   hasLive(key: string): boolean; // an in-memory session exists for this key?
   activeKeys(): string[]; // conversation keys with a turn in flight (for /aven status)
+  busyProjects(): string[]; // projects with a turn really running now, a queued one not (the page *Map*'s snapshot)
   runningCount(): number; // turns in flight right now (for /aven status)
   // Latest subscription-quota observation from any session (ratelimit.ts; for /aven status).
   claudeQuota(): RateLimitInfo | undefined;
@@ -279,6 +281,9 @@ export interface TurnDeps {
   // "everyone, because nobody is named". Only they drive a host project (OpenSpec host-driver, hostproject.ts); absent:
   // nobody does, and every turn of a host project is refused.
   namedOperator?: (surface: ChatDriverName | undefined, user: string) => boolean;
+  // The node's activity (activity.ts, OpenSpec topology-map D5): a turn's real start and end, and each call of one of
+  // the project's own MCP entries. Names only; absent: nothing is published.
+  activity?: ActivityBus;
 }
 
 export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, deps: TurnDeps = {}): TurnEngine {
@@ -824,6 +829,9 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       sandbox: project.sandbox,
       scrubSecrets: project.scrubSecrets,
       ...(o.outbox ? { outbox: true } : {}),
+      // A call of one of the project's own MCP entries: the bot's own servers are not counted here, their calls
+      // reach the node's check and are published as its asks (authority.ts), once.
+      ...(deps.activity ? { onTool: (server: string) => void (project.mcp?.some((m) => m.name === server) && deps.activity!.publish({ kind: 'tool', project: project.slug, server })) } : {}),
       sources: project.sources !== undefined,
       ...(project.messaging?.send ? { messagingSend: true } : {}),
       // A card that offers skills needs them scanned (agent-skills); no other project scans.
@@ -885,6 +893,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     const refused = hostRefusal(key, project, undefined);
     if (refused) throw new Error(refused);
     asking.add(key); // mark in flight so projectBusy() sees it (the nightly tidy + /aven Q&A)
+    deps.activity?.publish({ kind: 'turn', project: project.slug, state: 'started' });
     const held = hold(key, project.slug); // the sandbox stays up while it runs (sandboxUse)
     await acquireSlot(); // asks and tidies count against the same global cap
     held.restart();
@@ -903,6 +912,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     } finally {
       releaseSlot();
       asking.delete(key);
+      deps.activity?.publish({ kind: 'turn', project: project.slug, state: 'ended', ...(status === 'error' ? { failed: true as const } : {}) });
       held.release();
       usageLog.record({
         at: new Date().toISOString(),
@@ -1227,6 +1237,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     const speaker = turnSpeaker(key, opts?.asker); // who spoke this turn: kept below in `current` and `inflight` (D5)
     // What the deliverer sees of this turn (agent-messaging D11). Automatic: flagged by its caller.
     current.set(key, { turnId, startedAt: start, automatic: opts?.automatic === true, injected: 0, ...(speaker ? { speaker } : {}), ...(opts?.routine ? { routine: opts.routine.id } : {}) });
+    deps.activity?.publish({ kind: 'turn', project: project.slug, state: 'started' });
     lastTurn.delete(key);
     lastTurn.set(key, { ...(speaker ? { speaker } : {}), ...(opts?.routine ? { routine: opts.routine.id } : {}) });
     for (const k of lastTurn.keys()) {
@@ -1489,6 +1500,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       releaseSlot();
       if (shadowTurn) releaseShadowSlot();
       if (current.get(key)?.turnId === turnId) current.delete(key);
+      deps.activity?.publish({ kind: 'turn', project: project.slug, state: 'ended', ...(outcome === 'error' ? { failed: true as const } : {}) });
       // Meter the turn (even canceled/errored ones — tokens may have burned before the
       // interrupt; a turn that died before sessionFor simply records no usage).
       usageLog.record({
@@ -1861,6 +1873,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     hasKey: (key) => queues.has(key),
     hasLive: (key) => live.has(key),
     activeKeys: () => [...queues.keys()],
+    busyProjects: () => [...new Set([...current.keys(), ...asking].map(slugForKey).filter((s): s is string => s !== undefined))],
     runningCount: () => running.size,
     claudeQuota: () => rateLimits.latest(),
     quotaTracked: () => quotaTracked,

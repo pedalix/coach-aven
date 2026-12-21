@@ -31,6 +31,7 @@ import { LocalTransport, type LocalNodes } from './local.js';
 import { memoryStore, type PeerTransport } from './transport.js';
 import type { NodeLink } from './nodelink.js';
 import type { SignInAnswer } from './protocol.js';
+import type { ActivityBus } from '../activity.js';
 import { droppedPeers, endTasksWithPeer, loadPeers, peersPath, type Peers } from './peers.js';
 import type { KeyFile } from './seal.js';
 import { createMessaging, type MemberNodes, type Messaging } from './service.js';
@@ -94,6 +95,8 @@ export function messagingRuntime(o: {
   link?: NodeLink;
   /** The node's member nodes, for the question the service answers and asks (`memberNodes` of service.ts), with `RULES=1`. */
   nodes?: MemberNodes;
+  /** The node's activity (activity.ts, topology-map), with `RULES=1`: tasks and held messages. */
+  activity?: ActivityBus;
   /** A sign-in's answer the hub's page hands over (organisation-membership D5), with `RULES=1`: to whoever keeps the sign-ins that wait. */
   signin?: (answer: SignInAnswer) => void;
   /** A project's path on the people's endpoint (`/mcp/<slug>`, shared-tools D14), with `RULES=1`: absent, that path stays today's 404. */
@@ -164,7 +167,7 @@ export function messagingRuntime(o: {
           return undefined;
         }
       };
-      const svc = createMessaging({ installation: env.installation, store: o.store, reg: o.reg, home: o.home, peers: () => peers.current, engine, local, ...(hub ? { hub } : sealed ? { hub: sealed } : {}), shadow, platform: o.platform, driverFor: driverOrNone, ...(usageLog ? { usageLog } : {}), ...(tz ? { tz } : {}), skillsOf: (slug) => facts.projectSkills(slug), commandsOf: (slug) => facts.sessionCommands(slug), cliNamesOf: (slug) => cliOwnNames(o.reg.current.projects.find((p) => p.slug === slug)?.cliVersion ?? o.cfg.claudeCliVersion), ...(o.nodes ? { nodes: o.nodes } : {}) });
+      const svc = createMessaging({ installation: env.installation, store: o.store, reg: o.reg, home: o.home, peers: () => peers.current, engine, local, ...(hub ? { hub } : sealed ? { hub: sealed } : {}), shadow, platform: o.platform, driverFor: driverOrNone, ...(usageLog ? { usageLog } : {}), ...(tz ? { tz } : {}), skillsOf: (slug) => facts.projectSkills(slug), commandsOf: (slug) => facts.sessionCommands(slug), cliNamesOf: (slug) => cliOwnNames(o.reg.current.projects.find((p) => p.slug === slug)?.cliVersion ?? o.cfg.claudeCliVersion), ...(o.nodes ? { nodes: o.nodes } : {}), ...(o.activity ? { activity: o.activity } : {}) });
       ref.current = svc;
       local.onDeliver((x) => svc.onDelivery(local, x));
       if (o.link && !hub && o.localNodes) {

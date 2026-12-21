@@ -54,6 +54,8 @@ export interface Shell {
   far?: Record<string, FarNav>;
   /** A URL the page moves on to at once (`<meta http-equiv="refresh">`): the hand-off to the identity provider's sign-out. */
   refresh?: string;
+  /** The page *Map* (OpenSpec topology-map): the drawing library's address; the page fills the whole frame. */
+  map?: { library: string };
 }
 
 /** A conversation's pages as they are drawn: a room or a private conversation of a project here, or the room of another node's project. */
@@ -366,10 +368,15 @@ export function layout(shell: Shell, content: Html): string {
     ? h`<nav class="side"><div class="side-head">${menu}<button type="button" class="icon nav-close" data-nav aria-label="Close" title="Close">✕</button></div><a class="home-link${shell.home ? ' active' : ''}" href="/">${ICON.home} Home</a>${list.map((o) => orgLists(o, o.id === cur.id, shell, v.user))}</nav>`
     : raw('');
   // A page that is not a conversation (Home, the page Node, a refusal) gets the same frame: a header, its body scrolling.
-  const body = !v ? h`<main class="out-page" id="main">${content}</main>` : h`<main class="main" id="main">${shell.stream ? content : h`<section class="page">${convHead(shell.title, '')}<div class="feed page-body">${content}</div></section>`}</main>`;
+  const body = !v
+    ? h`<main class="out-page" id="main">${content}</main>`
+    : h`<main class="main" id="main">${shell.stream ? content : shell.map ? h`<section class="page">${convHead(shell.title, '')}${content}</section>` : h`<section class="page">${convHead(shell.title, '')}<div class="feed page-body">${content}</div></section>`}</main>`;
   const cls = [v ? 'in' : 'out', rail.html ? 'has-rail' : '', shell.stream?.panel ? 'has-panel' : '', shell.home ? 'nav-home' : ''].filter(Boolean).join(' ');
   const s = shell.stream;
   const streamUrl = s ? `/stream?conv=${encodeURIComponent(s.conv)}${s.thread ? `&thread=${encodeURIComponent(s.thread)}` : ''}${s.panel ? `&panel=${encodeURIComponent(s.panel)}` : ''}` : '';
+  // The stylesheet's id is the drawing library's (Cytoscape.js, the page *Map*): it inserts a <style> of its own unless
+  // an element with that id exists, and the CSP (style-src 'self') would refuse it. Its one rule is in app.css
+  // (OpenSpec topology-map D6). On every page, so that no page can lose it.
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -382,8 +389,9 @@ ${shell.verbs?.length ? h`<meta name="verbs" content="${shell.verbs.join(' ')}">
 ${shell.maxFileMb ? h`<meta name="max-file-mb" content="${shell.maxFileMb}">`.html : ''}
 ${shell.now ? h`<meta name="now" content="${shell.now}">`.html : ''}
 ${shell.refresh ? h`<meta http-equiv="refresh" content="0;url=${shell.refresh}">`.html : ''}
-<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/app.css" id="__________cytoscape_stylesheet">
 <script src="/assets/head.js"></script>
+${shell.map ? h`<script src="${shell.map.library}" defer></script><script src="/assets/map.js" defer></script>`.html : ''}
 </head>
 <body class="${cls}">
 ${rail.html}${nav.html}

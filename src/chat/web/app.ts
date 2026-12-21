@@ -34,6 +34,7 @@ import { randomBytes } from 'node:crypto';
 import { openTasksOf } from '../core/rulescommands.js';
 import { createOrgWeb } from '../../org/webjoin.js';
 import { farRooms } from '../node/far.js';
+import { topologyMap } from '../../topologymap.js';
 import { ROUTINE_TZ } from '../../pollers.js';
 import { personOf } from '../../ruletable.js';
 import { CMD } from '../slack/blocks.js';
@@ -115,6 +116,19 @@ export const webSurface: SurfacePlugin = {
         const presser = (user: string) => ({ user, tenant: org, home: org });
         const nodeOf = (p: NonNullable<typeof plane>): NonNullable<Parameters<typeof createWebServer>[0]['node']> => ({
           picture: (user) => p.picture(person(user), 'chat'),
+          // The page *Map* (OpenSpec topology-map): the same picture, drawn as the model's kinds, with what the web chat
+          // lists of other nodes' projects as it keeps them (no refresh: that would ask other nodes and make a page wait).
+          map: {
+            read: (user) => {
+              const r = p.picture(person(user), 'chat');
+              if (!r.ok) return r;
+              const others = far ? far.orgs().flatMap((o) => far.in(o).rooms.map((x) => ({ org: x.org, node: x.node, slug: x.slug, ...(x.state ? { state: x.state } : {}) }))) : [];
+              return { ok: true, map: topologyMap(r.picture, others) };
+            },
+            activity: p.activity,
+            busy: () => engine.busyProjects(),
+            held: () => store.listHeld().map((h) => h.slug),
+          },
           ...(changes
             ? {
                 waiting: (user) => waiting(presser(user), changes),

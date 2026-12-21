@@ -8,6 +8,8 @@
 // the node's operators have it, whoever a written rule lets see the node has it, and each reading leaves one record line.
 
 import type { Authority, Asker } from './authority.js';
+import { slackPrefix } from './channels.js';
+import type { ChatDriverName } from './chat/drivers.js';
 import type { InventoryDocument } from './inventory.js';
 import { messagingEnv } from './messaging/config.js';
 import { isMember, letGo, type NodeTable } from './messaging/nodes.js';
@@ -16,6 +18,7 @@ import { MACHINE, NOTICE_BEFORE_MS, signInsOf } from './org/node.js';
 import { orgStatus, type OrgDeps } from './org/orgs.js';
 import type { Via } from './record.js';
 import { formatThing, formatWho, parseThing, type Thing, type Verb } from './rules.js';
+import type { ProjectsRegistry } from './projects.js';
 import type { RulesListing } from './ruletable.js';
 
 export const PICTURE_SCHEMA = 1;
@@ -48,6 +51,8 @@ export interface OrgPart {
   id: string;
   /** Where the organisation's key is: on this node, on another one, or this node was removed. */
   key: 'here' | 'elsewhere' | 'removed';
+  /** The node's own organisation (OpenSpec own-organisation: the mark in orgs.json). */
+  own?: true;
   admitted: string; // ISO: this node's admission
   entry: number;
   /** The identity provider its people sign in at; absent: it has nodes and no people. */
@@ -76,6 +81,7 @@ export function organisationsPart(d: Pick<OrgDeps, 'dir' | 'log'> & { nodes: Nod
     name: c.name,
     id: c.id,
     key: c.nodes ? ('here' as const) : c.removed ? ('removed' as const) : ('elsewhere' as const),
+    ...(c.own ? { own: true as const } : {}),
     admitted: c.admission.at,
     entry: c.entry.number,
     ...(hasProvider(c.entry) ? { provider: c.entry.issuer } : {}),
@@ -93,6 +99,32 @@ export function organisationsPart(d: Pick<OrgDeps, 'dir' | 'log'> & { nodes: Nod
     ...(c.nodes ? { nodes: c.nodes } : {}),
     met: Object.keys(met).filter((name) => isMember(met, name, c)).sort(),
   }));
+}
+
+/**
+ * The doors (OpenSpec topology-map D3): the chat surfaces the bot runs, and what binds each project to each. Slack:
+ * its `slackChannel`, else the channel name the resolver binds (channels.ts `slackPrefix`); Teams: `teamsChannel`
+ * only (no name binding there); the web: a room unless `webRoom: false`; WhatsApp: how many chats it lists, never
+ * which — a number is a person's.
+ */
+export interface DoorsPart {
+  surfaces: ChatDriverName[];
+  projects: { slug: string; slack?: { channel: string; byName?: true }; teams?: string; web?: true; whatsapp?: number }[];
+}
+
+/** Pure: the doors of a registry for the surfaces run; `home` is the Slack surface's home workspace, where it has one. */
+export function doorsPart(reg: ProjectsRegistry, surfaces: readonly ChatDriverName[], o: { home?: string; env?: Env } = {}): DoorsPart {
+  const runs = (s: ChatDriverName) => surfaces.includes(s);
+  return {
+    surfaces: [...surfaces],
+    projects: reg.projects.map((p) => ({
+      slug: p.slug,
+      ...(runs('slack') ? { slack: p.slackChannel ? { channel: p.slackChannel } : { channel: `${slackPrefix(reg, o.home, o.env)}${p.slug}`, byName: true as const } } : {}),
+      ...(runs('teams') && p.teamsChannel ? { teams: p.teamsChannel } : {}),
+      ...(runs('web') && p.webRoom !== false ? { web: true as const } : {}),
+      ...(runs('whatsapp') && p.whatsapp?.length ? { whatsapp: p.whatsapp.length } : {}),
+    })),
+  };
 }
 
 /** A rule in force, as a row: who and the thing in the words `allow` takes. */
@@ -121,6 +153,10 @@ export interface NodePicture {
   /** Every rule in force on the node and on what it holds, and the derived ones somebody revoked. */
   rules: RuleRow[];
   revoked: (Pick<RuleRow, 'who' | 'may' | 'on' | 'direct'> & { source: string; by: string; at: string })[];
+  /** The doors (added within schema 1, OpenSpec topology-map): where the node's composition gives them. */
+  doors?: DoorsPart;
+  /** The installations pinned in `hub.peers.json`, by name, no key: agent tasks only, by the accept list (added within schema 1). */
+  pins?: string[];
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -152,6 +188,9 @@ export interface PictureDeps {
   nodes(): NodeTable;
   /** The inventory of the registry and the state the bot runs on. */
   inventory(now: Date): InventoryDocument;
+  /** The doors and the pinned peers' names (topology-map); absent: the picture has neither field. */
+  doors?(): DoorsPart;
+  pins?(): string[];
   clock?: () => number;
 }
 
@@ -176,6 +215,8 @@ export function nodePicture(asker: Asker, via: Via, d: PictureDeps): { ok: true;
       organisations: organisationsPart({ dir: d.dir, nodes: d.nodes(), at: now }),
       inventory: d.inventory(new Date(now)),
       ...ruleRows(seen.listing),
+      ...(d.doors ? { doors: d.doors() } : {}),
+      ...(d.pins ? { pins: d.pins() } : {}),
     },
   };
 }

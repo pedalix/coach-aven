@@ -362,6 +362,7 @@ export async function boot(i: Installed, mesh: LocalNodes, fetchFn: typeof fetch
   // root.ts: the runtime, with the plane's link and the member nodes whose question the service answers and asks.
   const nodes = memberNodes({ link: plane.link, state: store, contexts: () => plane.contexts(), node: plane.node, functions: (t) => plane.tools.ownFunctions(t.name), authority: () => plane.authority });
   const runtime = messagingRuntime({
+    activity: plane.activity,
     cfg: { projectsConfigPath: path, messaging: { installation: spec.name } } as unknown as Config,
     store, reg, home: () => surface.home(), platform: surface.name, shadowDir: pathJoin(dir, 'shadow'),
     link: plane.link,
@@ -398,7 +399,7 @@ export async function boot(i: Installed, mesh: LocalNodes, fetchFn: typeof fetch
   const sessions = scriptedSessions();
   const { chat, posts } = recordingChat();
   const engine = createTurnEngine({ sandbox: { namePrefix: 'proj-', workDir: '/w', autoStopMinutes: 30 } } as unknown as Config, store, reg, {
-    hostRoutes: routes, shadow: runtime.turnDeps, surface: surface.name, authority: plane.authority,
+    hostRoutes: routes, shadow: runtime.turnDeps, surface: surface.name, authority: plane.authority, activity: plane.activity,
     openChat: sessions.open,
     journal: new QueueJournal(pathJoin(dir, 'queue.jsonl')), usageLog: new UsageLog(pathJoin(dir, 'usage')), feedbackLog: new FeedbackLog(pathJoin(dir, 'feedback')),
   });

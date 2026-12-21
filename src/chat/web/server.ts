@@ -14,6 +14,8 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
 import type { Server } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { WebConfig } from '../../config.js';
 import type { Store } from '../../state.js';
@@ -35,6 +37,9 @@ import type { MessageView } from '../views.js';
 import { Html, h, markdownToHtml } from './webformat.js';
 import { nodePage, nodeRefusedPage } from './nodepage.js';
 import type { NodePicture } from '../../picture.js';
+import type { ActivityBus } from '../../activity.js';
+import { activityMarks, type MarkOn, type TopologyMap } from '../../topologymap.js';
+import { mapPage } from './mappage.js';
 import { bodyAt, deniedPage, farPlace, homePage, layout, linkLoginPage, loginPage, messageHtml, ownPrivate, ownRoom, privatePage, roomPage, signedOutPage, signingOutPage, feedItemHtml, homeManual, homeProjectsHtml, type HomeRow, type Place, type Shell, type Viewer } from './pages.js';
 import { chosen, orgId, orgList, orgOf } from './switcher.js';
 import { roomDigest, threadState } from './look.js';
@@ -73,6 +78,18 @@ export interface WebServerDeps {
     waiting?(user: string): Extract<MessageView, { kind: 'proposal' }>[];
     /** A press of Apply or Dismiss on the page *Node*: decided as a card's press is, every card of the proposal marked; what the presser is told, if anything. */
     decide?(user: string, id: string, applied: boolean): Promise<{ reply?: string }>;
+    /**
+     * The page *Map* (OpenSpec topology-map): the node's map for a user, decided by `see` on the node as the picture is
+     * (one record line); the node's activity; what runs and waits now, for a stream's first frame (projects' slugs).
+     */
+    map?: {
+      read(user: string): { ok: true; map: TopologyMap } | { ok: false; why: string };
+      activity: Pick<ActivityBus, 'subscribe'>;
+      busy(): string[];
+      held(): string[];
+      /** How long one stream lives before the browser's reconnect is decided again (D4): ten minutes; tests shorter. */
+      streamMs?: number;
+    };
   };
   /** Where uploads live (`<data dir>/web`, the history's root); files.ts lays them out per conversation. */
   filesRoot: string;
@@ -141,6 +158,7 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     ['app.js', 'text/javascript; charset=utf-8'],
     ['app.css', 'text/css; charset=utf-8'],
     ['head.js', 'text/javascript; charset=utf-8'],
+    ['map.js', 'text/javascript; charset=utf-8'],
   ] as const) {
     assets.set(name, { body: readFileSync(`${STATIC}${name}`), type });
   }
@@ -184,6 +202,16 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     res.setHeader('Cache-Control', 'public, max-age=300');
     res.type(a.type).send(a.body);
   });
+
+  // The page *Map*'s drawing library, from the package the lock file pins, at a path that names its version: it never
+  // changes under that path, so it is cached for good instead of the frame's `no-store` (topology-map D6).
+  const library = deps.node?.map ? cytoscapeAsset() : undefined;
+  if (library) {
+    app.get(library.path, (_req, res) => {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.type('text/javascript; charset=utf-8').send(library.body);
+    });
+  }
 
   // Browsers ask for it on every page; there is none (the console would log a 404 on each load).
   app.get('/favicon.ico', (_req, res) => void res.status(204).end());
@@ -274,7 +302,7 @@ export function createWebServer(deps: WebServerDeps): WebServer {
   });
 
   // ── the session gate ────────────────────────────────────────────────────────────────────────────
-  const isApi = (req: Request) => req.path.startsWith('/api/') || req.path === '/stream' || req.path.startsWith('/post') || req.path === '/action' || req.path === '/dialog' || req.path === '/logout';
+  const isApi = (req: Request) => req.path.startsWith('/api/') || req.path === '/stream' || req.path === '/map/stream' || req.path.startsWith('/post') || req.path === '/action' || req.path === '/dialog' || req.path === '/logout';
   // A session is revoked by a later sign-out of its person (every copy of the cookie, not only this browser's), and
   // the allow-list is checked on every request, so taking someone off it takes effect without waiting for the
   // cookie to expire (the security review of 2026-10-30).
@@ -413,7 +441,7 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     app.get('/node', (req: Req, res) => {
       const r = picture(req.session!.user);
       if (!r.ok) return void page(req, res, { title: 'Node' }, nodeRefusedPage(markdownToHtml(r.why)), 403);
-      page(req, res, { title: `Node ${r.picture.node}` }, nodePage(r.picture, waiting(req.session!.user).map((v) => renderMessageView(v).html)));
+      page(req, res, { title: `Node ${r.picture.node}` }, nodePage(r.picture, waiting(req.session!.user).map((v) => renderMessageView(v).html), { map: !!deps.node?.map }));
     });
   }
 
@@ -565,6 +593,55 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
     offs.push(() => clearInterval(ping));
   });
+
+  // ── the page Map (OpenSpec topology-map) ────────────────────────────────────────────────────────
+  // The page carries the map; its stream the node's activity as marks: element ids and a mark, never an event's own
+  // fields (a session's key names a channel, a thread, a person). Each is decided by `see` on the node, as the page
+  // Node is; the stream ends itself after ten minutes, so the browser's reconnect is decided again (D4).
+  const map = deps.node?.map;
+  if (map && library) {
+    app.get('/map', (req: Req, res) => {
+      const r = map.read(req.session!.user);
+      if (!r.ok) return void page(req, res, { title: 'Map' }, nodeRefusedPage(markdownToHtml(r.why)), 403);
+      page(req, res, { title: `Map of ${r.map.node}`, map: { library: library.path } }, mapPage(r.map));
+    });
+    app.get('/map/stream', (req: Req, res) => {
+      const person = req.session!.user;
+      if ((streams.get(person) ?? 0) >= STREAMS_PER_PERSON) return void res.status(429).json({ error: 'too many open pages' });
+      const r = map.read(person);
+      if (!r.ok) return void res.status(403).json({ error: r.why });
+      streams.set(person, (streams.get(person) ?? 0) + 1);
+      const offs: (() => void)[] = [];
+      let closed = false;
+      const close = (): void => {
+        if (closed) return;
+        closed = true;
+        for (const off of offs) off();
+        const n = (streams.get(person) ?? 1) - 1;
+        if (n > 0) streams.set(person, n);
+        else streams.delete(person);
+      };
+      req.on('close', close);
+      res.status(200);
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders();
+      const send = (event: string, marks: MarkOn[]): void => void res.write(`event: ${event}\ndata: ${JSON.stringify({ marks })}\n\n`);
+      const marksOf = (slugs: string[], kind: 'working' | 'held'): MarkOn[] =>
+        [...new Set(slugs)].flatMap((project) => activityMarks(kind === 'working' ? { kind: 'turn', project, state: 'started' } : { kind: 'held', project }, r.map));
+      send('snapshot', [...marksOf(map.busy(), 'working'), ...marksOf(map.held(), 'held')]);
+      offs.push(map.activity.subscribe((a) => {
+        const m = activityMarks(a, r.map);
+        if (m.length) send('marks', m);
+      }));
+      const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+      const end = setTimeout(() => {
+        close();
+        res.end();
+      }, map.streamMs ?? 10 * 60_000);
+      offs.push(() => clearInterval(ping), () => clearTimeout(end));
+    });
+  }
 
   // ── posting, actions, dialogs ───────────────────────────────────────────────────────────────────
   const posts = new Map<string, number[]>(); // user → post times in the last minute
@@ -844,3 +921,10 @@ function lastVisible(msgs: Message[], viewer: string): Message | undefined {
 }
 
 const h404 = (what: string): Html => h`<h1>Not found</h1><p>No such ${what}.</p>`;
+
+/** The drawing library of the page *Map* (Cytoscape.js), from the installed package: its bytes, and a path with its version. */
+function cytoscapeAsset(): { path: string; body: Buffer } {
+  const file = createRequire(import.meta.url).resolve('cytoscape/dist/cytoscape.min.js');
+  const version = (JSON.parse(readFileSync(join(dirname(file), '..', 'package.json'), 'utf8')) as { version: string }).version;
+  return { path: `/assets/vendor/cytoscape-${version}.min.js`, body: readFileSync(file) };
+}

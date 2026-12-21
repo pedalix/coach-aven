@@ -58,7 +58,9 @@ import { historyPath, installDir, installPath, projectsConfigDefault, settingPat
 import { unjoined, type RegistryRef } from './projects.js';
 import type { RecordLog, Via } from './record.js';
 import { inventoryOf } from './inventorycli.js';
-import { nodePicture } from './picture.js';
+import { doorsPart, nodePicture } from './picture.js';
+import { createActivity, type ActivityBus } from './activity.js';
+import { loadPeers, peersPath } from './messaging/peers.js';
 import { personOf, rulesAtBoot, staysOf, type NodeSettings, type RuleJournal, type Surface } from './ruletable.js';
 import { secretValue } from './secrets.js';
 import type { Store } from './state.js';
@@ -92,6 +94,8 @@ export interface PlaneDeps {
   toolEdits?: ToolEdits;
   /** Tests: the network a provider's keys and a sign-in's renewal are read over. */
   fetch?: typeof fetch;
+  /** The node's activity (activity.ts): the authority publishes each decided ask on it. Absent: the plane makes its own. */
+  activity?: ActivityBus;
 }
 
 export interface Plane {
@@ -100,6 +104,8 @@ export interface Plane {
   authority: Authority;
   journal: RuleJournal;
   record: RecordLog;
+  /** What happens on the node, as it happens (activity.ts, OpenSpec topology-map): one per node, for the page *Map*. */
+  activity: ActivityBus;
   /** The link to the organisations' other nodes: what acts on an accepted ask registers on it (`onAsk`), and an ask of another node's thing is sent through it. */
   link: NodeLink;
   /** The tools plugged into projects, for their sessions and for a person's own client. */
@@ -315,6 +321,7 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
   });
   // Changes of the configuration: nothing unless the installation lets the bot write its file (CONFIG_WRITES).
   const configStore = cfg.configWrites && cfg.projectsConfigPath ? createConfigStore({ path: cfg.projectsConfigPath, env, registry: reg, state: store }) : undefined;
+  const activity = deps.activity ?? createActivity();
   authority = createAuthority({
     settings: {
       installation: node,
@@ -330,6 +337,7 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
     state: store,
     journal: rules.journal,
     record: rules.record,
+    activity,
     clock,
     tz: deps.tz,
     organisations: organisationsOf(reg, node, () => contexts),
@@ -522,6 +530,7 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
     authority: decided,
     journal: rules.journal,
     record: rules.record,
+    activity,
     link,
     tools,
     remote(r) {
@@ -544,6 +553,15 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
       return nodePicture({ id: randomUUID(), from: node, person, speaker: person }, via, {
         node, authority: decided, env, dir, clock,
         nodes: () => store.linkNodes(),
+        doors: () => doorsPart(reg.current, deps.surfaces.map((s) => s.name), { home: deps.surfaces.find((s) => s.name === 'slack')?.home(), env }),
+        pins: () => {
+          // The pins as the messaging runtime reads them (beside the registry); a file that does not read names none here.
+          try {
+            return Object.keys(loadPeers(peersPath(path), node)).sort();
+          } catch {
+            return [];
+          }
+        },
         inventory: (now) => {
           // No registry file to compare with (a registry that was never on disk): the document then has no config part.
           let fingerprint: string | undefined;

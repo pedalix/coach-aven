@@ -4,6 +4,8 @@
 
 import { test, before, after } from 'node:test';
 import type { NodePicture } from '../../picture.js';
+import { createActivity } from '../../activity.js';
+import { topologyMap } from '../../topologymap.js';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -933,4 +935,114 @@ test('Home lists the organisation\'s projects: each with its room, private conve
     assert.match(harbor, /<a class="proj-name" href="\/r\/clientsite">#clientsite<\/a>.*No threads yet/s);
     assert.doesNotMatch(/<section class="home">.*<\/section>/s.exec(harbor)![0], /#shop/);
   });
+});
+
+// ── the page Map (OpenSpec topology-map) ──
+
+/** The map's web part over the picture above: the check as the page Node's, a bus, what runs and waits now. */
+function mapNode(o: { busy?: string[]; held?: string[]; streamMs?: number } = {}) {
+  const asked: string[] = [];
+  const bus = createActivity();
+  const read = (user: string) => {
+    asked.push(user);
+    return user === 'owen' ? { ok: true as const, map: topologyMap({ ...PICTURE, doors: { surfaces: ['web'], projects: [{ slug: 'shop', web: true }] } }) } : { ok: false as const, why: 'you may not see `node`. The node\'s operators see it, and whoever a rule lets: `allow <who> see node`.' };
+  };
+  const node = { picture: () => ({ ok: true as const, picture: PICTURE }), map: { read, activity: bus, busy: () => o.busy ?? [], held: () => o.held ?? [], ...(o.streamMs ? { streamMs: o.streamMs } : {}) } };
+  return { node, bus, asked };
+}
+
+test('Scenarios: An operator opens the map; Somebody the check refuses; The drawing library\'s stylesheet — the page carries the map as a data block, the library has its own versioned, cached path', async () => {
+  const { node, asked } = mapNode();
+  const w = harness({}, fakeOidc(), { node });
+  const at = `http://127.0.0.1:${(await w.server.listen()).port}`;
+  const get = (user: string, path: string) => fetch(`${at}${path}`, { headers: { cookie: sessionCookie(user) } });
+  try {
+    const page = await get('owen', '/map');
+    assert.equal(page.status, 200);
+    const html = await page.text();
+    assert.match(html, /<link rel="stylesheet" href="\/assets\/app.css" id="__________cytoscape_stylesheet">/, 'the library finds its stylesheet and inserts no <style> the CSP would refuse');
+    const lib = /<script src="(\/assets\/vendor\/cytoscape-[\d.]+\.min\.js)" defer><\/script><script src="\/assets\/map.js" defer><\/script>/.exec(html)?.[1];
+    assert.equal(lib, '/assets/vendor/cytoscape-3.35.1.min.js');
+    const data = JSON.parse(/<script type="application\/json" id="map-data">(.*?)<\/script>/s.exec(html)![1]!) as { nodes: { id: string }[] };
+    assert.ok(data.nodes.some((n) => n.id === 'project:shop'));
+    assert.ok(!/<script type="application\/json" id="map-data">(.*?)<\/script>/s.exec(html)![1]!.includes('<'), 'no `<` inside the data block');
+    const libRes = await fetch(`${at}${lib}`);
+    assert.equal(libRes.status, 200);
+    assert.match(libRes.headers.get('cache-control')!, /immutable/);
+    assert.match(libRes.headers.get('content-type')!, /javascript/);
+    assert.equal((await libRes.arrayBuffer()).byteLength, readFileSync(new URL('../../../node_modules/cytoscape/dist/cytoscape.min.js', import.meta.url)).byteLength);
+    assert.match(await (await get('owen', '/node')).text(), /<a href="\/map">Map<\/a>/, 'the page Node leads to it');
+
+    const refused = await get('sam', '/map');
+    assert.equal(refused.status, 403);
+    assert.doesNotMatch(await refused.text(), /map-data/);
+    const stream = await get('sam', '/map/stream');
+    assert.deepEqual([stream.status, ((await stream.json()) as { error: string }).error.includes('allow <who> see node')], [403, true]);
+    assert.equal((await fetch(`${at}/map/stream`)).status, 401, 'not signed in: JSON, no redirect');
+    assert.deepEqual(asked, ['owen', 'sam', 'sam']);
+  } finally {
+    await w.server.close();
+  }
+});
+
+test('Scenarios: Opened in the middle of a turn; A held message in the snapshot; A tool call with secrets in its input — the stream sends marks only', async () => {
+  const { node, bus } = mapNode({ busy: ['shop'], held: ['shop'] });
+  const w = harness({}, fakeOidc(), { node });
+  const at = `http://127.0.0.1:${(await w.server.listen()).port}`;
+  try {
+    const res = await fetch(`${at}/map/stream`, { headers: { cookie: sessionCookie('owen') } });
+    assert.equal(res.status, 200);
+    const got = frames(res, 3);
+    await new Promise((r) => setTimeout(r, 100));
+    bus.publish({ kind: 'tool', project: 'shop', server: 'tracker' });
+    bus.publish({ kind: 'ask', via: 'session', from: 'server', project: 'shop', may: 'write', on: 'session:slack:C0SECRET/1700000000.000100', answer: 'done' });
+    bus.publish({ kind: 'turn', project: 'nowhere', state: 'started' }); // nothing drawn: nothing sent
+    const f = await got;
+    assert.deepEqual(f.map((x) => x.event), ['snapshot', 'marks', 'marks']);
+    assert.deepEqual(f[0]!.data, { marks: [{ id: 'project:shop', mark: 'working' }, { id: 'project:shop', mark: 'held' }] });
+    assert.deepEqual(f[1]!.data, { marks: [{ id: 'project:shop/mcp:tracker->project:shop', mark: 'pulse' }] });
+    assert.deepEqual(f[2]!.data, { marks: [{ id: 'project:shop', mark: 'pulse' }] });
+    assert.ok(!JSON.stringify(f).includes('C0SECRET'), 'no conversation key');
+  } finally {
+    await w.server.close();
+  }
+});
+
+test('Scenario: A rule revoked while the map is open — the stream ends itself, and its place is given back', async () => {
+  const { node } = mapNode({ streamMs: 150 });
+  const w = harness({}, fakeOidc(), { node });
+  const at = `http://127.0.0.1:${(await w.server.listen()).port}`;
+  try {
+    const res = await fetch(`${at}/map/stream`, { headers: { cookie: sessionCookie('owen') } });
+    const reader = res.body!.getReader();
+    let done = false;
+    const deadline = Date.now() + 3000;
+    while (!done && Date.now() < deadline) done = (await reader.read()).done;
+    assert.ok(done, 'ended by the server');
+    // Every place is free again: the limit of open pages lets ten more in.
+    const more = await Promise.all(Array.from({ length: 10 }, () => fetch(`${at}/map/stream`, { headers: { cookie: sessionCookie('owen') } })));
+    assert.deepEqual(more.map((r) => r.status), Array(10).fill(200));
+    const over = await fetch(`${at}/map/stream`, { headers: { cookie: sessionCookie('owen') } });
+    assert.equal(over.status, 429);
+    for (const r of more) void r.body?.cancel();
+  } finally {
+    await w.server.close();
+  }
+});
+
+test('without the rules there is no page Map, no stream and no library', async () => {
+  const w = harness();
+  const at = `http://127.0.0.1:${(await w.server.listen()).port}`;
+  try {
+    for (const p of ['/map', '/map/stream']) assert.equal((await fetch(`${at}${p}`, { headers: { cookie: sessionCookie('owen') } })).status, 404, p);
+    assert.notEqual((await fetch(`${at}/assets/vendor/cytoscape-3.35.1.min.js`, { redirect: 'manual' })).status, 200, 'no library is served');
+  } finally {
+    await w.server.close();
+  }
+});
+
+test('map.js draws details as text: it never sets markup', () => {
+  const js = readFileSync(new URL('./static/map.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+  assert.match(js, /textContent/);
 });

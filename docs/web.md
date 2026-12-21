@@ -165,6 +165,39 @@ Who may have it is one ask of the node's check, at every reading: `see` on the n
 ([`rules.md`](rules.md)). The operators pass. Somebody else gets a 403 that says so; `/allow web:<id> see node`
 lets them, and then they open `/node` by its address: the link is drawn for the operators only.
 
+### The page *Map*
+
+The same picture as a live map, at `/map`, linked from the top of the page *Node* (OpenSpec `topology-map`). It draws
+the kinds of [`src/topology.ts`](../src/topology.ts) (`docs/architecture.md` → *The topology*):
+
+- **This installation**, as a frame around its doors (Slack, Teams, WhatsApp, the web), its projects, its tools (the
+  node's own, and each project's MCP entries) and one rule set per project that rules reach.
+- **Other installations.** Each member node of an organisation this node holds is a frame of its own, with what it
+  opens to this node: the tools its kept answer lists, and the projects the web chat lists for it. The node and the
+  member node are joined by a link, and the organisation that makes the link is drawn too. A pinned peer of
+  `hub.peers.json` is drawn with no link: it carries agent tasks only.
+- **A click shows an element's details.**
+  - A project: who may open it and who may write into it, by the door they come through.
+  - A rule set: each row, either from the configuration or allowed by whom and when.
+  - A tool: each secret and setting it names, set or not (never a value), and the rules on it.
+
+  Every detail is drawn as text, never as markup.
+
+**Activity** comes over the page's own stream (`/map/stream`):
+
+- a project with a turn running is outlined;
+- an edge runs when a tool is called over it, an agent asks another, or another node's ask comes in;
+- ✋ marks a project with a message held for a person's Send;
+- red marks a refused call or a failed turn or task.
+
+The stream sends element ids and marks, never a message, a tool's input or a conversation's key. Nothing is stored: a
+page opened later shows what runs now, not what ran. The stream ends after ten minutes and the browser reconnects,
+so a revoked rule takes effect.
+
+Who may open it is decided as for the page *Node*: `see` on the node, one record line for the page and one for its
+stream. The drawing library is [Cytoscape.js](https://js.cytoscape.org) (MIT), served by the web chat itself under its
+unchanged CSP.
+
 ### Projects of other nodes
 
 A project of another node of the organisation is listed here once that node opens it, with the node's name beside it.

@@ -38,6 +38,7 @@
     "@slack/bolt": "^4.7.3",
     "baileys": "7.2.4",
     "commander": "^12.1.0",
+    "cytoscape": "3.35.1",
     "dotenv": "^16.4.7",
     "express": "^5.3.0",
     "markdown-it": "14.3.3",

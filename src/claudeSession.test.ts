@@ -763,3 +763,17 @@ test('claudeLaunch — host: no pinned PATH, credit, identity, IS_SANDBOX or --s
   assert.deepEqual(l.env, { AVEN_SESSION: 'a:b' });
   assert.ok(!l.args.includes('--strict-mcp-config') && !l.args.includes('--settings'));
 });
+
+test('onTool — each MCP call the stream shows, by its server only; other tools, inputs and subagents\' names aside', async () => {
+  const { session, push } = await openFake();
+  const calls: string[] = [];
+  session.onTool = (server) => calls.push(server);
+  const turn = session.send('look it up');
+  push({ type: 'system', subtype: 'init', session_id: 's1' });
+  push({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }] } });
+  push({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't2', name: 'mcp__tracker__search', input: { q: 'token-abc' } }] } });
+  push({ type: 'assistant', parent_tool_use_id: 'x', message: { content: [{ type: 'tool_use', id: 't3', name: 'mcp__my_docs__read_page', input: {} }] } });
+  push({ type: 'result', result: 'found', is_error: false, session_id: 's1' });
+  await turn;
+  assert.deepEqual(calls, ['tracker', 'my_docs']);
+});

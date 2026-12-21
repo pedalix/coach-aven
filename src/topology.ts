@@ -39,6 +39,7 @@ export const EDGES: EdgeKind[] = [
   { from: 'rule', to: 'project', label: 'decides who may what on' },
   { from: 'link', to: 'installation', label: 'joins two' },
   { from: 'project', to: 'project', label: 'asks an agent of, over a link' },
+  { from: 'project', to: 'project', label: 'asks an agent of, on the same installation' },
   { from: 'door', to: 'project', label: "reaches another installation's, over a link", optional: true },
   { from: 'project', to: 'tool', label: "calls another installation's, over a link", optional: true },
   { from: 'organisation', to: 'link', label: 'makes, by admitting a second installation' },

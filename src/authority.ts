@@ -46,6 +46,7 @@ import { log } from './log.js';
 import type { Proven } from './org/proof.js';
 import type { ProjectsRegistry } from './projects.js';
 import { recordLine, type Outcome, type RecordLog, type Via } from './record.js';
+import type { ActivityBus } from './activity.js';
 import {
   allowed, beforeAsking, fits, formatRule, formatThing, maySession, orgsNamed, projectOf, sameThing, stamp, thingOrg, withDefaultEnd,
   LONGEST_GRANT_MS, type Ask, type Facts, type Rule, type RuleText, type SignIn, type Thing, type Verdict,
@@ -95,6 +96,8 @@ export interface AuthorityDeps {
   state: AuthorityState;
   journal: RuleJournal;
   record: Pick<RecordLog, 'write'>;
+  /** The node's activity (activity.ts, OpenSpec topology-map D5): each decided ask, beside its record line, except a `see` of the node. */
+  activity?: ActivityBus;
   clock: () => number;
   /** The installation's time zone (AVEN_TZ): the ends and the dates `rules` shows. */
   tz: string;
@@ -290,6 +293,11 @@ export function createAuthority(deps: AuthorityDeps): Authority {
   const write = (a: Ask, v: Outcome, via: Via, at: number, why?: string): void => {
     const { node: holder, ...on } = a.on;
     record.write(recordLine(holder === node ? { ...a, on } : a, v, { via, at, ...(why ? { why } : {}) }));
+    // A map's own reading (`see node`) is not activity: its viewers would watch each other open it.
+    if (deps.activity && !(a.act === 'see' && a.on.kind === 'node')) {
+      const mine = a.session && (a.session.node ?? a.from) === node ? a.session.project : undefined;
+      deps.activity.publish({ kind: 'ask', via, from: a.from, ...(mine !== undefined ? { project: mine } : {}), may: a.act, on: formatThing(holder === node ? (on as Thing) : a.on), answer: v.ok ? 'done' : 'refused' });
+    }
   };
 
   /**

@@ -22,6 +22,7 @@
 // Bluefin's `caldora` (its own `notes` and server's `monitoring` plugged in) and Harbor's `harborsite`; `vm` holds
 // Bluefin's `clientsite`; `stray` is Eve's.
 import { after, before, test, type TestContext } from 'node:test';
+import type { Activity } from './activity.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -315,8 +316,18 @@ test('missingToolTest — Owen\'s session s1 on laptop calls server\'s `monitori
   const w = await world(t);
   const serverConfig = readFileSync(w.server.path);
   const call = () => sessionCalls(w.laptop, S1, 'server/monitoring', 'error_rate', { filter: MARKER }, LOCAL_USER);
+  // topology-map D5: each node's activity is its own — two nodes in one process do not mix — and carries no content.
+  const busOf = (n: typeof w.server): Activity[] => {
+    const seen: Activity[] = [];
+    n.plane.activity.subscribe((a) => seen.push(a));
+    return seen;
+  };
+  const [onServerBus, onLaptopBus] = [busOf(w.server), busOf(w.laptop)];
   // call("s1", "monitoring", "owen", "owen"); deliverSent(0)
   assert.deepEqual(await call(), { text: `error_rate: ${RESULT_MARKER}`, isError: false });
+  assert.deepEqual(onServerBus.filter((a) => a.kind === 'ask' && a.may === 'call'), [{ kind: 'ask', via: 'link', from: 'laptop', may: 'call', on: 'tool:monitoring', answer: 'done' }]);
+  assert.deepEqual(onLaptopBus.filter((a) => a.kind === 'ask' && a.may === 'call').map((a) => a.kind === 'ask' && [a.via, a.on, a.answer]), [['session', 'tool:server/monitoring', 'done']]);
+  assert.ok(!JSON.stringify([onServerBus, onLaptopBus]).includes(MARKER), 'no arguments, no result');
   // shared-tools "A call from another node": the envelope holds the function, its arguments and its result (and,
   // `safe` below shows, nothing of the credential, which only server read)
   assert.ok(between(w, 'laptop', 'server').some((x) => x.includes('error_rate') && x.includes(MARKER)), 'the ask carries the function and its arguments');
