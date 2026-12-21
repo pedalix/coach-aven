@@ -1,0 +1,25 @@
+{
+  "slack": [
+    {
+      "method": "chat.postMessage",
+      "token": "xoxb-home",
+      "payload": {
+        "channel": "C_ALPHA",
+        "text": "*nightly*\n\nTwo flaky tests."
+      }
+    }
+  ],
+  "teams": [
+    {
+      "op": "send",
+      "conv": "19:ALPHA@thread.tacv2",
+      "activity": {
+        "type": "message",
+        "text": "**nightly**\n\nTwo flaky tests.",
+        "textFormat": "extendedmarkdown"
+      }
+    }
+  ],
+  "engine": [],
+  "result": 2
+}

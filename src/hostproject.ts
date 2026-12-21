@@ -22,6 +22,7 @@ const REFUSED: readonly { has: (p: ProjectConfig) => boolean; field: string }[] 
   { has: (p) => !!p.messaging?.accept?.length, field: '"messaging.accept" (other agents could give it tasks)' },
   { has: (p) => p.messaging?.skills !== undefined, field: '"messaging.skills" (it offers nothing to other agents)' },
   { has: (p) => !!p.youtrackProjects?.length || !!p.asanaProjects?.length, field: '"youtrackProjects"/"asanaProjects" (a ticket would start a turn nobody spoke)' },
+  { has: (p) => !!p.hooks?.length, field: '"hooks" (another system\'s request would start a turn nobody spoke)' },
   { has: (p) => !!p.mcp?.length, field: '"mcp" (the machine\'s own Claude Code MCP servers apply)' },
   { has: (p) => p.sandbox !== undefined, field: '"sandbox" (there is no container)' },
   { has: (p) => p.cliVersion !== undefined, field: '"cliVersion" (the machine\'s own claude runs)' },

@@ -22,6 +22,7 @@ import { nodeToolsOf, parseNodeTools, parsePluggedTools, toolTokensInSandboxes, 
 import { orgNameError } from './org/entry.js';
 import { bindingErrors, chatEntryError } from './chat/whatsapp/chats.js';
 import { hostProjectProblems, isHostProject } from './hostproject.js';
+import { hookSecretCollisions, hooksErrors, type HookEntry } from './hooks.js';
 
 // Registry of the projects the bot serves. ONE bot, MANY channels: each Slack channel
 // is bound to a project, and each project gets its OWN isolated sandbox (proj-<slug>).
@@ -80,6 +81,10 @@ export interface ProjectConfig {
   // installation runs several chat surfaces (OpenSpec multi-driver-installation): driver names; absent =
   // the installation's default surface. A routine always delivers where it was created.
   deliverTo?: ChatDriverName[];
+  // Signed requests from another system (a CI job) that start a run of this project's agent and post its answer,
+  // or nothing (OpenSpec hooks, hooks.ts, hookserve.ts): `{ name, prompt, title?, channel? }` each. The secret is
+  // never here: `.env` holds HOOK_<SLUG>_<NAME>_SECRET. Read per request, so `/aven reload` adds or removes one.
+  hooks?: HookEntry[];
   // Project-specific system-prompt layer, APPENDED after the orchestrator's base prompt
   // (never overrides it). Project context the orchestrator can't know: domain, what each
   // repo is + how they relate, merge/deploy-order rules, docs links. Repo CODING
@@ -342,6 +347,10 @@ export function parseRegistry(json: string, path: string, env: Record<string, st
         throw new Error(`${path}: project "${p.slug}" deliverTo must be an array of chat drivers (${CHAT_DRIVERS.join(', ')}), got ${JSON.stringify(p.deliverTo)}`);
       }
     }
+    if (p.hooks !== undefined) {
+      const bad = hooksErrors(p.hooks);
+      if (bad.length) throw new Error(`${path}: project "${p.slug}" ${bad.join('; ')}`);
+    }
     // ssh-docker and host (OpenSpec host-driver) are the drivers (retire-daytona-driver D3): any other value — `daytona`,
     // or a typo, which used to select Daytona silently — fails the boot (and `/aven reload`) rather than move
     // the project to a new, empty sandbox. A JSON null is an absent field, as the selection always read it.
@@ -433,6 +442,9 @@ export function parseRegistry(json: string, path: string, env: Record<string, st
         `give each entry its own route's audience or scope, or a project its own GATEWAY_OAUTH_<SLUG>_* pair`,
     );
   }
+  // Two hooks whose secrets would share one variable: one secret would open both (OpenSpec hooks D10).
+  const hookClashes = hookSecretCollisions(reg.projects);
+  if (hookClashes.length) throw new Error(`${path}: ${hookClashes.join('; ')}`);
   loadTools(reg, path, env);
   // A WhatsApp chat serves one project: two would make its messages ambiguous.
   const chatErrors = bindingErrors(reg.projects);

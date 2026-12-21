@@ -106,6 +106,9 @@ export interface Pollers {
     tenant?: string,
     surface?: ChatDriverName,
   ): boolean;
+  // A post no conversation started (a hook's answer, OpenSpec hooks): the project's default surface — `channel` there
+  // when given, else the project's channel — plus a copy per `deliverTo` surface. Resolves to how many posts went out.
+  deliver(project: ProjectConfig, title: string, markdown: string, channel?: string): Promise<number>;
 }
 
 /** What the pollers need from an installation with several chat surfaces (multi-driver-installation). */
@@ -464,18 +467,44 @@ export function createPollers(
   }
 
   // A delivery's copy on another surface of the project: that surface's driver and the project's channel
-  // there; a surface without either is logged and skipped (as a tenant without a driver is).
-  async function mirror(surface: ChatDriverName | undefined, project: ProjectConfig, tenant: string | undefined, title: string, markdown: string): Promise<void> {
+  // there; a surface without either is logged and skipped (as a tenant without a driver is). True when it was posted.
+  async function mirror(surface: ChatDriverName | undefined, project: ProjectConfig, tenant: string | undefined, title: string, markdown: string): Promise<boolean> {
     const what = `${title} → ${surface ?? 'the default surface'}`;
     const d = driverOrSkip({ ...(surface ? { surface } : {}), ...(tenant ? { tenantId: tenant } : {}) }, what);
-    if (!d) return;
+    if (!d) return false;
     const dir = channelsOf(surface);
     const conv = dir ? await dir.channelIdForSlug(d, project, tenant) : undefined;
     if (!conv) {
       log.warn(`${what}: no channel for ${project.slug} there — not delivered`);
-      return;
+      return false;
     }
-    await d.post({ conv }, { kind: 'text', text: `*${title}*\n\n${markdown}` }).catch((e) => log.warn(`${what}: ${e instanceof Error ? e.message : String(e)}`));
+    return d
+      .post({ conv }, { kind: 'text', text: `*${title}*\n\n${markdown}` })
+      .then(() => true)
+      .catch((e) => {
+        log.warn(`${what}: ${e instanceof Error ? e.message : String(e)}`);
+        return false;
+      });
+  }
+
+  // A delivery no conversation started and no turn posts itself (a hook's answer, OpenSpec hooks D8): ONE top-level
+  // post on the project's default surface — in `channel` when the caller names one there, else the project's channel —
+  // for the workspace that owns the project (as an investigation's), and a copy on each other delivery surface
+  // (`deliverTo`), as a review's answer is mirrored. Resolves to how many posts went out. The default surface's own
+  // post failing throws, so the caller can say the answer was lost; a copy's failure is logged.
+  async function deliver(project: ProjectConfig, title: string, markdown: string, channel?: string): Promise<number> {
+    const tenant = normalizeTenant(projectOwnerTeam(reg.current, project.slug, home()), home());
+    let posted = 0;
+    const d = driverOrSkip(tenant ? { tenantId: tenant } : {}, `${title} → the default surface`);
+    const conv = d ? (channel ?? (await channels.channelIdForSlug(d, project, tenant))) : undefined;
+    if (d && conv) {
+      await d.post({ conv }, { kind: 'text', text: `*${title}*\n\n${markdown}` });
+      posted += 1;
+    } else if (d) {
+      log.warn(`${title} → the default surface: no channel for ${project.slug} there — not delivered`);
+    }
+    for (const s of deliverySurfaces(project).slice(1)) if (await mirror(s, project, tenant, title, markdown)) posted += 1;
+    return posted;
   }
 
   // Scheduler: every 60s, fire any routine due this wall-clock minute (see dueRoutines).
@@ -953,6 +982,7 @@ export function createPollers(
     fireRoutine,
     runHousekeeping,
     fireReview,
+    deliver,
     endExpiredGrants,
     endGrant,
   };

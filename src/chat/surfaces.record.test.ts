@@ -1,7 +1,8 @@
 // Two chat surfaces over one set of pollers (multi-driver-installation D4): a Slack default surface
 // and a Teams additional one, one project bound on both. A routine delivers where it was created;
 // a review runs once and its answer is mirrored to the project's other delivery surface; a ticket
-// investigation lands on one surface. Recorded against both twins, like the per-driver recorders.
+// investigation lands on one surface; a hook's answer is one post on the default surface and a copy
+// on the other. Recorded against both twins, like the per-driver recorders.
 
 import { test, mock, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -139,6 +140,12 @@ test('surfaces record: a review asked on the default surface runs once and its a
 
 test('surfaces record: a review asked on the additional surface runs there and is mirrored to the default surface', () =>
   record('review-from-teams', async (h) => h.pollers.fireReview(h.teams, h.reg.current.projects[0] as never, 'Org/alpha', 8, T_ALPHA, 'med', undefined, 'teams')));
+
+test('surfaces record: a hook\'s answer is one top-level post in the hook\'s channel on the default surface, and one copy on Teams (deliverTo)', () =>
+  record('hook-answer-in-hook-channel', async (h) => h.pollers.deliver(h.reg.current.projects[0] as never, 'Deploy summary', 'The deploy failed in deploy-web.', 'C_SHOPCI')));
+
+test('surfaces record: a hook without a channel posts in the project\'s channel, and one copy on Teams', () =>
+  record('hook-answer-in-project-channel', async (h) => h.pollers.deliver(h.reg.current.projects[0] as never, 'nightly', 'Two flaky tests.')));
 
 test('access is per surface: an allow-list on the Slack home grants nothing on the Teams tenant', () => {
   const h = harness();

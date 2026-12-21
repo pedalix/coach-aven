@@ -1,7 +1,8 @@
 // Hooks: an outside system starts a project's agent run with a signed request (OpenSpec `hooks`). The pure half:
 // what a request must carry and in which order it is checked (design D2, D3), whether a valid one is taken (D4, D9),
 // what the model reads (D7), and what of its answer is posted (D8); plus the check of a project's `hooks` entries
-// (D10). The listener, the worker and the journal's file are elsewhere (hookserve.ts, hookjournal.ts).
+// (D10) and the name of a hook's secret. The listener, the worker and the journal's file are elsewhere (hookserve.ts,
+// hookjournal.ts).
 //
 // The signature is a timestamped HMAC over the delivery id AND the body, not GitHub's body-only form: a body-only MAC
 // carries no time, so a captured request stays valid forever and can be replayed under a new delivery id. With the
@@ -205,6 +206,34 @@ export function hookEntryError(entry: unknown): string | undefined {
   if (!nonEmpty(e.prompt)) return `${label} needs a non-empty "prompt"`;
   for (const k of ['title', 'channel'] as const) if (e[k] !== undefined && !nonEmpty(e[k])) return `${label}: "${k}" must be a non-empty string`;
   return undefined;
+}
+
+/**
+ * The `.env` variable that holds a hook's secret (D10): `HOOK_<SLUG>_<NAME>_SECRET`, slug and name upper-cased with
+ * every other character as `_` — the rule of the `GATEWAY_OAUTH_<SLUG>_*` family. Never a configuration field: a
+ * configuration written from the chat can add a hook, but not make one that works.
+ */
+export function hookSecretEnv(slug: string, name: string): string {
+  const id = `${slug}_${name}`.toUpperCase().replace(/[^A-Z0-9]/g, '_');
+  return `HOOK_${id}_SECRET`;
+}
+
+/** A hook's secret as `env` holds it, trimmed; undefined when it is missing or shorter than HOOK_SECRET_MIN (the hook answers 404). */
+export function hookSecret(env: Record<string, string | undefined>, slug: string, name: string): string | undefined {
+  const v = env[hookSecretEnv(slug, name)]?.trim();
+  return v && v.length >= HOOK_SECRET_MIN ? v : undefined;
+}
+
+/** Hooks of an installation whose secrets would share one variable (`shop`/`deploy-summary` and `shop-deploy`/`summary`): one message each. */
+export function hookSecretCollisions(projects: readonly { slug: string; hooks?: readonly { name: string }[] }[]): string[] {
+  const owners = new Map<string, string[]>();
+  for (const p of projects) {
+    for (const h of p.hooks ?? []) {
+      const env = hookSecretEnv(p.slug, h.name);
+      owners.set(env, [...(owners.get(env) ?? []), `${p.slug}/${h.name}`]);
+    }
+  }
+  return [...owners].filter(([, o]) => o.length > 1).map(([env, o]) => `hooks ${o.map((x) => `"${x}"`).join(' and ')} would read one secret, ${env}: rename one`);
 }
 
 /** What is wrong with a project's `hooks` list: each entry's problem, and a name used twice. */

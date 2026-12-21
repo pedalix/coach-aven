@@ -1,0 +1,25 @@
+{
+  "slack": [
+    {
+      "method": "chat.postMessage",
+      "token": "xoxb-home",
+      "payload": {
+        "channel": "C_SHOPCI",
+        "text": "*Deploy summary*\n\nThe deploy failed in deploy-web."
+      }
+    }
+  ],
+  "teams": [
+    {
+      "op": "send",
+      "conv": "19:ALPHA@thread.tacv2",
+      "activity": {
+        "type": "message",
+        "text": "**Deploy summary**\n\nThe deploy failed in deploy-web.",
+        "textFormat": "extendedmarkdown"
+      }
+    }
+  ],
+  "engine": [],
+  "result": 2
+}

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { autoStopMinutesEnv, configWritesEnv, githubAuthNone, loadConfig, outboundFilesEnv, repoSkillsEnv, resolveCredit, retiredEnvWarnings, rulesEnv, sandboxDriverEnv, type Config } from './config.js';
+import { autoStopMinutesEnv, configWritesEnv, githubAuthNone, hooksListenEnv, loadConfig, outboundFilesEnv, repoSkillsEnv, resolveCredit, retiredEnvWarnings, rulesEnv, sandboxDriverEnv, type Config } from './config.js';
 
 test('retired switches: DISPATCH set to 1 or true warns once at boot, and nothing else reads it (retire-agent-dispatch D4)', () => {
   for (const v of ['1', 'true']) assert.deepEqual(retiredEnvWarnings({ DISPATCH: v }), ['config: DISPATCH is retired — agent messaging replaces it']);
@@ -280,4 +280,12 @@ test('GITHUB_AUTH: unset keeps the token or the App; `none` alone means no GitHu
   assert.throws(() => githubAuthNone({ GITHUB_AUTH: 'anonymous' }), /GITHUB_AUTH takes only "none"/);
   assert.throws(() => githubAuthNone({ GITHUB_AUTH: 'none', GITHUB_TOKEN: 'ghp_x' }), /keep one/);
   assert.throws(() => githubAuthNone({ GITHUB_AUTH: 'none', GITHUB_APP_ID: '1' }), /keep one/);
+});
+
+test('HOOKS_LISTEN — unset or blank opens nothing; host:port or a bare port is kept; anything else stops the boot (hooks D1)', () => {
+  for (const v of [undefined, '', '  ']) assert.equal(hooksListenEnv(v), undefined, String(v));
+  assert.equal(hooksListenEnv(' 4700 '), '4700');
+  assert.equal(hooksListenEnv('127.0.0.1:4700'), '127.0.0.1:4700');
+  assert.equal(hooksListenEnv('0.0.0.0:4700'), '0.0.0.0:4700', 'a public bind is the operator\'s choice, warned at start');
+  for (const v of ['http://bot.example:4700', 'bot.example', '127.0.0.1:99999']) assert.throws(() => hooksListenEnv(v), /HOOKS_LISTEN must be host:port or a port/, v);
 });

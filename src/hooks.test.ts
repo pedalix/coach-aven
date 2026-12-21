@@ -9,6 +9,9 @@ import {
   HOOK_BODY_MAX,
   hookEntryError,
   hookFrame,
+  hookSecret,
+  hookSecretCollisions,
+  hookSecretEnv,
   hooksErrors,
   hookSignature,
   isDeliveryId,
@@ -228,4 +231,26 @@ test('hooksErrors — a list, each entry checked, a name listed twice refused', 
   assert.deepEqual(hooksErrors([{ name: 'a', prompt: 'p' }, { name: 'b', prompt: 'p' }]), []);
   assert.deepEqual(hooksErrors({ name: 'a', prompt: 'p' }), ['"hooks" must be a list, got {"name":"a","prompt":"p"}']);
   assert.deepEqual(hooksErrors([{ name: 'a', prompt: 'p' }, { name: 'a', prompt: 'q' }, { name: 'b' }]), ['hook "b" needs a non-empty "prompt"', 'hook "a" is listed twice']);
+});
+
+test('hookSecretEnv — HOOK_<SLUG>_<NAME>_SECRET, upper-cased, every other character as _', () => {
+  assert.equal(hookSecretEnv('shop', 'deploy-summary'), 'HOOK_SHOP_DEPLOY_SUMMARY_SECRET');
+  assert.equal(hookSecretEnv('shop.api', 'x1'), 'HOOK_SHOP_API_X1_SECRET');
+});
+
+test('hookSecret — read from the environment, trimmed; under 32 characters counts as none', () => {
+  const env = { HOOK_SHOP_DEPLOY_SUMMARY_SECRET: ` ${'s'.repeat(32)} `, HOOK_SHOP_RELEASE_NOTES_SECRET: 's'.repeat(31) };
+  assert.equal(hookSecret(env, 'shop', 'deploy-summary'), 's'.repeat(32));
+  assert.equal(hookSecret(env, 'shop', 'release-notes'), undefined, 'a 31-character secret');
+  assert.equal(hookSecret(env, 'shop', 'nightly'), undefined, 'no variable at all');
+});
+
+test('hookSecretCollisions — two hooks of the installation that would read one variable', () => {
+  const projects = [
+    { slug: 'shop', hooks: [{ name: 'deploy-summary' }, { name: 'release-notes' }] },
+    { slug: 'shop-deploy', hooks: [{ name: 'summary' }] },
+    { slug: 'docs' },
+  ];
+  assert.deepEqual(hookSecretCollisions(projects), ['hooks "shop/deploy-summary" and "shop-deploy/summary" would read one secret, HOOK_SHOP_DEPLOY_SUMMARY_SECRET: rename one']);
+  assert.deepEqual(hookSecretCollisions(projects.slice(0, 1)), []);
 });
