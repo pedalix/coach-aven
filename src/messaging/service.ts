@@ -388,7 +388,11 @@ export function createMessaging(d: MessagingDeps) {
     d.store.deleteDelivery(rec.uuid);
     ev('ask.deliver.no_conversation', { task: rec.task.id, key: rec.key, slug: rec.slug, driver: why });
     if (rec.task.dir === 'out') {
-      if (d.store.getOutTask(rec.task.id)) d.store.patchOutTask(rec.task.id, { state: 'failed', reason: 'nowhere to deliver', updatedAt: iso() });
+      const t = d.store.getOutTask(rec.task.id);
+      if (t) {
+        d.store.patchOutTask(rec.task.id, { state: 'failed', reason: 'nowhere to deliver', updatedAt: iso() });
+        act({ kind: 'task', from: t.slug, to: local(t.target), state: 'failed' });
+      }
     } else if (rec.task.origin) {
       const t = d.store.getInTask(rec.task.origin, rec.task.id);
       if (t && isOpen(t)) {
@@ -470,6 +474,8 @@ export function createMessaging(d: MessagingDeps) {
   }
   /** Tell the asking conversation that its task ended other than completed, as a delivered message. */
   function tellAsker(t: OutTask, state: TaskState, reason: string): void {
+    // Every end the asker is told of (the hub's reports, a removed peer, local expiry) is the node's activity too.
+    if (isTerminal(state)) act({ kind: 'task', from: t.slug, to: local(t.target), state: state as 'completed' | 'failed' | 'canceled' | 'rejected' });
     deliver({ key: t.key, slug: t.slug, reply: t.reply, label: `↩ task ${t.id} to ${t.target}: ${state}`, task: { dir: 'out', id: t.id }, text: wrapAnswer({ from: t.target, taskId: t.id, state, reason, question: t.question, open: openOf(t.key, t.id) }) });
   }
 
@@ -1033,6 +1039,7 @@ export function createMessaging(d: MessagingDeps) {
       updatedAt: iso(),
       last: { at: iso(), role: 'agent', state: status.state, text: text ?? '' },
     });
+    if (ended) act({ kind: 'task', from: t.slug, to: local(t.target), state: status.state as 'completed' | 'failed' | 'canceled' | 'rejected' });
     // Content marks the asking conversation (D14): an answer or a question asked back, not a bare end.
     const content = status.state === 'completed' || status.state === 'input-required';
     if (content) d.store.setMarks(t.key, markArrival(d.store.getMarks(t.key), { own: domainOfKey(t.key), from: payload.domain, carried: payload.marks }));

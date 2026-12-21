@@ -631,7 +631,10 @@ export function createWebServer(deps: WebServerDeps): WebServer {
         [...new Set(slugs)].flatMap((project) => activityMarks(kind === 'working' ? { kind: 'turn', project, state: 'started' } : { kind: 'held', project }, r.map));
       send('snapshot', [...marksOf(map.busy(), 'working'), ...marksOf(map.held(), 'held')]);
       offs.push(map.activity.subscribe((a) => {
-        const m = activityMarks(a, r.map);
+        // A project stays working while another turn of it runs, and held while another message of it waits: the end
+        // of one is no `idle`, the release of one no `released`.
+        const still = (a.kind === 'turn' && a.state === 'ended' && map.busy().includes(a.project)) || (a.kind === 'held' && a.released && map.held().includes(a.project));
+        const m = activityMarks(a, r.map).filter((x) => !still || (x.mark !== 'idle' && x.mark !== 'released'));
         if (m.length) send('marks', m);
       }));
       const ping = setInterval(() => res.write(': ping\n\n'), 25_000);

@@ -324,6 +324,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
   // `queues` chain, so projectBusy() must consult this too — otherwise a tidy wouldn't see a
   // live Q&A turn (or another tidy) writing the same project's memory.
   const asking = new Set<string>();
+  const askRunning = new Set<string>(); // of `asking`, the keys whose turn holds its slot (busyProjects)
   // The idle stop's holds (OpenSpec sandbox-idle-stop, design D4): every turn this engine accepted
   // and has not settled, every one-off ask, every restart recovery — with its project, so the first
   // turn of a new thread counts while it still waits for a slot (it has no chat record yet), and a
@@ -831,7 +832,16 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       ...(o.outbox ? { outbox: true } : {}),
       // A call of one of the project's own MCP entries: the bot's own servers are not counted here, their calls
       // reach the node's check and are published as its asks (authority.ts), once.
-      ...(deps.activity ? { onTool: (server: string) => void (project.mcp?.some((m) => m.name === server) && deps.activity!.publish({ kind: 'tool', project: project.slug, server })) } : {}),
+      // The CLI writes a server's name with every character outside [A-Za-z0-9_-] as `_`: the entry is found by that
+      // form, and published by its own name, as the map knows it.
+      ...(deps.activity
+        ? {
+            onTool: (server: string) => {
+              const entry = project.mcp?.find((m) => m.name === server || m.name.replace(/[^A-Za-z0-9_-]/g, '_') === server);
+              if (entry) deps.activity!.publish({ kind: 'tool', project: project.slug, server: entry.name });
+            },
+          }
+        : {}),
       sources: project.sources !== undefined,
       ...(project.messaging?.send ? { messagingSend: true } : {}),
       // A card that offers skills needs them scanned (agent-skills); no other project scans.
@@ -893,9 +903,11 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     const refused = hostRefusal(key, project, undefined);
     if (refused) throw new Error(refused);
     asking.add(key); // mark in flight so projectBusy() sees it (the nightly tidy + /aven Q&A)
-    deps.activity?.publish({ kind: 'turn', project: project.slug, state: 'started' });
     const held = hold(key, project.slug); // the sandbox stays up while it runs (sandboxUse)
     await acquireSlot(); // asks and tidies count against the same global cap
+    // It runs from here, not while it waited for a slot (topology-map: a queued turn is not drawn as working).
+    askRunning.add(key);
+    deps.activity?.publish({ kind: 'turn', project: project.slug, state: 'started' });
     held.restart();
     const start = Date.now();
     let chat: ChatSession | undefined;
@@ -912,6 +924,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     } finally {
       releaseSlot();
       asking.delete(key);
+      askRunning.delete(key);
       deps.activity?.publish({ kind: 'turn', project: project.slug, state: 'ended', ...(status === 'error' ? { failed: true as const } : {}) });
       held.release();
       usageLog.record({
@@ -1873,7 +1886,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     hasKey: (key) => queues.has(key),
     hasLive: (key) => live.has(key),
     activeKeys: () => [...queues.keys()],
-    busyProjects: () => [...new Set([...current.keys(), ...asking].map(slugForKey).filter((s): s is string => s !== undefined))],
+    busyProjects: () => [...new Set([...current.keys(), ...askRunning].map(slugForKey).filter((s): s is string => s !== undefined))],
     runningCount: () => running.size,
     claudeQuota: () => rateLimits.latest(),
     quotaTracked: () => quotaTracked,

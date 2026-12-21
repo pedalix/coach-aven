@@ -16,7 +16,7 @@ import type { openChat } from './tasks.js';
 import { createTurnEngine } from './turn.js';
 import { createActivity, type Activity } from './activity.js';
 
-const SHOP = { slug: 'shop', repos: ['Acme/shop'], mcp: [{ name: 'tracker', url: 'https://tracker.example/mcp' }] } as ProjectConfig;
+const SHOP = { slug: 'shop', repos: ['Acme/shop'], mcp: [{ name: 'tracker', url: 'https://tracker.example/mcp' }, { name: 'grafana.prod', url: 'https://grafana.example/mcp' }] } as ProjectConfig;
 const reg = { current: { projects: [SHOP] } } as unknown as RegistryRef;
 
 test('a one-off ask: started, then ended; busy while it runs; a call of its own MCP entry, by name; the bot\'s servers not', async () => {
@@ -34,6 +34,7 @@ test('a one-off ask: started, then ended; busy while it runs; a call of its own 
         busyInside = engine.busyProjects();
         opts.onTool?.('tracker');
         opts.onTool?.('host');
+        opts.onTool?.('grafana_prod'); // the CLI's form of `grafana.prod`
         return 'answered';
       },
       close: async () => {},
@@ -53,6 +54,7 @@ test('a one-off ask: started, then ended; busy while it runs; a call of its own 
   assert.deepEqual(seen, [
     { kind: 'turn', project: 'shop', state: 'started' },
     { kind: 'tool', project: 'shop', server: 'tracker' },
+    { kind: 'tool', project: 'shop', server: 'grafana.prod' },
     { kind: 'turn', project: 'shop', state: 'ended' },
   ]);
 });
