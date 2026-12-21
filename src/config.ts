@@ -272,6 +272,10 @@ export interface Config {
   // which historically resolved to Sonnet — set CLAUDE_MODEL explicitly (e.g.
   // claude-opus-5-5) so the fleet's model is a deliberate choice, not a CLI default.
   claudeModel?: string;
+  // A Codex project's model and reasoning effort (OpenSpec codex-agent): CODEX_MODEL / CODEX_EFFORT, else codex.ts's
+  // defaults (gpt-6.3-astra, medium). Read only by Codex projects' sessions.
+  codexModel?: string;
+  codexEffort?: string;
   // REPO_SKILLS=1: a multi-repo project's sessions load each repo's own Claude Code skills (`--add-dir
   // <checkout>` per repo, OpenSpec agent-skills), as a local Claude Code started in that repo would. Off by
   // default (bucket 3): unset or anything else keeps every spawn line as it was. Single-repo projects are
@@ -592,6 +596,8 @@ export function loadConfig(): Config {
     },
     credit: resolveCredit(process.env, process.env.HOME),
     claudeModel: process.env.CLAUDE_MODEL || undefined,
+    codexModel: process.env.CODEX_MODEL?.trim() || undefined,
+    codexEffort: process.env.CODEX_EFFORT?.trim() || undefined,
     repoSkills: repoSkillsEnv(process.env.REPO_SKILLS),
     outboundFiles: outboundFilesEnv(process.env.OUTBOUND_FILES),
     operatorControls: operatorControlsEnv(process.env.OPERATOR_CONTROLS),

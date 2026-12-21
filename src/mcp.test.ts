@@ -103,4 +103,7 @@ test('GATEWAY_HELPER_SCRIPT prints the bearer from the per-server token file and
   }).toString();
   assert.deepEqual(JSON.parse(out), { Authorization: 'Bearer eyJ.tok.sig', 'x-aven-session': 'C1:2.3' });
   assert.equal(gatewayTokenPath('gw'), `${GATEWAY_DIR}/gw-token-gw`);
+  // Codex runs the helper with an empty environment: the server and the session come as arguments (codex.ts).
+  const codexOut = execFileSync('sh', ['-c', script, 'sh', 'gw', 'C1:2.3'], { env: { PATH: process.env.PATH ?? '' } }).toString();
+  assert.deepEqual(JSON.parse(codexOut), { Authorization: 'Bearer eyJ.tok.sig', 'x-aven-session': 'C1:2.3' });
 });

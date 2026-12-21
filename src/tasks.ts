@@ -15,6 +15,7 @@ import {
   seedMcpConfig,
   seedGatewayAuth,
   provisionTooling,
+  provisionCodex,
   ensureDockerd,
   cloneRepo,
   reapWorktrees,
@@ -39,6 +40,11 @@ import { memoryRepoDir, mirrorMemory, restoreMemoryIfEmpty, type MirrorExec, typ
 import { hostMemoryDir, hostMemorySettingsScript, memoryDir } from './memory.js';
 import { log } from './log.js';
 import { ClaudeSession, type InjectOutcome, type OnQuestion, type SessionIdleState, type TurnUsage } from './claudeSession.js';
+import type { AgentKind, AgentSession } from './agent.js';
+import { CODEX_SESSION_PREFIX, CodexSession } from './codexSession.js';
+import { CODEX_DEFAULT_EFFORT, CODEX_DEFAULT_MODEL, resolveCodexCredit } from './codex.js';
+import { attributionSettings } from './gitidentity.js';
+import { readFileSync } from 'node:fs';
 
 // Project facts (facts/<slug>.json) — derived, machine-written state; today just the
 // `depends_on_repos` fact the deps scanner writes at prepare time and the token mint reads.
@@ -253,6 +259,7 @@ async function prepareChat(
   sandboxOpts?: SandboxOptions,
   scanSkills = false,
   composerAuth?: ComposerAuthConfig,
+  agent: AgentKind = 'claude',
 ) {
   if (repos.length === 0) throw new Error(`project ${slug} has no repos`);
   const driver = createDriver(cfg, driverKind);
@@ -261,6 +268,7 @@ async function prepareChat(
   const proj = store.upsertProject(slug, repos[0], cfg.sandbox.namePrefix);
   const sandbox = await driver.ensureSandbox(proj.sandboxName, slug, sandboxOpts);
   await provisionTooling(sandbox, { cliVersion, upgradeCli, where: proj.sandboxName });
+  if (agent === 'codex') await provisionCodex(sandbox, { upgrade: upgradeCli, where: proj.sandboxName });
   // dockerd liveness guard: a dead daemon breaks Sail (php/composer/artisan shims) for
   // every turn until revived — catch it here rather than mid-conversation. A plain project
   // (no `"dind": true`) has no dockerd to guard — the probe would only ever "fail".
@@ -359,7 +367,7 @@ async function sessionTranscriptValid(
  * while the process still ran (sandboxUse in the stop's re-check, idlestop.ts stopCutWork). Exported
  * for its test (turn.idle.test.ts drives it over a real ClaudeSession).
  */
-export function endStoppedSession(session: ClaudeSession | undefined, notify: ((text: string) => void) | undefined, notice?: string): void {
+export function endStoppedSession(session: AgentSession | undefined, notify: ((text: string) => void) | undefined, notice?: string): void {
   if (session && !session.isDead()) session.markExited();
   if (notice) notify?.(notice);
 }
@@ -413,6 +421,8 @@ export async function openChat(
     driver?: SandboxDriverKind;
     // ProjectConfig.hostDir: a host project's working directory (hostproject.ts hostCwd).
     hostDir?: string;
+    // ProjectConfig.agent (OpenSpec codex-agent): `codex` → a CodexSession; absent → Claude Code, as always.
+    agent?: AgentKind;
     // A still-running session command from before a bot restart — reattach to it instead
     // of spawning a fresh process (tried once; falls back to --resume if it's gone).
     attach?: { sessionKey: string; cmdId: string };
@@ -476,21 +486,25 @@ export async function openChat(
   const prep = await withSandboxLock(opts.slug, () =>
     host
       ? prepareHost(cfg, store, opts.slug, opts.hostDir)
-      : prepareChat(cfg, store, opts.slug, opts.repos, opts.driver, opts.cliVersion, opts.upgradeCli, opts.sandbox, opts.scanSkills === true, opts.composerAuth),
+      : prepareChat(cfg, store, opts.slug, opts.repos, opts.driver, opts.cliVersion, opts.upgradeCli, opts.sandbox, opts.scanSkills === true, opts.composerAuth, opts.agent),
   );
   const { driver, proj, cwd } = prep;
   // What every session below shares for agent skills: --add-dir per repo, the init recorder (sessionWiring).
   const wiring = sessionWiring(cfg, opts, facts);
   let sandbox = prep.sandbox;
   let sessionId: string | undefined = opts.resumeSessionId;
-  let session: ClaudeSession | undefined;
+  let session: AgentSession | undefined;
+  // A Codex project's sessions (OpenSpec codex-agent): `codex app-server`, opened by openCodex below.
+  const codex = opts.agent === 'codex' && !host;
   let droppedResume = false;
   let lastUsage: TurnUsage | undefined;
   let attach = opts.attach; // consumed once: cleared after the first (re)open attempt
   // See ChatSession.setIdleNotify — re-applied to `session` every time one is (re)created,
   // so it survives LRU eviction, the error-retry reopen below, and restart reattach.
   let idleNotify: ((text: string) => void) | undefined;
-  const systemPrompt = host
+  // The prompt is built when a session opens: a Codex prompt names the project's account in its attribution lines, known
+  // only after seedRepoAuth has looked it up (github.ts ensureGitIdentity) — as Claude's --settings take it at spawn.
+  const buildPrompt = (codexPrompt: boolean): string => host
     ? buildHostSystemPrompt({
         slug: opts.slug,
         cwd,
@@ -518,7 +532,9 @@ export async function openChat(
     // Resolved again here (loadProjects already validated it) so the prompt sees the same
     // dind answer as the dockerd guard in prepareChat.
     sandbox: resolveSandboxOptions(opts.sandbox),
+    ...(codexPrompt ? { codex: attributionSettings(gitIdentityOf(cfg)) } : {}),
   });
+  const systemPrompt = codex ? '' : buildPrompt(false);
   const emitOpen = () => {
     const a = session?.attachInfo();
     if (a) opts.onOpen?.({ ...a, ledger: session!.hasLedger() });
@@ -540,14 +556,47 @@ export async function openChat(
     await seedComposer(sandbox, cfg, opts.repos, opts.repos.map((r) => repoCheckout(cfg, opts.slug, r)), opts.composerAuth, gh);
   }
 
-  async function ensureSession(): Promise<ClaudeSession> {
+  // A Codex session (OpenSpec codex-agent D8): the process a restarted bot left running is ended — its turn is not
+  // adopted — and the conversation's thread resumes in a new one. Called under the sandbox lock, seeded.
+  async function openCodex(): Promise<AgentSession> {
+    if (attach) {
+      const old = attach;
+      attach = undefined;
+      await sandbox.deleteSession(old.sessionKey).catch(() => {});
+    }
+    const s = new CodexSession(sandbox, {
+      cwd,
+      ...(sessionId ? { resumeSessionId: sessionId } : {}),
+      systemPrompt: buildPrompt(true),
+      mcp,
+      avenSession: opts.avenSession,
+      model: cfg.codexModel ?? CODEX_DEFAULT_MODEL,
+      effort: cfg.codexEffort ?? CODEX_DEFAULT_EFFORT,
+      scrubSecrets: opts.scrubSecrets,
+      hostServers: opts.hostServers,
+      identity: gitIdentityOf(cfg),
+      // Read at every open and every token refresh: a login renewed on the bot's machine is used at once (D7).
+      credit: () => resolveCodexCredit(process.env, process.env.HOME, (p) => readFileSync(p, 'utf8')),
+    });
+    s.onIdleResult = idleNotify;
+    s.onIdleUsage = opts.onIdleUsage;
+    s.onTool = opts.onTool;
+    await s.open();
+    if (s.resumeDropped()) droppedResume = true;
+    session = s;
+    emitOpen();
+    return s;
+  }
+
+  async function ensureSession(): Promise<AgentSession> {
     if (session && !session.isDead()) {
       await withSandboxLock(opts.slug, async () => {
         sandbox = await driver.ensureSandbox(proj.sandboxName, opts.slug, opts.sandbox);
         if (host) return;
-        await seedClaudeAuth(sandbox, cfg.credit);
+        // A Codex session gets its MCP servers with its thread (codex.ts codexMcpServers): no file, no Claude token.
+        if (!codex) await seedClaudeAuth(sandbox, cfg.credit);
         await seedRepoAuth();
-        await seedMcpConfig(sandbox, mcp);
+        if (!codex) await seedMcpConfig(sandbox, mcp);
         await seedGatewayAuth(sandbox, opts.slug, mcp);
       });
       // The process may have ended while this warm-up waited — the idle stop ends a project's
@@ -560,14 +609,20 @@ export async function openChat(
       sandbox = await driver.ensureSandbox(proj.sandboxName, opts.slug, opts.sandbox);
       let mcpConfigPath: string | undefined;
       if (!host) {
-        await seedClaudeAuth(sandbox, cfg.credit);
+        if (!codex) await seedClaudeAuth(sandbox, cfg.credit);
         await seedRepoAuth();
-        mcpConfigPath = await seedMcpConfig(sandbox, mcp);
+        if (!codex) mcpConfigPath = await seedMcpConfig(sandbox, mcp);
         await seedGatewayAuth(sandbox, opts.slug, mcp);
       }
+      if (codex) return openCodex();
       // Bot restarted while a command was still running? Reattach to it once, rather than
       // spawning a duplicate that would fight over the same working tree. If the command
       // already finished/vanished, attach throws → fall through to a fresh --resume open.
+      // A Codex process (the project ran Codex before its `agent` field changed) is ended, never adopted.
+      if (attach?.sessionKey.startsWith(CODEX_SESSION_PREFIX)) {
+        await sandbox.deleteSession(attach.sessionKey).catch(() => {});
+        attach = undefined;
+      }
       if (attach) {
         const target = attach;
         attach = undefined;
@@ -691,7 +746,8 @@ export async function openChat(
     // The sandbox is awake: the turn that filled the outbox has just ended on it.
     collectOutbox: (turnId: string) => collectOutbox((c) => sandbox.exec(c), turnId, { scrub: opts.scrubSecrets !== false, root: handleFilesRoot(sandbox) }),
     filesRoot: () => handleFilesRoot(sandbox),
-    mirrorMemory: async (message: string) => {
+    // A Codex session keeps no memory records yet (OpenSpec codex-agent, part two): nothing to mirror.
+    ...(codex ? {} : { mirrorMemory: async (message: string) => {
       const exec = (c: string) => sandbox.exec(c, { timeout: MIRROR_EXEC_TIMEOUT_S });
       return mirrorMemory(
         exec,
@@ -704,7 +760,7 @@ export async function openChat(
         // Each repository's CLAUDE.md on its default branch, for the tidy's "changed instructions" finding (company-brain D9).
         Object.fromEntries(opts.repos.map((r) => [`${repoName(r)}/CLAUDE.md`, repoCheckout(cfg, opts.slug, r)])),
       );
-    },
+    } }),
     memoryReads: () => session?.memoryReads() ?? [],
     ask: async (
       prompt: string,
@@ -719,7 +775,10 @@ export async function openChat(
       // Retry ONLY if the process died before the turn produced any output (started ===
       // false) — re-sending a turn that already ran tools could double-apply (duplicate
       // commits/PRs). A turn that began mutating is surfaced as an error instead.
-      if (r.status === 'error' && !r.started && !signal?.aborted) {
+      // A Codex turn the model refused (a usage limit, a stale login) ends `failed` with nothing done and a live process:
+      // only a process that ended is reopened and the message sent again, and the old one is deleted first.
+      if (r.status === 'error' && !r.started && !signal?.aborted && (!codex || s.isDead())) {
+        if (codex) await s.close();
         session = undefined;
         s = await ensureSession();
         r = await s.send(prompt, onStep, signal, onQuestion, onLongRunning, uuid);

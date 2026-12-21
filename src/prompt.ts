@@ -46,6 +46,10 @@ export interface SystemPromptInputs {
   // The project's container options as resolved at boot (sandboxopts.ts) — `dind` gates the
   // toolchain paragraph, exactly as it gates the dockerd guard in prepareChat.
   sandbox: ResolvedSandboxOptions;
+  // A Codex project's session (OpenSpec codex-agent D10): its question tool, no brain or background paragraphs (part
+  // one has neither), each repo's AGENTS.md, and the attribution lines Claude gets from its `--settings`. Absent →
+  // Claude's text, byte for byte.
+  codex?: { attribution: { commit: string; pr: string } };
 }
 
 // The git rules every project gets, whatever its flow: the identity and the auth belong to
@@ -140,9 +144,9 @@ const TOOLCHAIN =
 
 // The ask-instead-of-guessing rule and the inbox, under the root a turn's files live in (a container's /root, a host
 // project's own directory — OpenSpec host-driver).
-const askAndInbox = (root: string): string =>
+const askAndInbox = (root: string, askTool = 'AskUserQuestion'): string =>
   `When a decision is yours to make but you're genuinely unsure between approaches, or an ` +
-  `action is risky/irreversible, use the AskUserQuestion tool to present the options instead ` +
+  `action is risky/irreversible, use the ${askTool} tool to present the options instead ` +
   `of guessing — the user answers with a button click. ` +
   `Files the user attaches are saved under ${root}/inbox/<turn>/ and named in the message; ` +
   `Read them directly (you can view images and PDFs). Images are pre-scaled to fit — if a ` +
@@ -204,20 +208,32 @@ export function buildSystemPrompt(inp: SystemPromptInputs): string {
     lines.push(`This project has ${repos.length} repositories cloned side by side under ${cwd} (your cwd):`);
     for (const r of repos) lines.push(`  - ${repoName(r)}/   (${r})`);
     lines.push(
-      `Each is its own git checkout — cd into a repo and read ITS own CLAUDE.md before working there ` +
-        `(sub-repo CLAUDE.md files are not auto-loaded from the project root).`,
+      inp.codex
+        ? `Each is its own git checkout — cd into a repo and read ITS own AGENTS.md (or CLAUDE.md) before working ` +
+            `there (they are not loaded from the project root).`
+        : `Each is its own git checkout — cd into a repo and read ITS own CLAUDE.md before working there ` +
+            `(sub-repo CLAUDE.md files are not auto-loaded from the project root).`,
     );
   }
   lines.push(
-    (pr ? PR_FLOW : DIRECT_FLOW) + `Replies render in Slack — be concise and use code blocks for code. ` + askAndInbox('/root'),
+    (pr ? PR_FLOW : DIRECT_FLOW) + `Replies render in Slack — be concise and use code blocks for code. ` + askAndInbox('/root', inp.codex ? 'ask_user' : undefined),
   );
   if (inp.outbox) lines.push(outboxParagraph('/root'));
-  // Company brain (OpenSpec company-brain): the memory record contract and the "say when a record is unchecked"
-  // rule, for every project. The contract does not say where in the frontmatter the keys sit: the CLI rewrites a
-  // record's frontmatter and moves them under `metadata` (design D1), and the host reads both places.
-  lines.push(BRAIN_CONTRACT, BRAIN_UNCHECKED);
-  lines.push(DIAGNOSE);
-  lines.push(LONG_COMMANDS);
+  if (inp.codex) {
+    // Claude Code adds these from the attribution `--settings` (gitidentity.ts); Codex has no such setting.
+    lines.push(
+      `End every git commit message with a blank line and \`${inp.codex.attribution.commit}\`, and every pull ` +
+        `request description with \`${inp.codex.attribution.pr}\`.`,
+    );
+    lines.push(DIAGNOSE);
+  } else {
+    // Company brain (OpenSpec company-brain): the memory record contract and the "say when a record is unchecked"
+    // rule, for every project. The contract does not say where in the frontmatter the keys sit: the CLI rewrites a
+    // record's frontmatter and moves them under `metadata` (design D1), and the host reads both places.
+    lines.push(BRAIN_CONTRACT, BRAIN_UNCHECKED);
+    lines.push(DIAGNOSE);
+    lines.push(LONG_COMMANDS);
+  }
   if (inp.sandbox.dind) {
     lines.push('', TOOLCHAIN);
   }
