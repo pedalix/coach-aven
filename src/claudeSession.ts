@@ -745,20 +745,7 @@ export class ClaudeSession {
       });
       this.pending = p;
 
-      const onAbort = () => {
-        if (p.settled) return;
-        p.canceled = true;
-        void this.interrupt(); // clean cancel — wait for the resulting `result` to settle
-        // Fallback: if the interrupt produces no result, force-settle and retire the session.
-        p.cancelTimer = setTimeout(() => {
-          this.dead = true;
-          this.settle({ status: 'canceled', resultText: '', isError: true });
-        }, CANCEL_GRACE_MS);
-      };
-      if (signal) {
-        if (signal.aborted) onAbort();
-        else signal.addEventListener('abort', onAbort, { once: true });
-      }
+      this.onCancel(p, signal);
 
       // The last hop before the API: whatever a person typed in Slack (plus the attachment
       // preamble) becomes model input here, so this is where pasted secrets get redacted.
@@ -968,11 +955,8 @@ export class ClaudeSession {
         this.settle({ status: 'timeout', resultText: '', isError: true });
       });
       this.pending = p;
-      if (signal) {
-        const onAbort = () => this.settle({ status: 'canceled', resultText: '', isError: true });
-        if (signal.aborted) onAbort();
-        else signal.addEventListener('abort', onAbort, { once: true });
-      }
+      // ✖ Cancel stops the adopted turn as it stops a live one: the CLI is interrupted, not only no longer awaited.
+      this.onCancel(p, signal);
       // The turn is stuck on an AskUserQuestion whose buttons died with the old process —
       // dismiss it (allow with the original, answers-less input: the same degradation
       // handleCanUseTool applies when a question fails) so the turn proceeds to a result.
@@ -994,6 +978,23 @@ export class ClaudeSession {
       this.snapshotPendingMcp = [];
       for (const m of mcp) void this.handleMcpMessage(m);
     });
+  }
+
+  // The turn's cancel: a clean interrupt, settled by the `result` it produces (status `canceled`); if none comes
+  // within the grace, force-settle and retire the session — its state is unknown.
+  private onCancel(p: PendingTurn, signal: AbortSignal | undefined): void {
+    if (!signal) return;
+    const onAbort = () => {
+      if (p.settled) return;
+      p.canceled = true;
+      void this.interrupt();
+      p.cancelTimer = setTimeout(() => {
+        this.dead = true;
+        this.settle({ status: 'canceled', resultText: '', isError: true });
+      }, CANCEL_GRACE_MS);
+    };
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
   }
 
   // Write a control_request{interrupt} to stdin — aborts the current turn cleanly.

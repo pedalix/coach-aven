@@ -245,6 +245,93 @@ export interface TurnTrail {
 const ETA_HINT = 'usually 1–3 min';
 const ETA_HINT_MS = 3 * 60_000;
 
+// The working message of a running turn — doTurn's, and a turn a restart recovers. It ticks the phase, the elapsed time
+// and the last steps (throttled; serialized, so a late tick never lands after the final update) and at the soft
+// deadline freezes into the static background card (🧭 Show steps and ✖ Cancel stay live). From then the outcome goes
+// to a NEW message in the thread (deliver): an update notifies nobody, and the card promised a message.
+function workingMessage(
+  chat: ChatDriver,
+  status: MsgRef,
+  where: ConvTarget,
+  turnId: string,
+  steps: readonly string[],
+  phase: string,
+  start: number,
+  mark: <T extends ConvTarget | MsgRef>(x: T) => T = (x) => x,
+) {
+  let lastRendered = '';
+  let lastUpdateAt = 0;
+  let finished = false;
+  let background = false;
+  const render = (): string => {
+    const elapsed = Date.now() - start;
+    const head = `${phase}  ⏱ ${fmtElapsed(elapsed)}${elapsed < ETA_HINT_MS ? `  ·  ${ETA_HINT}` : ''}`;
+    const tail = steps.slice(-6).join('\n');
+    return tail ? `${head}\n${tail}` : head;
+  };
+  const flush = async (force = false): Promise<void> => {
+    if (finished || background) return; // background froze the message — no more ticking
+    const now = Date.now();
+    if (!force && now - lastUpdateAt < 1500) return; // throttle chat.update
+    const text = render();
+    if (text === lastRendered) return;
+    lastRendered = text;
+    lastUpdateAt = now;
+    try {
+      await chat.update(mark(status), { kind: 'status', line: text, turnId, notify: text });
+    } catch {
+      /* rate limit / transient — next tick retries */
+    }
+  };
+  // Every update goes through this chain, and settle() awaits it: the final update is always the one the chat applies last.
+  let pending: Promise<void> = Promise.resolve();
+  const schedule = (force = false): Promise<void> => {
+    pending = pending.then(() => flush(force));
+    return pending;
+  };
+  const heartbeat = setInterval(() => void schedule(), 4000);
+  return {
+    /** A new phase line, shown at once. */
+    phase(p: string): Promise<void> {
+      phase = p;
+      return schedule(true);
+    },
+    /** A step was added to `steps`: shown on the next tick. */
+    tick(): void {
+      void schedule();
+    },
+    /** Soft deadline reached: the turn runs on to the hard cap, the message stops pretending an answer is seconds away.
+     *  `background` is set before the chain is extended, so queued ticks no-op; the card can't race one in flight. */
+    goBackground(): void {
+      if (background || finished) return;
+      background = true;
+      clearInterval(heartbeat);
+      const card = { kind: 'background', turnId, elapsedMs: Date.now() - start } as const;
+      pending = pending.then(() =>
+        chat.update(status, card).then(
+          () => {},
+          () => {}, // transient failure — the card is cosmetic, the turn runs on
+        ),
+      );
+    },
+    /** The turn is over: no more ticks, and any tick in flight has landed. */
+    async settle(): Promise<void> {
+      clearInterval(heartbeat);
+      await pending;
+      finished = true;
+    },
+    /** The outcome: in place while the message is live, else as a new thread message and a pointer at it. */
+    async deliver(view: MessageView, label: string): Promise<void> {
+      if (!background) {
+        await chat.update(mark(status), view);
+        return;
+      }
+      await chat.post(mark(where), view);
+      await chat.update(status, { kind: 'backgroundDone', label, steps: steps.length, elapsedMs: Date.now() - start }).catch(() => {});
+    },
+  };
+}
+
 // Injection seam for the recorded-call tests (src/chat/slack/turn.record.test.ts): a fake
 // session factory instead of a real sandbox, and throwaway journal/usage/feedback/draft
 // locations instead of the checkout's. Production passes nothing — every default is today's.
@@ -1264,84 +1351,12 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
         log.error(`onStart ${turnId}: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
-    let phase = '🛠 Preparing sandbox…';
     // Registered when the turn was queued; the array is shared, so every push below shows
     // up in an already-open "🧭 Show steps" modal on its next open. (?? covers a doTurn
     // reached without liveTurn, e.g. future call sites.)
     const trail = trails.get(turnId) ?? startTrail(turnId);
     const steps = trail.steps;
-    let lastRendered = '';
-    let lastUpdateAt = 0;
-    let finished = false;
-    // Set when the turn outlives the soft deadline: the status message stops ticking and
-    // turns into the static background card, and the outcome is delivered as a NEW thread
-    // message instead of rewriting it. See goBackground() below.
-    let background = false;
-
-    const render = (): string => {
-      const elapsed = Date.now() - start;
-      const head = `${phase}  ⏱ ${fmtElapsed(elapsed)}${elapsed < ETA_HINT_MS ? `  ·  ${ETA_HINT}` : ''}`;
-      const tail = steps.slice(-6).join('\n');
-      return tail ? `${head}\n${tail}` : head;
-    };
-    const flush = async (force = false): Promise<void> => {
-      if (finished || background) return; // background froze the message — no more ticking
-      const now = Date.now();
-      if (!force && now - lastUpdateAt < 1500) return; // throttle chat.update
-      const text = render();
-      if (text === lastRendered) return;
-      lastRendered = text;
-      lastUpdateAt = now;
-      try {
-        await chat.update(mark(status), { kind: 'status', line: text, turnId, notify: text });
-      } catch {
-        /* rate limit / transient — next tick retries */
-      }
-    };
-    // flush() calls are otherwise fire-and-forget, so a status tick fired just before the turn
-    // finishes can still be in flight when the final "answered" chat.update goes out — two
-    // concurrent requests racing to the same message, with no guaranteed arrival order. Routing
-    // every call through this chain serializes the requests; awaiting it below before the final
-    // update guarantees any last tick is sent and resolved first, so the final update is always
-    // the one Slack applies last.
-    let pendingFlush: Promise<void> = Promise.resolve();
-    const scheduleFlush = (force = false): Promise<void> => {
-      pendingFlush = pendingFlush.then(() => flush(force));
-      return pendingFlush;
-    };
-    const heartbeat = setInterval(() => void scheduleFlush(), 4000);
-    // Soft deadline reached. The turn keeps running to the hard cap, but the UI stops
-    // pretending an answer is seconds away: kill the heartbeat, freeze the message into the
-    // static background card (🧭 Show steps stays live, ✖ Cancel still works). Queued
-    // flushes no-op from here (`background` is set before the chain is extended), and the
-    // card goes through pendingFlush so it can't race a tick already in flight.
-    const goBackground = (): void => {
-      if (background || finished) return;
-      background = true;
-      clearInterval(heartbeat);
-      const card = { kind: 'background', turnId, elapsedMs: Date.now() - start } as const;
-      pendingFlush = pendingFlush.then(() =>
-        chat
-          .update(status, card)
-          .then(
-            () => {},
-            () => {}, // transient Slack failure — the card is cosmetic, the turn runs on
-          ),
-      );
-    };
-    // Where the turn's outcome goes. While the message is still live it rewrites itself, as
-    // always. Once backgrounded, we promised a new message in the thread — so post one (it
-    // pings; chat.update does not) and collapse the card to a pointer at it.
-    const deliver = async (view: MessageView, label: string): Promise<void> => {
-      if (!background) {
-        await chat.update(mark(status), view);
-        return;
-      }
-      await chat.post(mark(where), view);
-      await chat
-        .update(status, { kind: 'backgroundDone', label, steps: steps.length, elapsedMs: Date.now() - start })
-        .catch(() => {});
-    };
+    const working = workingMessage(chat, status, where, turnId, steps, '🛠 Preparing sandbox…', start, mark);
     const turnQs = new Set<string>(); // questionIds this turn opened (for cleanup on settle)
     // Where this turn's risky calls wait for their approval (session-authority D7), until it settles: with the rules
     // on, a turn that asks the chat; in its thread, marked as every other post of the turn. Registered first thing in
@@ -1400,8 +1415,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       // paths so the agent Reads them. Best-effort: a failure here must not sink the whole turn.
       let prompt = question;
       if (attachments?.refs.length) {
-        phase = '📎 Fetching attachments…';
-        await scheduleFlush(true);
+        await working.phase('📎 Fetching attachments…');
         try {
           const { preamble, skipped } = await live.ingest(attachments.refs, attachments.bearer, turnId);
           if (preamble) prompt = `${preamble}\n\n${question}`;
@@ -1419,8 +1433,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       }
       // The one line the session prompt cannot carry: this turn's outbox directory (outbox.ts).
       if (outboxOn(chat)) prompt = `${outboxPreamble(turnId, live.filesRoot?.())}\n\n${prompt}`;
-      phase = '🔎 Working…';
-      await scheduleFlush(true);
+      await working.phase('🔎 Working…');
       // Wrap the agent turn in a Sentry span so turn latency shows up in performance (no-op
       // tracing when Sentry is off — startSpan still runs the callback).
       const answer = await Sentry.startSpan(
@@ -1430,14 +1443,14 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
             prompt,
             (step) => {
               steps.push(step);
-              void scheduleFlush();
+              working.tick();
             },
             ac.signal,
             opts?.onQuestion ?? makeOnQuestion(chat, channel, threadTs, ac.signal, (qid) => turnQs.add(qid), isHostProject(project) ? (user) => hostRefusal(key, project, user) === undefined : undefined),
             // Soft deadline reached: the turn continues to the hard cap — flip the working
             // message to the background card instead of erroring out. No extra thread
             // notice: the card says it, and the answer itself will arrive as a new message.
-            goBackground,
+            working.goBackground,
             uuid,
           ),
       );
@@ -1450,9 +1463,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
           })
           .catch(() => {});
       }
-      clearInterval(heartbeat);
-      await pendingFlush; // let any in-flight status tick land before the final "answered" update
-      finished = true;
+      await working.settle(); // let any in-flight status tick land before the final "answered" update
       const capped = answer.slice(0, MAX_SLACK_TEXT) || '(no output)';
       // Follow-up buttons only in build channels (thread sessions), not
       // in the private /aven + DM Q&A paths where they would just be noise.
@@ -1467,7 +1478,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
           rate: { turnId, slug: project.slug, key },
         },
       };
-      await deliver(view, '✅ Done — answer posted below');
+      await working.deliver(view, '✅ Done — answer posted below');
       if (outboxOn(chat)) await postOutbox(chat, mark(where), live, turnId);
       if (opts?.onAnswer) await opts.onAnswer(capped, session?.lastUsage()).catch(() => {});
       // Latch the flag the first turn whose answer carries a PR URL — the session panel
@@ -1491,9 +1502,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
           logAnswer: !isShadowKey(key) && !isPrivateKey(key) && !Object.keys(store.getMarks(key)).length,
         });
     } catch (err) {
-      clearInterval(heartbeat);
-      await pendingFlush; // let any in-flight status tick land before the final canceled/error update
-      finished = true;
+      await working.settle(); // let any in-flight status tick land before the final canceled/error update
       outcome = ac.signal.aborted ? 'canceled' : 'error';
       if (ac.signal.aborted) {
         // Cancel always lands in place: the user just clicked ✖ on this very message.
@@ -1503,7 +1512,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
         failure = err instanceof Error ? err.message : String(err);
         // A failure after the turn went background needs the same ping the answer gets —
         // an hour-old message rewriting itself to an error notifies nobody.
-        await deliver({ kind: 'text', text: errText(err) }, '⚠️ Failed — details below');
+        await working.deliver({ kind: 'text', text: errText(err) }, '⚠️ Failed — details below');
         if (userMsg) {
           await chat.mark(userMsg, 'working', 'remove');
           await chat.mark(userMsg, 'failed', 'add');
@@ -1631,59 +1640,66 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
         continue;
       }
       const status: MsgRef = { conv: inf.channel, id: inf.statusTs, ...(inf.msgThreadTs ? { thread: inf.msgThreadTs } : {}) };
+      const where: ConvTarget = { conv: inf.channel, thread: inf.msgThreadTs };
       // The recovered turn continues the one the marker names, speaker included (session-authority D5): the marker
       // stays as it was, `inflight.speaker` with it, until the recovery settles and clears it. It does not enter
       // `current`: what the deliverer sees of a recovery (turnOn) stays as it was.
+      // It is a turn of this process all the same: its own turn id (the old one's buttons died with the old bot), a
+      // cancel (✖ Cancel, /aven cancel: the CLI is interrupted), a trail, and the working message a live turn has — the
+      // steps from the restart on (the earlier ones died with the old process), the background card at the soft deadline.
+      const turnId = `t${bootId}-${++turnSeq}`;
+      const ac = new AbortController();
+      running.set(turnId, ac);
+      const ofKey = turnsByKey.get(chat.threadTs) ?? new Set<string>();
+      ofKey.add(turnId);
+      turnsByKey.set(chat.threadTs, ofKey);
+      const trail = startTrail(turnId);
+      // Its clock is the turn's own, not the recovery's: the elapsed time it shows is how long the person has waited.
+      const start = Date.parse(inf.startedAt) || Date.now();
       const recovery = (async () => {
+        const working = workingMessage(driver, status, where, turnId, trail.steps, '🔄 Reconnected after a restart — recovering this turn…', start);
         try {
-          await driver
-            .update(status, { kind: 'text', text: '🔄 Reconnected after a restart — recovering this turn…' })
-            .catch(() => {});
+          await working.phase('🔄 Reconnected after a restart — recovering this turn…');
           const cs = await sessionFor(chat.threadTs, project, undefined, { outbox: outboxOn(driver) });
-          // Recovered turns get the live path's treatment at the soft deadline: the status
-          // message goes static ("in the background") and the result arrives as a new thread
-          // message. No buttons here — the recovered turn has no AbortController to cancel
-          // and its step trail died with the old process, so the card is text only.
-          let background = false;
           const r = await cs.adoptInflight(
-            undefined,
-            () => {
-              background = true;
-              void driver
-                .update(status, {
-                  kind: 'text',
-                  text:
-                    '🌙 *Working in the background* — the recovered turn is taking longer than usual. ' +
-                    "I'll post the result in this thread as a new message when it's done.",
-                })
-                .catch(() => {});
+            (step) => {
+              trail.steps.push(step);
+              working.tick();
             },
+            working.goBackground,
             inf.uuid, // with the message ledger: settle only on this turn's own result
+            ac.signal,
           );
           persist(chat.threadTs, project.slug, cs);
-          if (r.ok) {
+          await working.settle();
+          if (ac.signal.aborted || r.status === 'canceled') {
+            // Cancel lands in place, as a live turn's does: the person just clicked ✖ on this very message.
+            await driver.update(status, { kind: 'text', text: '🚫 Canceled' }).catch(() => {});
+            if (inf.msgTs) await driver.mark({ conv: inf.channel, id: inf.msgTs }, 'working', 'remove').catch(() => {});
+          } else if (r.ok) {
             const capped = r.text.slice(0, MAX_SLACK_TEXT) || '(no output)';
-            if (background) {
-              await driver.post({ conv: inf.channel, thread: inf.msgThreadTs }, { kind: 'answer', markdown: capped });
-              await driver.update(status, { kind: 'text', text: '✅ Done — answer posted below' }).catch(() => {});
-            } else {
-              await driver.update(status, { kind: 'answer', markdown: capped });
-            }
+            await working.deliver(
+              { kind: 'answer', markdown: capped, opts: { trail: { turnId, steps: trail.steps.length, elapsedMs: Date.now() - start } } },
+              '✅ Done — answer posted below',
+            );
             // What the agent saved in the turn's outbox follows the recovered answer as it would the live one
             // (a record from before this field has no turn id: nothing to look for).
             if (inf.turnId && outboxOn(driver)) {
               const marked = Object.keys(store.getMarks(chat.threadTs)).length > 0;
-              await postOutbox(driver, { conv: inf.channel, thread: inf.msgThreadTs, ...(marked ? { marked: true as const } : {}) }, cs, inf.turnId);
+              await postOutbox(driver, { ...where, ...(marked ? { marked: true as const } : {}) }, cs, inf.turnId);
             }
             // A recovered turn may have opened the PR — latch so the session panel reflects it.
             if (!chat.prCreated && prUrls(capped).length)
               store.patchChat(chat.threadTs, project.slug, { prCreated: true });
             await settleMark(driver, inf, 'done');
           } else {
-            await driver.update(status, {
-              kind: 'text',
-              text: `⚠️ The bot restarted mid-turn and couldn't recover the live result (${r.status}). The work may have finished in the thread or a PR — send a new message to continue.`,
-            });
+            await working.deliver(
+              {
+                kind: 'text',
+                text: `⚠️ The bot restarted mid-turn and couldn't recover the live result (${r.status}). The work may have finished in the thread or a PR — send a new message to continue.`,
+              },
+              '⚠️ Failed — details below',
+            );
             await settleMark(driver, inf, 'failed');
           }
         } catch (e) {
@@ -1691,14 +1707,17 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
           // nothing). Raise an issue so lost turns are visible in ops.
           log.error(`resume ${chat.threadTs}: ${e instanceof Error ? e.message : String(e)}`);
           captureError(e, { subsystem: 'resume', thread: chat.threadTs, slug: chat.slug });
-          await driver
-            .update(status, {
-              kind: 'text',
-              text: "⚠️ The bot restarted mid-turn; couldn't recover this status. Send a new message to continue.",
-            })
+          await working.settle();
+          await working
+            .deliver({ kind: 'text', text: "⚠️ The bot restarted mid-turn; couldn't recover this status. Send a new message to continue." }, '⚠️ Failed — details below')
             .catch(() => {});
           await settleMark(driver, inf, 'failed');
         } finally {
+          trail.done = true;
+          trail.elapsedMs = Date.now() - start;
+          running.delete(turnId);
+          ofKey.delete(turnId);
+          if (!ofKey.size && turnsByKey.get(chat.threadTs) === ofKey) turnsByKey.delete(chat.threadTs);
           store.patchChat(chat.threadTs, chat.slug, { inflight: undefined });
           held.release();
         }

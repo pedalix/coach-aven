@@ -161,6 +161,7 @@ export interface ChatSession {
     onStep?: (step: string) => void,
     onLongRunning?: () => void,
     uuid?: string,
+    signal?: AbortSignal, // ✖ Cancel: interrupts the adopted turn (status `canceled`)
   ): Promise<{ ok: boolean; status: string; text: string }>;
   // ── the message ledger (agent-messaging D11–D13; a session spawned with `ledger`) ──────────
   // Whether the live session has it, why it may not take a message into a running turn (the
@@ -739,9 +740,9 @@ export async function openChat(
       }
       return r.resultText.trim() || '(no output)';
     },
-    adoptInflight: async (onStep?: (step: string) => void, onLongRunning?: () => void, uuid?: string) => {
+    adoptInflight: async (onStep?: (step: string) => void, onLongRunning?: () => void, uuid?: string, signal?: AbortSignal) => {
       const s = await ensureSession(); // reattach (attach path) — parses the snapshot
-      const r = await s.adoptInflight(onStep, undefined, onLongRunning, uuid);
+      const r = await s.adoptInflight(onStep, signal, onLongRunning, uuid);
       if (s.sessionId()) sessionId = s.sessionId();
       lastUsage = r.usage;
       const ok = r.status === 'ok' && !r.isError;

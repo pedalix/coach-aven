@@ -52,7 +52,7 @@ interface FakeSession {
 
 // `surface`: the installation's default chat surface (session-authority D5: it names the owners); `emitOpen`: the session
 // reports its process as the real one does (tasks.ts onOpen).
-function harness(o: { ask?: (s: FakeSession, ctx: { onQuestion?: (q: never[]) => Promise<unknown> }) => Promise<string>; adopt?: () => Promise<{ ok: boolean; status: string; text: string }>; seed?: (store: Store) => void; clock?: () => number; open?: typeof openChat; surface?: ChatDriverName; emitOpen?: boolean } = {}) {
+function harness(o: { ask?: (s: FakeSession, ctx: { onQuestion?: (q: never[]) => Promise<unknown> }) => Promise<string>; adopt?: (signal?: AbortSignal) => Promise<{ ok: boolean; status: string; text: string }>; seed?: (store: Store) => void; clock?: () => number; open?: typeof openChat; surface?: ChatDriverName; emitOpen?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'aven-idle-'));
   const store = new Store(join(dir, 'state.json'));
   o.seed?.(store);
@@ -68,7 +68,7 @@ function harness(o: { ask?: (s: FakeSession, ctx: { onQuestion?: (q: never[]) =>
       },
       sessionId: () => 'sess-1',
       attachInfo: () => ({ sessionKey: 'claude-sess-1-1', cmdId: '41' }),
-      adoptInflight: async () => (o.adopt ? o.adopt() : { ok: true, status: 'ok', text: 'Recovered.' }),
+      adoptInflight: async (_step, _long, _uuid, signal) => (o.adopt ? o.adopt(signal) : { ok: true, status: 'ok', text: 'Recovered.' }),
       contextLost: () => false,
       lastUsage: () => undefined,
       ingest: async () => ({ preamble: '', skipped: [] }),
@@ -222,6 +222,35 @@ test('a message sent while a restart recovers its conversation\'s turn waits in 
   await next;
   assert.equal(h.sessions.reduce((n, s) => n + s.asks, 0), 1, 'sent once the recovery settled');
   assert.equal(h.engine.hasKey(KEY), false);
+});
+
+test('a turn a restart recovers has a working message with ✖ Cancel: the cancel interrupts it, and the message queued behind it runs', async () => {
+  const KEY = 'thread:1700000000.000005';
+  const h = harness({
+    // The adopted turn runs until it is canceled, as a long one does.
+    adopt: (signal) => new Promise((resolve) => signal?.addEventListener('abort', () => resolve({ ok: false, status: 'canceled', text: '' }), { once: true })),
+    seed: (store) =>
+      store.patchChat(KEY, 'alpha', {
+        sessionId: 's',
+        sessionKey: 'claude-sess-1-1',
+        cmdId: '41',
+        inflight: { channel: 'C1', statusTs: '1700000000.000006', startedAt: '2026-10-19T00:00:00Z' },
+      }),
+  });
+  const updates: { id: string; view: MessageView }[] = [];
+  const driver: ChatDriver = { ...chatDriver(), update: async (ref: { id: string }, view: MessageView) => void updates.push({ id: ref.id, view }) } as ChatDriver;
+  const recovering = h.engine.resumeInflightTurns(() => driver);
+  await flush();
+  const working = updates.find((u) => u.view.kind === 'status')?.view as { kind: 'status'; turnId: string } | undefined;
+  assert.ok(working, 'the recovered turn\'s message is a working message (its ✖ Cancel and 🧭 Show steps carry its turn id)');
+  const next = h.engine.liveTurn(chatDriver(), 'C1', undefined, '1700000000.000005', KEY, ALPHA, 'stop and do this instead');
+  await flush();
+  assert.equal(h.sessions.reduce((n, s) => n + s.asks, 0), 0, 'queued behind the recovered turn');
+  h.engine.cancel(working!.turnId);
+  await recovering.get(KEY);
+  assert.deepEqual(updates.at(-1), { id: '1700000000.000006', view: { kind: 'text', text: '🚫 Canceled' } });
+  await next;
+  assert.equal(h.sessions.reduce((n, s) => n + s.asks, 0), 1, 'the queued message ran once the recovered turn was canceled');
 });
 
 test('holds — a hold older than the turn hard cap plus the margin stops holding: it lingers as a stale hold', async () => {
