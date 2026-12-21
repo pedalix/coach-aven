@@ -168,8 +168,9 @@ export const slackSurface: SurfacePlugin = {
     // A tenant is SERVED iff the workspaces block grants it projects (home always is).
     // SLACK_ALLOWED_TEAMS stays honored as a transitional union. Unserved-but-installed
     // tenants aren't silently dropped anymore: App Home and slash/actions pass through
-    // (their handlers render "not configured" — middleware can't ack()), and a mention/DM
-    // gets ONE polite reply per channel per hour. Static-token mode has exactly one
+    // (their handlers render "not configured" — middleware can't ack()), and a person's
+    // mention/DM gets ONE polite reply per channel per hour; a bot's or webhook's gets none
+    // (registerTenantGate in events.ts). Static-token mode has exactly one
     // workspace by construction — always served.
     // The predicate is hot-path cheap (no project list materialized) and FAIL-CLOSED:
     // an unresolved home tenant (first OAuth boot, empty store) serves nobody. Shared
