@@ -1,0 +1,15 @@
+{
+  "calls": [
+    {
+      "method": "chat.postMessage",
+      "token": "xoxb-TNOBODY9",
+      "payload": {
+        "team_id": "TNOBODY9",
+        "channel": "C_X",
+        "text": "ℹ️ CoachAven is installed but no projects are configured for this workspace yet. Contact the CoachAven team to get set up."
+      }
+    }
+  ],
+  "engine": [],
+  "pollers": []
+}

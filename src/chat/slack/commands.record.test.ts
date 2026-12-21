@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import type { Config } from '../../config.js';
 import { Store } from '../../state.js';
 import { createChannels } from '../../channels.js';
-import { registerEvents } from './events.js';
+import { registerEvents, registerTenantGate } from './events.js';
 import { registerCommands } from './commands.js';
 import { slugOfBase, isThreadKey } from '../../teamkeys.js';
 import { memoryRepoDir } from '../../memjournal.js';
@@ -23,6 +23,7 @@ import type { SlackChatDriver } from './driver.js';
 import { createTwinApp, mentionEnvelope, messageEnvelope } from './twin.js';
 import { CMD } from './blocks.js';
 import type { CommandDeps } from '../core/commands.js';
+import type { EnvelopeMeta } from '../../eventlog.js';
 
 const UPDATE = process.env.UPDATE_SNAPSHOTS === '1';
 const SNAP = (dir: string, name: string) => new URL(`../../fixtures/chat/${dir}/${name}.json`, import.meta.url).pathname;
@@ -63,7 +64,7 @@ function recordingEngine(store: Store) {
   return { engine, log, busy };
 }
 
-type TwinOpts = { asks?: CommandDeps['asks']; operatorControls?: boolean };
+type TwinOpts = { asks?: CommandDeps['asks']; operatorControls?: boolean; gate?: boolean };
 async function twin(o: TwinOpts = {}) {
   const reg = {
     current: {
@@ -96,9 +97,12 @@ async function twin(o: TwinOpts = {}) {
     { F_HIDDEN: { id: 'F_HIDDEN', name: 'secret.pdf', mimetype: 'application/pdf', url_private_download: 'https://files/secret.pdf', size: 9 } },
   );
   const cfg = { sandbox: { namePrefix: 'proj-', workDir: '/w', autoStopMinutes: 1 }, projectsConfigPath: '/nonexistent/projects.config.json', operatorControls: o.operatorControls === true } as unknown as Config;
+  // The OAuth tenant gate, as app.ts installs it ahead of the handlers, with its event-log lines recorded.
+  const events: EnvelopeMeta[] = [];
+  if (o.gate) registerTenantGate(app, servedTenant, { append: (m) => void events.push(m) });
   registerEvents(app, { cfg, store, reg: reg as never, engine: rec.engine, channels, botUserId: `UBOT_${HOME}`, homeTeamId: HOME, servedTenant });
   registerCommands(app, { cfg, store, reg: reg as never, engine: rec.engine, channels, pollers, homeTeamId: HOME, ...(o.asks ? { asks: o.asks } : {}) });
-  return { receiver, api, store, ...rec, pollerLog, stop };
+  return { receiver, api, store, ...rec, pollerLog, events, stop };
 }
 type Twin = Awaited<ReturnType<typeof twin>>;
 
@@ -111,6 +115,7 @@ async function record(dir: string, name: string, run: (t: Twin) => Promise<void>
       calls: t.api.calls.map((c) => ({ method: c.method, token: c.token, payload: c.payload })),
       engine: t.log,
       pollers: t.pollerLog,
+      ...(t.events.length ? { events: t.events } : {}),
     };
     const file = SNAP(dir, name);
     if (UPDATE) writeFileSync(file, JSON.stringify(got, null, 2) + '\n');
@@ -224,6 +229,22 @@ M('mention-by-legacy-bot', (t) =>
     event: { type: 'app_mention', subtype: 'bot_message', channel: 'C_HOME', ts: '4.6', text: `<@UBOT_${HOME}> run the deploy` },
   }),
 );
+// In a workspace the installation does not serve, the tenant gate answers a person's mention with the "not configured"
+// notice (once per channel an hour); a bot's or a webhook's mention or message gets no notice, only an event-log line.
+const G = (name: string, run: (t: Twin) => Promise<void>) => test(`messages record: ${name}`, () => record('messages', name, run, { gate: true }));
+const UNSERVED = 'TNOBODY9';
+const unservedEvent = (event: Record<string, unknown>) => ({ team_id: UNSERVED, api_app_id: 'A0TWIN', type: 'event_callback', event });
+G('gate-mention-by-person', (t) => t.receiver.send(mentionEnvelope({ team: UNSERVED, channel: 'C_X', ts: '6.1', text: `<@UBOT_${UNSERVED}> hi` })));
+G('gate-mention-by-bot', (t) =>
+  t.receiver.send(unservedEvent({ type: 'app_mention', channel: 'C_X', ts: '6.2', text: `<@UBOT_${UNSERVED}> run the deploy`, user: 'U_OTHERAPP', bot_id: 'B_OTHER' })),
+);
+G('gate-mention-by-webhook', (t) =>
+  t.receiver.send(unservedEvent({ type: 'app_mention', subtype: 'bot_message', channel: 'C_X', ts: '6.3', text: `<@UBOT_${UNSERVED}> run the deploy`, bot_id: 'B_HOOK' })),
+);
+G('gate-mention-by-legacy-bot', (t) =>
+  t.receiver.send(unservedEvent({ type: 'app_mention', subtype: 'bot_message', channel: 'C_X', ts: '6.4', text: `<@UBOT_${UNSERVED}> run the deploy` })),
+);
+G('gate-message-by-bot', (t) => t.receiver.send(unservedEvent({ type: 'message', channel: 'C_X', channel_type: 'channel', ts: '6.5', text: 'deploy done', bot_id: 'B_OTHER' })));
 M('self-mention-message', (t) => t.receiver.send(messageEnvelope({ team: HOME, channel: 'C_HOME', ts: '4.3', threadTs: '3.0', text: `<@UBOT_${HOME}> hi` })));
 M('connect-double-envelope', async (t) => {
   t.store.patchChat('thread:5.0', 'beta', { sessionId: 's' });

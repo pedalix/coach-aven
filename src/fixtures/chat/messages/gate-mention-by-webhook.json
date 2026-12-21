@@ -1,0 +1,17 @@
+{
+  "calls": [],
+  "engine": [],
+  "pollers": [],
+  "events": [
+    {
+      "at": "1970-01-01T00:00:00.000Z",
+      "kind": "app_mention",
+      "team": "TNOBODY9",
+      "subtype": "bot_message",
+      "channel": "C_X",
+      "ts": "6.3",
+      "botId": "B_HOOK",
+      "decision": "gated"
+    }
+  ]
+}
