@@ -48,7 +48,11 @@ import { hasProvider, type OrgEntry } from './org/entry.js';
 import type { NodeCode } from './org/admission.js';
 import type { OrgChat } from './org/chat.js';
 import { accountsOf, commandLineSigner, hubPage, MACHINE, machineUsers, renewSignIns, signIn, signInsOf, signOut, type HubPage } from './org/node.js';
-import { admittedAsAnother, readContexts, takeEntry, type Context } from './org/orgs.js';
+import { admittedAsAnother, create, markOwn, readContexts, takeEntry, type Context } from './org/orgs.js';
+import { ownOf, ownOrganisation, projectOrganisation } from './org/own.js';
+import { switchLines, switchReport } from './switchover.js';
+import { NODE_CHAT } from './chat/drivers.js';
+import { splitSurface } from './chat/surfaces.js';
 import { historyPath, installDir, installPath, projectsConfigDefault, settingPath } from './paths.js';
 import { unjoined, type RegistryRef } from './projects.js';
 import type { RecordLog, Via } from './record.js';
@@ -163,12 +167,54 @@ export const UNKNOWN_REQUEST = 'the running bot does not answer this request: it
  * (`Authority.proving`), and between asks nobody's word: no rule opens anything to a node that asks nothing.
  */
 export function organisationsOf(reg: RegistryRef, node: string, contexts: () => readonly Context[]): Organisations {
+  // A project without the field is in the node's own organisation, where there is one (own-organisation D2).
+  const projectOrg = (slug: string): string => {
+    const p = reg.current.projects.find((x) => x.slug === slug);
+    return p ? projectOrganisation(p, ownOf(contexts())) : '';
+  };
   return {
     holds: (org) => contexts().some((c) => c.name === org),
     member: () => false,
     validSignIns: () => [],
-    projectOrg: (p) => (p.node === undefined || p.node === node ? (reg.current.projects.find((x) => x.slug === p.name)?.organisation ?? '') : ''),
+    projectOrg: (p) => (p.node === undefined || p.node === node ? projectOrg(p.name) : ''),
+    own: () => ownOf(contexts()) ?? '',
   };
+}
+
+/** What the start did about the own organisation: the contexts as they are now, and what the switch-over report says. */
+export interface Settled {
+  contexts: Context[];
+  /** The own organisation was made or moved at this start: from ('' none) and to. Reported as "changed". */
+  changed?: { from: string; to: string };
+  /** No own organisation, and these are held: for each, what naming it would change. */
+  would: string[];
+}
+
+/**
+ * Design D1 at start, applied (`own.ts` decides): create the own organisation and mark it, move the mark to the one
+ * DEFAULT_ORG names, or say why there is none, in one boot line. Throws the sentence where DEFAULT_ORG names an
+ * organisation the node does not hold: nothing is created then. A create that fails (a key file without its pin lies
+ * under that name) leaves the node with none, and says why.
+ */
+export function settleOwn(o: { dir: string; node: string; defaultOrg?: string | undefined; contexts: readonly Context[]; me: NodeCode | undefined; clock: () => number }): Settled {
+  const d = ownOrganisation({ rules: true, ...(o.defaultOrg !== undefined ? { defaultOrg: o.defaultOrg } : {}), node: o.node, held: o.contexts, hasKey: o.me !== undefined });
+  if ('stop' in d) throw new Error(d.stop);
+  let changed: Settled['changed'];
+  if ('create' in d) {
+    // `create`'s own line is left out: the start says it once, with what it means for the node.
+    const made = create(d.create, { dir: o.dir, me: o.me!, rules: true, now: o.clock, log: { info: () => {}, warn: (t) => log.warn(t) } });
+    const m = made.ok ? markOwn(d.create, { dir: o.dir }) : made;
+    if (m.ok) {
+      log.info(`own organisation: ${d.create}, created at this start and named by INSTALLATION_ID. This node keeps its key and is its only member, and its projects without "organisation" are in its context; admitting another installation into it (\`aven org admit ${d.create} <code>\`, or "Nodes" in the web chat) links the two.`);
+      changed = { from: '', to: d.create };
+    } else log.warn(`own organisation: none, as ${d.create} could not be created: ${m.why}`);
+  } else if ('own' in d && d.mark) {
+    const m = markOwn(d.own, { dir: o.dir });
+    if (m.ok) changed = { from: d.mark.from, to: d.own };
+    else log.warn(`own organisation: ${d.own} could not be marked: ${m.why}`);
+  }
+  if ('line' in d && d.line) log.info(d.line);
+  return { contexts: readContexts({ dir: o.dir, rules: true }), ...(changed ? { changed } : {}), would: 'none' in d ? (d.report ?? []) : [] };
 }
 
 /**
@@ -185,10 +231,34 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
   const surfaces = (): Surface[] =>
     deps.surfaces.map((s) => ({ name: s.name, ...(s.home() ? { home: s.home()! } : {}), ...(s.isOperator ? { operators: s.isOperator } : {}) }));
   const rules = rulesAtBoot(cfg.rules, store, { surfaces: surfaces(), operatorControls: cfg.operatorControls }, env);
-  if (!rules) return undefined;
+  if (!rules) {
+    // DEFAULT_ORG with the rules off: ignored, with one line (own-organisation D1).
+    const ignored = ownOrganisation({ rules: false, defaultOrg: env.DEFAULT_ORG, node: cfg.messaging.installation, held: [], hasKey: false });
+    if ('line' in ignored && ignored.line) log.info(ignored.line);
+    return undefined;
+  }
 
   const node = cfg.messaging.installation;
   const clock = deps.clock ?? Date.now;
+  /**
+   * The node's key file, as `aven org` and `orch hub keygen` leave it (HUB_KEY_PATH, else `hub-key.json` in the
+   * installation directory), whether or not the node is on a hub: a sign-in commits to its signing key.
+   */
+  const signingKey = (): string | undefined => {
+    try {
+      return (JSON.parse(readFileSync(settingPath(env.HUB_KEY_PATH?.trim() || KEY_FILE, env)!, 'utf8')) as KeyFile).signing.public;
+    } catch {
+      return undefined;
+    }
+  };
+  const me = (): NodeCode | undefined => {
+    const key = signingKey();
+    return key && node !== 'local' ? { name: node, key } : undefined;
+  };
+  // The own organisation (own-organisation D1), decided once, here: after the organisations are read, before anything
+  // of the plane reads them. A DEFAULT_ORG naming one the node does not hold stops the start (thrown, as above).
+  const settled = settleOwn({ dir, node, defaultOrg: env.DEFAULT_ORG, contexts, me: me(), clock });
+  contexts = settled.contexts;
   /** The organisations held, as the table reads them: each with its operators group, where its entry names a provider, and when the present stay began (the pin's `at`). */
   const held = (): NonNullable<NodeSettings['contexts']> => contexts.map((c) => ({ org: c.name, ...(hasProvider(c.entry) ? { operators: c.entry.operators } : {}), since: Date.parse(c.at) || 0 }));
   // ONE cache of the providers' keys for the process: the limits on reading them count per cache (src/org/keys.ts).
@@ -275,6 +345,19 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
         : {}),
   });
   const decided = authority;
+  /** The switch-over report (D1a), once the authority can say what the table is: log lines only, nothing refused. */
+  const report = (from: string, to: string, mode: 'would' | 'changed'): void => {
+    try {
+      const now = clock();
+      const conversations = store.allChats().filter((c) => splitSurface(c.threadTs).surface === NODE_CHAT).map((c) => ({ key: c.threadTs, slug: c.slug }));
+      const r = switchReport({ facts: decided.facts(now), rules: decided.table(now), projects: reg.current.projects, from, to, held: contexts.map((c) => c.name), conversations });
+      for (const line of switchLines(r, { from, to, mode, now, tz: deps.tz })) log.info(line);
+    } catch (e) {
+      log.warn(`own organisation: the switch-over report could not be made: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  if (settled.changed) report(settled.changed.from, settled.changed.to, 'changed');
+  for (const org of settled.would) report('', org, 'would');
   let opens: Opens | undefined;
   // The people's endpoint on this machine alone (agent-mcp-endpoint): what makes its person the machine's own (D18).
   const listens = endpointEnv(env).endpoint?.listen;
@@ -304,7 +387,10 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
   link.onAsk('call tool', calls.handler);
   const changes = ((): Plane['changes'] => {
     if (!configStore) return undefined;
-    const facts = (): FitsFacts => ({ node, held: contexts.map((c) => c.name), sandboxes: store.projectSlugs() });
+    const facts = (): FitsFacts => {
+      const own = ownOf(contexts);
+      return { node, held: contexts.map((c) => c.name), sandboxes: store.projectSlugs(), ...(own ? { own } : {}) };
+    };
     // Where an added project is reached, as this node's own surfaces bind a conversation to a project (D16).
     const reached = (slug: string): string =>
       reachedText(slug, node, { surfaces: deps.surfaces.map((s) => s.name), slackPrefix: env.SLACK_CHANNEL_PREFIX || 'aven-', workspaces: reg.current.workspaces !== undefined });
@@ -347,21 +433,6 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
     const answer = typeof op === 'string' ? requests.get(op) : undefined;
     return answer ? answer(body) : { ok: false, text: UNKNOWN_REQUEST };
   }, env);
-  /**
-   * The node's key file, as `aven org` and `orch hub keygen` leave it (HUB_KEY_PATH, else `hub-key.json` in the
-   * installation directory), whether or not the node is on a hub: a sign-in commits to its signing key.
-   */
-  const signingKey = (): string | undefined => {
-    try {
-      return (JSON.parse(readFileSync(settingPath(env.HUB_KEY_PATH?.trim() || KEY_FILE, env)!, 'utf8')) as KeyFile).signing.public;
-    } catch {
-      return undefined;
-    }
-  };
-  const me = (): NodeCode | undefined => {
-    const key = signingKey();
-    return key && node !== 'local' ? { name: node, key } : undefined;
-  };
   /** What a read of the organisations leaves to say to whoever runs the node. */
   const tell = (): void => {
     for (const line of unjoined(reg.current, contexts.map((c) => c.name))) log.warn(line);
@@ -382,7 +453,7 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
    * longer request). A removal nobody told the bot of must not wait for its next start. A file that does not read is
    * one line, until it changes; the organisations read last stay in force.
    */
-  const mark = (cs: readonly Context[]): string => cs.map((c) => [c.name, c.id, c.entry.number, c.entry.sig, c.at, c.admission.sig, !!c.keeps].join(' ')).sort().join('\n');
+  const mark = (cs: readonly Context[]): string => cs.map((c) => [c.name, c.id, c.entry.number, c.entry.sig, c.at, c.admission.sig, !!c.keeps, !!c.alone, !!c.own].join(' ')).sort().join('\n');
   let unread = '';
   const look = (): void => {
     try {

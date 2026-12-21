@@ -5,10 +5,12 @@
 // Two kinds of file in the installation directory, both the node's own state, in no overlay and no export: an
 // admission holds for this node's key, which is true of no other box.
 //
-// - `orgs.json`: `{"<name>": {"key", "entry", "at", "admission"}}`, the organisations this node holds. `key` is the
-//   pin: it never changes during a stay. `entry` is the newest the node holds, `at` when the stay began (a rule about
-//   an organisation lasts one stay in it), `admission` the organisation's word for this node. Writing it is the
-//   commit point of a create and of a join.
+// - `orgs.json`: `{"<name>": {"key", "entry", "at", "admission", "own"?}}`, the organisations this node holds. `key` is
+//   the pin: it never changes during a stay. `entry` is the newest the node holds, `at` when the stay began (a rule
+//   about an organisation lasts one stay in it), `admission` the organisation's word for this node. Writing it is the
+//   commit point of a create and of a join. `own: true` marks the node's own organisation (OpenSpec `own-organisation`
+//   D1, `own.ts`), on one entry at most: kept here, in the node's state, and not in `.env`, which an export of the ops
+//   repo overwrites, so that `leave` at the command line, with no bot running, knows which one it refuses.
 // - `org-keys/<name>.json` (0600, its directory 0700), only on the node that created the organisation: the private
 //   key, and every admission made with it. `admit` reads them to give an admission again, and to refuse a name
 //   admitted with another key and a key admitted under another name; `remove` to find a node's key. Nothing copies,
@@ -35,6 +37,8 @@ export interface Pin {
   at: string;
   /** The organisation's admission of this node. */
   admission: Admission;
+  /** The node's own organisation (`own.ts`): one pin at most. */
+  own?: true;
 }
 /** A context: a pin, with the organisation's name here and its id, which is its key. */
 export interface Context extends Pin {
@@ -42,6 +46,11 @@ export interface Context extends Pin {
   id: string;
   /** This node keeps the organisation's key. */
   keeps?: true;
+  /**
+   * This node keeps the key and has admitted no other node, or only removed ones: the organisation has no other
+   * member. One that names no provider either is named nowhere in the chat (`namedInChat`, src/org/chat.ts).
+   */
+  alone?: true;
 }
 /** `org-keys/<name>.json`. */
 interface KeyFile {
@@ -143,8 +152,11 @@ export function pinsIn(dir: string): Map<string, Pin> {
     if (entry.key !== v.key || !entryHolds(entry)) return bad(`the entry of \`${name}\` is not signed with the key it is pinned to.`);
     const a = parseAdmission(v.admission);
     if (typeof v.at !== 'string' || Number.isNaN(Date.parse(v.at)) || !a || !admissionHolds(a, entry.key)) return bad(`\`${name}\` lacks its "at" or its "admission".`);
-    pins.set(name, { key: entry.key, entry, at: v.at, admission: a });
+    if (v.own !== undefined && v.own !== true) return bad(`\`${name}\`: "own" is \`true\` or absent.`);
+    pins.set(name, { key: entry.key, entry, at: v.at, admission: a, ...(v.own === true ? { own: true as const } : {}) });
   }
+  const marked = [...pins].filter(([, p]) => p.own).map(([n]) => n);
+  if (marked.length > 1) return bad(`${marked.join(' and ')} are both marked "own": a node has one own organisation.`);
   return pins;
 }
 
@@ -173,6 +185,13 @@ function writeKey(dir: string, org: string, f: KeyFile): void {
 function kept(dir: string, pin: Pin): KeyFile | undefined {
   const f = readKey(dir, pin.entry.name);
   return f?.key.public === pin.key ? f : undefined;
+}
+
+/** A pin as a context: where this node keeps the key, whether any other node is admitted in force (`alone`). */
+function contextOf(dir: string, name: string, pin: Pin): Context {
+  const file = kept(dir, pin);
+  const alone = file !== undefined && inForce(file, pin.entry).every((a) => a.key === pin.admission.key);
+  return { ...pin, name, id: pin.key, ...(file ? { keeps: true as const } : {}), ...(alone ? { alone: true as const } : {}) };
 }
 
 /** What an entry says, for whoever is to confirm it: label and value, the id last, which they compare with what the admitting node shows. */
@@ -241,7 +260,7 @@ export function create(org: string, deps: NodeDeps): { ok: true; context: Contex
   const pin: Pin = { key: key.public, entry, at, admission: own };
   writePins(c.dir, new Map([...pins, [org, pin]]));
   c.log.info(`organisation ${org} (${key.public}) created: this node keeps its key and is its first member node`);
-  return { ok: true, context: { ...pin, name: org, id: key.public, keeps: true } };
+  return { ok: true, context: { ...pin, name: org, id: key.public, keeps: true, alone: true } };
 }
 
 /** The admissions in force: one per name, those whose key the entry does not name as removed. */
@@ -413,6 +432,7 @@ export function leave(org: string, deps: OrgDeps & Partial<Pick<NodeDeps, 'me'>>
   const pins = pinsIn(c.dir);
   const pin = pins.get(org);
   if (!pin) return refused(`This node holds no organisation ${org}.`);
+  if (pin.own) return refused(ownNotLeft(org));
   const file = kept(c.dir, pin);
   if (file) {
     const others = inForce(file, pin.entry).filter((a) => a.key !== pin.admission.key && a.key !== deps.me?.key).map((a) => a.name);
@@ -429,6 +449,27 @@ export function leave(org: string, deps: OrgDeps & Partial<Pick<NodeDeps, 'me'>>
   return { ok: true, ended: !!file };
 }
 
+/** Why the node's own organisation is not left (`own-organisation`): which one is its own is `DEFAULT_ORG`'s to change. */
+export const ownNotLeft = (org: string): string =>
+  `${org} is this node's own organisation, and the own one is not left: set DEFAULT_ORG to another organisation this node holds and restart it, which makes that one its own; then ${org} can be left.`;
+
+/**
+ * Mark `org` as the node's own (`own.ts`, D1): the mark is taken off any other, in the one write. Nothing else in the
+ * file changes. The context as it is now, or a sentence where the node does not hold `org`.
+ */
+export function markOwn(org: string, deps: OrgDeps = {}): { ok: true; context: Context } | Refused {
+  const c = resolved(deps);
+  const pins = pinsIn(c.dir);
+  const pin = pins.get(org);
+  if (!pin) return refused(notHeld(org));
+  const marked = new Map([...pins].map(([name, p]) => {
+    const { own: _, ...rest } = p;
+    return [name, name === org ? { ...rest, own: true as const } : rest] as [string, Pin];
+  }));
+  writePins(c.dir, marked);
+  return { ok: true, context: contextOf(c.dir, org, marked.get(org)!) };
+}
+
 // ── the bot's side ──────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -443,7 +484,7 @@ export function takeEntry(entry: OrgEntry, deps: OrgDeps = {}): Context | undefi
   if (!pin || !takes(pin.entry, entry)) return undefined;
   hold(c, pins, { ...pin, entry });
   c.log.info(`organisation ${entry.name} (${pin.key}): entry ${entry.number} taken, after ${pin.entry.number}`);
-  return { ...pin, entry, name: entry.name, id: pin.key, ...(kept(c.dir, pin) ? { keeps: true as const } : {}) };
+  return contextOf(c.dir, entry.name, { ...pin, entry });
 }
 
 /**
@@ -458,7 +499,7 @@ export function readContexts(deps: OrgDeps & { rules: boolean }): Context[] {
     if (pins.size) c.log.warn(`RULES is off: this node counts none of its organisations (${[...pins.keys()].join(', ')}) until RULES=1; nothing is deleted.`);
     return [];
   }
-  return [...pins].map(([name, pin]) => ({ ...pin, name, id: pin.key, ...(kept(c.dir, pin) ? { keeps: true as const } : {}) }));
+  return [...pins].map(([name, pin]) => contextOf(c.dir, name, pin));
 }
 
 /**
