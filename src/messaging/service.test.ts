@@ -1553,8 +1553,9 @@ test("Scenario: One project's agent asks another's — the same ask from server 
   const first = ask(w.server, 'shop', SAM_DM, 'laptop/caldora', 'Is the stock in?');
   assert.ok(first.ok, JSON.stringify(first));
   const id = (first as Any).data.taskId as string;
-  await until(() => outOf(w.server, id)!.state === 'rejected');
-  assert.equal(outOf(w.server, id)!.reason, 'not accepted');
+  // The status as it came (the delivery into Sam's conversation then finds no chat driver here, which ends it otherwise).
+  await until(() => outOf(w.server, id)!.last?.state === 'rejected');
+  assert.equal(outOf(w.server, id)!.last?.text, 'not accepted');
   assert.deepEqual(inTasks(w.laptop), [], 'no task, no turn');
   const r = parseRule('project:server/shop open project:caldora', Q_NOW, 'UTC');
   assert.ok(!('error' in r));
@@ -1563,7 +1564,7 @@ test("Scenario: One project's agent asks another's — the same ask from server 
   const id2 = (again as Any).data.taskId as string;
   await until(() => inTasks(w.laptop).length === 1);
   assert.deepEqual([inTasks(w.laptop)[0]!.from, inTasks(w.laptop)[0]!.org], ['server/shop', 'bluefin']);
-  assert.notEqual(outOf(w.server, id2)!.state, 'rejected');
+  assert.notEqual(outOf(w.server, id2)!.last?.state, 'rejected');
 });
 
 test('a task to a member node: its answer is taken only from that node in the task\'s organisation; a reload ends no member node\'s task', async () => {
