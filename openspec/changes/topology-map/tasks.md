@@ -3,7 +3,8 @@
 ## 1. The picture and the model
 
 - [ ] 1.1 `doorsPart` in `src/picture.ts`: the surfaces run and each project's bindings (an explicit channel, or the resolver's name binding through `prefixFor`; WhatsApp as a count); `src/picture.test.ts`
-- [ ] 1.2 `linksPart`: the messaging pairs (names, no keys) and the organisations' member nodes with their kept tools, in one function (step 2's link table, if it merged first); `src/picture.test.ts`
+- [ ] 1.0 Before any code: step 2 is merged; check this design against it (its link table, what a link opens, the rule form for a linked installation, how other nodes' projects are listed) and correct the change where names or sources differ
+- [ ] 1.2 `linksPart`: step 2's links, each with the organisations that group it and what it opens (projects, tools), no keys; `src/picture.test.ts`
 - [ ] 1.3 `Plane.picture` fills both from what the bot loaded; a registry reload shows in the next picture; `src/picture.test.ts`, `src/chat/web/server.test.ts` (`/api/node` unchanged otherwise)
 - [ ] 1.4 `topology.ts`: the edge "asks an agent of, on the same installation"; `UPDATE_SNAPSHOTS=1 npm test -- src/topology.test.ts` redraws `docs/architecture.md`'s diagram, and `npm test` passes on it
 

@@ -12,7 +12,9 @@ layer to it and decides nothing the block marks open.
     (projects with their MCP entries, plugged tools, served servers and reach; the node's tools; the kept answers of
     other nodes) and the rule rows (`source` for a derived rule, `by`/`since` for a written one).
   - Two things the picture does not name: which chat surfaces run and what binds a project to each, and the
-    messaging pairs of `hub.peers.json`.
+    links to other installations. Today two mechanisms join installations: the messaging pairs of `hub.peers.json`
+    and an organisation's member nodes. Step 2 makes them one mechanism, the link, and this change waits for it
+    (D3).
   - The projects other nodes open to this one are kept by the web chat (`FarRooms.in(org).rooms`).
 - **Where activity is visible today, scattered:**
   - the turn engine: a turn's start and end (`running` in `src/turn.ts`);
@@ -97,7 +99,7 @@ in untested static JavaScript and drift from `topology.ts`.
     where a project's `messaging.accept` admits an agent of another installation. Agents of one installation also
     ask each other. `topology.ts` gains the edge `project>project` "asks an agent of, on the same installation",
     and `topology.test.ts` redraws the document's diagram. The map does not stretch the over-a-link edge to cover
-    local asks.
+    local asks. (The maintainer left this to the design, 2026-12-21.)
   - **Doors to other nodes' projects.** `door>project` edges over a link are drawn from the web door to each
     project another node opens to this one, where the web chat lists it.
   - **Other nodes' tools.** `project>tool` edges over a link are drawn to each plugged tool another node holds,
@@ -114,22 +116,22 @@ in untested static JavaScript and drift from `topology.ts`.
   - Teams: `teamsChannel`, or else the name binding, as for Slack;
   - the web room, unless `webRoom: false`;
   - the number of entries in `whatsapp` (a number or a group id is a person's or a group's: never shown).
-- **`links`** lists one entry per other installation:
-  - how it is joined: `pair` (a name in `hub.peers.json`, without its keys) and/or `organisation:<name>` (a member
-    node met, from `organisationsPart`);
-  - what it opens, as far as this node knows it today: for a member node, the tools its kept answer lists
-    (`catalogue.json`, kept per organisation and only for holders a project plugs). For a pair, nothing is kept
-    today, so the map shows the pair with no tools until step 2 or a later change keeps what a pair opens.
-- One function (`linksPart`) reads both sources, so that step 2, which makes them one mechanism, changes only that
-  function.
-- **Step 2 (`one-link`, a change in another session, not yet a pull request).**
-  - Its D1 makes the link table one question (pins first, then member nodes).
-  - Its D3 adds `link:<name>` as a who.
-  - Its D6 lists linked installations' projects outside organisations.
-  - **Merge order: step 2 first.** This change then calls its link-table function in `linksPart`, keys `far` by
-    link rather than by organisation, and groups `link:` rows (D2).
-  - If this change has to land first, `linksPart` reads the two sources as above, and step 2 replaces its body. The
-    pull request of whichever lands second says so.
+- **`links`** lists one entry per linked installation, in the words of *Installation first*:
+  - its name;
+  - the organisations whose group of links it is in, if any;
+  - what it opens to this node: its projects and its tools.
+
+  It carries no key.
+- **Built on step 2. Merge order: step 2 first** (the maintainer, 2026-12-21: step 2 is being rewritten, and this
+  change waits for it).
+  - `linksPart` reads step 2's one answer to "which installations are linked, and what does each open". It does not
+    read `hub.peers.json` and the organisations' member nodes as two sources.
+  - What a linked installation opens, including one linked outside any organisation, is kept by step 2. This change
+    stores nothing of it.
+  - The other nodes' projects (`far`) are keyed by link, not by organisation, as step 2 lists them.
+  - A rule's `who` that names a linked installation goes under "over a link" (D2), in whatever form step 2 gives it.
+  - When step 2 is merged, this design is checked against it before the code starts: a name of a function, file or
+    rule form used here is step 2's, not this text's.
 - Both are fields added within `PICTURE_SCHEMA` 1. A reader that does not know them ignores them, as the head
   comment of `inventory.ts` promises for its own additions.
 
@@ -145,7 +147,7 @@ in untested static JavaScript and drift from `topology.ts`.
   somebody see the node is written by them on purpose.
   - *Rejected:* a new verb or thing (`watch node`). `watch` is a session's verb in the model; a second rule for the
     same viewer is machinery nobody asked for.
-  - The proposal names this for the maintainer's decision.
+  - **Decided** by the maintainer on 2026-12-21: `see node` covers it.
 - **A rule revoked while a page is open.** The stream is checked when it opens and closes itself after ten minutes.
   The browser's `EventSource` reconnects, and the reconnect is a new check.
   - *Rejected:* a check per event, which would write a record line per event.
@@ -213,7 +215,8 @@ function call.
   package's own `package.json`. That one route answers `Cache-Control: public, max-age=31536000, immutable`
   instead of the web chat's global `no-store`, so the 443 KB file is not downloaded on every open. The image runs
   `npm ci`, so the file is there.
-  - *Rejected:* a 443 KB copy in the repository. The lock file pins the version, and Dependabot updates it.
+  - *Rejected:* a 443 KB copy in the repository. The lock file pins the version, and Dependabot updates it. (The maintainer left
+    this to the design, 2026-12-21.)
 - **The CSP.** Its renderer inserts one `<style>` (`.__________cytoscape_container { position: relative }`)
   unless the document already holds an element with the id `__________cytoscape_stylesheet`. All its other styling
   is CSSOM (`el.style.x = …`), which `style-src` does not govern.

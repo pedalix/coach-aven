@@ -18,9 +18,8 @@ whiteboard. Changes made from the map are step 9, not this one.
 - **The picture names the doors and the links.** `NodePicture` (`src/picture.ts`) gains two parts within schema 1:
   `doors` and `links`. `doors` lists the chat surfaces this bot runs and, for each project, what binds it to each
   one: a Slack channel, a Teams channel, a web room, and a count of WhatsApp chats (never the numbers). `links`
-  lists the installations this node is joined to, with how they are joined: a messaging pair (`hub.peers.json`) or
-  an organisation's member node, and the tools a member node's kept answer lists. Both parts are read from what the
-  bot already loads. Nothing new is stored.
+  lists the installations this node is linked to: for each, the organisations it is grouped in and what it opens to
+  this node, as step 2 keeps them. Both parts are read from what the bot already loads. Nothing new is stored.
 - **One pure module builds the map** (`src/topologymap.ts`). It turns the picture into graph elements, plus the
   projects other nodes open to this one where the web chat already keeps that list. Every element and every edge
   carries a kind from `topology.ts`: a kind the model lacks fails a test. The module also builds each element's
@@ -68,8 +67,8 @@ whiteboard. Changes made from the map are step 9, not this one.
   Those are the node's operators and whoever a rule `allow <who> see node` names.
 - **New information for those viewers.** Besides what the page *Node* already shows, the stream shows *when* work
   happens in each project (turns, tool calls, asks), without content. This is new reach for an existing grant
-  (`see node`). `docs/rollout.md` asks the maintainer about new access, so this is named here for that decision
-  (design D4).
+  (`see node`). `docs/rollout.md` asks the maintainer about new access: he decided on 2026-12-21 that `see node`
+  covers it (design D4).
 - **No data is deleted, no flag is added, and the way back is simple:** revert the pull request. Nothing is stored
   that would outlive it.
 - **Code.**
@@ -84,9 +83,10 @@ whiteboard. Changes made from the map are step 9, not this one.
     - the composition roots that pass the activity instance;
     - `src/chat/web/server.ts`, `app.ts`, `nodepage.ts`, `webhome.ts`, `static/app.css`;
     - `package.json` and the lock file (`cytoscape`).
-- **Step 2 (`one-link`, in another session).** Merge order: step 2 first, if it is ready. This change then reads
-  its link table in `linksPart` and groups `link:<name>` rows. If this change lands first, step 2 replaces
-  `linksPart`'s body. The second pull request says which (design D3).
+- **Step 2 (one link mechanism, in another session) merges first.** The maintainer decided this on 2026-12-21:
+  step 2 is being rewritten, and this change waits for it.
+  - The picture's `links` read step 2's links and what each opens.
+  - This change's design is checked against step 2 as merged before the code starts (design D3).
 - **Documents:** `docs/web.md` (*The map*), `docs/architecture.md` (step 3 and the topology section's "a later
   change"), `docs/rules.md` (what `see node` shows).
 - **Model** (`openspec/model/`): every reading is one ask, `see` on the node, decided by the node's check and
@@ -97,7 +97,7 @@ whiteboard. Changes made from the map are step 9, not this one.
 ## Out of scope
 
 - Changing anything from the map: plugging a tool, writing a rule, adding a project (step 9).
-- The link mechanism itself (step 2, another change). `links` reads today's two sources through one function, and
-  step 2 rewrites that function. What a pair opens is not kept today, so a pair is drawn without tools.
+- The link mechanism itself, and keeping what a linked installation opens: step 2, another change, on which this one
+  is built.
 - Other installations' inner activity: a call inside another node shows only as the ask over the link.
 - History or replay of activity, a timeline, positions kept between visits, a map for Slack or Teams.

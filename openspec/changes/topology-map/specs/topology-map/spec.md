@@ -16,14 +16,14 @@ the map SHALL read nothing the picture and the web chat's list of other nodes' p
 #### Scenario: A node with two projects and a link
 
 - **WHEN** `server` runs the web and Slack doors, the projects `shop` and `ops`, its tool `tracker` plugged into
-  `shop`, and has met `box` in `bluefin`, whose kept answer lists `monitoring`, which `ops` plugs
+  `shop`, and is linked to `box`, in `bluefin`'s group, which opens `monitoring` to it, and `ops` plugs it
 - **THEN** the map has `server` holding `door:web`, `door:slack`, `project:shop`, `project:ops` and `tool:tracker`,
   an edge from `tool:tracker` to `project:shop`, and `box` joined to `server` by a link, holding `monitoring`
 
-#### Scenario: A pair with nothing kept
+#### Scenario: A link outside any organisation
 
-- **WHEN** `server` is paired with `vm` in `hub.peers.json`, and keeps no answer of `vm`
-- **THEN** the map has `vm` joined to `server` by a link, holding nothing
+- **WHEN** `server` is linked to `vm` in no organisation, and `vm` opens its project `clientsite` to it
+- **THEN** the map has `vm` joined to `server` by a link, holding `clientsite`, with no organisation drawn
 
 #### Scenario: Two projects declare an entry of one name
 
@@ -76,7 +76,8 @@ rows that reach it alone, each row under the door its `who` names, or under "ove
 
 #### Scenario: Another installation and an agent
 
-- **WHEN** `nodes:bluefin open project:shop` and `project:ops open project:shop` are in force
+- **WHEN** a rule lets the installation `vm`, linked to `server`, open `shop`, and `project:ops open project:shop` is
+  in force
 - **THEN** the first is listed under "over a link" and the second under "agents"
 
 ### Requirement: A rule's details say where it comes from

@@ -4,8 +4,7 @@
 
 The node's picture SHALL name the chat surfaces the bot runs, and for each project what binds it to each of them:
 a Slack or Teams channel, a web room, the number of WhatsApp chats. It SHALL name each installation the node is
-linked to, how (a messaging pair, an organisation's member node) and the tools its kept answer lists, without keys
-or numbers.
+linked to, the organisations that group that link, and what it opens to the node, without keys or numbers.
 
 #### Scenario: Three doors
 
@@ -14,11 +13,11 @@ or numbers.
 - **THEN** the picture lists the three surfaces, and under `shop` the channel `aven-shop` bound by name, the web
   room and the count 2, and no WhatsApp number
 
-#### Scenario: A pair and an organisation
+#### Scenario: A link alone and a link in an organisation
 
-- **WHEN** `server` is paired with `vm` in `hub.peers.json`, and has met `box` in `bluefin`, whose kept answer opens
-  `monitoring`
-- **THEN** the picture's links name `vm` as a pair and `box` as a member of `bluefin` opening `monitoring`, and
+- **WHEN** `server` is linked to `vm`, which opens its project `clientsite`, and to `box`, in `bluefin`'s group,
+  which opens its tool `monitoring`
+- **THEN** the picture's links name `vm` opening `clientsite`, and `box` in `bluefin` opening `monitoring`, and
   carry no key
 
 #### Scenario: A project hidden from the web
