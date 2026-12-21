@@ -41,7 +41,7 @@ import { hostMemoryDir, hostMemorySettingsScript, memoryDir } from './memory.js'
 import { log } from './log.js';
 import { ClaudeSession, type InjectOutcome, type OnQuestion, type SessionIdleState, type TurnUsage } from './claudeSession.js';
 import type { AgentKind, AgentSession } from './agent.js';
-import { CodexSession } from './codexSession.js';
+import { CODEX_SESSION_PREFIX, CodexSession } from './codexSession.js';
 import { CODEX_DEFAULT_EFFORT, CODEX_DEFAULT_MODEL, resolveCodexCredit } from './codex.js';
 import { attributionSettings } from './gitidentity.js';
 import { readFileSync } from 'node:fs';
@@ -502,7 +502,9 @@ export async function openChat(
   // See ChatSession.setIdleNotify — re-applied to `session` every time one is (re)created,
   // so it survives LRU eviction, the error-retry reopen below, and restart reattach.
   let idleNotify: ((text: string) => void) | undefined;
-  const systemPrompt = host
+  // The prompt is built when a session opens: a Codex prompt names the project's account in its attribution lines, known
+  // only after seedRepoAuth has looked it up (github.ts ensureGitIdentity) — as Claude's --settings take it at spawn.
+  const buildPrompt = (codexPrompt: boolean): string => host
     ? buildHostSystemPrompt({
         slug: opts.slug,
         cwd,
@@ -530,8 +532,9 @@ export async function openChat(
     // Resolved again here (loadProjects already validated it) so the prompt sees the same
     // dind answer as the dockerd guard in prepareChat.
     sandbox: resolveSandboxOptions(opts.sandbox),
-    ...(codex ? { codex: attributionSettings(gitIdentityOf(cfg)) } : {}),
+    ...(codexPrompt ? { codex: attributionSettings(gitIdentityOf(cfg)) } : {}),
   });
+  const systemPrompt = codex ? '' : buildPrompt(false);
   const emitOpen = () => {
     const a = session?.attachInfo();
     if (a) opts.onOpen?.({ ...a, ledger: session!.hasLedger() });
@@ -564,7 +567,7 @@ export async function openChat(
     const s = new CodexSession(sandbox, {
       cwd,
       ...(sessionId ? { resumeSessionId: sessionId } : {}),
-      systemPrompt,
+      systemPrompt: buildPrompt(true),
       mcp,
       avenSession: opts.avenSession,
       model: cfg.codexModel ?? CODEX_DEFAULT_MODEL,
@@ -615,6 +618,11 @@ export async function openChat(
       // Bot restarted while a command was still running? Reattach to it once, rather than
       // spawning a duplicate that would fight over the same working tree. If the command
       // already finished/vanished, attach throws → fall through to a fresh --resume open.
+      // A Codex process (the project ran Codex before its `agent` field changed) is ended, never adopted.
+      if (attach?.sessionKey.startsWith(CODEX_SESSION_PREFIX)) {
+        await sandbox.deleteSession(attach.sessionKey).catch(() => {});
+        attach = undefined;
+      }
       if (attach) {
         const target = attach;
         attach = undefined;
@@ -767,7 +775,10 @@ export async function openChat(
       // Retry ONLY if the process died before the turn produced any output (started ===
       // false) — re-sending a turn that already ran tools could double-apply (duplicate
       // commits/PRs). A turn that began mutating is surfaced as an error instead.
-      if (r.status === 'error' && !r.started && !signal?.aborted) {
+      // A Codex turn the model refused (a usage limit, a stale login) ends `failed` with nothing done and a live process:
+      // only a process that ended is reopened and the message sent again, and the old one is deleted first.
+      if (r.status === 'error' && !r.started && !signal?.aborted && (!codex || s.isDead())) {
+        if (codex) await s.close();
         session = undefined;
         s = await ensureSession();
         r = await s.send(prompt, onStep, signal, onQuestion, onLongRunning, uuid);

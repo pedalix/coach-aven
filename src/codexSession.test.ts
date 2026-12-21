@@ -219,3 +219,39 @@ test('part one — no ledger, no injected messages, no adopted turn', async () =
   assert.deepEqual(await s.inject(), { kind: 'refused', reason: s.injectRefusal() });
   assert.equal((await s.adoptInflight()).status, 'error');
 });
+
+test('resume — the running total of the thread, sent in the same chunk as the resume answer, is where the next turn starts', async () => {
+  const f = fakeServer();
+  // The fake answers thread/resume and, in the same chunk, the replayed token total — as the real server does.
+  const orig = f.handle.sendSessionInput;
+  f.handle.sendSessionInput = async (k, c, line) => {
+    const m = JSON.parse(line);
+    if (m.method === 'thread/resume') {
+      f.writes.push(m);
+      queueMicrotask(() =>
+        f.push({ id: m.id, result: { thread: { id: 'th-old' } } }),
+      );
+      queueMicrotask(() => f.push({ method: 'thread/tokenUsage/updated', params: { threadId: 'th-old', turnId: 'prev', tokenUsage: { total: { inputTokens: 1000, cachedInputTokens: 0, outputTokens: 50 } } } }));
+      return;
+    }
+    return orig(k, c, line);
+  };
+  const s = new CodexSession(f.handle, { cwd: '/w', model: 'm', identity: DEFAULT_GIT_IDENTITY, credit: () => SUB, resumeSessionId: 'th-old' });
+  await s.open();
+  await tick();
+  const turn = s.send('next');
+  await tick();
+  f.push({ method: 'thread/tokenUsage/updated', params: { threadId: 'th-old', turnId: TURN, tokenUsage: { total: { inputTokens: 1300, cachedInputTokens: 0, outputTokens: 60 } } } });
+  f.push({ method: 'turn/completed', params: { threadId: 'th-old', turn: { id: TURN, status: 'completed', items: [{ type: 'agentMessage', text: 'ok' }] } } });
+  assert.deepEqual((await turn).usage, { inputTokens: 300, cacheReadTokens: 0, outputTokens: 10, credit: 'subscription' });
+});
+
+test('a turn the model refused ends without work on a live process (the chat session does not resend it)', async () => {
+  const { s, push } = await openFake();
+  const turn = s.send('go');
+  await tick();
+  push({ method: 'turn/completed', params: { threadId: THREAD, turn: { id: TURN, status: 'failed', error: { message: 'usage limit' }, items: [] } } });
+  const r = await turn;
+  assert.equal(r.started, false);
+  assert.equal(s.isDead(), false); // tasks.ts resends only when the process ended (tasks.codex.test.ts)
+});

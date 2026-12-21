@@ -25,6 +25,16 @@ test('openChat — a Codex session gets no Claude token or MCP file on a warm tu
 
 test('openChat — the pinned Codex CLI at preparation, the Codex prompt, no memory mirror', () => {
   assert.match(src, /if \(agent === 'codex'\) await provisionCodex\(sandbox, \{ upgrade: upgradeCli, where: proj\.sandboxName \}\);/);
-  assert.match(src, /\.\.\.\(codex \? \{ codex: attributionSettings\(gitIdentityOf\(cfg\)\) \} : \{\}\)/);
+  // The Codex prompt is built at open, after seedRepoAuth knows the project's account.
+  assert.match(src, /\.\.\.\(codexPrompt \? \{ codex: attributionSettings\(gitIdentityOf\(cfg\)\) \} : \{\}\)/);
+  assert.match(openCodex, /systemPrompt: buildPrompt\(true\)/);
   assert.match(src, /\.\.\.\(codex \? \{\} : \{ mirrorMemory:/);
+});
+
+test('openChat — a model-refused Codex turn is not resent; a dead process is deleted before the reopen', () => {
+  assert.match(src, /if \(r\.status === 'error' && !r\.started && !signal\?\.aborted && \(!codex \|\| s\.isDead\(\)\)\) \{\n\s+if \(codex\) await s\.close\(\);/);
+});
+
+test('openChat — a Claude reattach never adopts a Codex process (the project changed its agent)', () => {
+  assert.match(src, /if \(attach\?\.sessionKey\.startsWith\(CODEX_SESSION_PREFIX\)\) \{\n\s+await sandbox\.deleteSession\(attach\.sessionKey\)/);
 });

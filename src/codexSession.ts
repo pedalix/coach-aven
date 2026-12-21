@@ -38,6 +38,9 @@ import { scrubSummary, scrubText } from './scrub.js';
 const CANCEL_GRACE_MS = 10_000; // after turn/interrupt, wait this long for the interrupted turn's end
 const RPC_TIMEOUT_MS = 120_000; // a request of the open (initialize, login, thread) the server never answers
 
+/** The sandbox session key of every Codex process: a Claude reattach never adopts one (tasks.ts). */
+export const CODEX_SESSION_PREFIX = 'codex-sess-';
+
 export interface CodexSessionOpts {
   cwd: string;
   // The conversation's thread id from an earlier process: resumed, else a fresh thread (resumeDropped()).
@@ -76,7 +79,7 @@ interface Waiter {
 }
 
 export class CodexSession implements AgentSession {
-  private readonly sessionKey = `codex-sess-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+  private readonly sessionKey = `${CODEX_SESSION_PREFIX}${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
   private cmdId?: string;
   private buf = '';
   private dead = false;
@@ -226,8 +229,10 @@ export class CodexSession implements AgentSession {
   // hard cap the process state is unknown, so the session is retired and the next turn resumes the thread elsewhere.
   private armDeadlines(p: Pending): void {
     const kill = () => {
+      // Interrupt first (a dead session sends nothing), then end the process: the next message resumes the thread
+      // in a new one, never beside a process that may still run the turn.
+      void this.interrupt().finally(() => void this.close());
       this.dead = true;
-      void this.interrupt();
       this.settle({ status: 'timeout', resultText: '', isError: true });
     };
     p.timer = setTimeout(() => {
@@ -344,8 +349,10 @@ export class CodexSession implements AgentSession {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private onNotification(method: string, params: any): void {
-    // Only this conversation's thread: a subagent's thread reports under its own id.
-    if (params.threadId !== undefined && params.threadId !== this.threadId) return;
+    // Only this conversation's thread: a subagent's thread reports under its own id. Before the open has its answer,
+    // the thread being resumed: its running token total arrives right after the resume's answer, often in the same
+    // chunk, and a turn's usage is counted from it (design D9).
+    if (params.threadId !== undefined && params.threadId !== (this.threadId ?? this.opts.resumeSessionId)) return;
     const p = this.pending;
     switch (method) {
       case 'item/started': {
