@@ -43,6 +43,8 @@ the terminal of `npm run orch`. Something missing here? Open an issue with the l
   default) plus a slug. Rename the channel, or prefix your question with a slug.
 - **The bot is not in the channel.** Invite it (`/invite @…`).
 - **A message in a thread the bot never answered** is not a turn: mention the bot.
+- **A mention posted by another app, a workflow or an incoming webhook** starts nothing: only a person's mention is a
+  command. With `AVEN_EVENT_LOG` on, `events/<day>.jsonl` has the line with `decision: "bot-mention"`.
 
 ## Warnings at boot about sandboxes
 
