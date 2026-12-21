@@ -4,7 +4,7 @@
 
 An installation's CI wants the agent to look at an event and say something only when it matters: a summary after a
 production deploy, a word when a check needs a person. Today the only ways in are a person in a chat, a routine on a
-clock and a ticket poller; a CI job can neither mention the bot (bots' mentions are not commands) nor wait for a
+clock and a ticket poller; a CI job can neither mention the bot nor wait for a
 schedule. The consumer is a client installation's CI: its production deploy workflow, which today asks another vendor's
 agent for a model-written post and wants one that stays silent when all is well. Direction: *Reach*.
 

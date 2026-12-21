@@ -100,7 +100,7 @@ The soft/instructional needs are largely already covered by [project memory](mem
 Everything an installation **has** lives in one directory, the installation directory (OpenSpec
 `installation-directory`): the configuration the bot reads — `.env`, `projects.config.json` with
 `projects.d/<slug>.md` and `hub.peers.json` beside it, `mirrors.json`, the GitHub App key under the name
-`.env` gives it — and every file the bot writes at runtime: `state.json`, `queue.jsonl`, `usage/`,
+`.env` gives it — and every file the bot writes at runtime: `state.json`, `queue.jsonl`, `hooks.jsonl`, `usage/`,
 `facts/`, `memory/`, `feedback/`, `events/`, `shadow/`, the mirror job's `mirrors/`, and `data/`
 unless `AVEN_DATA_DIR` names another place. The layout is the ops overlay's (`infra/<slug>/`), so an
 overlay checkout with its two secret files in place is a complete installation directory.
@@ -758,13 +758,14 @@ metadata-document clients then needs one registration per connector. Check both 
 ## Hooks (`HOOKS_LISTEN`, `HOOK_<SLUG>_<NAME>_SECRET`)
 
 Another system, such as a CI job after a production deploy, starts a run of a project's agent with a signed request.
-The answer is posted once, or not at all (OpenSpec `hooks`). Off unless all three are set:
+The answer is posted once, or not at all; a stop at the wrong instant can post it twice (*A restart loses nothing*,
+below; OpenSpec `hooks`). Off unless all three are set:
 
 | Setting | Where | What |
 |---|---|---|
 | `HOOKS_LISTEN` | `.env` | `host:port` of a listener of its own; a bare port binds loopback. It serves `POST /hooks/<slug>/<name>` and `GET /health`, nothing else. A non-loopback host is allowed and logged as a warning. |
 | `hooks` | the project in `projects.config.json` | `[{ "name": "deploy-summary", "title": "Deploy summary", "prompt": "Follow shop-api/.claude/skills/deploy-summary/SKILL.md for the deploy described below.", "channel": "C0SHOPCI" }]`. Read per request: `/aven reload` adds or removes a hook at once. |
-| `HOOK_<SLUG>_<NAME>_SECRET` | `.env` | The hook's secret, at least 32 characters (`openssl rand -hex 32`). Missing or shorter, the hook answers 404 and the boot log names it once. `.env` is read at boot, so a new secret needs a restart. |
+| `HOOK_<SLUG>_<NAME>_SECRET` | `.env` | The hook's secret, at least 32 characters (`openssl rand -hex 32`). Missing or shorter, the hook answers 404 and the boot log names it once. `.env` is read at boot, so a new secret needs a restart. Give every hook its own secret: the signature covers the timestamp, the delivery id and the body, not the hook, so two hooks with one secret accept each other's requests (the boot log names such a pair). |
 
 The secret is never a configuration field: a configuration written from the chat (`CONFIG_WRITES`) can add a hook but
 cannot make one that works. Switching a hook on gives whoever holds its secret the power to start the project's agent,
@@ -812,28 +813,31 @@ secret in a repository secret and the bot's public hook address (a tunnel to `HO
     ts=$(date +%s)
     id="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
     sig=$({ printf 'v1:%s:%s:' "$ts" "$id"; cat payload.json; } | openssl dgst -sha256 -hmac "$HOOK_SECRET" -r | cut -d' ' -f1)
-    curl -fsS --retry 3 "$HOOK_URL" -H 'Content-Type: application/json' \
+    curl -fsS --retry 3 --retry-max-time 60 --max-time 30 "$HOOK_URL" -H 'Content-Type: application/json' \
       -H "X-Aven-Timestamp: $ts" -H "X-Aven-Delivery: $id" -H "X-Aven-Signature: v1=$sig" \
       --data-binary @payload.json
 ```
 
 A retry sends the same id and timestamp: once the first try was accepted it answers `duplicate`, so the run happens
-once. The payload should carry what the agent needs and nothing secret: it reaches the model, and it stays in
-`hooks.jsonl` until its run ends.
+once. The time limits matter: curl retries a 429 after its `Retry-After`, which can be an hour, and by then the
+timestamp is stale. `-f` makes the step fail on any answer but 2xx, including the 404 of a hook that is not set up
+yet: put `continue-on-error: true` on the step if a missing summary must not fail the deploy. The payload should
+carry what the agent needs and nothing secret: it reaches the model, and it stays in `hooks.jsonl` until its run
+ends.
 
 **The run.** Each delivery runs in a fresh session of the project (`hook:<name>:<delivery>:<slug>`), one at a time
 per hook, in the order accepted; hooks share the turn slots (`TURN_MAX_CONCURRENT`) with every other turn. Nothing is
 posted while it works, and it ends at `STREAM_MAX_MINUTES`. The model reads the hook's `prompt`, a header with the
-project, hook, delivery and time, then the payload (pretty-printed when it is JSON) quoted line by line as data a
-system sent, then the rules of the answer: change nothing unless the prompt asks for it, and answer
-`NOTHING_TO_REPORT` alone when there is nothing a person needs to know.
+project, hook, delivery and time, then the payload (pretty-printed when it is JSON, unless that would make it longer
+than 256 KiB) quoted line by line as data a system sent, then the rules of the answer: change nothing unless the
+prompt asks for it, and answer `NOTHING_TO_REPORT` alone when there is nothing a person needs to know.
 
 - `NOTHING_TO_REPORT` as the answer's first line: nothing is posted; the log has one line.
-- Any other answer: one top-level message, `*<title>*` (else the hook's name) and the answer cut to 8,000
-  characters, in the hook's `channel` (a conversation id on the default surface) or else the project's channel, and a
-  copy in the project's channel on each `deliverTo` surface.
-- A failed run, or an answer with no channel to go to: nothing in the hook's channel, one line in the operators'
-  alert channel with the hook, the delivery and the reason.
+- Any other answer: one top-level message, the `title` (else the hook's name) in bold and the answer cut to 8,000
+  characters, rendered as Markdown like a turn's answer, in the hook's `channel` (a conversation id on the default
+  surface) or else the project's channel, and a copy in the project's channel on each `deliverTo` surface.
+- A failed run, an empty answer, or an answer with no channel to go to: nothing in the hook's channel, one line in
+  the operators' alert channel with the hook, the delivery and the reason.
 
 There is no thread to continue, and `/aven status` does not list a hook's run; usage records it as an `ask` under its
 key. A multi-repo project loads no repository's skills unless `REPO_SKILLS=1`, so a prompt names the skill's file
@@ -842,7 +846,8 @@ project or node, and a call that needs a person's approval is refused at once.
 
 **A restart loses nothing.** A delivery accepted but not finished runs again at the next start, in a fresh session.
 One that was started twice without finishing is dropped and named in the alert channel, so a payload that stops the
-bot cannot loop it.
+bot cannot loop it. Delivery is at least once: the journal records the end of a run right after its post, so only a
+stop in the instant between the two posts the answer a second time.
 
 **The public entry.** A tunnel or reverse proxy on the bot's host passes paths under `/hooks/` to
 `http://127.0.0.1:<port>` and nothing else. The signature is the authentication: a GitHub-hosted runner cannot

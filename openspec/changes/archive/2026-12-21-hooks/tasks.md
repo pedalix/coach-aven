@@ -16,7 +16,7 @@
 
 - [x] 2.1 `mcphttp.ts`: an optional byte cap per listener — `mcphttp.test.ts`
 - [x] 2.2 `hookserve.ts`: `handleHook` (the answers of D3, tested without a socket), the listener, the per-hook worker on
-  `runAsk` (`restartSession` before a re-run, `closeSession` after the post), the post or the silence, the alert —
+  `runAsk` (`restartSession` before a re-run, `closeSession` after the `done` line), the post or the silence, the alert —
   `hookserve.test.ts` with a scripted engine: silent answer, one post plus `deliverTo` copies, a failure, a re-run at
   boot, a drop
 - [x] 2.3 The secret's name `HOOK_<SLUG>_<NAME>_SECRET`, at least 32 characters, read per request; the collision check

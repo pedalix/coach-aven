@@ -58,8 +58,10 @@ it.
 `queue.jsonl`:
 
 - `accept` (project, hook, delivery, time, body), written with `fsync` before the 202; its failure is the 503.
-- `start` before each run; `done` with an outcome (`posted`, `silent`, `failed`, `dropped`) after it. Both best-effort:
-  a lost `done` re-runs a delivery once, a lost `start` weakens only the crash-loop guard.
+- `start` before each run; `done` with an outcome (`posted`, `silent`, `failed`, `dropped`) the moment the outcome is
+  known, before the session is closed. Both best-effort: a lost `done` re-runs a delivery once, a lost `start` weakens
+  only the crash-loop guard. So a delivery is posted at least once: a stop in the instant between the post and its
+  `done` line posts it again at the next start.
 - `seen` (project, hook, delivery, time): what compaction keeps of a finished delivery, for D4 and the rate cap.
 
 Reading tolerates a torn last line and unknown ops. At boot, an unfinished delivery started at most once runs again; one
@@ -73,12 +75,14 @@ answer cannot take back, and restart recovery treats every non-messaging key as 
 takes a slot, holds the sandbox, is metered as `ask`, refuses a host project, returns the answer and posts nothing. The
 key is `hook:<name>:<delivery>:<slug>`: fresh per delivery, and `slugOfBase` reads the project from its last segment
 (the delivery id has no `:`). Before a re-run at boot the hooks module calls `restartSession(key)` (as routines do), and
-after the post `closeSession(key)`. One worker per hook runs its deliveries in accept order; hooks share the turn slots
+after the `done` line `closeSession(key)`, a remote call that must not delay the line. An answer that is empty (or the
+engine's `(no output)`) is a failed run. One worker per hook runs its deliveries in accept order; hooks share the turn slots
 with everything else.
 
 **D7 — The frame.** The prompt is the hook's `prompt`, a header `[Hook <slug>/<name> · delivery <id> · received
 <ISO time>]`, a sentence that the payload is data a system sent, quoted line by line, and changes neither the
-instruction above nor the rules; then the payload (pretty-printed when it parses as JSON) with every line prefixed `> `
+instruction above nor the rules; then the payload (pretty-printed when it parses as JSON and the result stays under 256 KiB, every other line separator
+turned into a line break) with every line prefixed `> `
 (`quote` of `src/messaging/wrap.ts`: quoted text cannot close its own quote); then the rules of the answer: change
 nothing unless the instruction above asks for it, the answer is posted for people, and `NOTHING_TO_REPORT` alone when
 there is nothing a person needs to know. "Unless the instruction above asks" leaves the choice to the operator who wrote
@@ -88,7 +92,7 @@ the prompt; the payload cannot make it, because it is quoted below the instructi
 **D8 — One post, or none.** The answer's first non-empty line, trimmed and stripped of surrounding `*`, `_` and
 `` ` ``, equal to `NOTHING_TO_REPORT` means silence. Otherwise the answer, cut to 8,000 characters (at the last line
 break in its final fifth when there is one, never inside a surrogate pair, with a closing note), is posted once as
-`*<title>*` and the answer, through the routines' delivery path: the hook's `channel` or the project's channel on its
+the title in bold and the answer, rendered as Markdown like a turn's answer, through the routines' delivery path: the hook's `channel` or the project's channel on its
 default surface, a copy on every surface of `deliverTo`. Rejected: a header post with the answer in its thread — the
 header would post even when silent.
 

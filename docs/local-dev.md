@@ -79,7 +79,7 @@ names the credit and the variable it took; `unset ANTHROPIC_API_KEY` before `npm
 meant.
 
 **Where things live.** `.env`, `projects.config.json` and the state the bot writes (`state.json`, `queue.jsonl`,
-`usage/`, …) live in the checkout unless `AVEN_DIR` names another directory ([`runtime-config.md`](runtime-config.md) →
+`hooks.jsonl`, `usage/`, …) live in the checkout unless `AVEN_DIR` names another directory ([`runtime-config.md`](runtime-config.md) →
 *Installation directory*); the working directory you start from never matters. `state.json` is your local journal:
 delete it when it gets weird; you lose only thread → session resumes.
 

@@ -677,7 +677,7 @@ export function autoStopMinutesEnv(raw: string | undefined): number {
 
 /**
  * HOOKS_LISTEN (OpenSpec hooks D1): `host:port` or a bare port (loopback) for the hooks listener; unset or blank → none.
- * A value the listener could not bind stops the boot, naming the key.
+ * A value that is not `host:port` or a port stops the boot, naming the key; a port that is taken is only logged (startHooks).
  */
 export function hooksListenEnv(raw: string | undefined): string | undefined {
   const v = (raw ?? '').trim();

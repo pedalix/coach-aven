@@ -218,7 +218,7 @@ the project's developers (cause, evidence, smallest fix), not for a support desk
 
 | Variable | Default | What it does |
 |---|---|---|
-| `HOOKS_LISTEN` | off | `host:port` (a bare port binds loopback) of the hooks listener, which serves `POST /hooks/<slug>/<name>` and `GET /health` and nothing else; a value it cannot bind stops the boot. [Hooks](runtime-config.md#hooks-hooks_listen-hook_slug_name_secret). |
+| `HOOKS_LISTEN` | off | `host:port` (a bare port binds loopback) of the hooks listener, which serves `POST /hooks/<slug>/<name>` and `GET /health` and nothing else. A value that is not `host:port` or a port stops the boot; a port that is taken is logged and no listener starts. [Hooks](runtime-config.md#hooks-hooks_listen-hook_slug_name_secret). |
 | `HOOK_<SLUG>_<NAME>_SECRET` | — (the hook answers 404) | The secret a sender signs a project's hook requests with (slug and name upper-cased, other characters `_`), at least 32 characters; shorter counts as missing. Never in `projects.config.json`. |
 
 ### Observability

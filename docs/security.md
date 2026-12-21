@@ -230,7 +230,8 @@ tools' values again (`aven secret set`). **`org-keys/` is the one of them nothin
   reduced tool set for such a source is noted, not built. A hook run started while an operator's `/aven grant` is
   active holds the grant like any turn: its GitHub token carries the granted permission. Replays are refused (the
   window and a day of delivery ids); if `hooks.jsonl` is lost within five minutes of a request, that request can run
-  once more.
+  once more. The signature covers the timestamp, the delivery id and the body, not the hook: give every hook its own
+  secret, or a request captured for one hook is accepted by another that shares it (the boot log names such a pair).
 - **The web chat's sign-in link** (`WEB_AUTH=link`, the quickstart) is in the bot's log until the next restart; anyone
   who can read that log can sign in. A shared host uses OIDC.
 - **The sessions of one project share a sandbox** (`RULES=1`). They run as one UNIX user in one container, so one
