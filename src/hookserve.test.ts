@@ -86,6 +86,15 @@ test('handleHook — 404 for an unknown project or hook, a hook without a usable
   assert.deepEqual(linesOf(h.path), []);
   assert.ok(h.log.lines.some((l) => /warn hooks: 404 shop\/nightly delivery 4711-1 — no usable secret \(HOOK_SHOP_NIGHTLY_SECRET/.test(l)), h.log.lines.join('\n'));
   assert.ok(!h.log.lines.join('\n').includes(SECRET), 'never the secret in a log line');
+  assert.ok(h.log.lines.includes('info hooks: 404 nope/deploy-summary — no such hook'), h.log.lines.join('\n'));
+});
+
+test('handleHook — an unknown path is one short info line that repeats the caller\'s text only in a hook\'s shape', () => {
+  const h = handler();
+  const long = 'A'.repeat(12_000);
+  assert.equal(h.call('POST', `/hooks/${long}/b`, signed(), BODY).status, 404);
+  assert.equal(h.call('POST', '/hooks/shop/%3Cscript%3E', signed(), BODY).status, 404);
+  assert.deepEqual(h.log.lines, ["info hooks: 404 (a path in no hook's shape) — no such hook", "info hooks: 404 (a path in no hook's shape) — no such hook"]);
 });
 
 test('handleHook — the registry is read per request: a reload that adds a hook serves it at once, one that removes it 404s', () => {
@@ -360,6 +369,27 @@ test('boot — an unfinished delivery runs again in a fresh session; one started
   again.w.recover();
   await again.w.idle();
   assert.deepEqual([again.calls, again.alerts], [[], []]);
+});
+
+test('startHooks — two hooks holding one secret are named once at start, never the value', async () => {
+  const log = quietLog();
+  const { server } = await startHooks({
+    listen: '127.0.0.1:0',
+    projects: () => PROJECTS,
+    engine: { runAsk: async () => NOTHING_TO_REPORT, restartSession: async () => {}, closeSession: async () => {} },
+    deliver: async () => 1,
+    alert: (t) => assert.fail(`no alert expected: ${t}`),
+    log,
+    env: { HOOK_SHOP_DEPLOY_SUMMARY_SECRET: SECRET, HOOK_SHOP_NIGHTLY_SECRET: ` ${SECRET} ` },
+    journal: new HookJournal(tmpPath()),
+  });
+  try {
+    const same = log.lines.filter((l) => l.includes('the same secret'));
+    assert.deepEqual(same, ['warn hooks: HOOK_SHOP_DEPLOY_SUMMARY_SECRET and HOOK_SHOP_NIGHTLY_SECRET hold the same secret — a request signed for one is accepted by the other; give each hook its own']);
+    assert.ok(!log.lines.join('\n').includes(SECRET));
+  } finally {
+    await new Promise((r) => server!.close(r));
+  }
 });
 
 // ── end to end, over a real socket ─────────────────────────────────────────────────────────────────────────────

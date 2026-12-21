@@ -42,6 +42,8 @@ export interface HookLog {
 
 /** The path of a hook: exactly two segments under `/hooks/`, a query string ignored. */
 const HOOK_PATH = /^\/hooks\/([^/]+)\/([^/]+)$/;
+/** A slug or a hook name as an unknown-hook log line may repeat it; anything else is not echoed. */
+const PATH_PART = /^[A-Za-z0-9._-]{1,64}$/;
 const JSON_TYPE = { 'content-type': 'application/json' };
 const json = (status: number, body: object, headers: Record<string, string> = {}): HttpReply => ({ status, body: JSON.stringify(body), headers: { ...JSON_TYPE, ...headers } });
 const empty = (status: number, headers: Record<string, string> = {}): HttpReply => ({ status, body: '', headers });
@@ -86,7 +88,12 @@ export function handleHook(method: string, url: string, headers: Headers, body: 
     d.log.warn(`hooks: ${r.status} ${label}${isDeliveryId(sent) ? ` delivery ${sent}` : ''} — ${why}`);
     return r;
   };
-  if (!findHook(d.projects(), slug, name)) return refuse(empty(404), 'no such hook');
+  if (!findHook(d.projects(), slug, name)) {
+    // Anyone can send this, before any check: the line is short and info, and names the path only in a hook's shape,
+    // so an anonymous caller can neither write what it likes into the log nor flood its warnings.
+    d.log.info(`hooks: 404 ${PATH_PART.test(slug) && PATH_PART.test(name) ? label : '(a path in no hook\'s shape)'} — no such hook`);
+    return empty(404);
+  }
   const secret = d.secret(slug, name);
   if (!secret) return refuse(empty(404), `no usable secret (${hookSecretEnv(slug, name)} missing or shorter than 32 characters)`);
   if (method !== 'POST') return refuse(empty(405, { allow: 'POST' }), `method ${method}`);
@@ -229,10 +236,18 @@ export async function startHooks(o: StartHooksOptions): Promise<{ server?: Serve
   journal.compact();
   const workers = createHookWorkers({ journal, projects: o.projects, engine: o.engine, deliver: o.deliver, alert: o.alert, log: o.log });
   workers.recover();
+  // The signature covers the timestamp, the delivery id and the body, not the hook: two hooks with one secret accept
+  // each other's requests. Each is named once (never the value).
+  const holders = new Map<string, string[]>();
   for (const p of o.projects()) {
     for (const h of p.hooks ?? []) {
-      if (!hookSecret(env, p.slug, h.name)) o.log.warn(`hooks: ${p.slug}/${h.name} answers 404 — ${hookSecretEnv(p.slug, h.name)} is missing or shorter than 32 characters`);
+      const secret = hookSecret(env, p.slug, h.name);
+      if (!secret) o.log.warn(`hooks: ${p.slug}/${h.name} answers 404 — ${hookSecretEnv(p.slug, h.name)} is missing or shorter than 32 characters`);
+      else holders.set(secret, [...(holders.get(secret) ?? []), hookSecretEnv(p.slug, h.name)]);
     }
+  }
+  for (const names of holders.values()) {
+    if (names.length > 1) o.log.warn(`hooks: ${names.join(' and ')} hold the same secret — a request signed for one is accepted by the other; give each hook its own`);
   }
   const deps: HandleDeps = { projects: o.projects, secret: (slug, name) => hookSecret(env, slug, name), journal, enqueue: (d) => workers.enqueue(d), log: o.log };
   const { host } = parseListen(o.listen);
