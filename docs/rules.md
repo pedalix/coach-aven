@@ -126,7 +126,9 @@ sign-in link). The commands exist only with `RULES=1`. `allow` takes
 
 In the web chat the rules of the whole node are also on the page *Node* (`/node`, and as JSON at `/api/node`), beside
 the node's organisations and projects: the rows `rules node` lists, behind the same `see` of the node
-([`web.md`](web.md#the-page-node)).
+([`web.md`](web.md#the-page-node)). The page *Map* (`/map`) is decided by the same `see` of the node. Besides the
+picture it shows *when* work happens in each project: turns, tool calls, asks and tasks, without their content. A
+rule that lets somebody see the node lets them watch that too (decided 2026-12-21).
 
 **Who may.** Writing or revoking a rule changes the rule's thing. That is allowed to the node's operators, to a
 session's owner for the session, and to whom a `change` rule on the thing covers. The answer, a refusal included, is

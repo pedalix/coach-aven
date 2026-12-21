@@ -34,6 +34,7 @@ import { messagingLimits, type MessagingConfig } from './config.js';
 import { emit, type EventName, type EventSink } from './events.js';
 import { domainOf, heldWhy, markArrival, markSent, mayGo } from './marks.js';
 import { accepts, acceptsPerson, domainClaimOk, isOtherHub, parseAddress, parseEmail, parseGroup, parseTarget, personSender, PROTOCOL_VERSION, senderPerson, type Address, type Envelope, type EnvelopeHeader, type Method, type Payload, type Person } from './protocol.js';
+import type { Activity, ActivityBus } from '../activity.js';
 import { acceptCountKey, isOpen, sendCountKey, type DeliveryRecord, type HeldMessage, type InTask, type OutTask, type ReplyTarget } from './records.js';
 import type { Delivery, PeerTransport } from './transport.js';
 import { exposedSkills, invokeSkill, notOursOf, type ProjectSkill } from './skills.js';
@@ -56,6 +57,8 @@ export type MessagingEngine = Pick<TurnEngine, 'liveTurn' | 'turnOn' | 'noteInje
 
 export interface MessagingDeps {
   installation: string;
+  /** The node's activity (activity.ts): tasks sent and ended, messages held and released. */
+  activity?: ActivityBus;
   store: Store;
   reg: RegistryRef;
   /** The home tenant id (undefined in single-workspace mode): tenants and domains. */
@@ -166,6 +169,9 @@ export function createMessaging(d: MessagingDeps) {
   const ev = (name: EventName, fields: Record<string, unknown>): void => emit(name, fields, { sink: d.sink });
   const tz = d.tz ?? 'UTC';
   const self = (slug: string): string => `${d.installation}/${slug}`;
+  // The node's activity (topology-map D5): names and states only. A target on this node is its project's slug.
+  const local = (target: string): string => (target.startsWith(`${d.installation}/`) ? target.slice(d.installation.length + 1) : target);
+  const act = (a: Activity): void => d.activity?.publish(a);
   const newId = (): string => randomBytes(12).toString('hex');
   /** A task or message id derived from the call that made it (D9 step 4): a call served again finds its record. */
   const deriveId = (...parts: string[]): string => createHash('sha256').update(parts.join('|')).digest('hex').slice(0, 24);
@@ -441,6 +447,7 @@ export function createMessaging(d: MessagingDeps) {
   function endOut(id: string, state: 'failed' | 'canceled' | 'rejected' | 'completed', reason?: string): OutTask | undefined {
     const t = d.store.getOutTask(id);
     if (!t || !isOpen(t)) return undefined;
+    act({ kind: 'task', from: t.slug, to: local(t.target), state });
     return d.store.patchOutTask(id, { state, ...(reason ? { reason } : {}), updatedAt: iso() });
   }
   function endIn(origin: string, id: string, state: 'failed' | 'canceled' | 'completed' | 'rejected', reason?: string): InTask | undefined {
@@ -560,12 +567,14 @@ export function createMessaging(d: MessagingDeps) {
       d.store.bumpAskCount(sendCountKey(c.slug, today), localDate(tz, new Date(now().getTime() - 86_400_000)));
       const why = heldWhy(v.blocking, toDomain);
       const held = d.store.putHeld({ id, task: id, kind: 'task', slug: c.slug, key: c.conversationKey, target: task.target, text, why, createdAt: iso() });
+      act({ kind: 'held', project: c.slug });
       ev('ask.marks.held', { task: id, marks: v.blocking.join(','), target: task.target });
       void postHeld(held, task.reply);
       return { ok: true, data: { taskId: id, state: 'submitted', held: true, why: `held for a person's Send: ${why}` } };
     }
     d.store.putOutTask(task);
     d.store.bumpAskCount(sendCountKey(c.slug, today), localDate(tz, new Date(now().getTime() - 86_400_000)));
+    act({ kind: 'task', from: c.slug, to: local(task.target), state: 'submitted' });
     sendAsk(task, text, id, true);
     return { ok: true, data: { taskId: id, state: 'submitted' } };
   }
@@ -599,6 +608,7 @@ export function createMessaging(d: MessagingDeps) {
       }
       const why = heldWhy(v.blocking, t.targetDomain);
       const held = d.store.putHeld({ id: mid, task: taskId, kind: 'reply', slug: c.slug, key: c.conversationKey, target: t.target, text, why, createdAt: iso() });
+      act({ kind: 'held', project: c.slug });
       d.store.patchOutTask(taskId, { replies: [...t.replies, mid] });
       ev('ask.marks.held', { task: taskId, marks: v.blocking.join(','), target: t.target });
       void postHeld(held, t.reply);
@@ -623,7 +633,7 @@ export function createMessaging(d: MessagingDeps) {
     if (!t || (c.conversationKey !== '*' && t.key !== c.conversationKey)) return { ok: false, error: `no task ${String(taskId)} from this conversation` };
     if (!isOpen(t)) return { ok: true, data: { taskId: t.id, state: t.state } };
     d.store.patchOutTask(t.id, { state: 'canceled', reason: by, updatedAt: iso() });
-    d.store.deleteHeld(t.id);
+    if (d.store.deleteHeld(t.id)) act({ kind: 'held', project: t.slug, released: true });
     post({ from: self(t.slug), to: t.target, method: 'cancel', task: t.id }, { domain: domainOfKey(t.key), marks: {}, depth: t.depth }, t.org);
     ev('ask.canceled', { task: t.id, from: self(t.slug), to: t.target });
     return { ok: true, data: { taskId: t.id, state: 'canceled' } };
@@ -1324,7 +1334,9 @@ export function createMessaging(d: MessagingDeps) {
     if (!h) return { ok: false, text: 'This message was already sent or dismissed.' };
     const t = d.store.getOutTask(h.task);
     d.store.deleteHeld(heldId);
+    act({ kind: 'held', project: h.slug, released: true });
     if (!t || !isOpen(t)) return { ok: false, text: 'Its task has ended.' };
+    if (h.kind === 'task') act({ kind: 'task', from: t.slug, to: local(t.target), state: 'submitted' });
     sendAsk(t, h.text, h.id, h.kind === 'task'); // the target's domain now has the data: markSent, as for any message that goes out
     if (h.kind === 'reply') d.store.patchOutTask(t.id, { state: 'working', updatedAt: iso() });
     return { ok: true, text: `Sent to ${t.target} by ${by}.` };
@@ -1333,6 +1345,7 @@ export function createMessaging(d: MessagingDeps) {
     const h = d.store.getHeld(heldId);
     if (!h) return { ok: false, text: 'This message was already sent or dismissed.' };
     d.store.deleteHeld(heldId);
+    act({ kind: 'held', project: h.slug, released: true });
     const t = d.store.getOutTask(h.task);
     if (h.kind === 'task') {
       endOut(h.task, 'canceled', 'dismissed');

@@ -6,7 +6,7 @@
 // (teamProjects) — a client workspace can neither resolve nor even enumerate another
 // tenant's slugs. `tenantId` undefined = home context (pollers, static mode).
 
-import { noProjectsReason, resolveByChannel, resolveBySlug, teamProjects, workspacePrefix, type ProjectConfig, type RegistryRef } from './projects.js';
+import { noProjectsReason, resolveByChannel, resolveBySlug, teamProjects, workspacePrefix, type ProjectConfig, type ProjectsRegistry, type RegistryRef } from './projects.js';
 import type { ChatDriverName } from './chat/drivers.js';
 import { log } from './log.js';
 
@@ -66,10 +66,13 @@ export interface ChannelsOptions {
   conversationFor?: (project: ProjectConfig) => string | undefined;
 }
 
+/** The prefix a Slack channel's name binds a project by in a workspace: its `channelPrefix`, else `SLACK_CHANNEL_PREFIX`, else `aven-`. The page *Map* reads it too (picture.ts `doorsPart`), so the two cannot differ. */
+export const slackPrefix = (reg: ProjectsRegistry, tenantId: string | undefined, env: Record<string, string | undefined> = process.env): string =>
+  workspacePrefix(reg, tenantId) ?? (env.SLACK_CHANNEL_PREFIX || 'aven-');
+
 export function createChannels(reg: RegistryRef, home: () => string | undefined, opts: ChannelsOptions = {}): Channels {
   const prefix = process.env.SLACK_CHANNEL_PREFIX || 'aven-';
-  const prefixFor = (tenantId: string | undefined): string =>
-    workspacePrefix(reg.current, tenantId) ?? prefix;
+  const prefixFor = (tenantId: string | undefined): string => slackPrefix(reg.current, tenantId);
   const nameCache = new Map<string, string | undefined>();
 
   async function channelName(names: ConversationNames, channelId: string): Promise<string | undefined> {

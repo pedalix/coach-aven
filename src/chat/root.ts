@@ -185,6 +185,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
   // sessions, and every call a session makes on a served route is put to the node's authority first.
   const nodes = plane ? memberNodes({ link: plane.link, state: store, contexts: () => plane.contexts(), node: plane.node, functions: (t) => plane.tools.ownFunctions(t.name), authority: () => plane.authority }) : undefined;
   const runtime = messagingRuntime({
+    ...(plane ? { activity: plane.activity } : {}),
     cfg, store, reg, home: () => def.homeTenantId(), platform: defaultName,
     // With the plane: the link, and the member nodes whose question the service answers (what this node opens) and asks.
     ...(plane ? { link: plane.link, signin: (answer) => plane.signInAnswer(answer), nodes } : {}),
@@ -282,7 +283,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
     if (s.isOperator) return s.isOperator(user);
     return cfg.operatorControls && store.listOperators().some((e) => e.user === user);
   };
-  const engine = createTurnEngine(cfg, store, reg, { hostRoutes, shadow: messaging.turnDeps, surface: defaultName, namedOperator, ...(plane ? { authority: plane.authority } : {}) });
+  const engine = createTurnEngine(cfg, store, reg, { hostRoutes, shadow: messaging.turnDeps, surface: defaultName, namedOperator, ...(plane ? { authority: plane.authority, activity: plane.activity } : {}) });
   turns.engine = engine;
   // One channel directory per surface: each reads its own driver's binding of a project.
   const channelsOf = new Map<ChatDriverName, Channels>();

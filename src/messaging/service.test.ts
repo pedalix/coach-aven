@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { createActivity, type Activity, type ActivityBus } from '../activity.js';
 import { Store } from '../state.js';
 import { shadowDriver } from '../chat/shadow/driver.js';
 import type { ChatDriver, ConvTarget, MsgRef } from '../chat/driver.js';
@@ -73,7 +74,7 @@ interface Harness {
 
 function harness(
   projects: ProjectConfig[],
-  o: { scripts?: Record<string, Script>; peers?: Record<string, unknown>; hub?: Any; turnUsage?: (t: Turn) => TurnUsage | undefined; skills?: Record<string, ProjectSkill[]>; cliNames?: Iterable<string>; installation?: string; nodes?: MemberNodes } = {},
+  o: { scripts?: Record<string, Script>; peers?: Record<string, unknown>; hub?: Any; turnUsage?: (t: Turn) => TurnUsage | undefined; skills?: Record<string, ProjectSkill[]>; cliNames?: Iterable<string>; installation?: string; nodes?: MemberNodes; activity?: ActivityBus } = {},
 ): Harness {
   const installation = o.installation ?? 'home';
   const dir = mkdtempSync(join(tmpdir(), 'aven-msg-'));
@@ -148,6 +149,7 @@ function harness(
     skillsOf: (slug) => o.skills?.[slug],
     ...(o.cliNames ? { cliNamesOf: () => o.cliNames! } : {}),
     ...(o.nodes ? { nodes: o.nodes } : {}),
+    ...(o.activity ? { activity: o.activity } : {}),
     sink,
   });
   local.onDeliver((x) => svc.onDelivery(local, x));
@@ -1614,4 +1616,29 @@ test('Scenario: A local sending project — laptop and server both members of Bl
   assert.deepEqual(sent.map(([e, p]) => [e.from, e.to, p.org]), [['laptop/notes', 'server/shop', undefined], ['laptop/caldora', 'server/shop', undefined], ['laptop/ops', 'vm/clientsite', HARBOR_ID]]);
   const tasks = h.store.messagingTasks().out.map((t) => [t.slug, t.org]);
   assert.deepEqual(tasks.sort(), [['caldora', undefined], ['notes', undefined], ['ops', 'laptop']].sort());
+});
+
+test('the activity (topology-map D5): a held task, released by Send, is published as held, released, submitted; a dismissed one as released and canceled; names only', async () => {
+  const bus = createActivity();
+  const seen: Activity[] = [];
+  bus.subscribe((x) => seen.push(x));
+  const hub = { kind: 'hub', send: async () => ({ routed: true }), onDeliver: () => {}, ack: async () => {}, presence: () => ({ online: ['northwind'], removed: [] }) };
+  const h = harness([owenOps(), caldora()], { peers: { northwind: [{ sign: 'x', box: 'y' }] }, hub, activity: bus });
+  h.store.setMarks(OWEN, { bluefin: ['bluefin'] });
+  const r = send(h, 'northwind/ledger', 'Which orders failed today?');
+  h.svc.release(data(r).taskId, 'U0OWEN');
+  // Another conversation's held task, dismissed (a harness of its own: the same call would be served again).
+  const h2 = harness([owenOps(), caldora()], { peers: { northwind: [{ sign: 'x', box: 'y' }] }, hub, activity: bus });
+  h2.store.setMarks(OWEN, { bluefin: ['bluefin'] });
+  h2.svc.dismiss(data(send(h2, 'northwind/ledger', 'and yesterday?')).taskId);
+  await flush(10);
+  assert.deepEqual(seen, [
+    { kind: 'held', project: 'owen-ops' },
+    { kind: 'held', project: 'owen-ops', released: true },
+    { kind: 'task', from: 'owen-ops', to: 'northwind/ledger', state: 'submitted' },
+    { kind: 'held', project: 'owen-ops' },
+    { kind: 'held', project: 'owen-ops', released: true },
+    { kind: 'task', from: 'owen-ops', to: 'northwind/ledger', state: 'canceled' },
+  ]);
+  assert.ok(!JSON.stringify(seen).includes('orders'), 'no text');
 });

@@ -504,6 +504,9 @@ export class ClaudeSession {
   // turn waits for its own: logged by the caller (ask.inject.result_mismatch), the result treated as
   // unsolicited. Only with the ledger.
   onLedgerMismatch?: (info: { expected?: string; actual: string[] }) => void;
+  // Every call of an MCP server the stream shows (`mcp__<server>__<tool>`), by the server's name only — never the
+  // tool's input (OpenSpec topology-map D5: the page *Map* animates the call). Mutable like onIdleResult.
+  onTool?: (server: string) => void;
   // Fires on every `rate_limit_event` (subscription quota state, once per turn — on 2.1.282 after
   // system/init and the first assistant message, per the CLI probe) — see ratelimit.ts. Mutable like onIdleResult.
   onRateLimit?: (info: RateLimitInfo) => void;
@@ -1064,6 +1067,8 @@ export class ClaudeSession {
       for (const b of ev.message.content) {
         if (b?.type === 'tool_use') {
           for (const n of memoryNames(b.input)) this.turnMemory.add(n);
+          const mcp = typeof b.name === 'string' ? /^mcp__(.+?)__(.+)$/.exec(b.name) : null;
+          if (mcp) this.onTool?.(mcp[1]!);
           let label: string;
           if (!parent && (b.name === 'Task' || b.name === 'Agent') && typeof b.id === 'string') {
             const seq = this.subagents.size + 1;

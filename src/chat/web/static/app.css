@@ -322,3 +322,23 @@ body.out { min-height: 100vh; }
   .msg:hover { background: transparent; }
   .msg.private:hover { background: var(--private); }
 }
+
+/* The page Map (OpenSpec topology-map): the graph fills the frame, the details open beside it. The drawing library's
+   container rule is here because its own <style> is refused by the CSP (pages.ts names the stylesheet for it). */
+.__________cytoscape_container { position: relative; }
+.map-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.map-page .map-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; padding: 0.35rem 1rem; border-bottom: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+.map-page .map-bar .live::before { content: "●"; margin-right: 0.3rem; color: var(--muted); }
+.map-page .map-bar .live.on::before { color: var(--ok); }
+.map-page .map-wrap { flex: 1; min-height: 0; display: flex; }
+.map-page .map { flex: 1; min-width: 0; min-height: 320px; }
+.map-page .map-details { flex: none; width: min(380px, 45%); overflow-y: auto; border-left: 1px solid var(--line); background: var(--panel); padding: 0.75rem 1rem 2rem; font-size: 0.9rem; }
+.map-page .map-details h2 { margin: 0 0 0.5rem; font-size: 1rem; }
+.map-page .map-details h3 { margin: 0.9rem 0 0.25rem; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.map-page .map-details ul { margin: 0; padding-left: 1.1rem; }
+.map-page .map-details li { overflow-wrap: anywhere; }
+.map-page .map-details .close { float: right; }
+@media (max-width: 760px) {
+  .map-page .map-wrap { flex-direction: column; }
+  .map-page .map-details { width: auto; max-height: 45%; border-left: 0; border-top: 1px solid var(--line); }
+}

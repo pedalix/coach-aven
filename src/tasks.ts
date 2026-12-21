@@ -426,6 +426,8 @@ export async function openChat(
     attachLedger?: boolean;
     // A result after echoes nobody wrote (ClaudeSession.onLedgerMismatch) — the caller logs it.
     onLedgerMismatch?: ClaudeSession['onLedgerMismatch'];
+    // A call of an MCP server, by its name (ClaudeSession.onTool): the turn engine's activity (topology-map D5).
+    onTool?: ClaudeSession['onTool'];
     // The CLI's per-turn quota signal (ratelimit.ts) — one shared subscription, so the
     // engine funnels every session's events into one tracker.
     onRateLimit?: (info: RateLimitInfo) => void;
@@ -591,6 +593,7 @@ export async function openChat(
           session.onRateLimit = opts.onRateLimit;
           session.onIdleUsage = opts.onIdleUsage;
           session.onLedgerMismatch = opts.onLedgerMismatch;
+          session.onTool = opts.onTool;
           emitOpen();
           return session;
         } catch {
@@ -622,6 +625,7 @@ export async function openChat(
       session.onRateLimit = opts.onRateLimit;
       session.onIdleUsage = opts.onIdleUsage;
       session.onLedgerMismatch = opts.onLedgerMismatch;
+      session.onTool = opts.onTool;
       await session.open();
       emitOpen();
       return session;

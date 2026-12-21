@@ -20,6 +20,7 @@ import type { ProjectsRegistry } from './projects.js';
 import type { RecordLine } from './record.js';
 import { NO_SUCH_SESSION, UNKNOWN_OWNER, rulesAtBoot, type NodeSettings } from './ruletable.js';
 import { allowed, formatRule, maySession, parseRule, type Ask, type RuleText, type Thing, type Verb, type Verdict, type Who } from './rules.js';
+import { createActivity, type Activity } from './activity.js';
 import { Store } from './state.js';
 import {
   AContext, ANode, AProject, ASession, ATool, Allow, Forever, From, InGroup, Local, Member, Nodes, People, Revoke, askOf, factsOf, hostOf, mkAsk,
@@ -46,7 +47,7 @@ interface Scratch {
   journal(): string[];
 }
 
-type Providers = Pick<AuthorityDeps, 'organisations' | 'link' | 'toolEdits' | 'people'>;
+type Providers = Pick<AuthorityDeps, 'organisations' | 'link' | 'toolEdits' | 'people' | 'activity'>;
 
 function scratch(settings: NodeSettings, registry: ProjectsRegistry, state: Record<string, unknown>, providers: Providers = {}): Scratch {
   const dir = mkdtempSync(join(tmpdir(), 'aven-authority-'));
@@ -627,6 +628,25 @@ describe('the record: no content', () => {
     assert.equal(raw.split('\n').filter(Boolean).length, 6, 'one line per ask');
     assert.ok(!raw.includes(MARKER), raw);
     assert.deepEqual(s.lines().map((l) => l.answer), ['done', 'done', 'refused', 'done', 'refused', 'done']);
+  });
+});
+
+describe('the activity: each decided ask beside its line (topology-map D5)', () => {
+  test('a session\'s call names its project and the answer; a `see` of the node is not published; no content', () => {
+    const bus = createActivity();
+    const seen: Activity[] = [];
+    bus.subscribe((x) => seen.push(x));
+    const s = home({ activity: bus });
+    const a = s.boot();
+    a.sessionCall({ id: 'c1', session: SAM_THREAD, tool: tool('sources'), speaker: 'slack:U0SAM', arguments: { query: MARKER }, result: { text: MARKER } } as never);
+    a.sessionCall({ id: 'c2', session: SAM_THREAD, tool: tool('weather'), speaker: 'slack:U0SAM', arguments: { query: MARKER } } as never);
+    a.rulesText(thing('node', ''), { id: 'r1', from: 'server', person: 'cli' }, 'cli');
+    assert.deepEqual(seen, [
+      { kind: 'ask', via: 'session', from: 'server', project: 'shop', may: 'call', on: 'tool:sources', answer: 'done' },
+      { kind: 'ask', via: 'session', from: 'server', project: 'shop', may: 'call', on: 'tool:weather', answer: 'refused' },
+    ]);
+    assert.equal(s.lines().length, 3, 'the record still has every line, the see of the node too');
+    assert.ok(!JSON.stringify(seen).includes(MARKER));
   });
 });
 

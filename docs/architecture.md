@@ -39,9 +39,11 @@ organisation's people, the picture across an organisation) are not built further
 
 The kinds of things and the edges between them. The diagram is rendered from `src/topology.ts` and pinned by
 `src/topology.test.ts`: a change of a kind or an edge in the code fails the test until this picture shows it
-(`UPDATE_SNAPSHOTS=1 npm test -- src/topology.test.ts` redraws it). The web chat's topology page, a later change,
-draws a live instance of the same kinds: every installation the viewer reaches, its doors, projects and tools, the
-links, and the rules that decide who may write where.
+(`UPDATE_SNAPSHOTS=1 npm test -- src/topology.test.ts` redraws it). The web chat's page *Map*
+(OpenSpec `topology-map`, [`web.md`](web.md#the-page-map)) draws a live instance of the same kinds from the node's
+picture, and a test fails if it draws a kind or an edge this model lacks. It shows this installation with its doors,
+projects, tools and rule sets, the installations linked to it with what they open, and the work running over those
+edges.
 
 <!-- topology:start -->
 ```mermaid
@@ -62,6 +64,7 @@ flowchart LR
   rule -->|decides who may what on| project
   link -->|joins two| installation
   project -->|asks an agent of, over a link| project
+  project -->|asks an agent of, on the same installation| project
   door -.->|reaches another installation's, over a link| project
   project -.->|calls another installation's, over a link| tool
   organisation -->|makes, by admitting a second installation| link
@@ -78,7 +81,7 @@ Each step is its own change, with the maintainer's go after an independent revie
 | 0 | A project listed for an installation's own surfaces is one party's, not shared (`own-doors-one-party`) | An owner's assistant project keeps agent messaging |
 | 1 | This section | One picture |
 | 2 | Every installation holds its own organisation; a link is membership; agent tasks between member nodes by the rules (`own-organisation`) | An installation joined to the owner's window by two pastes |
-| 3 | The live topology map in the web chat (a graph library; read-only, with the live stream of turns, asks and calls drawn on it) | Who may do what, where, and what is running, at a glance |
+| 3 | The live topology map in the web chat (a graph library; read-only, with the live stream of turns, asks and calls drawn on it; `topology-map`) | Who may do what, where, and what is running, at a glance |
 | 4 | A project's people, a closed list | Slack Connect guests and other doors' people kept to their projects |
 | 5 | Tenants retired: Slack OAuth installs, the `workspaces` block, the shared-project check | A smaller configuration |
 | 6 | A conversation over a link does what a local one does (files, commands, steps, session, ratings) | Another installation's projects from one window, as one's own |
@@ -300,7 +303,7 @@ what runs. What their changes specified and nobody built was moved, word for wor
 
 | # | Block | Spec | Runs | Specified, not built (`control-plane-next`) |
 |---|---|---|---|---|
-| 1 | Picture | `inventory` | `orch inventory` on every installation: one node. | The view across installations, the probe of what a remote tool offers, who can reach a project read from the rules. |
+| 1 | Picture | `inventory`, `node`, `topology-map` | `orch inventory` on every installation: one node. With `RULES=1` the web chat's pages *Node* (tables) and *Map* (the topology, live) draw one node's picture. | The view across installations, the probe of what a remote tool offers, who can reach a project read from the rules. |
 | 2 | Organisation | `organisation` | Six organisations, each a key on one node; their nodes admitted, joined and removed. With `RULES=1` an installation has an own organisation (`DEFAULT_ORG`, or made at its first start when it holds none), where its projects without the field are. A person's sign-in at a provider is built and has run in tests only: no organisation names a provider yet. | — |
 | 3 | Rules | `rules` | With `RULES=1`, on every installation: the table, the journal, the record, `allow`, `revoke`, `rules`, the check of every call the bot serves, approvals. | The chat's gates and the accept lists asking the check; a person signed in on a node covered there by their organisation's rules. |
 | 4 | Node | `node` | `aven`; the nodes of an organisation list themselves, introduce themselves and ask each other; an agent's task between member nodes is an `open`, decided by the receiver's rules (`own-organisation`). | `aven inventory --org`; `allow`, `revoke` and `rules` about another node's thing; a sign-in finished on another machine. |
