@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: The receiving agent decides who may ask it
-A task message SHALL reach an agent only when that agent's configuration accepts the sender, or, between two member nodes of an organisation, when the receiving node's rules let the sender open a session there (`node`). The receiving installation SHALL check this for every message of a task, new or reply, SHALL answer anything else with `rejected: not accepted` and SHALL start no turn.
+A task message SHALL reach an agent only when that agent's configuration accepts the sender, or, for a message between two member nodes in the organisation of the sending project, when the receiving node's rules let the sender open a session there (`node`); any other message is decided by the accept list. The receiving installation SHALL check this for every message of a task, new or reply, SHALL answer anything else with `rejected: not accepted` and SHALL start no turn.
 
 #### Scenario: Accepted in the same installation
 - **WHEN** a person's own agent `bluefin/nora`, configured to send, asks `bluefin-ops`, which accepts `nora`

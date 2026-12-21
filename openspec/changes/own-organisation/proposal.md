@@ -12,20 +12,24 @@ linking two installations is admitting one into the other's organisation — two
 
 ## What changes
 
-- **An installation with `RULES=1` holds its own organisation.** At its first start it creates it (its key stays on
-  it, as any creator's), named by `DEFAULT_ORG`, else by `INSTALLATION_ID`. Where the node already holds an
-  organisation of that name, that one is its own.
-- **A project without `organisation` is in the installation's own organisation**, not local. Nothing is opened by it:
-  what other nodes may do there is still written as rules.
-- **Linking is membership.** Two installations are linked when one is admitted into the other's organisation
-  (`aven org join` / `aven org admit`), or both into a third.
-- **Agent tasks between member nodes go by the rules**: each message of a task between two member nodes is an ask to
-  `open` a session in the target project (moved here from `control-plane-next`). Pinned peers keep their accept
-  lists, as today.
+- **An installation with `RULES=1` has an own organisation.** `DEFAULT_ORG` names one it holds. A node that holds no
+  organisation creates its own at start, named by `INSTALLATION_ID`. A node that holds organisations and has no
+  `DEFAULT_ORG` has none, and changes nothing until its operator sets it (one boot line says so).
+- **A project without `organisation` is in the own organisation**, where there is one, not local. Switching an
+  installation over is its operator's act (`DEFAULT_ORG`), and its start names every rule, plug and conversation the
+  switch widens or ends.
+- **A link is two installations in one organisation.** The way to link an owner's installation to a client's is the
+  one in use: the client's installation has its own organisation, and the owner's installation is its other member.
+  Clients are not members of each other's organisations, so a rule for one client's organisation reaches nobody else.
+- **Agent tasks between member nodes go by the rules**: a message of a task to a member node, in the organisation of
+  the sending project, is an ask to `open` a session in the target project, decided by the receiver's rules (moved
+  here from `control-plane-next`, whose wider change of the same requirement is rebased on this one). Any other task
+  goes to a pinned peer and is decided by its accept list, as today.
 
 ## What does not change
 
-Installations without `RULES=1` (no organisation, as today). Organisations, admissions, removal, providers, the
+Installations without `RULES=1` (no organisation, as today). Installations that hold organisations, until their
+operator sets `DEFAULT_ORG`. Host-driver projects (in no organisation, as their spec says). Organisations, admissions, removal, providers, the
 rules, node-chat, shared tools and the hub: an installation's own organisation is an organisation like any other.
 
 ## The cost

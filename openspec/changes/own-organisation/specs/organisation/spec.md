@@ -1,31 +1,42 @@
 ## ADDED Requirements
 
-### Requirement: An installation with the rules holds its own organisation
+### Requirement: An installation with the rules has an own organisation
 
-A node with `RULES=1` SHALL hold an organisation of its own: the one named by `DEFAULT_ORG`, else `INSTALLATION_ID`,
-created at its first start if it holds none of that name. Leaving it SHALL be refused while it is the own one.
+A node with `RULES=1` SHALL take as its own the organisation `DEFAULT_ORG` names, which it SHALL hold. A node that
+holds none and has no `DEFAULT_ORG` SHALL create its own at start, named `INSTALLATION_ID`. A node that holds some
+and has no `DEFAULT_ORG` SHALL have none.
 
 #### Scenario: The first start
 
-- **WHEN** `vm` starts with `RULES=1`, `INSTALLATION_ID=vm` and no organisation
+- **WHEN** `vm` starts with `RULES=1`, `INSTALLATION_ID=vm`, no `DEFAULT_ORG` and no organisation
 - **THEN** it creates the organisation `vm`, keeps its key, says so in one boot line, and the next start creates nothing
 
-#### Scenario: A name it already holds
+#### Scenario: An installation that already holds one
 
-- **WHEN** `laptop` holds `bluefin` and starts with `DEFAULT_ORG=bluefin`
-- **THEN** `bluefin` is its own organisation, and nothing is created
+- **WHEN** `vm` holds `harbor`, which `laptop` created and admitted it into, and starts with no `DEFAULT_ORG`
+- **THEN** it creates nothing, has no own organisation, its projects without the field stay local, and one boot line names `DEFAULT_ORG`
 
-#### Scenario: A name that cannot be
+#### Scenario: Switched over
 
-- **WHEN** `DEFAULT_ORG=Node` is set
-- **THEN** the start stops with a sentence that names `DEFAULT_ORG` and why
+- **WHEN** `vm`'s operator sets `DEFAULT_ORG=harbor` and restarts it
+- **THEN** `harbor` is `vm`'s own organisation, and the boot log names every rule, plug and conversation the move of its projects without the field widens or ends
+
+#### Scenario: A name it does not hold
+
+- **WHEN** `vm` starts with `DEFAULT_ORG=bluefin` and does not hold `bluefin`
+- **THEN** the start stops, naming the organisations `vm` holds, and nothing is created
+
+#### Scenario: A node that cannot create
+
+- **WHEN** `vm` holds no organisation, has no `DEFAULT_ORG`, and its `INSTALLATION_ID` is unset (`local`)
+- **THEN** the start stops with a sentence that says to name the node and make its key
 
 ## MODIFIED Requirements
 
 ### Requirement: A project names at most one organisation
 
 A project's optional `organisation` field SHALL name the one organisation context it belongs to; a project without
-it SHALL be in the node's own organisation, or local on a node without one. The load SHALL refuse a value that is not
+it SHALL be in the node's own organisation, or local on a node without one; a host-driver project SHALL be in none. The load SHALL refuse a value that is not
 one organisation name. A project that names an organisation the node has not joined SHALL load, and the boot log
 SHALL say so once.
 
@@ -68,7 +79,7 @@ SHALL be refused, with nothing written, while the rules are off.
 #### Scenario: Rules on, no organisation yet
 
 - **WHEN** `vm` has `RULES=1`, held no organisation before this start, and Owen, one of its operators, opens its web chat
-- **THEN** the chat shows `vm`'s own organisation, made at this start, on its rail, and "Add organisation", which only the node's operators see
+- **THEN** `vm` holds its own organisation, made at this start, the chat is as before but for "Add organisation", which only the node's operators see, and no Home line or `login` verb names the organisation while it has no other member and no provider
 
 #### Scenario: Rules turned off later
 

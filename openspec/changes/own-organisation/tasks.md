@@ -1,17 +1,19 @@
 # Tasks
 
 ## 1. The own organisation
-- [ ] 1.1 `DEFAULT_ORG` (validated), else `INSTALLATION_ID`; at start with `RULES=1`, the held one of that name or a new one (D1)
+- [ ] 1.1 The table of D1 at start with `RULES=1`; `local` and a missing key stop the start
 - [ ] 1.2 Leaving the own organisation refused; one boot line
+- [ ] 1.3 The switch-over report of D1a
 
 ## 2. A project without the field
-- [ ] 2.1 `projectOrganisation` and every reader of the absence moved to it (D2)
-- [ ] 2.2 The boot log names rules that no longer reach a project that moved into the own organisation
+- [ ] 2.1 `projectOrganisation` (host projects none) and every run-time reader of the absence moved to it; the load keeps the literal field (D2)
+- [ ] 2.2 `add` from afar in the ask's organisation only
 
 ## 3. Agent tasks between member nodes
-- [ ] 3.1 Each message of a task between member nodes checked as an `open` (D4); `agents` lists member nodes' opened projects
-- [ ] 3.2 Remove the requirement and task 2.5 from `control-plane-next`
+- [ ] 3.1 D4 in `service.ts`: routing, the rule check on every message, reload, the task's organisation in both records
+- [ ] 3.2 `control-plane-next`: requirement and task 2.5 moved out; its agent-messaging change rebased (D4)
 
 ## 4. Documents and proof
-- [ ] 4.1 `docs/architecture.md` (*Installation first*: an own organisation, linking is membership), `docs/runtime-config.md` (`DEFAULT_ORG`), `docs/configuration.md`, `docs/hub.md` (linking two installations), the plan's step 2
-- [ ] 4.2 Tests: first start creates and a second start reuses; a held name is the own one; an invalid `DEFAULT_ORG` stops the start; a project without the field in the own context; a rule that no longer reaches it named; a task between member nodes accepted by a rule and refused without one; the formal model's samples where they read "local"
+- [ ] 4.1 `docs/architecture.md` (D5), `src/topology.ts` and its diagram, `docs/runtime-config.md` (`DEFAULT_ORG`), `docs/configuration.md`, `docs/hub.md` (linking an owner's installation to a client's)
+- [ ] 4.0 Rollout: per installation, its operator reads D1a's report and sets `DEFAULT_ORG` (ops), production last
+- [ ] 4.2 Tests: first start creates and a second start reuses; a held name is the own one; an invalid `DEFAULT_ORG` stops the start; a project without the field in the own context; a rule that no longer reaches it named; a task between member nodes accepted by a rule and refused without one; an `add` from afar never in the own organisation; host projects in none; a node holding organisations without `DEFAULT_ORG` unchanged
