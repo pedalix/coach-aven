@@ -51,6 +51,7 @@ import { accountsOf, commandLineSigner, hubPage, MACHINE, machineUsers, renewSig
 import { admittedAsAnother, create, markOwn, readContexts, takeEntry, type Context } from './org/orgs.js';
 import { ownOf, ownOrganisation, projectOrganisation } from './org/own.js';
 import { switchLines, switchReport } from './switchover.js';
+import { isMember, letGo } from './messaging/nodes.js';
 import { NODE_CHAT } from './chat/drivers.js';
 import { splitSurface } from './chat/surfaces.js';
 import { historyPath, installDir, installPath, projectsConfigDefault, settingPath } from './paths.js';
@@ -350,7 +351,9 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
     try {
       const now = clock();
       const conversations = store.allChats().filter((c) => splitSurface(c.threadTs).surface === NODE_CHAT).map((c) => ({ key: c.threadTs, slug: c.slug }));
-      const r = switchReport({ facts: decided.facts(now), rules: decided.table(now), projects: reg.current.projects, from, to, held: contexts.map((c) => c.name), conversations });
+      const table = letGo(store.linkNodes(), contexts);
+      const member = (org: string, n: string): boolean => contexts.some((c) => c.name === org && isMember(table, n, c));
+      const r = switchReport({ facts: decided.facts(now), rules: decided.table(now), projects: reg.current.projects, from, to, held: contexts.map((c) => c.name), member, conversations });
       for (const line of switchLines(r, { from, to, mode, now, tz: deps.tz })) log.info(line);
     } catch (e) {
       log.warn(`own organisation: the switch-over report could not be made: ${e instanceof Error ? e.message : String(e)}`);

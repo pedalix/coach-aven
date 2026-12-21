@@ -10,7 +10,7 @@
 // what it covers in one and not in the other is reported. The asks it is tried with are one per kind of asker its who
 // can cover: a node of the organisation it names (`nodes:`, a member, a group, proven as the rule needs), a session of
 // each of this node's projects (`from` a thing of this node), and a session of the named node in each organisation
-// held (`from` another node's thing, as `Authority.proving` hears it). A rule naming local people is decided on this
+// held where the node counts it a member (`from` another node's thing, as `Authority.proving` hears it). A rule naming local people is decided on this
 // node, by no organisation, and never changes; a pinned peer's ask reaches the own organisation's things as things of
 // none (the `rules` delta), so it is not tried either. The things it is tried on are the rule's own thing where it is a
 // project, a session or a tool, and otherwise (the node, a context) each of the node's projects and its memory.
@@ -36,6 +36,8 @@ export interface SwitchInput {
   to: string;
   /** The organisations the node holds: where another node's sessions may ask from. */
   held: readonly string[];
+  /** Whether the node counts another node a member node of an organisation (the link's table): only such a node asks in it. */
+  member(org: string, node: string): boolean;
   /** The conversations other nodes keep with this node's projects (node-chat): their keys and projects. */
   conversations: readonly { key: string; slug: string }[];
 }
@@ -99,7 +101,7 @@ export function switchReport(i: SwitchInput): SwitchReport {
       return ids.map((x) => ({ ask: { from: node, session: x } }));
     }
     const project = s.kind === 'project' ? s.name : (s.project ?? '');
-    return i.held.map((org) => ({ ask: { from: s.node!, org, session: { id: `${SESSION}${project}`, project, node: s.node! } } }));
+    return i.held.filter((org) => i.member(org, s.node!)).map((org) => ({ ask: { from: s.node!, org, session: { id: `${SESSION}${project}`, project, node: s.node! } } }));
   };
   const things = (r: Rule): Thing[] => {
     const on = r.on;
@@ -107,21 +109,27 @@ export function switchReport(i: SwitchInput): SwitchReport {
     if (on.kind === 'project' || on.kind === 'tool' || on.kind === 'session') return [on];
     return local.flatMap((slug): Thing[] => [{ kind: 'project', name: slug }, { kind: 'tool', name: `${MEMORY_TOOL}${slug}` }]);
   };
-  const covered = (r: Rule, own: string, ts: readonly Thing[], ks: readonly Asker[]): boolean =>
-    ts.some((t) => ks.some((k) => {
-      const f = factsFor(own, k);
-      return within(t, r.on, f) && inForce(r, f) && covers(r.who, { id: '', ...k.ask, act: r.may, on: t, conversation: t.name }, f);
-    }));
+  const covered = (r: Rule, own: string, t: Thing, k: Asker): boolean => {
+    const f = factsFor(own, k);
+    return within(t, r.on, f) && inForce(r, f) && covers(r.who, { id: '', ...k.ask, act: r.may, on: t, conversation: t.name }, f);
+  };
+  // Thing by thing and asker by asker: a rule on the node that keeps Bluefin's projects and loses `notes` ends there,
+  // and one that loses one thing and gains another (the mark moved) is named both ways.
   const ends: Rule[] = [];
   const reaches: Rule[] = [];
   for (const r of i.rules) {
-    const ks = askers(r);
-    const ts = things(r);
-    if (!ks.length || !ts.length) continue;
-    const before = covered(r, i.from, ts, ks);
-    const after = covered(r, i.to, ts, ks);
-    if (before && !after) ends.push(r);
-    if (!before && after) reaches.push(r);
+    let lost = false;
+    let gained = false;
+    for (const t of things(r)) {
+      for (const k of askers(r)) {
+        const before = covered(r, i.from, t, k);
+        const after = covered(r, i.to, t, k);
+        lost ||= before && !after;
+        gained ||= !before && after;
+      }
+    }
+    if (lost) ends.push(r);
+    if (gained) reaches.push(r);
   }
   // A memory plugged into a project of another organisation is refused at each call (shared-tools, the kernel's `reachesMemory`).
   const crosses = (own: string, project: string, memory: string): boolean => {
