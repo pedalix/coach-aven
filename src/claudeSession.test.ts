@@ -279,6 +279,24 @@ test('ClaudeSession — a reattach whose snapshot ends on an unanswered mcp_mess
   assert.equal((await adopted).status, 'ok');
 });
 
+test('ClaudeSession — ✖ Cancel on an adopted turn interrupts the CLI and settles `canceled` on the result it produces', async () => {
+  const log = [{ type: 'system', subtype: 'init', session_id: 's1' }, { type: 'assistant', message: { content: [{ type: 'text', text: 'working' }] } }]
+    .map((e) => JSON.stringify(e))
+    .join('\n') + '\n';
+  const { handle, push, writes } = fakeSandbox(log);
+  const session = new ClaudeSession(handle, { cwd: '/tmp', resumeSessionId: 's1', attach: { sessionKey: 'k', cmdId: 'cmd1' } });
+  await session.open();
+  const ac = new AbortController();
+  const adopted = session.adoptInflight(undefined, ac.signal);
+  await tick();
+  assert.deepEqual(writes, [], 'nothing written while the adopted turn runs');
+  ac.abort();
+  await tick();
+  assert.equal((writes[0] as { request?: { subtype?: string } }).request?.subtype, 'interrupt', 'the CLI is interrupted, not only no longer awaited');
+  push({ type: 'result', result: '', is_error: false, session_id: 's1' });
+  assert.equal((await adopted).status, 'canceled');
+});
+
 // The spawn command pinned byte for byte: it is what every production session runs, and the CLI
 // probe (src/cliprobe/) runs the same command line — so a change here is a change on purpose.
 async function spawnCommand(opts: ConstructorParameters<typeof ClaudeSession>[1]): Promise<string> {

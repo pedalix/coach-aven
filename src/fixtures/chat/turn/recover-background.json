@@ -4,8 +4,8 @@
     "payload": {
       "channel": "C1",
       "ts": "100.5",
-      "text": "🔄 Reconnected after a restart — recovering this turn…",
-      "blocks": "[]"
+      "text": "🔄 Reconnected after a restart — recovering this turn…  ⏱ 0s  ·  usually 1–3 min",
+      "blocks": "[{\"type\":\"section\",\"text\":{\"type\":\"mrkdwn\",\"text\":\"🔄 Reconnected after a restart — recovering this turn…  ⏱ 0s  ·  usually 1–3 min\"}},{\"type\":\"actions\",\"elements\":[{\"type\":\"button\",\"text\":{\"type\":\"plain_text\",\"text\":\"🧭 Show steps\"},\"action_id\":\"show_trail\",\"value\":\"t0-1\"},{\"type\":\"button\",\"text\":{\"type\":\"plain_text\",\"text\":\"✖ Cancel\"},\"action_id\":\"cancel_turn\",\"value\":\"t0-1\"}]}]"
     }
   },
   {
@@ -13,8 +13,8 @@
     "payload": {
       "channel": "C1",
       "ts": "100.5",
-      "text": "🌙 *Working in the background* — the recovered turn is taking longer than usual. I'll post the result in this thread as a new message when it's done.",
-      "blocks": "[]"
+      "text": "Working in the background…",
+      "blocks": "[{\"type\":\"section\",\"text\":{\"type\":\"mrkdwn\",\"text\":\"🌙 *Working in the background* — running for 0s, longer than usual.\\nI'll post the answer here as a new message when it's done. *🧭 Show steps* stays live; *✖ Cancel* stops me.\"}},{\"type\":\"actions\",\"elements\":[{\"type\":\"button\",\"text\":{\"type\":\"plain_text\",\"text\":\"🧭 Show steps\"},\"action_id\":\"show_trail\",\"value\":\"t0-1\"},{\"type\":\"button\",\"text\":{\"type\":\"plain_text\",\"text\":\"✖ Cancel\"},\"action_id\":\"cancel_turn\",\"value\":\"t0-1\"}]}]"
     }
   },
   {
@@ -32,7 +32,7 @@
       "channel": "C1",
       "ts": "100.5",
       "text": "✅ Done — answer posted below",
-      "blocks": "[]"
+      "blocks": "[{\"type\":\"context\",\"elements\":[{\"type\":\"mrkdwn\",\"text\":\"✅ Done — answer posted below · 0s\"}]}]"
     }
   }
 ]

@@ -52,7 +52,7 @@ interface FakeSession {
 
 // `surface`: the installation's default chat surface (session-authority D5: it names the owners); `emitOpen`: the session
 // reports its process as the real one does (tasks.ts onOpen).
-function harness(o: { ask?: (s: FakeSession, ctx: { onQuestion?: (q: never[]) => Promise<unknown> }) => Promise<string>; adopt?: () => Promise<{ ok: boolean; status: string; text: string }>; seed?: (store: Store) => void; clock?: () => number; open?: typeof openChat; surface?: ChatDriverName; emitOpen?: boolean } = {}) {
+function harness(o: { ask?: (s: FakeSession, ctx: { onQuestion?: (q: never[]) => Promise<unknown>; prompt: string }) => Promise<string>; adopt?: (signal?: AbortSignal) => Promise<{ ok: boolean; status: string; text: string }>; seed?: (store: Store) => void; clock?: () => number; open?: typeof openChat; surface?: ChatDriverName; emitOpen?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'aven-idle-'));
   const store = new Store(join(dir, 'state.json'));
   o.seed?.(store);
@@ -62,13 +62,13 @@ function harness(o: { ask?: (s: FakeSession, ctx: { onQuestion?: (q: never[]) =>
     sessions.push(s);
     if (o.emitOpen) opts.onOpen?.({ sessionKey: 'claude-sess-1-1', cmdId: '41', ledger: false });
     const chat: ChatSession = {
-      ask: async (_p, _step, _signal, onQuestion) => {
+      ask: async (p, _step, _signal, onQuestion) => {
         s.asks++;
-        return o.ask ? o.ask(s, { onQuestion: onQuestion as never }) : 'Done.';
+        return o.ask ? o.ask(s, { onQuestion: onQuestion as never, prompt: p }) : 'Done.';
       },
       sessionId: () => 'sess-1',
       attachInfo: () => ({ sessionKey: 'claude-sess-1-1', cmdId: '41' }),
-      adoptInflight: async () => (o.adopt ? o.adopt() : { ok: true, status: 'ok', text: 'Recovered.' }),
+      adoptInflight: async (_step, _long, _uuid, signal) => (o.adopt ? o.adopt(signal) : { ok: true, status: 'ok', text: 'Recovered.' }),
       contextLost: () => false,
       lastUsage: () => undefined,
       ingest: async () => ({ preamble: '', skipped: [] }),
@@ -195,6 +195,112 @@ test('holds — an agent question nobody answers holds; a one-off ask holds; a r
   adopted.open();
   await recovering.get('thread:1700000000.000005');
   assert.deepEqual(h3.engine.sandboxUse('alpha'), { held: false });
+});
+
+test('a message sent while a restart recovers its conversation\'s turn waits in the queue behind it, not "busy"', async () => {
+  const adopted = gate();
+  const KEY = 'thread:1700000000.000005';
+  const h = harness({
+    adopt: async () => (await adopted.wait, { ok: true, status: 'ok', text: 'Recovered.' }),
+    seed: (store) =>
+      store.patchChat(KEY, 'alpha', {
+        sessionId: 's',
+        sessionKey: 'claude-sess-1-1',
+        cmdId: '41',
+        inflight: { channel: 'C1', statusTs: '1700000000.000006', startedAt: '2026-10-19T00:00:00Z' },
+      }),
+  });
+  const recovering = h.engine.resumeInflightTurns(() => chatDriver());
+  assert.equal(h.engine.hasKey(KEY), true, 'the recovery is the key\'s turn in flight');
+  const posts: { to: ConvTarget; view: MessageView }[] = [];
+  const next = h.engine.liveTurn(chatDriver({ posts }), 'C1', undefined, '1700000000.000005', KEY, ALPHA, 'how is it going?');
+  await flush();
+  assert.equal((posts[0]?.view as { queued?: boolean }).queued, true, 'posted as queued');
+  assert.equal(h.sessions.reduce((n, s) => n + s.asks, 0), 0, 'not sent to the session the recovery holds');
+  adopted.open();
+  await recovering.get(KEY);
+  await next;
+  assert.equal(h.sessions.reduce((n, s) => n + s.asks, 0), 1, 'sent once the recovery settled');
+  assert.equal(h.engine.hasKey(KEY), false);
+});
+
+test('a turn a restart recovers has a working message with ✖ Cancel: the cancel interrupts it, and the message queued behind it runs', async () => {
+  const KEY = 'thread:1700000000.000005';
+  const h = harness({
+    // The adopted turn runs until it is canceled, as a long one does.
+    adopt: (signal) => new Promise((resolve) => signal?.addEventListener('abort', () => resolve({ ok: false, status: 'canceled', text: '' }), { once: true })),
+    seed: (store) =>
+      store.patchChat(KEY, 'alpha', {
+        sessionId: 's',
+        sessionKey: 'claude-sess-1-1',
+        cmdId: '41',
+        inflight: { channel: 'C1', statusTs: '1700000000.000006', startedAt: '2026-10-19T00:00:00Z' },
+      }),
+  });
+  const updates: { id: string; view: MessageView }[] = [];
+  const driver: ChatDriver = { ...chatDriver(), update: async (ref: { id: string }, view: MessageView) => void updates.push({ id: ref.id, view }) } as ChatDriver;
+  const recovering = h.engine.resumeInflightTurns(() => driver);
+  await flush();
+  const working = updates.find((u) => u.view.kind === 'status')?.view as { kind: 'status'; turnId: string } | undefined;
+  assert.ok(working, 'the recovered turn\'s message is a working message (its ✖ Cancel and 🧭 Show steps carry its turn id)');
+  const next = h.engine.liveTurn(chatDriver(), 'C1', undefined, '1700000000.000005', KEY, ALPHA, 'stop and do this instead');
+  await flush();
+  assert.equal(h.sessions.reduce((n, s) => n + s.asks, 0), 0, 'queued behind the recovered turn');
+  h.engine.cancel(working!.turnId);
+  await recovering.get(KEY);
+  assert.deepEqual(updates.at(-1), { id: '1700000000.000006', view: { kind: 'text', text: '🚫 Canceled' } });
+  await next;
+  assert.equal(h.sessions.reduce((n, s) => n + s.asks, 0), 1, 'the queued message ran once the recovered turn was canceled');
+});
+
+test('a message sent during a recovery runs after the messages that were already queued at the restart, in the order written', async () => {
+  const adopted = gate();
+  const KEY = 'thread:1700000000.000005';
+  const order: string[] = [];
+  const h = harness({
+    adopt: async () => (await adopted.wait, { ok: true, status: 'ok', text: 'Recovered.' }),
+    ask: async (_s, ctx) => (order.push(ctx.prompt), 'ok'),
+    seed: (store) =>
+      store.patchChat(KEY, 'alpha', {
+        sessionId: 's',
+        sessionKey: 'claude-sess-1-1',
+        cmdId: '41',
+        inflight: { channel: 'C1', statusTs: '1700000000.000006', startedAt: '2026-10-19T00:00:00Z' },
+      }),
+  });
+  h.journal.add({ turnId: 'tq-1', key: KEY, slug: 'alpha', channel: 'C1', statusTs: '1700000000.000008', threadTs: '1700000000.000005', msgTs: '1700000000.000007', question: 'queued before the restart', plain: true });
+  const recovering = h.engine.resumeInflightTurns(() => chatDriver());
+  h.engine.resumeQueuedTurns(() => chatDriver(), recovering);
+  await flush();
+  const later = h.engine.liveTurn(chatDriver(), 'C1', undefined, '1700000000.000005', KEY, ALPHA, 'sent during the recovery');
+  await flush();
+  adopted.open();
+  await later;
+  assert.deepEqual(order, ['queued before the restart', 'sent during the recovery']);
+});
+
+test('a cancel that comes too late leaves a recovered answer to be delivered: the turn had already ended while the bot was down', async () => {
+  const KEY = 'thread:1700000000.000005';
+  const opened = gate();
+  const h = harness({
+    // The result is in the snapshot: adoptInflight hands it back whatever the signal says.
+    adopt: async () => (await opened.wait, { ok: true, status: 'ok', text: 'Recovered.' }),
+    seed: (store) =>
+      store.patchChat(KEY, 'alpha', {
+        sessionId: 's',
+        sessionKey: 'claude-sess-1-1',
+        cmdId: '41',
+        inflight: { channel: 'C1', statusTs: '1700000000.000006', startedAt: '2026-10-19T00:00:00Z' },
+      }),
+  });
+  const updates: MessageView[] = [];
+  const driver: ChatDriver = { ...chatDriver(), update: async (_ref: unknown, view: MessageView) => void updates.push(view) } as ChatDriver;
+  const recovering = h.engine.resumeInflightTurns(() => driver);
+  await flush();
+  h.engine.cancel((updates.find((v) => v.kind === 'status') as { turnId: string }).turnId);
+  opened.open();
+  await recovering.get(KEY);
+  assert.equal(updates.at(-1)?.kind, 'answer', 'the answer, not "Canceled"');
 });
 
 test('holds — a hold older than the turn hard cap plus the margin stops holding: it lingers as a stale hold', async () => {

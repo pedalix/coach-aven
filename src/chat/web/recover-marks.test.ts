@@ -119,7 +119,11 @@ test('web: a turn recovered after a restart settles the person’s message (work
   assert.ok(answer, 'the recovered answer is posted in the thread');
   assert.equal((answer!.view as { markdown: string }).markdown, 'The suite is moved; the workflow is green.');
   const status = thread.find((m) => m.id === 'a1');
-  assert.deepEqual(status?.view, { kind: 'text', text: '✅ Done — answer posted below' });
+  assert.deepEqual(
+    status?.view && { ...status.view, elapsedMs: 0 },
+    { kind: 'backgroundDone', label: '✅ Done — answer posted below', steps: 0, elapsedMs: 0 },
+    'the background card collapses to a pointer at the answer, as a live turn’s does',
+  );
   // Settled like a live turn: without this the person’s message carried `working` (👀 seen) forever.
   assert.deepEqual(conv.message('r1')?.marks, ['done'], 'the recovered turn moves the person’s message from working to done');
 });

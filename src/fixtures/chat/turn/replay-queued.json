@@ -26,6 +26,15 @@
     }
   },
   {
+    "method": "chat.update",
+    "payload": {
+      "channel": "C1",
+      "ts": "100.7",
+      "text": "⚠️ The bot restarted before this message was processed and its attachments/context can't be replayed — please resend it:\n> with files",
+      "blocks": "[]"
+    }
+  },
+  {
     "method": "chat.getPermalink",
     "payload": {
       "channel": "C1",
@@ -64,15 +73,6 @@
       "channel": "C1",
       "timestamp": "100.3",
       "name": "white_check_mark"
-    }
-  },
-  {
-    "method": "chat.update",
-    "payload": {
-      "channel": "C1",
-      "ts": "100.7",
-      "text": "⚠️ The bot restarted before this message was processed and its attachments/context can't be replayed — please resend it:\n> with files",
-      "blocks": "[]"
     }
   }
 ]

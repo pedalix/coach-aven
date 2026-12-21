@@ -28,8 +28,10 @@
       "t": "update",
       "id": "m1",
       "view": {
-        "kind": "text",
-        "text": "🔄 Reconnected after a restart — recovering this turn…"
+        "kind": "status",
+        "line": "🔄 Reconnected after a restart — recovering this turn…  ⏱ 60m00s",
+        "turnId": "tmvp358g0-1",
+        "notify": "🔄 Reconnected after a restart — recovering this turn…  ⏱ 60m00s"
       },
       "at": "2026-10-26T10:00:00.000Z",
       "seq": 3
