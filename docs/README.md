@@ -24,6 +24,7 @@ or a person lives in an installation's private ops repo (`infra/<slug>/`).
 
 - [PR review and autofix](pr-review.md).
 - [Project memory](memory.md).
+- [Codex as a project's agent](codex.md): `"agent": "codex"`, its credit, what it does not do yet.
 - [Sources](sources.md): mail, chat, calendars and trackers into a scrubbed store the agent queries.
 - [Attribution](attribution.md): which client and initiative a call, message or ticket belongs to;
   rules first, a model second, people's answers as the evidence.

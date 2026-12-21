@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { AgentSession } from './agent.js';
 import { memoryNames } from './brain/uses.js';
 import type { SandboxHandle } from './driver.js';
 import { ccCreditEnv } from './project.js';
@@ -418,7 +419,7 @@ interface Injected {
 // turns to stdin; read NDJSON events from stdout; the `result` event marks turn completion
 // and the process stays alive for the next turn. Cancel via a control_request{interrupt}
 // written to stdin — NEVER by killing the process (killing corrupts the conversation).
-export class ClaudeSession {
+export class ClaudeSession implements AgentSession {
   private sessionKey: string;
   private cmdId?: string;
   private buf = '';

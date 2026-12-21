@@ -6,7 +6,8 @@ import { buildMcpServers, GATEWAY_DIR, GATEWAY_HELPER_PATH, GATEWAY_HELPER_SCRIP
 import { gatewayTokens, type GatewayTarget } from './gwtoken.js';
 import { dockerdGuardCmd } from './housekeeping.js';
 import { captureError } from './sentry.js';
-import { cliUpgradeCmd, parseCliMarkers, cliUpgradeNotice } from './cliversion.js';
+import { CLI_PATH_ENV, cliUpgradeCmd, parseCliMarkers, cliUpgradeNotice } from './cliversion.js';
+import { codexInstallCmd, parseCodexMarkers } from './codex.js';
 import { alertOps } from './chat/slack/blocks.js';
 import { log } from './log.js';
 import { withGitRetry, type GitRetryOpts } from './gitretry.js';
@@ -39,6 +40,24 @@ export async function provisionTooling(
     const notice = cliUpgradeNotice(parseCliMarkers(r.result ?? ''), opts.where ?? 'sandbox');
     if (notice) alertOps(notice.text, notice.level);
     if (notice?.level === 'warning') captureError(new Error(notice.text), { subsystem: 'cli-upgrade' });
+  }
+}
+
+// The pinned Codex CLI (OpenSpec codex-agent D11) for a Codex project's sandbox. A sandbox without one gets it at
+// once; one at another version only when no other turn runs on the project (`upgrade`, as for Claude Code above):
+// the binary is never swapped under a live process. A failed install is the operators' to see, as Claude's is.
+export async function provisionCodex(sandbox: SandboxHandle, opts: { upgrade?: boolean; where?: string } = {}): Promise<void> {
+  if (!opts.upgrade) {
+    const has = await sandbox.exec(`${CLI_PATH_ENV} command -v codex >/dev/null 2>&1 && echo have || echo none`);
+    if (has.result?.trim() === 'have') return;
+  }
+  const r = await sandbox.exec(codexInstallCmd(), { timeout: 600 });
+  const m = parseCodexMarkers(r.result ?? '');
+  if (m.upgrade === 'installed') log.info(`codex: installed ${m.version ?? '?'} in ${opts.where ?? 'sandbox'}`);
+  if (m.upgrade === 'failed' || !m.version) {
+    const text = `Codex CLI install failed in ${opts.where ?? 'a sandbox'} (see /tmp/codex-install.log there)`;
+    alertOps(text, 'warning');
+    captureError(new Error(text), { subsystem: 'codex-install' });
   }
 }
 

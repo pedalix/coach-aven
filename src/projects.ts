@@ -1,3 +1,4 @@
+import { AGENT_KINDS, type AgentKind } from './agent.js';
 import { CHAT_DRIVERS, type ChatDriverName } from './chat/drivers.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -122,6 +123,9 @@ export interface ProjectConfig {
   // Pin THIS project's sandbox Claude Code CLI (x.y.z), overriding CLAUDE_CLI_VERSION — the
   // canary knob: roll a new version on one low-traffic project first (cliversion.ts).
   cliVersion?: string;
+  // The agent the project's sessions run (OpenSpec codex-agent, agent.ts): `codex` runs `codex app-server` in the
+  // sandbox; absent or `claude` → Claude Code, as always. Refused on a host project (hostproject.ts).
+  agent?: AgentKind;
   // YouTrack project prefixes that route to this project (the investigation pilot). A tagged
   // ticket whose id is "<PREFIX>-<n>" is investigated in this project's sandbox/channel. One
   // project may carry several (e.g. caldora ← its several help-desk projects). See trackers/youtrack.ts.
@@ -359,6 +363,11 @@ export function parseRegistry(json: string, path: string, env: Record<string, st
       throw new Error(
         `${path}: project "${p.slug}" driver ${JSON.stringify(driver)}: the Daytona driver was removed after v0.42.0; the drivers are ssh-docker and host`,
       );
+    }
+    // The agent (OpenSpec codex-agent): any other value — a typo — fails the load rather than run Claude silently.
+    const agent: unknown = p.agent;
+    if (agent != null && !(AGENT_KINDS as readonly unknown[]).includes(agent)) {
+      throw new Error(`${path}: project "${p.slug}" agent ${JSON.stringify(agent)}: the agents are ${AGENT_KINDS.join(' and ')}`);
     }
     // Validate at boot: a bad mount or a privileged:false/dind:true contradiction must fail
     // here, not at the first turn of that project.

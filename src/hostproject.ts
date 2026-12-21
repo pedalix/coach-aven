@@ -26,6 +26,7 @@ const REFUSED: readonly { has: (p: ProjectConfig) => boolean; field: string }[] 
   { has: (p) => !!p.mcp?.length, field: '"mcp" (the machine\'s own Claude Code MCP servers apply)' },
   { has: (p) => p.sandbox !== undefined, field: '"sandbox" (there is no container)' },
   { has: (p) => p.cliVersion !== undefined, field: '"cliVersion" (the machine\'s own claude runs)' },
+  { has: (p) => p.agent !== undefined && p.agent !== 'claude', field: '"agent" (the machine\'s own claude runs; OpenSpec codex-agent)' },
   { has: (p) => p.gitFlow !== undefined || p.githubAuth !== undefined || p.githubReadOrg !== undefined || p.composerAuth !== undefined, field: '"gitFlow"/"githubAuth"/"githubReadOrg"/"composerAuth" (the machine\'s own git and gh apply)' },
 ];
 

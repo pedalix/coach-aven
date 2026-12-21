@@ -4,7 +4,7 @@ import type { McpServerSpec } from './projects.js';
 // an MCP endpoint's auth header — live in the orchestrator's .env, not the project
 // config / the sandbox config). Unknown refs resolve to '' rather than leaking the
 // literal `${...}` into the sandbox.
-function resolveEnvRefs(
+export function resolveEnvRefs(
   values: Record<string, string> | undefined,
   source: Record<string, string | undefined>,
 ): Record<string, string> {
@@ -20,6 +20,8 @@ function resolveEnvRefs(
 // server (seedGatewayAuth) and the conversation id from AVEN_SESSION (set on the claude
 // command line, inherited by the helper — --mcp-config servers keep the process env). The
 // token file is re-written every turn, so a 401 after the 24 h expiry picks up the fresh one.
+// Codex runs its `http_headers_helper` with an empty environment: it passes the server's name and the
+// conversation id as the arguments instead (codex.ts codexMcpServers) — the script reads either.
 // The server name a project gives its gateway entry in projects.config.json (steps.ts relies
 // on it to render `mcp__gw__<target>_<tool>` by target).
 export const GATEWAY_SERVER_NAME = 'gw';
@@ -28,8 +30,8 @@ export const GATEWAY_HELPER_PATH = `${GATEWAY_DIR}/gw-headers.sh`;
 export const gatewayTokenPath = (serverName: string) => `${GATEWAY_DIR}/gw-token-${serverName}`;
 export const GATEWAY_HELPER_SCRIPT = [
   '#!/bin/sh',
-  `t=$(cat "${GATEWAY_DIR}/gw-token-\${CLAUDE_CODE_MCP_SERVER_NAME}" 2>/dev/null)`,
-  `printf '{"Authorization":"Bearer %s","x-aven-session":"%s"}' "$t" "\${AVEN_SESSION:-}"`,
+  `t=$(cat "${GATEWAY_DIR}/gw-token-\${1:-\${CLAUDE_CODE_MCP_SERVER_NAME}}" 2>/dev/null)`,
+  `printf '{"Authorization":"Bearer %s","x-aven-session":"%s"}' "$t" "\${2:-\${AVEN_SESSION:-}}"`,
   '',
 ].join('\n');
 

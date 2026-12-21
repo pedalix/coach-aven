@@ -914,6 +914,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       avenSession: avenSessionValue(key),
       driver: project.driver,
       ...(project.hostDir !== undefined ? { hostDir: project.hostDir } : {}),
+      ...(project.agent ? { agent: project.agent } : {}),
       sandbox: project.sandbox,
       scrubSecrets: project.scrubSecrets,
       ...(o.outbox ? { outbox: true } : {}),

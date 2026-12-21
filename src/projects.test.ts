@@ -359,6 +359,21 @@ test('driver — "daytona", a typo or any other value fails the load naming the 
   });
 });
 
+// ── the agent (OpenSpec codex-agent) ────────────────────────────────────────────────────────────────────────
+
+test('agent — absent, "claude" or "codex" loads; any other value fails naming the project; Codex on a host project is refused', () => {
+  withConfigDir((_dir, cfg) => {
+    writeFileSync(cfg, JSON.stringify({ projects: [BASE.projects[0], { ...BASE.projects[1], agent: 'codex' }, { slug: 'gamma', repos: ['Org/gamma'], agent: 'claude' }] }));
+    assert.deepEqual(loadProjects(cfg).projects.map((p) => p.agent), [undefined, 'codex', 'claude']);
+    for (const agent of ['gpt', 'Codex', '', 7]) {
+      writeFileSync(cfg, JSON.stringify({ projects: [BASE.projects[0], { slug: 'orchard', repos: ['Org/orchard'], agent }] }));
+      assert.throws(() => loadProjects(cfg), { message: `${cfg}: project "orchard" agent ${JSON.stringify(agent)}: the agents are claude and codex` });
+    }
+    writeFileSync(cfg, JSON.stringify({ projects: [BASE.projects[0], { slug: 'desk', driver: 'host', agent: 'codex' }] }));
+    assert.throws(() => loadProjects(cfg), /project "desk" runs on the host driver and may not have "agent"/);
+  });
+});
+
 // ── the host driver (OpenSpec host-driver) ──────────────────────────────────────────────────────────────────────
 
 test('host — a project with "driver": "host" loads without repos, its hostDir kept; the field reads as []', () => {
