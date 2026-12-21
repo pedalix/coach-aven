@@ -23,13 +23,15 @@ than any use in sight needs. What CoachAven is, in three words:
   that reads nothing. Over a link go an agent's ask of another agent (agent messaging), a person's conversation with
   another installation's project (node-chat), and a call of another installation's tool (shared tools).
 
-**An organisation is a group of links**, signed by one key so that twenty installations need not be paired by hand.
-It is a convenience over links, not their precondition. **An identity provider** is needed only where a person must
-prove themselves on another installation; it is a layer on top, never a requirement.
+**Every installation holds an organisation of its own** (with the rules on, made at its first start and named by
+`DEFAULT_ORG`), and **a link is membership**: two installations are linked when one is admitted into the other's
+organisation, or both into a third. So an organisation is no extra layer to set up: by default it is the installation
+itself, and it grows by admitting others. **An identity provider** is needed only where a person must prove themselves
+on another installation; it is a layer on top, never a requirement.
 
 What this changes against the target below: today messaging pairs installations one by one (`hub.peers.json`) while
-node-chat and shared tools need an organisation (its key and admissions). The two become one mechanism, the link,
-with an organisation as an optional way of making links. Nothing built is removed by this decision; the parts of the
+node-chat and shared tools need an organisation (its key and admissions). With an organisation of its own on every
+installation, membership is the one link; pins stay for agent tasks between installations that are not linked. Nothing built is removed by this decision; the parts of the
 target below that only an organisation's network needs (a sign-in at a provider on every node, rules naming an
 organisation's people, the picture across an organisation) are not built further until a use asks for them.
 
@@ -75,7 +77,7 @@ Each step is its own change, with the maintainer's go after an independent revie
 |---|---|---|
 | 0 | A project listed for an installation's own surfaces is one party's, not shared (`own-doors-one-party`) | An owner's assistant project keeps agent messaging |
 | 1 | This section | One picture |
-| 2 | One link mechanism: a link is a pinned pair, an organisation one way of making links; pairing by a code each way (`one-link`) | An installation joined to the owner's window by two pastes, no organisation needed |
+| 2 | Every installation holds its own organisation; a link is membership; agent tasks between member nodes by the rules (`own-organisation`) | An installation joined to the owner's window by two pastes |
 | 3 | The live topology map in the web chat (a graph library; read-only, with the live stream of turns, asks and calls drawn on it) | Who may do what, where, and what is running, at a glance |
 | 4 | A project's people, a closed list | Slack Connect guests and other doors' people kept to their projects |
 | 5 | Tenants retired: Slack OAuth installs, the `workspaces` block, the shared-project check | A smaller configuration |

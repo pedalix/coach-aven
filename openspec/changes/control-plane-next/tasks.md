@@ -72,12 +72,7 @@ building; a part that is built leaves this change with its requirements.
       their calls meet the check with `RULES=1` (5.1). Done when: the agent-messaging and agent-mcp-endpoint tests
       pass unchanged
       (was `session-authority` 7.3)
-- [ ] 2.5 In `src/messaging/service.ts`, check each message of a task between member nodes as an `open`
-  of the target project for the owner of the asking conversation, with block 3's check instead of
-  the accept list; depth, skills and budget unchanged; verify in `src/messaging/service.test.ts`
-  (`shop` opened, `caldora` refused until its rule, `write` refused, paired installations decided
-  as today).
-      (was `node-login` 8.1)
+- [x] 2.5 (Moved to `own-organisation`: each message of a task between member nodes checked as an `open`.)
 
 ## 3. People across nodes
 
