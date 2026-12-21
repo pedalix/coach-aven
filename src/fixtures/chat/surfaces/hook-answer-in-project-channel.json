@@ -5,7 +5,8 @@
       "token": "xoxb-home",
       "payload": {
         "channel": "C_ALPHA",
-        "text": "*nightly*\n\nTwo flaky tests."
+        "text": "nightly",
+        "blocks": "[{\"type\":\"markdown\",\"text\":\"**nightly**\\n\\nTwo flaky tests: **checkout** and **refunds**.\"}]"
       }
     }
   ],
@@ -15,7 +16,7 @@
       "conv": "19:ALPHA@thread.tacv2",
       "activity": {
         "type": "message",
-        "text": "**nightly**\n\nTwo flaky tests.",
+        "text": "**nightly**\n\nTwo flaky tests: **checkout** and **refunds**.",
         "textFormat": "extendedmarkdown"
       }
     }

@@ -491,14 +491,15 @@ export function createPollers(
   // post on the project's default surface — in `channel` when the caller names one there, else the project's channel —
   // for the workspace that owns the project (as an investigation's), and a copy on each other delivery surface
   // (`deliverTo`), as a review's answer is mirrored. Resolves to how many posts went out. The default surface's own
-  // post failing throws, so the caller can say the answer was lost; a copy's failure is logged.
+  // post failing throws, so the caller can say the answer was lost; a copy's failure is logged. The default surface's
+  // post is an answer view (the model writes Markdown, rendered as a turn's answer is, without a turn's controls).
   async function deliver(project: ProjectConfig, title: string, markdown: string, channel?: string): Promise<number> {
     const tenant = normalizeTenant(projectOwnerTeam(reg.current, project.slug, home()), home());
     let posted = 0;
     const d = driverOrSkip(tenant ? { tenantId: tenant } : {}, `${title} → the default surface`);
     const conv = d ? (channel ?? (await channels.channelIdForSlug(d, project, tenant))) : undefined;
     if (d && conv) {
-      await d.post({ conv }, { kind: 'text', text: `*${title}*\n\n${markdown}` });
+      await d.post({ conv }, { kind: 'answer', markdown: `**${title}**\n\n${markdown}` });
       posted += 1;
     } else if (d) {
       log.warn(`${title} → the default surface: no channel for ${project.slug} there — not delivered`);

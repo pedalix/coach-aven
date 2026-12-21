@@ -5,7 +5,8 @@
       "token": "xoxb-home",
       "payload": {
         "channel": "C_SHOPCI",
-        "text": "*Deploy summary*\n\nThe deploy failed in deploy-web."
+        "text": "Deploy summary",
+        "blocks": "[{\"type\":\"markdown\",\"text\":\"**Deploy summary**\\n\\n## Deploy failed\\n\\n**deploy-web** stopped at the migration step: see [the run](https://ci.example/runs/4711).\\n\\n- `2026_12_21_add_index` timed out\"}]"
       }
     }
   ],
@@ -15,7 +16,7 @@
       "conv": "19:ALPHA@thread.tacv2",
       "activity": {
         "type": "message",
-        "text": "**Deploy summary**\n\nThe deploy failed in deploy-web.",
+        "text": "**Deploy summary**\n\n## Deploy failed\n\n**deploy-web** stopped at the migration step: see [the run](https://ci.example/runs/4711).\n\n- `2026_12_21_add_index` timed out",
         "textFormat": "extendedmarkdown"
       }
     }
