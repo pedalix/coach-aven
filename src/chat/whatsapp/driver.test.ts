@@ -84,6 +84,18 @@ test('an answer posted as a new message (a hook\'s) leaves the open question ans
   assert.deepEqual(calls.filter((c) => c.startsWith('send')).slice(1), [`send ${C} *Deploy summary*`, `send ${C} Used B.`]);
 });
 
+test('a backgrounded turn\'s answer posted anew leaves its question open; the turn\'s settle closes it over the question\'s message', async () => {
+  const { client } = recorder();
+  const d = whatsappDriver(client, { statusMinMs: 0, known: () => true, setInterval: (() => 1) as never, clearInterval: (() => {}) as never });
+  const q = { question: 'Which?', header: '', multiSelect: false, options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] };
+  const question = await d.post({ conv: C }, { kind: 'question', questions: [q], picks: new Map(), multi: false, qid: 'q1', done: false });
+  await d.post({ conv: C }, { kind: 'answer', markdown: 'late answer' });
+  assert.equal(d.chatState(C).question?.qid, 'q1', 'an answer posted anew closes no question');
+  // What src/turn.ts does when a turn settles with a question still open: the question's own message is rewritten.
+  await d.update(question, { kind: 'text', text: '⌛ Question closed' });
+  assert.equal(d.chatState(C).question, undefined, 'a number is no longer read as a pick');
+});
+
 test('an edit WhatsApp refuses: a tick is dropped, a view that says something new is sent anew', async () => {
   const { client, calls } = recorder();
   client.editText = async () => {

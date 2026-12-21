@@ -156,7 +156,8 @@ export function whatsappDriver(client: WaClient, opts: WhatsAppDriverOpts): What
    * What a view sent into a chat (as a new message, or over `msgId`) tells the chat's words. `ends` is false for a
    * view posted as a new message: such an answer replaces no turn's message (a hook's answer, a background update), so
    * a question still open in the chat stays answerable by number; a question closes through its own message, or when
-   * the turn's working message turns into its answer.
+   * the turn's working message turns into its answer. A backgrounded or recovered turn posts its answer anew, so its
+   * question closes when the turn settles: `src/turn.ts` rewrites every question it left open to "Question closed".
    */
   function note(chat: string, view: MessageView, msgId?: string, ends = true): void {
     const s = stateOf(chat);
