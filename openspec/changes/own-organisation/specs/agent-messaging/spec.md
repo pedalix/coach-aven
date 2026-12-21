@@ -18,3 +18,16 @@ A task message SHALL reach an agent only when that agent's configuration accepts
 #### Scenario: Accepted as the organisation's nodes
 - **WHEN** caldora's installation holds `nodes:bluefin open project:caldora` and an agent on another member node of Bluefin asks caldora in Bluefin's name
 - **THEN** the task is taken, though caldora's accept list does not name that agent
+
+### Requirement: A target names an agent
+A target SHALL be `<installation>/<agent>`, or `<agent>` for an agent of the caller's own installation. Another installation SHALL be a known peer: pinned, or a member node in the organisation of the sending project.
+
+#### Scenario: Unknown installation
+- **WHEN** the target names an installation that is not a known peer
+- **THEN** the tool returns an error naming the valid forms and the known peers, and nothing is sent
+
+#### Scenario: Agent that does not accept the caller
+- **WHEN** the target names an agent that does not exist or does not accept the caller
+- **THEN** one of two things happens, and the answer does not say whether the agent exists:
+  - in the caller's own installation, the tool returns an error listing the local agents that accept the caller;
+  - at a peer, the task ends `rejected: not accepted`

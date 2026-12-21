@@ -28,8 +28,10 @@ linking two installations is admitting one into the other's organisation — two
 
 ## What does not change
 
-Installations without `RULES=1` (no organisation, as today). Installations that hold organisations, until their
-operator sets `DEFAULT_ORG`. Host-driver projects (in no organisation, as their spec says). Organisations, admissions, removal, providers, the
+Installations without `RULES=1` (no organisation, as today). For installations that hold organisations, which
+projects are local, until their operator sets `DEFAULT_ORG` (their start meanwhile says what setting it would change).
+Agent tasks to member nodes go by the rules at once, with the same outcome for pinned member nodes, since the rules
+derived from their accept entries cover them; an `add` from another node always lands in the ask's organisation. Host-driver projects (in no organisation, as their spec says). Organisations, admissions, removal, providers, the
 rules, node-chat, shared tools and the hub: an installation's own organisation is an organisation like any other.
 
 ## The cost

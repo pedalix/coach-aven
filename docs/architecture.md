@@ -23,8 +23,8 @@ than any use in sight needs. What CoachAven is, in three words:
   that reads nothing. Over a link go an agent's ask of another agent (agent messaging), a person's conversation with
   another installation's project (node-chat), and a call of another installation's tool (shared tools).
 
-**Every installation holds an organisation of its own** (with the rules on, made at its first start and named by
-`DEFAULT_ORG`), and **a link is membership**: two installations are linked when one is admitted into the other's
+**An installation has an organisation of its own** (with the rules on: the one `DEFAULT_ORG` names, or one it makes at
+its first start when it holds none), and **a link is membership**: two installations are linked when one is admitted into the other's
 organisation, or both into a third. So an organisation is no extra layer to set up: by default it is the installation
 itself, and it grows by admitting others. **An identity provider** is needed only where a person must prove themselves
 on another installation; it is a layer on top, never a requirement.
@@ -53,8 +53,8 @@ flowchart LR
     rule["Rule"]
   end
   person["Person (as a door knows them)"]
-  link["Link (a pair of installations, sealed)"]
-  organisation["Organisation (a group of links)"]
+  link["Link (two installations in one organisation, sealed)"]
+  organisation["Organisation (a key; an installation has its own)"]
   provider["Identity provider"]
   person -->|comes in through| door
   door -->|reaches| project
@@ -64,7 +64,7 @@ flowchart LR
   project -->|asks an agent of, over a link| project
   door -.->|reaches another installation's, over a link| project
   project -.->|calls another installation's, over a link| tool
-  organisation -.->|groups| link
+  organisation -->|makes, by admitting a second installation| link
   provider -.->|proves on another installation| person
 ```
 <!-- topology:end -->

@@ -6,26 +6,32 @@ At start, with `RULES=1`, after the organisations are read (`readContexts`) and 
 
 | The node holds | `DEFAULT_ORG` | Own organisation |
 |---|---|---|
-| none | unset | created now, named `INSTALLATION_ID` |
-| none | set | the start stops: `DEFAULT_ORG` names an organisation this node does not hold (never a lookalike made here) |
-| some | unset | none: projects without the field stay local, as today; one boot line names `DEFAULT_ORG` |
-| some | names one held | that one |
-| some | names none held | the start stops, naming the organisations held |
+| none | unset | created now, named `INSTALLATION_ID`, and marked own (`"own": true` on its entry in `orgs.json`) |
+| one marked own | unset | that one |
+| some, none marked | unset | none: projects without the field stay local, as today; the switch-over report (D1a) is printed as "would change" for each organisation held |
+| any | names one held | that one (the mark, if another has it, is moved) |
+| any | names none held | the start stops, naming the organisations held; nothing is created (never a lookalike made here) |
 
-Creating uses `aven org create`'s function (`src/org/orgs.ts create`). It needs the node's code (its name and
-signing key): a node without a key file, or named `local` (the default `INSTALLATION_ID`, which the hub refuses),
-stops the start with a sentence that says to name the node and make its key (`aven org join --hub`, as today).
-Leaving the own organisation is refused while it is the own one. A node renamed later keeps the organisation it
-created; its admission names the old name, as `admittedAsAnother` already warns.
+The mark lives in the node's state, not in `.env` (an export of the ops repo would overwrite `.env`), so `aven org
+leave` at the command line, without a bot, knows which organisation is the own one and refuses it.
+
+Creating uses `aven org create`'s function (`src/org/orgs.ts create`), which needs the node's code (its name and
+signing key). A node without a key file, named `local` (the default `INSTALLATION_ID`, which `npm run preview` also
+runs as) or named by a word of the rules gets no own organisation: one boot line says why, and it runs as a node that
+holds none today. `DEFAULT_ORG` with `RULES` unset is ignored, with one boot line. A node renamed later keeps the
+organisation it created; its admission names the old name, as `admittedAsAnother` already warns.
 
 ## D1a. Switching an installation over
 
 Setting `DEFAULT_ORG` on a node that holds organisations moves every project without the field from local into that
-context. The start reads the rules and the configuration before and after the move and names, once each, in the boot
-log: every rule that reached such a project and no longer does (in another organisation's name; a `from` rule
+context. While it is unset, every start prints the report below as "would change" for each organisation held (a
+client's installation holds one); once it is set, the first start prints it as "changed". The report names, once
+each: every rule that reached such a project and no longer does (in another organisation's name; a `from` rule
 between a project with the field and one without; a memory rule), every rule of the own context that now reaches it
 (`nodes:<org> open context:<org>`, a derived `see context`, a grant on the context), every plugged memory tool that
 now crosses organisations (its calls are refused), and every conversation another node keeps with such a project.
+A pinned peer's agent tasks are not in it: the accept list still decides them, and a pinned peer's ask reaches the
+own organisation's things as it reaches things of none (`rules` delta).
 Nothing is refused or rewritten: the operator reads the list in the log of the first start (`npm run ops -- <slug>
 logs`) and decides.
 
@@ -55,26 +61,37 @@ the deciding installation's rules let. Pins in `hub.peers.json` keep working for
 As `control-plane-next` specified it, now built. One decider per message: a message to a member node, in the
 organisation of the sending project (its `projectOrganisation`), is sealed in that organisation and is an ask to
 `open` a session in the target project for the owner of the asking conversation, decided by the receiver's rules for
-every message, the answers and statuses included. Any other message goes to a pinned peer, with no organisation, and
+every message. On the asking side an answer or a status is taken only from the member node the task went to, in the
+task's organisation. Any other message goes to a pinned peer, with no organisation, and
 is decided by the accept list, as today. An accept entry naming another node still counts only while that node is
 pinned.
 
 In `src/messaging/service.ts`: `transportFor` and `post` route to a member node in the task's organisation; `accepted`,
-`onAsk`, `onAnswer` and `reload` check a member node's message by the rules, not the accept list (a reload must not
-cancel member nodes' tasks); a task's record on both sides keeps the organisation it was asked in (`state.json`).
+`onAsk` and `reload` check a member node's message by the rules, not the accept list (a reload must not cancel member
+nodes' tasks); `onAnswer` takes an answer from the member node and organisation the task was sent to; a task's record
+on both sides keeps the organisation it was asked in (`state.json`). This applies at once to projects that name their
+organisation, whatever `DEFAULT_ORG` says; for a pinned member node the outcome is the same as today, since the rules
+derived from its accept entries cover a task made in the organisation.
 
-`control-plane-next`'s MODIFIED version of the same agent-messaging requirement is rebased on this change's (it keeps
-its own *Accepted by a written rule* and *Acceptance revoked*, and drops *Accepted as the organisation's nodes*, which
-this change carries); this change archives first.
+`control-plane-next`'s MODIFIED version of the same agent-messaging requirement stays as it is: its text (the rules
+decide every task, derived from the accept list or written) is a superset of this change's, and it keeps the scenario
+*Accepted as the organisation's nodes*, which this change adds with the same words. This change archives first; the
+node requirement and task 2.5 have moved out of `control-plane-next`.
 
 ## D5. What else shows it
 
-- The web: a node whose only organisation is its own shows no rail, as a node with one list does today; with more,
-  the own one is an entry like the others.
-- An organisation with one member and no provider shows nothing of itself: no Home line, no `login` verb (they stay
-  as today's node without an organisation). Its listing at the hub is the one visible change; a pin taken out still
-  leaves the hub's allow list at once.
+- The web: the own organisation is an organisation like the others in the switcher. A node whose only list is its
+  own organisation's shows no rail, as a node with one list does today; host projects keep their own list (they are in
+  no organisation), so a node with host projects shows a rail of two. Operators see "Nodes" for the own organisation,
+  which is how they admit the owner's installation (`webjoin.ts`).
+- An organisation with one member and no provider names itself nowhere in the chat: no Home line, no `login` verb (the
+  `Off unless` requirement). Its listing at the hub is the one visible change; a pin taken out still leaves the hub's
+  allow list at once.
 - The formal model does not model the start-time creation; its cast keeps two organisations, and an own organisation
   is an organisation like them. The model is not changed by this.
-- `docs/architecture.md`: the decisions of 2026-12-20 that said "an organisation is an optional group of links" and
-  "a link is a pinned pair" are updated, and the topology model's link becomes two installations in one organisation.
+- `docs/architecture.md` and `src/topology.ts`: the link is two installations in one organisation; an installation
+  with the rules has an own organisation when `DEFAULT_ORG` names it or it held none.
+- Wording in the specs of record: where `shared-tools`, `config-writes` and `node` say "a project of no organisation"
+  or "a local project" about what the registry's load checks, it means a project without the `organisation` field
+  (a requirement of `organisation` says so); at run time a project without the field is in the own organisation where
+  there is one.

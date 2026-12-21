@@ -28,7 +28,7 @@ export const ENTITIES: EntityKind[] = [
   { id: 'person', label: 'Person (as a door knows them)' },
   { id: 'rule', label: 'Rule', partOf: 'installation' },
   { id: 'link', label: 'Link (two installations in one organisation, sealed)' },
-  { id: 'organisation', label: 'Organisation (a key; every installation has its own)' },
+  { id: 'organisation', label: 'Organisation (a key; an installation has its own)' },
   { id: 'provider', label: 'Identity provider' },
 ];
 

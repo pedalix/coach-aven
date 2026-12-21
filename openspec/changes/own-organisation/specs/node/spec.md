@@ -2,10 +2,10 @@
 
 ### Requirement: Agent messaging between member nodes is an open ask
 
-Every message of a task between two member nodes of an organisation SHALL be an ask to `open` a session
-in the target project, for the owner of the asking conversation, checked by the receiving node's
-rules for each message. `agents` SHALL list a member node with the projects it answered that it opens.
-Between installations outside an organisation, messaging SHALL work as it does today.
+A message of a task to a member node, made in the organisation of the sending project, SHALL be an ask to `open` a
+session in the target project, for the owner of the asking conversation, checked by the receiving node's rules for
+each message. `agents` SHALL list a member node with the projects it answered that it opens. Any other task message
+SHALL work as it does today.
 
 #### Scenario: One project's agent asks another's
 
@@ -23,6 +23,11 @@ Between installations outside an organisation, messaging SHALL work as it does t
 
 - **WHEN** two installations pinned in each other's `hub.peers.json` hold no organisation in common
 - **THEN** their agents' messages are accepted or rejected by the accept lists, as today
+
+#### Scenario: A local sending project
+
+- **WHEN** `laptop` and `server` are both members of `bluefin`, pinned, and `laptop/notes` is a host project
+- **THEN** a task from `notes` to `server/shop` goes as a pinned message and is decided by `shop`'s accept list
 
 ## MODIFIED Requirements
 
