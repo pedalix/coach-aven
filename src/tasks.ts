@@ -35,8 +35,8 @@ import { FactStore } from './facts.js';
 import { eachLimit } from './pool.js';
 import { reachableDependencyRepos, scanDependencyRepos, tokenRepos } from './deps.js';
 import { recordSessionCommands, scanProjectSkills } from './skills.js';
-import { memoryRepoDir, mirrorMemory, restoreMemoryIfEmpty, type MirrorResult } from './memjournal.js';
-import { memoryDir } from './memory.js';
+import { memoryRepoDir, mirrorMemory, restoreMemoryIfEmpty, type MirrorExec, type MirrorResult } from './memjournal.js';
+import { hostMemoryDir, hostMemorySettingsScript, memoryDir } from './memory.js';
 import { log } from './log.js';
 import { ClaudeSession, type InjectOutcome, type OnQuestion, type SessionIdleState, type TurnUsage } from './claudeSession.js';
 
@@ -122,6 +122,14 @@ import type { RateLimitInfo } from './ratelimit.js';
 
 // A memory mirror runs after the answer is out; a sandbox that stopped answering must not hold the turn's end.
 const MIRROR_EXEC_TIMEOUT_S = 60;
+
+// A host project's memory directory, asked of its machine (memory.ts hostMemoryDir). A failed read throws: the mirror's
+// caller logs it and the answer stands, as for a failed listing.
+async function hostMemoryDirOn(exec: MirrorExec, home: string, cwd: string): Promise<string> {
+  const r = await exec(hostMemorySettingsScript(home, cwd));
+  if (r.exitCode !== 0) throw new Error(`memory settings read failed (exit ${r.exitCode})`);
+  return hostMemoryDir(r.result ?? '', home, cwd);
+}
 
 export interface ChatSession {
   // onStep receives a human-readable line per agent tool call (for live UI progress).
@@ -678,17 +686,20 @@ export async function openChat(
     // The sandbox is awake: the turn that filled the outbox has just ended on it.
     collectOutbox: (turnId: string) => collectOutbox((c) => sandbox.exec(c), turnId, { scrub: opts.scrubSecrets !== false, root: handleFilesRoot(sandbox) }),
     filesRoot: () => handleFilesRoot(sandbox),
-    mirrorMemory: (message: string) =>
-      mirrorMemory(
-        (c) => sandbox.exec(c, { timeout: MIRROR_EXEC_TIMEOUT_S }),
+    mirrorMemory: async (message: string) => {
+      const exec = (c: string) => sandbox.exec(c, { timeout: MIRROR_EXEC_TIMEOUT_S });
+      return mirrorMemory(
+        exec,
         memoryRepoDir(opts.slug),
-        // A host project's auto memory is its machine user's, for the session's own directory (OpenSpec host-driver):
-        // read into the journal as a backup — never written back — and shown only to who may drive the project.
-        host ? memoryDir(cwd, handleHome(sandbox)) : memoryDir(projectCwd(cfg, opts.slug, opts.repos)),
+        // A host project's auto memory is its machine user's, where that user's settings put it for the session's
+        // directory (OpenSpec host-driver; memory.ts hostMemoryDir): read into the journal as a backup — never written
+        // back — and shown only to who may drive the project. Asked at every mirror: a settings edit applies at once.
+        host ? await hostMemoryDirOn(exec, handleHome(sandbox), cwd) : memoryDir(projectCwd(cfg, opts.slug, opts.repos)),
         message,
         // Each repository's CLAUDE.md on its default branch, for the tidy's "changed instructions" finding (company-brain D9).
         Object.fromEntries(opts.repos.map((r) => [`${repoName(r)}/CLAUDE.md`, repoCheckout(cfg, opts.slug, r)])),
-      ),
+      );
+    },
     memoryReads: () => session?.memoryReads() ?? [],
     ask: async (
       prompt: string,
