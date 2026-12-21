@@ -203,8 +203,7 @@ export function settleOwn(o: { dir: string; node: string; defaultOrg?: string | 
   let changed: Settled['changed'];
   if ('create' in d) {
     // `create`'s own line is left out: the start says it once, with what it means for the node.
-    const made = create(d.create, { dir: o.dir, me: o.me!, rules: true, now: o.clock, log: { info: () => {}, warn: (t) => log.warn(t) } });
-    const m = made.ok ? markOwn(d.create, { dir: o.dir }) : made;
+    const m = create(d.create, { dir: o.dir, me: o.me!, rules: true, own: true, now: o.clock, log: { info: () => {}, warn: (t) => log.warn(t) } });
     if (m.ok) {
       log.info(`own organisation: ${d.create}, created at this start and named by INSTALLATION_ID. This node keeps its key and is its only member, and its projects without "organisation" are in its context; admitting another installation into it (\`aven org admit ${d.create} <code>\`, or "Nodes" in the web chat) links the two.`);
       changed = { from: '', to: d.create };

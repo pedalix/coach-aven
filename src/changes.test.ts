@@ -806,6 +806,15 @@ test("fits: a project's memory from another node — an ask in Bluefin's name re
   assert.deepEqual(fits({ plug: 'memory-ops' }, project('caldora'), LAPTOP, [], onLaptop({ own: 'harbor' })), { ok: true });
 });
 
+test('own-organisation: a pinned peer\'s ask (from afar, in no organisation) changes nothing after a switch — the own organisation reads as none for plug and undo; its add is refused rather than landing in the own organisation', () => {
+  const pinned = (o: { own?: string } = {}) => fromServer({ org: undefined, ...o });
+  // Plug: ops (no field) is Harbor's at run time where Harbor is the own organisation; to the pinned peer it reads as none, as before.
+  assert.deepEqual(fits({ plug: 'memory-ops' }, project('ops'), LAPTOP, [], pinned({ own: 'harbor' })), { ok: true });
+  // Add: without an own organisation as before; with one, refused.
+  assert.deepEqual(fits(add({ slug: 'probe', repos: ['mira-example/probe'] }), NODE, LAPTOP, [], pinned()), { ok: true });
+  assert.match(why(fits(add({ slug: 'probe', repos: ['mira-example/probe'] }), NODE, LAPTOP, [], pinned({ own: 'harbor' }))), /an add from another installation is made in an organisation both hold/);
+});
+
 test('inAsksOrganisation: an add from afar naming no context is made in the ask\'s organisation; on the node itself, one naming a context, or another edit, as it is', () => {
   assert.deepEqual(inAsksOrganisation(add(), true, 'bluefin'), add({ organisation: 'bluefin' }));
   assert.deepEqual(inAsksOrganisation(add(), true, undefined), add(), 'in no organisation\'s name: of none');

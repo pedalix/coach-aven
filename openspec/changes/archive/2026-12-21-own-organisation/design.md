@@ -58,12 +58,14 @@ the deciding installation's rules let. Pins in `hub.peers.json` keep working for
 
 ## D4. Agent tasks between member nodes
 
-As `control-plane-next` specified it, now built. One decider per message: a message to a member node, in the
-organisation of the sending project (its `projectOrganisation`), is sealed in that organisation and is an ask to
+As `control-plane-next` specified it, now built. One decider per message: a message to a member node that is not
+pinned, in the organisation of the sending project (its `projectOrganisation`), is sealed in that organisation and is an ask to
 `open` a session in the target project for the owner of the asking conversation, decided by the receiver's rules for
 every message. On the asking side an answer or a status is taken only from the member node the task went to, in the
 task's organisation. Any other message goes to a pinned peer, with no organisation, and
-is decided by the accept list, as today. An accept entry naming another node still counts only while that node is
+is decided by the accept list, as today, whether or not the pinned peer is also a member node: every existing link
+keeps its decider, and an asker on this release talking to a pinned peer still on the previous one gets its answers
+(which come with no organisation). An accept entry naming another node still counts only while that node is
 pinned.
 
 In `src/messaging/service.ts`: `transportFor` and `post` route to a member node in the task's organisation; `accepted`,
@@ -117,3 +119,11 @@ node requirement and task 2.5 have moved out of `control-plane-next`.
   organisations whenever `RULES=1`, to know the own one.
 - The formal model is not extended: `Facts.ownOrg` is optional and the model's cast leaves it out, so the comparison
   test reads as before.
+
+## Built as (after the code review)
+
+- A pinned peer, member node or not, is asked as before (no organisation, its accept list); only a member node that is
+  not pinned is asked in the organisation, by the rules.
+- A pinned peer's ask from afar sees the own organisation as none in config-writes too (plug, undo), as in the rules;
+  its `add` (in no organisation) is refused on a node with an own organisation rather than landing in it.
+- The start's create writes the own mark with the pin, in one write.

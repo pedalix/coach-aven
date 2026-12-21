@@ -2,8 +2,8 @@
 
 ### Requirement: Agent messaging between member nodes is an open ask
 
-A message of a task to a member node, made in the organisation of the sending project, SHALL be an ask to `open` a
-session in the target project, for the owner of the asking conversation, checked by the receiving node's rules for
+A message of a task to a member node that is not pinned, made in the organisation of the sending project, SHALL be an
+ask to `open` a session in the target project, for the owner of the asking conversation, checked by the receiving node's rules for
 each message. `agents` SHALL list a member node with the projects it answered that it opens. Any other task message
 SHALL work as it does today.
 

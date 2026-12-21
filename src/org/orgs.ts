@@ -246,7 +246,9 @@ export function uncreatable(org: string, deps: OrgDeps & Pick<NodeDeps, 'rules'>
  * admission. The key file first, then the pin, which commits it. A key file that lies there without a pin is left
  * alone: it may be the only copy of an organisation's key.
  */
-export function create(org: string, deps: NodeDeps): { ok: true; context: Context } | Refused {
+// `own`: the start's create of the node's own organisation (own-organisation D1) writes the mark with the pin, in one
+// write of `orgs.json`, so a stop between the two cannot leave a lone organisation unmarked.
+export function create(org: string, deps: NodeDeps & { own?: true }): { ok: true; context: Context } | Refused {
   const c = resolved(deps);
   const no = uncreatable(org, deps);
   if (no) return no;
@@ -257,8 +259,9 @@ export function create(org: string, deps: NodeDeps): { ok: true; context: Contex
   const own = admission(deps.me, at, key);
   rmSync(signinsDir(c.dir, org), { recursive: true, force: true });
   writeKey(c.dir, org, { v: 1, key, admitted: [own] });
-  const pin: Pin = { key: key.public, entry, at, admission: own };
-  writePins(c.dir, new Map([...pins, [org, pin]]));
+  const pin: Pin = { key: key.public, entry, at, admission: own, ...(deps.own ? { own: true as const } : {}) };
+  const others = deps.own ? [...pins].map(([name, p]) => { const { own: _, ...rest } = p; return [name, rest] as [string, Pin]; }) : [...pins];
+  writePins(c.dir, new Map([...others, [org, pin]]));
   c.log.info(`organisation ${org} (${key.public}) created: this node keeps its key and is its first member node`);
   return { ok: true, context: { ...pin, name: org, id: key.public, keeps: true, alone: true } };
 }

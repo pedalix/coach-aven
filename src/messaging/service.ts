@@ -490,10 +490,11 @@ export function createMessaging(d: MessagingDeps) {
     if (target.installation !== d.installation && !peers.includes(target.installation)) {
       return { ok: false, error: `unknown installation "${target.installation}"; known: ${[d.installation, ...peers].join(', ')} — targets are "<installation>/<agent>" or "<agent>"` };
     }
-    // One decider per message: to a member node in the sending project's organisation, that organisation and the
-    // receiver's rules; to anybody else, no organisation and the accept list (a pinned peer). A node both pinned and a
-    // member there is asked in the organisation.
-    const org = target.installation !== d.installation && members.includes(target.installation) ? orgOfProject(c.slug) : undefined;
+    // One decider per message: to a member node in the sending project's organisation that is not pinned, that
+    // organisation and the receiver's rules; to a pinned peer — a member there or not — no organisation and its accept
+    // list, exactly as before (D4). Pinned first keeps every existing link as it was, and an asker on this release
+    // talking to a pinned peer still on the previous one gets its answers back (they come with no organisation).
+    const org = target.installation !== d.installation && members.includes(target.installation) && !pinned.includes(target.installation) ? orgOfProject(c.slug) : undefined;
     if (typeof args.taskId === 'string' && args.taskId) return reply(c, p!, target, text, args.taskId, requestId);
     // The skill a new task asks for (agent-skills): an id from the target's card. Only a task's first message carries one.
     if (args.skill !== undefined && args.skill !== '' && !isSkillId(args.skill)) return { ok: false, error: '`skill` must be a skill id from the target\'s card (lowercase letters, digits, hyphens)' };

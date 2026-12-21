@@ -1591,7 +1591,7 @@ test('a task to a member node: its answer is taken only from that node in the ta
   assert.equal(inTasks(w.server)[0]!.reason, 'not accepted');
 });
 
-test('Scenario: A local sending project — laptop and server both members of Bluefin, pinned; a task from the host project `notes` goes as a pinned message, one from Bluefin\'s `caldora` in Bluefin; a project without the field asks in laptop\'s own organisation', () => {
+test('Scenario: A local sending project — laptop and server both members of Bluefin, pinned; a task from the host project `notes` or from Bluefin\'s `caldora` goes as a pinned message (a pinned peer keeps its accept list, as before); to `vm`, a member not pinned, a project without the field asks in laptop\'s own organisation', () => {
   const sent: [Any, Any][] = [];
   const hub = { kind: 'hub', send: async (env: Any, p: Any) => (sent.push([env, p]), { routed: true }), onDeliver: () => {}, ack: async () => {}, presence: () => ({ online: [], removed: [] }) };
   const nodes: MemberNodes = {
@@ -1611,7 +1611,7 @@ test('Scenario: A local sending project — laptop and server both members of Bl
   const notesTo = from('notes', 'vm/clientsite');
   assert.equal(notesTo.ok, false, 'from the host project, vm is no known peer');
   assert.match((notesTo as Any).error, /^unknown installation "vm"; known: laptop, server/);
-  assert.deepEqual(sent.map(([e, p]) => [e.from, e.to, p.org]), [['laptop/notes', 'server/shop', undefined], ['laptop/caldora', 'server/shop', BLUEFIN_ID], ['laptop/ops', 'vm/clientsite', HARBOR_ID]]);
+  assert.deepEqual(sent.map(([e, p]) => [e.from, e.to, p.org]), [['laptop/notes', 'server/shop', undefined], ['laptop/caldora', 'server/shop', undefined], ['laptop/ops', 'vm/clientsite', HARBOR_ID]]);
   const tasks = h.store.messagingTasks().out.map((t) => [t.slug, t.org]);
-  assert.deepEqual(tasks.sort(), [['caldora', 'bluefin'], ['notes', undefined], ['ops', 'laptop']].sort());
+  assert.deepEqual(tasks.sort(), [['caldora', undefined], ['notes', undefined], ['ops', 'laptop']].sort());
 });
