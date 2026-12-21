@@ -197,6 +197,33 @@ test('holds — an agent question nobody answers holds; a one-off ask holds; a r
   assert.deepEqual(h3.engine.sandboxUse('alpha'), { held: false });
 });
 
+test('a message sent while a restart recovers its conversation\'s turn waits in the queue behind it, not "busy"', async () => {
+  const adopted = gate();
+  const KEY = 'thread:1700000000.000005';
+  const h = harness({
+    adopt: async () => (await adopted.wait, { ok: true, status: 'ok', text: 'Recovered.' }),
+    seed: (store) =>
+      store.patchChat(KEY, 'alpha', {
+        sessionId: 's',
+        sessionKey: 'claude-sess-1-1',
+        cmdId: '41',
+        inflight: { channel: 'C1', statusTs: '1700000000.000006', startedAt: '2026-10-19T00:00:00Z' },
+      }),
+  });
+  const recovering = h.engine.resumeInflightTurns(() => chatDriver());
+  assert.equal(h.engine.hasKey(KEY), true, 'the recovery is the key\'s turn in flight');
+  const posts: { to: ConvTarget; view: MessageView }[] = [];
+  const next = h.engine.liveTurn(chatDriver({ posts }), 'C1', undefined, '1700000000.000005', KEY, ALPHA, 'how is it going?');
+  await flush();
+  assert.equal((posts[0]?.view as { queued?: boolean }).queued, true, 'posted as queued');
+  assert.equal(h.sessions.reduce((n, s) => n + s.asks, 0), 0, 'not sent to the session the recovery holds');
+  adopted.open();
+  await recovering.get(KEY);
+  await next;
+  assert.equal(h.sessions.reduce((n, s) => n + s.asks, 0), 1, 'sent once the recovery settled');
+  assert.equal(h.engine.hasKey(KEY), false);
+});
+
 test('holds — a hold older than the turn hard cap plus the margin stops holding: it lingers as a stale hold', async () => {
   let now = 1_000_000; // the idle stop's monotonic clock
   const hang = gate();

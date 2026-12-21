@@ -1704,6 +1704,15 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
         }
       })();
       recovering.set(chat.threadTs, recovery);
+      // The recovery is the conversation's running turn: it heads the key's queue, so a message sent
+      // meanwhile waits behind it ("In queue") instead of reaching the still-busy session and failing
+      // with "busy — try again", and everything that asks whether the key has a turn in flight (/aven
+      // status, the pollers, the deliverer) sees it. Recovered turns of long work run for many minutes.
+      const queuedRecovery = recovery.catch(() => {});
+      queues.set(chat.threadTs, queuedRecovery);
+      void queuedRecovery.finally(() => {
+        if (queues.get(chat.threadTs) === queuedRecovery) queues.delete(chat.threadTs);
+      });
     }
     return recovering;
   }
