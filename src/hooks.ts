@@ -117,13 +117,24 @@ export function admit(load: HookLoad, nowMs: number): Admission {
   return { kind: 'accept' };
 }
 
-/** A payload as the model reads it: pretty-printed when it parses as JSON, else the text as received. */
+/** A pretty-printed payload longer than this is read as received: deep nesting grows a small body many times over. */
+export const HOOK_PRETTY_MAX = 256 * 1024;
+/** Characters a reader may take for a line break that `quote` does not split on (it splits on `\n` and `\r`). */
+const OTHER_BREAKS = /[\u2028\u2029\u0085\f\v]/g;
+
+/**
+ * A payload as the model reads it: pretty-printed when it parses as JSON and stays under HOOK_PRETTY_MAX, else the
+ * text as received; every other line separator turned into `\n`, so no line of it escapes its quote mark.
+ */
 export function payloadText(body: string): string {
+  let text = body;
   try {
-    return JSON.stringify(JSON.parse(body), null, 2);
+    const pretty = JSON.stringify(JSON.parse(body), null, 2);
+    if (pretty.length <= HOOK_PRETTY_MAX) text = pretty;
   } catch {
-    return body;
+    // not JSON: the text as received
   }
+  return text.replace(OTHER_BREAKS, '\n');
 }
 
 export interface HookFrameInput {
