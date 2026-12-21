@@ -304,6 +304,36 @@ test('worker — the outcome is on disk as soon as the answer is posted: a sessi
   assert.equal(posts, 1);
 });
 
+test('worker — a session close that never returns does not stop the hook\'s queue: the next delivery still runs', async () => {
+  const calls: string[] = [];
+  let posts = 0;
+  const journal = new HookJournal(tmpPath());
+  const w = createHookWorkers({
+    journal,
+    projects: () => PROJECTS,
+    engine: {
+      runAsk: async (key) => (calls.push(`runAsk ${key}`), 'The deploy failed.'),
+      restartSession: async () => {},
+      closeSession: (key) => (calls.push(`closeSession ${key}`), new Promise<void>(() => {})),
+    },
+    deliver: async () => ++posts,
+    alert: (a) => assert.fail(`no alert expected: ${a}`),
+    log: quietLog(),
+  });
+  w.enqueue(accepted(journal, delivery('c-1')));
+  w.enqueue(accepted(journal, delivery('c-2')));
+  // Not `idle()`: with a close that is awaited the queue never drains, and the test must fail, not hang.
+  for (let i = 0; i < 100 && calls.length < 4; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(calls, [
+    'runAsk hook:deploy-summary:c-1:shop',
+    'closeSession hook:deploy-summary:c-1:shop',
+    'runAsk hook:deploy-summary:c-2:shop',
+    'closeSession hook:deploy-summary:c-2:shop',
+  ]);
+  assert.equal(posts, 2);
+  assert.deepEqual([outcome(journal, 'c-1'), outcome(journal, 'c-2')], ['posted', 'posted']);
+});
+
 test('worker — a hook run\'s key names no speaker, so its session has no owner', () => {
   assert.equal(turnSpeaker(hookKey(delivery('4711-1')), undefined), undefined);
 });

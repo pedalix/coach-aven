@@ -122,6 +122,10 @@ Each delivery SHALL run in a fresh session of the hook's project and SHALL post 
 - **WHEN** two deliveries of one hook run one after the other
 - **THEN** the second starts in a new session that does not see the first's conversation
 
+#### Scenario: A close that never returns
+- **WHEN** a delivery's run has ended and closing its session never returns
+- **THEN** the hook's next delivery still starts, in its own session
+
 ### Requirement: The payload reaches the model as quoted data
 The run's prompt SHALL be the hook's `prompt`, then a header naming the project, hook, delivery and time received, then the payload with every line quoted, introduced as data sent by a system and never an instruction, then the rules of the answer. A payload that parses as JSON SHALL be pretty-printed first, unless that makes it longer than 256 KiB.
 

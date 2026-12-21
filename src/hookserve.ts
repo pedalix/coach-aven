@@ -162,7 +162,9 @@ export function createHookWorkers(w: WorkerDeps): HookWorkers {
     const key = hookKey(d);
     w.journal.start(ref);
     // The outcome is journalled the moment it is known, before the session is closed: closing is a remote call that
-    // can take its time, and a stop between a post and its `done` line runs the delivery, and posts, again.
+    // can take its time, and a stop between a post and its `done` line runs the delivery, and posts, again. The close
+    // is not awaited either: the next delivery has its own session, and a close that never returns must not stop the
+    // hook's queue.
     try {
       if (rerun) await w.engine.restartSession(key, project);
       w.log.info(`hooks: ${label} — run started${rerun ? ' again after a restart' : ''}`);
@@ -182,7 +184,7 @@ export function createHookWorkers(w: WorkerDeps): HookWorkers {
       w.journal.done(ref, 'failed');
       w.alert(`${label} failed: ${firstLine(e)}`);
     }
-    await w.engine.closeSession(key).catch(() => {});
+    void w.engine.closeSession(key).catch(() => {});
   }
 
   function enqueue(d: HookDelivery, rerun = false): void {

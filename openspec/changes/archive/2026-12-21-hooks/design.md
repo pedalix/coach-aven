@@ -75,7 +75,8 @@ answer cannot take back, and restart recovery treats every non-messaging key as 
 takes a slot, holds the sandbox, is metered as `ask`, refuses a host project, returns the answer and posts nothing. The
 key is `hook:<name>:<delivery>:<slug>`: fresh per delivery, and `slugOfBase` reads the project from its last segment
 (the delivery id has no `:`). Before a re-run at boot the hooks module calls `restartSession(key)` (as routines do), and
-after the `done` line `closeSession(key)`, a remote call that must not delay the line. An answer that is empty (or the
+after the `done` line `closeSession(key)`, a remote call that must not delay the line, and is not awaited: a close
+that never returns must not stop the hook's queue. An answer that is empty (or the
 engine's `(no output)`) is a failed run. One worker per hook runs its deliveries in accept order; hooks share the turn slots
 with everything else.
 
