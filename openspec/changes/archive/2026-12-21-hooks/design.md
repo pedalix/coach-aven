@@ -94,8 +94,9 @@ the prompt; the payload cannot make it, because it is quoted below the instructi
 `` ` ``, equal to `NOTHING_TO_REPORT` means silence. Otherwise the answer, cut to 8,000 characters (at the last line
 break in its final fifth when there is one, never inside a surrogate pair, with a closing note), is posted once as
 the title in bold and the answer, rendered as Markdown like a turn's answer, through the routines' delivery path: the hook's `channel` or the project's channel on its
-default surface, a copy on every surface of `deliverTo`. Rejected: a header post with the answer in its thread — the
-header would post even when silent.
+default surface, a copy on every surface of `deliverTo`. Posted as a new message, it ends no turn: on a driver that
+keeps one open question per chat (WhatsApp) the question stays answerable by number. Rejected: a header post with
+the answer in its thread — the header would post even when silent.
 
 **D9 — Caps are constants.** 64 KiB body, 30 accepted per hook per hour, 20 waiting or running per hook, a five-minute
 window, a day of ids, 8,000 characters of answer. Options come when a consumer needs another number.

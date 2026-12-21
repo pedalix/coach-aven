@@ -835,7 +835,8 @@ prompt asks for it, and answer `NOTHING_TO_REPORT` alone when there is nothing a
 - `NOTHING_TO_REPORT` as the answer's first line: nothing is posted; the log has one line.
 - Any other answer: one top-level message, the `title` (else the hook's name) in bold and the answer cut to 8,000
   characters, rendered as Markdown like a turn's answer, in the hook's `channel` (a conversation id on the default
-  surface) or else the project's channel, and a copy in the project's channel on each `deliverTo` surface.
+  surface) or else the project's channel, and a copy in the project's channel on each `deliverTo` surface. It ends no
+  turn: an agent's question open in that chat (on WhatsApp, answered by number) stays open.
 - A failed run, an empty answer, or an answer with no channel to go to: nothing in the hook's channel, one line in
   the operators' alert channel with the hook, the delivery and the reason.
 

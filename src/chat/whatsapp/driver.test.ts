@@ -71,6 +71,19 @@ test('an open question is remembered until it is answered', async () => {
   assert.equal(d.chatState(C).question, undefined);
 });
 
+test('an answer posted as a new message (a hook\'s) leaves the open question answerable; the turn\'s own answer closes it', async () => {
+  const { client, calls } = recorder();
+  const d = whatsappDriver(client, { statusMinMs: 0, known: () => true, setInterval: (() => 1) as never, clearInterval: (() => {}) as never });
+  const q = { question: 'Which?', header: '', multiSelect: false, options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] };
+  const working = await d.post({ conv: C }, { kind: 'status', line: '…', turnId: 't1', notify: '' });
+  await d.post({ conv: C }, { kind: 'question', questions: [q], picks: new Map(), multi: false, qid: 'q1', done: false });
+  await d.post({ conv: C }, { kind: 'answer', markdown: '**Deploy summary**\n\nAll green.' });
+  assert.deepEqual(d.chatState(C).question, { qid: 'q1', questions: 1, multi: false, picks: [[]], msgId: 'M1' }, 'still open after the hook\'s post');
+  await d.update(working, { kind: 'answer', markdown: 'Used B.' });
+  assert.equal(d.chatState(C).question, undefined, 'the turn answered');
+  assert.deepEqual(calls.filter((c) => c.startsWith('send')).slice(1), [`send ${C} *Deploy summary*`, `send ${C} Used B.`]);
+});
+
 test('an edit WhatsApp refuses: a tick is dropped, a view that says something new is sent anew', async () => {
   const { client, calls } = recorder();
   client.editText = async () => {

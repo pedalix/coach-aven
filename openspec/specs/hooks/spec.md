@@ -152,6 +152,10 @@ An answer whose first non-empty line is `NOTHING_TO_REPORT` SHALL post nothing a
 - **WHEN** the run answers a summary that mentions a person
 - **THEN** one message with the hook's title and the summary is posted in the hook's channel, and one copy on each other delivery surface
 
+#### Scenario: A question open in the chat
+- **WHEN** the answer is posted in a chat where an agent's question still waits for a reply by number
+- **THEN** that question can still be answered by number: the hook's post closes no question of a turn
+
 ### Requirement: A long answer is cut
 An answer longer than 8,000 characters SHALL be posted cut to that length, at a line break where one is near, with a closing note that it was cut.
 
