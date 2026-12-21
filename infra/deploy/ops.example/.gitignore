@@ -11,6 +11,7 @@
 # server-owned runtime state, never here
 state.json
 queue.jsonl
+hooks.jsonl
 drafts/
 usage/
 feedback/

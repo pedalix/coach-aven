@@ -1,6 +1,6 @@
 // The installation directory (OpenSpec `installation-directory`, container-deploy D1): the ONE place an
 // installation's configuration and state live — `.env`, the projects config, the mirror list, and every
-// file the bot writes at runtime (state.json, queue.jsonl, usage/, facts/, memory/, feedback/,
+// file the bot writes at runtime (state.json, queue.jsonl, hooks.jsonl, usage/, facts/, memory/, feedback/,
 // events/, shadow/, data/, mirrors/). Named by `AVEN_DIR`; unset = the package root, which is where every
 // unit and npm script runs today, so nothing moves until an installation sets it.
 //
@@ -45,6 +45,8 @@ export function installPath(name: string, env: Env = process.env): string {
 // The runtime paths, one resolver each — evaluated when a store is constructed, not when its module loads.
 export const statePath = (env?: Env): string => installPath('state.json', env);
 export const queuePath = (env?: Env): string => installPath('queue.jsonl', env);
+/** `hooks.jsonl`: every delivery a hook accepted, until it ends, and a day of delivery ids (OpenSpec `hooks` D5, hookjournal.ts). */
+export const hooksPath = (env?: Env): string => installPath('hooks.jsonl', env);
 export const usageDir = (env?: Env): string => installPath('usage', env);
 export const factsDir = (env?: Env): string => installPath('facts', env);
 export const feedbackDir = (env?: Env): string => installPath('feedback', env);

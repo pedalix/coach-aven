@@ -2,8 +2,10 @@
 node_modules/
 state.json
 state.json.tmp
-# runtime persistence beside state.json — queued-turn journal + per-project report drafts:
+# runtime persistence beside state.json — queued-turn journal, hook deliveries + per-project report drafts:
 queue.jsonl
+/hooks.jsonl
+/hooks.jsonl.tmp
 drafts/
 # per-month usage metering (token/cost attribution — see docs/multitenancy.md §7):
 usage/
