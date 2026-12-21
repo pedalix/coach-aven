@@ -1672,7 +1672,9 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
           );
           persist(chat.threadTs, project.slug, cs);
           await working.settle();
-          if (ac.signal.aborted || r.status === 'canceled') {
+          // Only the adoption's own `canceled`: a cancel that came too late (the result was already in the snapshot, or
+          // arrived as it was pressed) leaves the answer to be delivered.
+          if (r.status === 'canceled') {
             // Cancel lands in place, as a live turn's does: the person just clicked ✖ on this very message.
             await driver.update(status, { kind: 'text', text: '🚫 Canceled' }).catch(() => {});
             if (inf.msgTs) await driver.mark({ conv: inf.channel, id: inf.msgTs }, 'working', 'remove').catch(() => {});
@@ -1787,7 +1789,10 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     }
     for (const [key, entries] of byKey) {
       void (async () => {
-        await recovering.get(key)?.catch(() => {});
+        // A shadow recovery is not in its key's queue: the replays wait for it here. A chat recovery heads the queue
+        // (resumeInflightTurns), so a chat replay takes its place behind it at once — ahead of a message sent while the
+        // recovery runs, which would otherwise run before the older queued ones.
+        if (isShadowKey(key)) await recovering.get(key)?.catch(() => {});
         for (const e of entries) {
           const project = resolveBySlug(reg.current, e.slug);
           // A queued shadow turn (agent-messaging D10) replays through the shadow driver with the
@@ -1820,10 +1825,17 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
               await driver
                 .update(status, { kind: 'text', text: '🔄 The bot restarted before this turn could start — rerunning it below.' })
                 .catch(() => {});
-              // Awaiting completion serializes this key's replays — the same order the
-              // queue would have run them in. The replay is its speaker's turn, as the queued one was (a line of
-              // an older release names none).
-              await liveTurn(driver, e.channel, e.msgTs, e.threadTs, e.key, project, e.question, undefined, e.speaker ? { asker: e.speaker } : undefined);
+              // Awaiting its acceptance (its place in the key's queue) keeps this key's replays in the order the
+              // queue would have run them in; the queue runs them, one after another. The replay is its speaker's
+              // turn, as the queued one was (a line of an older release names none).
+              await new Promise<void>((accepted) => {
+                liveTurn(driver, e.channel, e.msgTs, e.threadTs, e.key, project, e.question, undefined, { ...(e.speaker ? { asker: e.speaker } : {}), onAccepted: accepted })
+                  .catch((err: unknown) => {
+                    log.error(`replay ${e.turnId}: ${err instanceof Error ? err.message : String(err)}`);
+                    captureError(err, { subsystem: 'replay', key: e.key, slug: e.slug });
+                  })
+                  .finally(accepted); // a turn refused before its acceptance must not hold the next one
+              });
             } else {
               const why = project
                 ? "its attachments/context can't be replayed"
