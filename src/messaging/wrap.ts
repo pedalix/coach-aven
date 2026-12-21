@@ -15,10 +15,11 @@
 //   the never-forward sentence, and the tasks of the conversation still open, so a fan-out can wait.
 // - wrapReply: the asker's reply to a question asked back, in the shadow conversation.
 //
-// Every line of foreign text is prefixed with `> `: quoted text cannot close its own quote.
+// Every line of foreign text is prefixed with `> `: quoted text cannot close its own quote (a hook's payload is
+// quoted the same way, src/hooks.ts).
 import type { TaskState } from './a2a.js';
 
-const quote = (text: string): string =>
+export const quote = (text: string): string =>
   (text.trim() ? text.replace(/\r\n?/g, '\n').trimEnd() : '(empty)')
     .split('\n')
     .map((l) => (l ? `> ${l}` : '>'))
