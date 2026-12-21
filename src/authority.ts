@@ -64,6 +64,8 @@ export interface Organisations {
   member(by: string, org: string, node: string): boolean;
   validSignIns(by: string, org: string, node: string): readonly SignIn[];
   projectOrg(project: Thing): string;
+  /** The node's own organisation (`own-organisation`); '' or absent for none. */
+  own?(): string;
 }
 /** Block 4 (node): the nodes the node knows besides itself, and its pinned peers. */
 export interface Link {
@@ -264,6 +266,7 @@ export function createAuthority(deps: AuthorityDeps): Authority {
       risky: (t) => (own(t) ? (reg.tools ?? []).some((x) => x.name === t.name && x.risky) : (deps.remote?.risky(t) ?? false)),
       lastToolEdit: (p) => deps.toolEdits?.lastToolEdit(p) ?? false,
       peer: (n) => deps.link?.peer(n) ?? false,
+      ownOrg: orgs?.own?.() ?? '',
       // The people's endpoint's word about a person's groups, once it plugs it in.
       localGroups: (p) => deps.people?.groups(p) ?? new Set(),
     };
@@ -462,6 +465,7 @@ export function createAuthority(deps: AuthorityDeps): Authority {
           member: (b, o, n) => asked(b, o, n) || (base?.member(b, o, n) ?? false),
           validSignIns: (b, o, n) => (asked(b, o, n) ? (p.signIn ? [p.signIn] : []) : (base?.validSignIns(b, o, n) ?? [])),
           projectOrg: (x) => (from !== node && x.node === from ? p.org : (base?.projectOrg(x) ?? '')),
+          own: () => base?.own?.() ?? '',
         },
       });
     },

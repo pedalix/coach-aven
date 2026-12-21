@@ -52,6 +52,12 @@ export interface OutTask {
   target: string;
   /** The target's domain as the asker assumed it (`toDomain`, D14), when known. */
   targetDomain?: string;
+  /**
+   * The organisation the task was asked in, by its name here (own-organisation D4): to a member node, in the sending
+   * project's. Every message of it is made there, and an answer is taken only from the target in it. Absent: a pinned
+   * peer's task, in no organisation (every task recorded before the field existed).
+   */
+  org?: string;
   /** The question as sent: the answer's framing quotes it (D11). */
   question: string;
   /** The skill the task asks for (agent-skills): one of the ids the target's card offered. */
@@ -89,6 +95,8 @@ export interface InTask {
    */
   from: string;
   fromDomain: string;
+  /** The organisation a member node asked in, by its name here (own-organisation D4): each message is checked by the rules. Absent: by the accept list. */
+  org?: string;
   /** A person's groups as the gateway named them when the task was started: what a reload checks the accept list against. */
   groups?: string[];
   /** The answering agent (project slug) and its tenant (stamped from `key`). */

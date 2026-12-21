@@ -958,6 +958,46 @@ A node joins an organisation so that the organisation's nodes and people count h
 `organisation`; the parts are `src/org/` and `src/avencli.ts`. It needs `RULES=1`; with the rules off the
 node counts none of the organisations it holds, and deletes nothing.
 
+**The own organisation (`DEFAULT_ORG`).** With `RULES=1` an installation has an organisation of its own (OpenSpec
+`organisation`, *An installation with the rules has an own organisation*; `src/org/own.ts`). At start, after `orgs.json`
+is read:
+
+| The node holds | `DEFAULT_ORG` | Its own organisation |
+| --- | --- | --- |
+| none | unset | made now, named `INSTALLATION_ID`, and marked own; the node keeps its key and is its only member |
+| one marked own | unset | that one |
+| some, none marked | unset | none: projects without `organisation` stay local, and each start prints what naming each would change |
+| any | names one held | that one (the mark moves to it) |
+| any | names none held | the start stops, naming those held; nothing is made |
+
+The mark is `"own": true` on the organisation's entry in `orgs.json`, the node's own state: an export of the ops repo
+overwrites `.env`, and `aven org leave` refuses the own one without a running bot (to leave it, `DEFAULT_ORG` names another
+first). A node with no key file, named `local` (an unset `INSTALLATION_ID`, as `npm run preview` runs) or by a word a rule
+begins with gets none, says so in one line, and runs as a node that holds none. `DEFAULT_ORG` with `RULES` unset is
+ignored, with one line. A node renamed later keeps the organisation it made, which names its old name.
+
+**A project without `organisation` is in the own organisation** at run time, where there is one: the rules, the tools
+other nodes open, the web chat's lists, agent tasks to member nodes and a change asked from another node read it so. A
+host-driver project is in none. Whether a configuration loads reads the field as written, so a project without it still
+plugs in no other node's tool. An organisation with no other member and no provider is named neither on a Home tab nor
+by `/aven login`; it shows at the hub as the node's listing, and in the web chat as **Nodes**, where its operators admit
+another installation: that is [how two installations are linked](hub.md#linking-two-installations).
+
+**Switching over.** A node that already holds organisations (a client's installation holds one) has no own organisation
+until its operator sets `DEFAULT_ORG`; meanwhile each start logs, for each organisation held, what naming it *would
+change*, and the first start after it is set logs what it *changed*: every rule that stops reaching a moved project (in
+another organisation's name; a `from` rule between a project with the field and one without; a memory rule), every rule
+of the own context that now reaches it (`nodes:<org> open context:<org>`, a derived `see`, a grant on the context),
+every plugged memory that now crosses organisations (its calls are refused), and every conversation another node keeps
+with such a project. Nothing is refused or rewritten for it: read it with `npm run ops -- <slug> logs` and decide. A
+pinned peer's agent tasks are not in it: its ask, made in no organisation, reaches the own organisation's things as
+things of none, and the accept list still decides it.
+
+```
+own organisation: DEFAULT_ORG=harbor would move the projects without "organisation" (`notes`) from local into harbor's context.
+  - a rule that would no longer reach what it reached: `nodes:bluefin open project:notes`
+```
+
 **An organisation is a key.** It is made on one node and kept there alone, in `org-keys/<organisation>.json`; its
 public half is the organisation's id. A node is in the organisation by an **admission**, that key's signature over the
 node's own name and key. Which node may do what is in [`hub.md`](hub.md#aven-org-the-nodes-operator); in short:
@@ -1050,7 +1090,8 @@ there; the node stays in the organisation. When the entry names another issuer o
 former are deleted.
 
 **A project's `organisation` field** names the one organisation whose context holds the project, by the name the node
-joined it under: `"organisation": "bluefin"`. It gives nobody anything by itself. Only such a project may plug in
+joined it under: `"organisation": "bluefin"`; without it the project is in the node's own organisation, or local on a
+node without one. It gives nobody anything by itself. Only such a project may plug in
 another node's tool, and its memory belongs to that organisation. A project of an organisation the node has not joined
 loads, and the log of the start and of each reload says so:
 

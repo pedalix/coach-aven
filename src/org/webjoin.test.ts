@@ -73,18 +73,19 @@ test('Scenario: A server without a browser — server shows its code, laptop adm
   assert.equal(add.code, codeOf(server.me));
   const a = admit('bluefin', add.code, { dir: laptop.dir, now });
   assert.ok(a.ok);
-  const id = orgStatus({ dir: laptop.dir })[0]!.id;
+  const id = orgStatus({ dir: laptop.dir }).find((o) => o.name === 'bluefin')!.id;
 
   const confirm = of(await server.step('join', { admission: `  ${a.token}\n` }), 'confirm');
   assert.deepEqual(confirm.rows, [['organisation', 'bluefin'], ['people', 'none: it names no identity provider, so its rules name its nodes'], ['id', id]]);
-  assert.equal(existsSync(pathJoin(server.dir, 'orgs.json')), false, 'read, and nothing joined');
-  assert.deepEqual([names(server), server.reads], [[], 0]);
+  // own-organisation: server holds the organisation it made at its first start, and nothing else
+  assert.equal(pinsIn(server.dir).has('bluefin'), false, 'read, and nothing joined');
+  assert.deepEqual([names(server), server.reads], [['server'], 0]);
 
   const done = of(await server.step('confirm', { admission: confirm.admission }), 'said');
   assert.equal(done.title, 'Joined bluefin');
   assert.equal(done.changed, true);
   assert.equal(pinsIn(server.dir).get('bluefin')!.key, id);
-  assert.deepEqual([names(server), server.reads], [['bluefin'], 1], 'the bot read them again without a restart');
+  assert.deepEqual([names(server), server.reads], [['bluefin', 'server'], 1], 'the bot read them again without a restart');
   assert.deepEqual(signInsOf('bluefin', { dir: server.dir, now }), []);
   assert.match(of(await server.step('join', { admission: a.token }), 'said').text, /already, with this admission and an entry as new as this one/);
 });
@@ -95,9 +96,10 @@ test('Scenario: Creating an organisation in the chat — server makes Harbor\'s 
   const keyFile = pathJoin(server.dir, 'org-keys', 'harbor.json');
   assert.ok(done.text.includes(`\`${keyFile}\``) && done.text.includes(`back that file up, with \`${pathJoin(server.dir, 'orgs.json')}\``));
   assert.ok(existsSync(keyFile));
-  const s = orgStatus({ dir: server.dir })[0]!;
+  const s = orgStatus({ dir: server.dir }).find((o) => o.name === 'harbor')!;
   assert.deepEqual([s.name, s.admission.name, s.nodes?.map((n) => n.name)], ['harbor', 'server', ['server']]);
-  assert.deepEqual(server.web.nav('owen'), { node: 'server', held: [{ name: 'harbor', signIn: false, nodes: true }], add: true });
+  // beside the own organisation server made at its first start (own-organisation)
+  assert.deepEqual(server.web.nav('owen'), { node: 'server', held: [{ name: 'harbor', signIn: false, nodes: true }, { name: 'server', signIn: false, nodes: true, own: true }], add: true });
   for (const [org, why] of [['harbor', /holds an organisation harbor already/], ['Not A Name', /^Nothing created/], ['node', /^Nothing created/]] as const) {
     assert.match(of(await server.step('create', { org }), 'add').why!, why);
   }
@@ -122,7 +124,7 @@ test('Scenario: Admitting and removing in the chat — vm\'s code in, its admiss
   assert.match(left.why!, /^stray is removed/);
   const entry = pinsIn(laptop.dir).get('bluefin')!.entry;
   assert.deepEqual([entry.number, entry.removed], [2, [stray.key]]);
-  assert.deepEqual(laptop.plane.contexts()[0]!.entry, entry, 'in force at once: the node introduces itself with it');
+  assert.deepEqual(laptop.plane.contexts().find((c) => c.name === 'bluefin')!.entry, entry, 'in force at once: the node introduces itself with it');
   assert.match(of(await laptop.step('remove', { org: 'bluefin', node: 'laptop' }), 'nodes').why!, /is this node, which keeps the key/);
 });
 
@@ -151,7 +153,7 @@ test('Scenario: Another node\'s admission — vm\'s, pasted on stray: the paste 
   const stray = await node({ name: 'stray' });
   for (const step of ['join', 'confirm']) assert.match(of(await stray.step(step, { admission: given.token }), 'add').why!, /^This admission is for the node vm with the key .* and this is stray/);
   assert.match(of(await stray.step('join', { admission: 'not an admission' }), 'add').why!, /admission/);
-  assert.equal(existsSync(pathJoin(stray.dir, 'orgs.json')), false);
+  assert.deepEqual([...pinsIn(stray.dir).keys()], ['stray'], 'only its own organisation, made at its first start');
 });
 
 test('Scenario: A node on no hub — it joins from the chat, and the answer says when it meets the others', async () => {
@@ -160,7 +162,7 @@ test('Scenario: A node on no hub — it joins from the chat, and the answer says
   const { tokenOf } = await import('./admission.js');
   const done = of(await vm.step('confirm', { admission: tokenOf(org.entry, org.admit(vm.me)) }), 'said');
   assert.match(done.text, /It is on no hub, so it meets the other nodes once it is on one/);
-  assert.deepEqual(names(vm), ['bluefin']);
+  assert.deepEqual(names(vm), ['bluefin', 'vm']);
 });
 
 test('a node without a name and key of its own: the dialog says which command makes them', async () => {

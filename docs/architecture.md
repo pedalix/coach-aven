@@ -19,17 +19,19 @@ than any use in sight needs. What CoachAven is, in three words:
   outgoing connections where the platform allows it: Slack (Socket Mode), WhatsApp (a linked device) and the link
   dial out; a web door is reached through a tunnel, not an open port. Teams is the one that needs a public address.
   A person is who their door says they are; a project may name the people who drive it.
-- **Link** — the one primitive between installations: a pair with pinned keys, sealed end to end, carried by a hub
+- **Link** — the one primitive between installations: two installations in one organisation, sealed end to end, carried by a hub
   that reads nothing. Over a link go an agent's ask of another agent (agent messaging), a person's conversation with
   another installation's project (node-chat), and a call of another installation's tool (shared tools).
 
-**An organisation is a group of links**, signed by one key so that twenty installations need not be paired by hand.
-It is a convenience over links, not their precondition. **An identity provider** is needed only where a person must
-prove themselves on another installation; it is a layer on top, never a requirement.
+**An installation has an organisation of its own** (with the rules on: the one `DEFAULT_ORG` names, or one it makes at
+its first start when it holds none), and **a link is membership**: two installations are linked when one is admitted into the other's
+organisation, or both into a third. So an organisation is no extra layer to set up: by default it is the installation
+itself, and it grows by admitting others. **An identity provider** is needed only where a person must prove themselves
+on another installation; it is a layer on top, never a requirement.
 
 What this changes against the target below: today messaging pairs installations one by one (`hub.peers.json`) while
-node-chat and shared tools need an organisation (its key and admissions). The two become one mechanism, the link,
-with an organisation as an optional way of making links. Nothing built is removed by this decision; the parts of the
+node-chat and shared tools need an organisation (its key and admissions). With an organisation of its own on every
+installation, membership is the one link; pins stay for agent tasks between installations that are not linked. Nothing built is removed by this decision; the parts of the
 target below that only an organisation's network needs (a sign-in at a provider on every node, rules naming an
 organisation's people, the picture across an organisation) are not built further until a use asks for them.
 
@@ -51,8 +53,8 @@ flowchart LR
     rule["Rule"]
   end
   person["Person (as a door knows them)"]
-  link["Link (a pair of installations, sealed)"]
-  organisation["Organisation (a group of links)"]
+  link["Link (two installations in one organisation, sealed)"]
+  organisation["Organisation (a key; an installation has its own)"]
   provider["Identity provider"]
   person -->|comes in through| door
   door -->|reaches| project
@@ -62,7 +64,7 @@ flowchart LR
   project -->|asks an agent of, over a link| project
   door -.->|reaches another installation's, over a link| project
   project -.->|calls another installation's, over a link| tool
-  organisation -.->|groups| link
+  organisation -->|makes, by admitting a second installation| link
   provider -.->|proves on another installation| person
 ```
 <!-- topology:end -->
@@ -75,8 +77,8 @@ Each step is its own change, with the maintainer's go after an independent revie
 |---|---|---|
 | 0 | A project listed for an installation's own surfaces is one party's, not shared (`own-doors-one-party`) | An owner's assistant project keeps agent messaging |
 | 1 | This section | One picture |
-| 2 | One link mechanism: messaging pairs and organisation links become one; pairing in one step | An installation joined to the owner's window by one command |
-| 3 | The topology page in the web chat, read-only, from live data | Who may do what, where, at a glance |
+| 2 | Every installation holds its own organisation; a link is membership; agent tasks between member nodes by the rules (`own-organisation`) | An installation joined to the owner's window by two pastes |
+| 3 | The live topology map in the web chat (a graph library; read-only, with the live stream of turns, asks and calls drawn on it) | Who may do what, where, and what is running, at a glance |
 | 4 | A project's people, a closed list | Slack Connect guests and other doors' people kept to their projects |
 | 5 | Tenants retired: Slack OAuth installs, the `workspaces` block, the shared-project check | A smaller configuration |
 | 6 | A conversation over a link does what a local one does (files, commands, steps, session, ratings) | Another installation's projects from one window, as one's own |
@@ -299,9 +301,9 @@ what runs. What their changes specified and nobody built was moved, word for wor
 | # | Block | Spec | Runs | Specified, not built (`control-plane-next`) |
 |---|---|---|---|---|
 | 1 | Picture | `inventory` | `orch inventory` on every installation: one node. | The view across installations, the probe of what a remote tool offers, who can reach a project read from the rules. |
-| 2 | Organisation | `organisation` | Six organisations, each a key on one node; their nodes admitted, joined and removed. A person's sign-in at a provider is built and has run in tests only: no organisation names a provider yet. | — |
+| 2 | Organisation | `organisation` | Six organisations, each a key on one node; their nodes admitted, joined and removed. With `RULES=1` an installation has an own organisation (`DEFAULT_ORG`, or made at its first start when it holds none), where its projects without the field are. A person's sign-in at a provider is built and has run in tests only: no organisation names a provider yet. | — |
 | 3 | Rules | `rules` | With `RULES=1`, on every installation: the table, the journal, the record, `allow`, `revoke`, `rules`, the check of every call the bot serves, approvals. | The chat's gates and the accept lists asking the check; a person signed in on a node covered there by their organisation's rules. |
-| 4 | Node | `node` | `aven`; the nodes of an organisation list themselves, introduce themselves and ask each other. | `aven inventory --org`; `allow`, `revoke` and `rules` about another node's thing; an agent's task between member nodes as an `open`; a sign-in finished on another machine. |
+| 4 | Node | `node` | `aven`; the nodes of an organisation list themselves, introduce themselves and ask each other; an agent's task between member nodes is an `open`, decided by the receiver's rules (`own-organisation`). | `aven inventory --org`; `allow`, `revoke` and `rules` about another node's thing; a sign-in finished on another machine. |
 | 5 | Shared tools | `shared-tools` | A node's tools, plugged into projects, called across nodes, and by a person's own client at `/mcp/<slug>`. | What each node opens, in the picture across the organisation. |
 | 6 | Changes from the chat | `config-writes` | With `CONFIG_WRITES=1`, on two installations: plug, unplug, undo, add a project, here or on another node. | — |
 | 7 | Shared sessions | — | Nothing. | All of it (`shared-sessions`), to be laid over the journal `node-chat` keeps. |
@@ -350,8 +352,8 @@ org` verbs are still the command line's own, and no operation is a tool of the n
 | Decision | Status |
 |---|---|
 | No model in the control plane: deterministic code; a node asks, a person approves. | Settled (an invariant, [`how-we-work.md`](how-we-work.md)). |
-| Installation first: the installation is the unit of trust, doors open outgoing connections, the link is the one primitive between installations, an organisation is an optional group of links and an identity provider an optional layer ([*Installation first*](#installation-first-decided-2026-12-20)). | Set by the maintainer (2026-12-20). |
-| The hub vouches for nobody and is not a certificate authority. Installations outside any organisation keep pinning each other pair by pair. | Settled (2026-10-26). |
+| Installation first: the installation is the unit of trust, doors open outgoing connections, the link is the one primitive between installations: two installations in one organisation. Every installation with the rules has an own organisation (`DEFAULT_ORG`, or made at its first start when it holds none); an owner's installation is linked to a client's as the second member of the client's organisation; an identity provider is an optional layer ([*Installation first*](#installation-first-decided-2026-12-20)). | Set by the maintainer (2026-12-20, 2026-12-21). |
+| The hub vouches for nobody and is not a certificate authority. Installations outside any organisation keep pinning each other pair by pair, for agent tasks. | Settled (2026-10-26). |
 | Anyone can run their own hub; a public one is offered. On either it is a relay, with a list by which an organisation's nodes find each other. | Settled by the maintainer (2026-12-10); without the directory of organisations since 2026-12-11. |
 | Adding a node to an organisation and signing a person in on a node are two things. A node joins by a key, not by a person's sign-in. *Replaced:* the provider as the trust root, with a person's sign-in making the node a member, and the hub's directory that told a newcomer the provider. It made every organisation need a provider whose sign-ins renew unattended, and dropped a server whenever a person's sign-in ended. | Set by the maintainer (2026-12-11). |
 | Who does what: the organisation's key says which nodes are in it; the provider authenticates people; the organisation's groups and the nodes' rules decide what a person may do; a node may hold several organisations' contexts. | Follows from the two rows around it and the maintainer's word of 2026-12-10. |
@@ -394,7 +396,7 @@ org` verbs are still the command line's own, and no operation is a tool of the n
 | Adding a project is a `change` on its node, never on a context or a project: it chooses repositories, and with them what the node's credential reaches, a layer of the prompt and a sandbox on the node's model credit. From another node it lands only in the organisation the ask is made in, or in none. It builds nothing itself, and is undone only before the node built a sandbox for it. *Rejected:* an add on an organisation's context: too small a right to choose what the node's credential reaches. | Proposed. |
 | A project's memory is read from another project, another node or a person's own client as one more tool of its node, `memory-<slug>`: read-only over the host's copy, never risky, open only by a rule, and never across organisations. *Rejected:* `see` on the project: the rules read from today's configuration give it to whoever may read along in the project's conversations, so on the day rules are turned on a memory would be open to people nobody decided about. | Proposed. |
 | A session on a person's own machine is opened in the web chat of the node they run there. Their own client, such as a coding agent in a terminal, works beside the node: at `/mcp/<slug>` of the people's endpoint it reaches the project's plugged tools that are not risky, as a session of the project with no conversation, which nobody watches, writes into or approves for. Its person is never one of the node's operators, and counts in an organisation only by the one sign-in made at the node's command line, where the endpoint listens on loopback. No terminal client of the node's own (`aven watch`, `aven open`): the web chat on the same machine already shows and drives a session. | Proposed. |
-| One rollout flag for the whole target, `RULES=1`. Organisations are off until a node joins one, and joining needs the flag. Whether the bot writes its configuration is each installation's own setting, `CONFIG_WRITES=1`. | Proposed. |
+| One rollout flag for the whole target, `RULES=1`. With the flag, a node that holds no organisation makes its own at its first start (*Installation first*); joining needs the flag. Whether the bot writes its configuration is each installation's own setting, `CONFIG_WRITES=1`. | Proposed. |
 | The six risks above are accepted. | Proposed. R1 is a new one since 2026-12-12: the one the maintainer accepted on 2026-12-10, a hub believed at first sight about an organisation and its nodes, is gone with the directory. |
 
 ### Open

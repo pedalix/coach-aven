@@ -25,7 +25,7 @@ other nodes. The chat's gates and `messaging.accept` still decide who drives the
 - The gates ask the check; a message is recorded (`rules`). The two-step migration of `session-authority`'s design
   (D2, D9) stands: beside the gates with a `rules differ` log line first, then instead of them.
 - A task is accepted by a rule, derived or written, between pinned installations and between member nodes alike
-  (`agent-messaging`, `agent-mcp-endpoint`, `node`). Built already: a `revoke` of an `open` ends the open tasks it
+  (`agent-messaging`, `agent-mcp-endpoint`; between member nodes built by `own-organisation`). Built already: a `revoke` of an `open` ends the open tasks it
   covered.
 
 **People across nodes.** No organisation names a provider yet, so every rule between nodes names `nodes:<org>`.

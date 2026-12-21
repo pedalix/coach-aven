@@ -821,6 +821,48 @@ describe("a project's memory stays in its organisation (shared-tools D19): what 
   });
 });
 
+describe("the node's own organisation (own-organisation): a pinned peer's ask reaches its things as things of none", () => {
+  // `vm` switched over: its own organisation is `harbor`, so `notes`, which names none, is Harbor's at run time; `ops`
+  // names Bluefin. `laptop` is pinned, in no organisation with vm; `server` is a member node of Bluefin.
+  const ORG: Record<string, string> = { notes: 'harbor', ops: 'bluefin' };
+  const f = home({
+    node: 'vm', nodes: ['vm', 'laptop', 'server'], ownOrg: 'harbor',
+    projectOrg: (p) => (p.node === undefined || p.node === 'vm' ? (ORG[p.name] ?? '') : ''),
+    holds: (o) => o === 'bluefin' || o === 'harbor',
+    member: (b, o, n) => b === 'vm' && o === 'bluefin' && n === 'server',
+    peer: (n) => n === 'laptop',
+  });
+  const fromLaptop = derived('project:laptop/nora open project:notes', 'registry: messaging.accept of notes (laptop/nora)');
+  const ask = (from: string, on: string, org?: string): Ask => ({ id: 'a', from, ...(org ? { org } : {}), session: { id: 'a2a:x', project: 'nora' }, act: 'open', on: thing(on) });
+
+  test('Scenario: A pinned peer after a switch-over — the rule derived from notes\'s accept list still covers laptop\'s asks about notes', () => {
+    assert.ok(allowed(ask('laptop', 'project:notes'), [fromLaptop], f).ok);
+    // as before the switch, when notes was of none
+    assert.ok(allowed(ask('laptop', 'project:notes'), [fromLaptop], { ...f, ownOrg: '', projectOrg: () => '' }).ok);
+    // and its memory, plugged in for laptop's sessions, as a tool of none
+    const memory = { who: { from: { kind: 'project', name: 'nora', node: 'laptop' } }, may: 'call', on: thing('tool:memory-notes'), since: 0, by: 'cli' } as Rule;
+    assert.ok(allowed({ id: 'm', from: 'laptop', session: { id: 'a2a:x', project: 'nora' }, act: 'call', on: thing('tool:memory-notes') }, [memory], f).ok);
+  });
+  test("a pinned peer's ask reaches no other organisation's things for it: Bluefin's `ops` stays closed to it", () => {
+    const r = derived('project:laptop/nora open project:ops', 'test');
+    assert.equal(allowed(ask('laptop', 'project:ops'), [r], f).ok, false);
+  });
+  test("a member node's ask in Bluefin's name does not reach the own organisation's things: `nodes:bluefin open node` opens notes to nobody of Bluefin", () => {
+    const r = written('nodes:bluefin open node', 'cli');
+    assert.equal(allowed(ask('server', 'project:notes', 'bluefin'), [r], f).ok, false);
+    assert.ok(allowed(ask('server', 'project:ops', 'bluefin'), [r], f).ok);
+    // Harbor's word reaches notes once vm admits a node of Harbor: here `nodes:harbor`, from a member of Harbor
+    const harbor = { ...f, member: (b: string, o: string, n: string) => b === 'vm' && o === 'harbor' && n === 'server' };
+    assert.ok(allowed(ask('server', 'project:notes', 'harbor'), [written('nodes:harbor open context:harbor', 'cli')], harbor).ok);
+  });
+  test('a session of this node of a project without the field speaks in the own organisation: it reaches the own context, not a project of another', () => {
+    const at = { ...f, sessionProject: (s: Thing) => (s.name === 'n1' ? 'notes' : s.name === 'o1' ? 'ops' : '') };
+    const local = (id: string, on: string): Ask => ({ id: 'l', from: 'vm', session: { id, project: '' }, act: 'open', on: thing(on) });
+    assert.ok(allowed(local('n1', 'project:notes'), [written('project:notes open context:harbor', 'cli')], at).ok);
+    assert.equal(allowed(local('o1', 'project:notes'), [written('project:ops open project:notes', 'cli')], at).ok, false, 'a `from` rule between a project with the field and one without reaches no more');
+  });
+});
+
 describe('before a session asks (task 1.4): the model\'s stories', () => {
   test('notPluggedInTest', () => {
     const w = init();

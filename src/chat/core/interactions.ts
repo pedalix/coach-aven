@@ -33,7 +33,7 @@ import { log } from '../../log.js';
 import type { Actor, ChatAction, ChatDriver, DialogSubmit } from '../driver.js';
 import type { ActorGate } from './gates.js';
 import type { Messaging } from '../../messaging/service.js';
-import type { OrgChat } from '../../org/chat.js';
+import { namedInChat, type OrgChat } from '../../org/chat.js';
 import type { HomeView, MessageView, PrivateView } from '../views.js';
 import { applyProposal, CHANGES_OFF, dismissProposal, showDecision, type ChangesChat, type Decided } from './changecommands.js';
 
@@ -544,7 +544,8 @@ export function createInteractions(deps: InteractionDeps): Interactions {
 
   /** The node's organisations, for its own workspace's people (views.ts HomeView); nothing on a node that holds none. */
   const organisationsFor = (who: Pick<Actor, 'tenant'>): { organisations?: string[] } => {
-    const names = normalizeTenant(who.tenant, homeTeamId) === undefined ? (deps.rules?.orgs?.contexts() ?? []).map((c) => c.name) : [];
+    // An organisation with no other member and no provider is named nowhere in the chat (`namedInChat`).
+    const names = normalizeTenant(who.tenant, homeTeamId) === undefined ? (deps.rules?.orgs?.contexts() ?? []).filter(namedInChat).map((c) => c.name) : [];
     return names.length ? { organisations: names } : {};
   };
   const homeView = (who: Pick<Actor, 'tenant' | 'user'>, note?: string): HomeView => {

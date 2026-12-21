@@ -13,7 +13,7 @@ import { admission, admissionHolds, codeOf, entryHolds, isMember, newOrgKey, par
 import { providerAt } from '../fixtures/org/orgs.js';
 import { REMOVED_MAX, type OrgEntry } from './entry.js';
 import {
-  admit, admittedAsAnother, create, entryRows, join, leave, offered, orgKeyPath, orgStatus, orgsPath, readContexts, remove, RULES_OFF, setProvider, signinsDir, takeEntry, uncreatable,
+  admit, admittedAsAnother, create, entryRows, join, leave, markOwn, offered, orgKeyPath, orgStatus, orgsPath, pinsIn, readContexts, remove, RULES_OFF, setProvider, signinsDir, takeEntry, uncreatable,
   type Context, type Refused,
 } from './orgs.js';
 
@@ -969,4 +969,49 @@ test('A key file that does not read is a refusal that names it, and an admission
     assert.throws(() => readContexts(laptop), /key file/, text);
     assert.equal(readFileSync(path, 'utf8'), text);
   }
+});
+
+// ── the own organisation (own-organisation D1) ──────────────────────────────────────────────────────────────
+
+test('Scenario: Leaving the own one — `aven org leave vm` on vm, whose own organisation it is, is refused naming DEFAULT_ORG, and vm still holds vm; the mark survives a join and a newer entry', () => {
+  const vm = node('vm');
+  ok(create('vm', vm));
+  assert.equal(readContexts(vm)[0]!.own, undefined);
+  ok(markOwn('vm', vm));
+  const before = tree(vm.dir);
+  assert.equal(why(leave('vm', { ...vm, ends: true })), "vm is this node's own organisation, and the own one is not left: set DEFAULT_ORG to another organisation this node holds and restart it, which makes that one its own; then vm can be left.");
+  assert.deepEqual(tree(vm.dir), before, 'nothing written');
+  // Another organisation joined and its newer entry taken: the mark stays where it was.
+  const laptop = node('laptop');
+  ok(create('bluefin', laptop));
+  ok(join(tokenFor(laptop, vm), vm));
+  ok(setProvider('bluefin', providerAt('https://id.bluefin.example'), laptop));
+  takeEntry(pinsIn(laptop.dir).get('bluefin')!.entry, vm);
+  assert.deepEqual(readContexts(vm).map((c) => [c.name, c.own]), [['vm', true], ['bluefin', undefined]]);
+});
+
+test('markOwn moves the one mark; an organisation not held is refused; two marks in orgs.json are a broken file', () => {
+  const vm = node('vm');
+  ok(create('vm', vm));
+  ok(create('harbor', vm));
+  ok(markOwn('vm', vm));
+  ok(markOwn('harbor', vm));
+  assert.deepEqual([...pinsIn(vm.dir)].map(([n, p]) => [n, p.own]), [['vm', undefined], ['harbor', true]]);
+  assert.match(why(markOwn('bluefin', vm)), /^This node holds no organisation bluefin/);
+  const raw = JSON.parse(readFileSync(orgsPath(vm.dir), 'utf8'));
+  raw.vm.own = true;
+  writeFileSync(orgsPath(vm.dir), JSON.stringify(raw));
+  assert.throws(() => pinsIn(vm.dir), /vm and harbor are both marked "own": a node has one own organisation\./);
+});
+
+test('`alone`: the node that keeps the key and admitted nobody else, or only nodes it removed since; a member that joined is never alone', () => {
+  const laptop = node('laptop');
+  const vm = node('vm');
+  ok(create('bluefin', laptop));
+  assert.equal(readContexts(laptop)[0]!.alone, true);
+  ok(join(tokenFor(laptop, vm), vm));
+  assert.equal(readContexts(laptop)[0]!.alone, undefined, 'vm is admitted');
+  assert.equal(readContexts(vm)[0]!.alone, undefined, 'vm keeps no key: laptop is another member');
+  ok(remove('bluefin', 'vm', laptop));
+  assert.equal(readContexts(laptop)[0]!.alone, true, 'vm removed');
 });

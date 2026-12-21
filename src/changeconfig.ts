@@ -33,7 +33,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Authority } from './authority.js';
 import type { ChatDriverName } from './chat/drivers.js';
-import { apply, fits, undoAsk, type ConfigEdit, type ConfigJson, type FitsContext, type HistoryLine, type ToolDefinition } from './changes.js';
+import { apply, fits, inAsksOrganisation, undoAsk, type ConfigEdit, type ConfigJson, type FitsContext, type HistoryLine, type ToolDefinition } from './changes.js';
 import type { ConfigStore } from './confighistory.js';
 import { TOOL_NAME } from './nodetools.js';
 import { secretsDir } from './paths.js';
@@ -227,7 +227,7 @@ export function createChangeConfig(deps: ChangeConfigDeps): ChangeConfig {
     // before the project's last change, cannot know that the project's last line is its add, which is undone as a
     // change of the node. Decided before the check, since the thing an ask is on says whose rule counts.
     const here = deps.facts(asks[0]!).node;
-    asks = asks.map((a): ConfigAsk => {
+    asks = asks.map((a): ConfigAsk => ({ ...a, edit: inAsksOrganisation(a.edit, a.from !== here, a.org) })).map((a): ConfigAsk => {
       if (!('undo' in a.edit) || 'project' in a.edit || a.on.kind !== 'project' || (a.on.node !== undefined && a.on.node !== here)) return a;
       const u = undoAsk({ kind: 'project', name: a.on.name }, now.history);
       return u.on.kind === 'node' ? { ...a, on: u.on, edit: u.edit } : a;
@@ -338,7 +338,7 @@ export function createChange(deps: ChangeConfigDeps & { opens?: Opens }): Change
     /** What an ask's plugs need: the holders and the organisation they are asked for. */
     const needs = (a: ConfigAsk, projects: readonly { slug: string; organisation?: unknown }[]): { org: string; holders: string[] } => {
       const node = deps.facts(a).node;
-      const e = a.edit;
+      const e = inAsksOrganisation(a.edit, a.from !== node, a.org);
       const entries = 'plug' in e ? [e.plug] : 'add' in e && Array.isArray(e.add.plug) ? e.add.plug.filter((x): x is string => typeof x === 'string') : [];
       const of = 'add' in e ? e.add.organisation : projects.find((p) => p.slug === a.on.name)?.organisation;
       return { org: typeof of === 'string' ? of : '', holders: [...new Set(entries.flatMap((x) => holderOf(x, node) ?? []))] };

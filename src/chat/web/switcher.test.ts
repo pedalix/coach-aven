@@ -40,3 +40,14 @@ test('chosen — the page\'s own, else the cookie when it names one of the viewe
   assert.equal(chosen(l, undefined, 'org:nowhere').id, 'org:bluefin', 'a cookie naming one the viewer lacks');
   assert.equal(chosen(l, undefined, undefined).id, 'org:bluefin');
 });
+
+test('own-organisation D5: the own organisation is an organisation like the others — a project without the field is listed in it; a host project keeps the node\'s own list, so a node with one shows a rail of two', () => {
+  const owned = (held: string[], own: string): OrgNav => ({ ...nav(held), held: held.map((name) => ({ name, signIn: false, nodes: name === own, ...(name === own ? { own: true as const } : {}) })) });
+  // `server`'s only organisation is its own: one list, so no rail (pages.ts draws one only for more than one)
+  assert.deepEqual(ids(orgList([ops], owned(['server'], 'server'))), [['org:server', 'server', ['ops']]]);
+  const desk = { ...P('desk'), driver: 'host' } as ProjectConfig;
+  assert.deepEqual(ids(orgList([ops, desk], owned(['server'], 'server'))), [['org:server', 'server', ['ops']], [NODE, 'server', ['desk']]]);
+  // beside another organisation held: Bluefin's project in Bluefin, the rest in the own one
+  assert.deepEqual(ids(orgList([shop, ops], owned(['bluefin', 'server'], 'server'))), [['org:bluefin', 'bluefin', ['shop']], ['org:server', 'server', ['ops']]]);
+  assert.equal(orgOf(ops, owned(['bluefin'], 'none-marked')), NODE, 'no own organisation: local, as before');
+});

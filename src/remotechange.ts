@@ -41,7 +41,8 @@
 // for the link. Its refusal goes back as `not allowed`: with its one sentence when the change did not fit (already
 // plugged in, the slug not available here, changed since: the misfit, written for an asker from afar, D15), and with
 // none when the rules refused it, as the link says every refusal by the rules (D11). An add lands only in the
-// organisation the ask is made in, or in none (`fits`, the model's `reaches` applied to the edit).
+// organisation the ask is made in (`fits`, the model's `reaches` applied to the edit): one that names no context is
+// put there (`inAsksOrganisation`), never in this node's own organisation unless the ask is made in it, nor in none.
 //
 // A GAP the link's record leaves, outside this file: the line the link writes is on the thing it checked, with that
 // check's rule. For the undo of an add from afar that is `project:<node>/<slug>`, while the history line is on `node`

@@ -48,6 +48,7 @@
 import { BlockList, isIP } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import { TOOL_NAME } from './nodetools.js';
+import { projectOrganisation } from './org/own.js';
 import { formatThing, parseThing, type Thing } from './rules.js';
 import { scrubText } from './scrub.js';
 
@@ -345,6 +346,11 @@ export interface FitsContext {
   /** The organisations this node holds (`aven org join`, organisation-membership): an add names one of them, or none. Absent: none. */
   held?: readonly string[];
   /**
+   * The node's own organisation (`own-organisation`): at run time a project without the field is in it. Read only for
+   * an ask from another node, as the kernel's `reaches` would read the project's organisation. Absent: none.
+   */
+  own?: string;
+  /**
    * The slugs `state.json` has a sandbox for (`projects.<slug>`). An add and the undo of one are decided only
    * knowing them: without it `fits` throws, as `apply` does on an edit that does not fit.
    */
@@ -402,7 +408,12 @@ export function fits(edit: ConfigEdit, on: Thing, config: ConfigJson, history: r
     const mine = of === undefined ? undefined : config.projects.find((x) => x.slug === of);
     const its = typeof mine?.organisation === 'string' ? mine.organisation : '';
     const afar = ctx.from !== ctx.node;
-    if (mine && (!its || !org || its === org) && (!afar || !its || its === ctx.org)) return OK;
+    // The load's check reads the fields as written (`nodetools.ts`); the ask from afar, the memory's organisation at
+    // run time: that of a project without the field is the node's own, where it has one (own-organisation D2).
+    // A pinned peer's ask (from afar, in no organisation) sees the own organisation's things as things of none, as the
+    // rules do (`seenOrg`): a switch to an own organisation changes nothing for it.
+    const atRunTime = seenFromAfar(mine ? projectOrganisation(mine, ctx.own) : '', afar, ctx);
+    if (mine && (!its || !org || its === org) && (!afar || !atRunTime || atRunTime === ctx.org)) return OK;
     return no(`\`${entry}\` is not one of \`${ctx.node}\`'s tools: a project plugs in a tool its node's \`tools\` list defines, the memory of one of its node's projects (\`memory-<slug>\`) of the same organisation or of none, or \`<node>/<name>\` that the tool's node opens to the project's organisation`);
   }
   const holder = m[1]!;
@@ -543,11 +554,23 @@ function sandboxesOf(ctx: FitsContext): readonly string[] {
 }
 
 /** D15: a project the node can take, of an organisation the ask may name, with plugs each as `plug` would take them. */
+/** As the rules' `seenOrg`: to a pinned peer's ask (from afar, in no organisation), the own organisation reads as none. */
+const seenFromAfar = (o: string, afar: boolean, ctx: { org?: string; own?: string }): string => (afar && !ctx.org && ctx.own && o === ctx.own ? '' : o);
+
 function fitsAdd(a: AddProject, on: Thing, config: ConfigJson, ctx: FitsContext): Fit {
   if (on.kind !== 'node') return no(`a project is added by a change of \`node\`, not of \`${formatThing(on)}\``);
   const sandboxes = sandboxesOf(ctx);
   // What the agent's tool passes is not parsed text: its shape is judged here too, as a definition's name is.
-  const { slug, organisation: org, repos, plug = [] } = a;
+  const { slug, repos, plug = [] } = a;
+  const afar = ctx.from !== ctx.node;
+  // From afar an add lands in the organisation the ask is made in (own-organisation D2), never in none: a project
+  // without the field would be this node's own organisation's at run time. One that names no context is judged, and
+  // written (`inAsksOrganisation`), as of that organisation.
+  const org = a.organisation ?? (afar ? ctx.org : undefined);
+  // A pinned peer's add (in no organisation) on a node with an own organisation would land in it at run time, where
+  // that organisation's other members reach it: refused, as the design says an add from afar never lands there
+  // unless the ask is made in it.
+  if (afar && !ctx.org && ctx.own) return no(`an add from another installation is made in an organisation both hold: \`${ctx.node}\` keeps its projects without one in its own organisation`);
   if (typeof slug !== 'string' || !SLUG.test(slug)) {
     return no(`\`${String(slug)}\` is not a slug: a project's slug is 1 to 63 of a-z, 0-9 and -, the first a letter or a digit`);
   }
@@ -555,13 +578,12 @@ function fitsAdd(a: AddProject, on: Thing, config: ConfigJson, ctx: FitsContext)
   const odd = repos.find((r) => !REPO.test(r));
   if (odd !== undefined) return no(`\`${odd}\` is not a repository: \`<owner>/<name>\` or \`bitbucket.org/<workspace>/<name>\`, of letters, digits, \`.\`, \`-\` and \`_\``);
   if (!Array.isArray(plug) || !plug.every((t) => typeof t === 'string')) return no(`an ${definedThere(`\`${ctx.node}\``)}`);
-  const afar = ctx.from !== ctx.node;
   if (org !== undefined) {
     // The model's `reaches`, applied to the project the edit names: an add in Bluefin's name never lands in
     // Harbor's context, whatever rule on the node let the ask through. Checked first, so the answer says nothing
     // of the organisations this node holds.
     if (afar && org !== ctx.org) {
-      return no(`an ask from another node made in ${ctx.org === undefined ? "no organisation's name adds only a project of none" : `${ctx.org}'s name adds a project of ${ctx.org} or of none`}, not of \`${org}\``);
+      return no(`an ask from another node made in ${ctx.org === undefined ? "no organisation's name adds only a project of none" : `${ctx.org}'s name adds a project of ${ctx.org}`}, not of \`${org}\``);
     }
     if (!(ctx.held ?? []).includes(org)) return no(`\`${ctx.node}\` holds no organisation \`${org}\`: a project goes into the context of an organisation its node joined`);
   }
@@ -587,6 +609,14 @@ function fitsAdd(a: AddProject, on: Thing, config: ConfigJson, ctx: FitsContext)
   return OK;
 }
 
+/**
+ * An add asked from another node in an organisation's name, naming no context: in that organisation (own-organisation
+ * D2, config-writes "From afar, never into the node's own organisation"). Every other edit as it is.
+ */
+export function inAsksOrganisation(edit: ConfigEdit, afar: boolean, org: string | undefined): ConfigEdit {
+  return afar && org && 'add' in edit && edit.add.organisation === undefined ? { add: { ...edit.add, organisation: org } } : edit;
+}
+
 /** The project as its add left it (that line's `after`): its `tools` as the model's set, every other field as written. */
 function asAdded(p: ProjectJson, after: HistoryLine['after']): boolean {
   if (!after || typeof after !== 'object' || Array.isArray(after)) return false;
@@ -604,7 +634,9 @@ function fitsUndoAdd(slug: string, on: Thing, config: ConfigJson, history: reado
   // not have, word for word as the undo of a slug with no history (`fits`' project route), so nothing tells it was
   // ever added. On the node itself the answer says how it comes back.
   const afar = ctx.from !== ctx.node;
-  if (!p || (afar && p.organisation !== undefined && p.organisation !== ctx.org)) {
+  // A project without the field is the own organisation's at run time (own-organisation D2), so from afar it is undone
+  // only in that organisation's name; one of none (no own organisation) in no organisation's name, as before.
+  if (!p || (afar && seenFromAfar(projectOrganisation(p, ctx.own), afar, ctx) !== (ctx.org ?? ''))) {
     return no(afar ? `\`${ctx.node}\` has no project \`${slug}\`` : `\`${ctx.node}\` has no project \`${slug}\`: \`aven add\` makes it again`);
   }
   const operators = `removing \`${slug}\` is the work of \`${ctx.node}\`'s operators in the files`;

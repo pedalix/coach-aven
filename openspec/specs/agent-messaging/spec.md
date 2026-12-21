@@ -17,7 +17,7 @@ A project without a `messaging` configuration SHALL behave exactly as before, in
 - **THEN** that other project's sessions have today's tools and process arguments, and a task addressed to it is refused as not accepted
 
 ### Requirement: The receiving agent decides who may ask it
-A task message SHALL reach an agent only when that agent's configuration accepts the sender. The receiving installation SHALL check this for every message of a task, new or reply, SHALL answer anything else with `rejected: not accepted` and SHALL start no turn.
+A task message SHALL reach an agent only when that agent's configuration accepts the sender, or, for a message to a member node that is not pinned, in the organisation of the sending project, when the receiving node's rules let the sender open a session there (`node`); any other message is decided by the accept list. The receiving installation SHALL check this for every message of a task, new or reply, SHALL answer anything else with `rejected: not accepted` and SHALL start no turn.
 
 #### Scenario: Accepted in the same installation
 - **WHEN** a person's own agent `bluefin/nora`, configured to send, asks `bluefin-ops`, which accepts `nora`
@@ -30,6 +30,10 @@ A task message SHALL reach an agent only when that agent's configuration accepts
 #### Scenario: Accepting is trust
 - **WHEN** an agent accepts a sender
 - **THEN** the sender, and whoever may drive it, get what the accepting agent answers
+
+#### Scenario: Accepted as the organisation's nodes
+- **WHEN** caldora's installation holds `nodes:bluefin open project:caldora` and an agent on another member node of Bluefin asks caldora in Bluefin's name
+- **THEN** the task is taken, though caldora's accept list does not name that agent
 
 ### Requirement: An accept entry names an agent, a domain or a person
 An entry of `messaging.accept` SHALL be an exact `<installation>/<agent>`, a bare agent name for the agent's own installation, or `*` for every agent of the agent's own domain; no entry SHALL match a whole other domain. Entries `user:<e-mail>` and `group:<name>` name people and are specified by `agent-mcp-endpoint` ("A project accepts people by name or by group").
@@ -83,7 +87,7 @@ A session answering a task SHALL have `request_input(question, {options?})`, whi
 - **THEN** the task of its own conversation moves to `input-required`
 
 ### Requirement: A target names an agent
-A target SHALL be `<installation>/<agent>`, or `<agent>` for an agent of the caller's own installation.
+A target SHALL be `<installation>/<agent>`, or `<agent>` for an agent of the caller's own installation. Another installation SHALL be a known peer: pinned, or a member node in the organisation of the sending project.
 
 #### Scenario: Unknown installation
 - **WHEN** the target names an installation that is not a known peer

@@ -15,7 +15,9 @@
 //   are global and it looks the node up;
 // - a `local` who may be a set: `slack:*`, `slack:T0HARB/*`, `mcp:group:support`;
 // - an ask in no organisation's name is heard from a pinned peer (agent messaging between
-//   installations as it runs today), where the model hears nobody;
+//   installations as it runs today), where the model hears nobody; it reaches the things of the
+//   node's own organisation as things of none (`own-organisation`), so a switch-over changes
+//   nothing for a pinned peer;
 // - a derived `write` counts only in the session's own conversation;
 // - the session an ask comes from has the project its node says (R5): another node's sessions are
 //   known here only by the ask.
@@ -127,6 +129,8 @@ export interface Facts {
   lastToolEdit(project: Thing): boolean;
   /** Not in the model: a pinned peer, heard in no organisation's name. */
   peer(node: string): boolean;
+  /** Not in the model (`own-organisation`): the node's own organisation; absent or '' for none. */
+  ownOrg?: string;
   /** Not in the model: the groups the node's own people's endpoint says a person is in. */
   localGroups(person: string): ReadonlySet<string>;
 }
@@ -196,13 +200,24 @@ export const MEMORY_TOOL = 'memory-';
 export const memoryOrg = (x: Thing, f: Facts): string =>
   x.kind === 'tool' && x.name.startsWith(MEMORY_TOOL)
     ? f.projectOrg({ kind: 'project', name: x.name.slice(MEMORY_TOOL.length), node: nodeOf(x, f) }) : '';
+/**
+ * Not in the model (`own-organisation`): a thing's organisation as an ask sees it. To a pinned peer's ask, made in no
+ * organisation's name from another node, the node's own organisation's things are things of none, as they were
+ * before the node had one.
+ */
+const seenOrg = (x: string, o: string, a: Ask, f: Facts): string =>
+  o === '' && a.from !== f.node && x !== '' && x === (f.ownOrg ?? '') ? '' : x;
 /** Its organisation's word reaches a memory, and so does a session of this node that speaks in no organisation's name; another organisation's never. */
-const reachesMemory = (o: string, a: Ask, f: Facts): boolean =>
-  memoryOrg(a.on, f) === '' || memoryOrg(a.on, f) === o || (o === '' && a.from === f.node);
+const reachesMemory = (o: string, a: Ask, f: Facts): boolean => {
+  const m = seenOrg(memoryOrg(a.on, f), o, a, f);
+  return m === '' || m === o || (o === '' && a.from === f.node);
+};
 
 // reaches: an organisation's word counts only for its own things, and only in an ask made in its name
-export const reaches = (o: string, a: Ask, f: Facts): boolean =>
-  (thingOrg(a.on, f) === '' || thingOrg(a.on, f) === o) && reachesMemory(o, a, f) && (a.from === f.node || (a.org ?? '') === o);
+export const reaches = (o: string, a: Ask, f: Facts): boolean => {
+  const t = seenOrg(thingOrg(a.on, f), o, a, f);
+  return (t === '' || t === o) && reachesMemory(o, a, f) && (a.from === f.node || (a.org ?? '') === o);
+};
 
 /** The session an ask comes from, as a thing. */
 const asking = (a: Ask): Thing | undefined =>

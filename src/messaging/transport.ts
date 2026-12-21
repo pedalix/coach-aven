@@ -6,6 +6,7 @@
 // effect, and whatever is not acked is handed over again after a restart. Handlers drop envelope ids
 // they have seen (design D6 "Seen ids").
 import type { Envelope, Payload, Removed, WireEnvelope } from './protocol.js';
+import type { Proven } from '../org/proof.js';
 
 /** An envelope as it waits in an outbox or inbox: written before it is sent, removed when acked. */
 export interface OutboxRecord {
@@ -45,6 +46,8 @@ export interface Delivery {
   seq: number;
   env: Envelope;
   payload?: Payload;
+  /** A member node's task message made in an organisation (the link's `inbound`): the organisation and the person its proof names. */
+  proven?: Proven;
 }
 
 export type SendOutcome = { routed: true } | { rejected: string };

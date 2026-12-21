@@ -183,7 +183,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
   // the service is started once the engine exists. Nothing reaches it without a `messaging` block.
   // With the plane: the link between nodes rides the runtime's transport, a project's plugged tools are routes of its
   // sessions, and every call a session makes on a served route is put to the node's authority first.
-  const nodes = plane ? memberNodes({ link: plane.link, state: store, contexts: () => plane.contexts(), node: plane.node, functions: (t) => plane.tools.ownFunctions(t.name) }) : undefined;
+  const nodes = plane ? memberNodes({ link: plane.link, state: store, contexts: () => plane.contexts(), node: plane.node, functions: (t) => plane.tools.ownFunctions(t.name), authority: () => plane.authority }) : undefined;
   const runtime = messagingRuntime({
     cfg, store, reg, home: () => def.homeTenantId(), platform: defaultName,
     // With the plane: the link, and the member nodes whose question the service answers (what this node opens) and asks.

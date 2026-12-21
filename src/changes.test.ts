@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { gunzipSync } from 'node:zlib';
 import {
-  TOOL_NAME_MAX, apply, fits, formatChange, parseChange, sameTools, undoAsk, writtenByAsk,
+  TOOL_NAME_MAX, apply, fits, formatChange, inAsksOrganisation, parseChange, sameTools, undoAsk, writtenByAsk,
   type AddProject, type ChangeText, type ConfigEdit, type ConfigJson, type Fit, type FitsContext, type HistoryLine, type ProjectJson, type ToolDefinition,
 } from './changes.js';
 import { callNodeTool, createNodeToolTokens, listNodeTool, parseNodeTools, type NodeToolDeps } from './nodetools.js';
@@ -691,9 +691,9 @@ test("fits: 'A slug another organisation has' — Mira's add of harborsite from 
 test("fits: 'Not in another organisation's context' — Mira's add of clientsite from server, in Bluefin's name, in context:harbor is refused", () => {
   assert.deepEqual(fits(add({ organisation: 'harbor' }), NODE, LAPTOP, [], fromServer()), {
     ok: false,
-    why: "an ask from another node made in bluefin's name adds a project of bluefin or of none, not of `harbor`",
+    why: "an ask from another node made in bluefin's name adds a project of bluefin, not of `harbor`",
   });
-  // Bluefin's own context, or none, fits.
+  // Bluefin's own context fits; an add naming none is judged as one of Bluefin (own-organisation: never in none from afar).
   for (const organisation of ['bluefin', undefined]) assert.deepEqual(fits(add({ organisation }), NODE, LAPTOP, [], fromServer()), { ok: true }, String(organisation));
   // An ask in no organisation's name (a pinned peer) adds only a project of none.
   refused(add({ organisation: 'bluefin' }), NODE, LAPTOP, [], fromServer({ org: undefined }), /^an ask from another node made in no organisation's name adds only a project of none, not of `bluefin`$/);
@@ -799,6 +799,28 @@ test("fits: a project's memory from another node — an ask in Bluefin's name re
   }
   assert.deepEqual(fits({ plug: 'memory-ops' }, project('ops'), LAPTOP, [], fromServer({ org: undefined })), { ok: true });
   assert.deepEqual(fits({ plug: 'memory-harborsite' }, project('ops'), LAPTOP, [], onLaptop()), { ok: true });
+  // own-organisation: where laptop's own organisation is Harbor, ops (no field) is Harbor's at run time, so its memory is
+  // out of reach of an ask in Bluefin's name; where it is Bluefin's, within it. On laptop itself the load's check alone.
+  assert.equal(why(fits({ plug: 'memory-ops' }, project('caldora'), LAPTOP, [], fromServer({ own: 'harbor' }))).replace('memory-ops', '<tool>'), unknown);
+  assert.deepEqual(fits({ plug: 'memory-ops' }, project('caldora'), LAPTOP, [], fromServer({ own: 'bluefin' })), { ok: true });
+  assert.deepEqual(fits({ plug: 'memory-ops' }, project('caldora'), LAPTOP, [], onLaptop({ own: 'harbor' })), { ok: true });
+});
+
+test('own-organisation: a pinned peer\'s ask (from afar, in no organisation) changes nothing after a switch — the own organisation reads as none for plug and undo; its add is refused rather than landing in the own organisation', () => {
+  const pinned = (o: { own?: string } = {}) => fromServer({ org: undefined, ...o });
+  // Plug: ops (no field) is Harbor's at run time where Harbor is the own organisation; to the pinned peer it reads as none, as before.
+  assert.deepEqual(fits({ plug: 'memory-ops' }, project('ops'), LAPTOP, [], pinned({ own: 'harbor' })), { ok: true });
+  // Add: without an own organisation as before; with one, refused.
+  assert.deepEqual(fits(add({ slug: 'probe', repos: ['mira-example/probe'] }), NODE, LAPTOP, [], pinned()), { ok: true });
+  assert.match(why(fits(add({ slug: 'probe', repos: ['mira-example/probe'] }), NODE, LAPTOP, [], pinned({ own: 'harbor' }))), /an add from another installation is made in an organisation both hold/);
+});
+
+test('inAsksOrganisation: an add from afar naming no context is made in the ask\'s organisation; on the node itself, one naming a context, or another edit, as it is', () => {
+  assert.deepEqual(inAsksOrganisation(add(), true, 'bluefin'), add({ organisation: 'bluefin' }));
+  assert.deepEqual(inAsksOrganisation(add(), true, undefined), add(), 'in no organisation\'s name: of none');
+  assert.deepEqual(inAsksOrganisation(add(), false, 'bluefin'), add());
+  assert.deepEqual(inAsksOrganisation(add({ organisation: 'harbor' }), true, 'bluefin'), add({ organisation: 'harbor' }), 'fits refuses that one');
+  assert.deepEqual(inAsksOrganisation({ plug: 'notes' }, true, 'bluefin'), { plug: 'notes' });
 });
 
 test('fits refuses: a slug the node has, or has a sandbox for, in another case — on a filesystem that ignores case they share one directory', () => {
@@ -903,11 +925,15 @@ test("fits: 'Not another organisation's project' — Mira, from server in Bluefi
   // In no organisation's name too; Owen on laptop may.
   assert.equal(fits(ask.edit, ask.on, s.config, s.history, fromServer({ org: undefined, sandboxes: ['caldora'] })).ok, false);
   assert.deepEqual(fits(ask.edit, ask.on, s.config, s.history, onLaptop({ sandboxes: ['caldora'] })), { ok: true });
-  // A project of Bluefin, or of none, added on laptop is the ask's to undo from afar.
-  for (const organisation of ['bluefin', undefined]) {
-    const t = step({ config: before, history: [] }, add({ organisation }), NODE, onLaptop());
-    assert.deepEqual(fits(UNDO_ADD, NODE, t.config, t.history, fromServer()), { ok: true }, String(organisation));
-  }
+  // A project of Bluefin added on laptop is the ask's to undo from afar; one of none is not (own-organisation: such an
+  // ask undoes only the add of a project of its organisation), nor one of none on a node whose own organisation is Harbor.
+  const ours = step({ config: before, history: [] }, add({ organisation: 'bluefin' }), NODE, onLaptop());
+  assert.deepEqual(fits(UNDO_ADD, NODE, ours.config, ours.history, fromServer()), { ok: true });
+  const local = step({ config: before, history: [] }, add(), NODE, onLaptop());
+  assert.deepEqual(fits(UNDO_ADD, NODE, local.config, local.history, fromServer()), { ok: false, why: '`laptop` has no project `clientsite`' });
+  assert.deepEqual(fits(UNDO_ADD, NODE, local.config, local.history, fromServer({ own: 'harbor' })), { ok: false, why: '`laptop` has no project `clientsite`' });
+  // Where Bluefin is laptop's own organisation, the project of none is Bluefin's at run time, and the ask's to undo.
+  assert.deepEqual(fits(UNDO_ADD, NODE, local.config, local.history, fromServer({ own: 'bluefin' })), { ok: true });
 });
 
 test("fits: 'Undo once the add is undone' — Owen's second `undo project:clientsite` on vm is refused: vm has no project clientsite, and `aven add` makes it again", () => {

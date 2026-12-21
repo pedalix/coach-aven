@@ -360,7 +360,7 @@ export async function boot(i: Installed, mesh: LocalNodes, fetchFn: typeof fetch
   // root.ts: the conversations of other nodes' people, a surface over the link alone.
   const nodeChat = nodeChatSurface(plane.link, pathJoin(dir, 'node-chat', 'served'));
   // root.ts: the runtime, with the plane's link and the member nodes whose question the service answers and asks.
-  const nodes = memberNodes({ link: plane.link, state: store, contexts: () => plane.contexts(), node: plane.node, functions: (t) => plane.tools.ownFunctions(t.name) });
+  const nodes = memberNodes({ link: plane.link, state: store, contexts: () => plane.contexts(), node: plane.node, functions: (t) => plane.tools.ownFunctions(t.name), authority: () => plane.authority });
   const runtime = messagingRuntime({
     cfg: { projectsConfigPath: path, messaging: { installation: spec.name } } as unknown as Config,
     store, reg, home: () => surface.home(), platform: surface.name, shadowDir: pathJoin(dir, 'shadow'),

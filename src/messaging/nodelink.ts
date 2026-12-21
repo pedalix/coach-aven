@@ -16,7 +16,8 @@
 //   again after a restart is dropped as seen — and a stranger never costs a disk write (D9: cheap checks first). A `do`
 //   is decided (`decide`), the table it leaves kept, its answer sealed under a fresh envelope id; a `done` goes to the
 //   ask it answers (`answered`), never to `admit`; an agent message or the question (`agents`) made in an organisation
-//   passes steps 4 and 5 (`member`) before the service sees it; a pinned peer's envelope made in no organisation goes
+//   passes steps 4 and 5 (`member`) before the service sees it, a task's message (`ask`) with what its proof proved,
+//   which the receiving node's rules decide (own-organisation D4); a pinned peer's envelope made in no organisation goes
 //   on to the service as today. A proof that cannot be verified for want of the providers' keys refuses nothing: the
 //   ask is left without an answer, an agent message unacked for the hub to deliver again.
 // - entries (D16): an organisation's entry that an envelope carries is kept first, where it is newer than the one held
@@ -119,7 +120,7 @@ export interface LinkTransport {
 }
 
 /** An envelope from another node, after the receiver's order: handled by the link, or an agent message for the service. */
-export type Inbound = { delivery: { env: Envelope; payload: Payload } } | { handled: true };
+export type Inbound = { delivery: { env: Envelope; payload: Payload; proven?: Proven } } | { handled: true };
 
 /** What the transport asks of the link (`hubclient.ts`); while `known().held` is empty it asks nothing else. */
 export interface LinkPort {
@@ -516,6 +517,8 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
         }
         keepRows(deps.state, node.nodes, m.nodes);
         const h = method === 'agents' ? (handlers.get('agents') as AskHandler<'agents'> | undefined) : undefined;
+        // A member node's task message goes on with what it proved: the receiver's rules decide it (own-organisation D4).
+        if (method === 'ask') return { delivery: { ...delivery.delivery, proven: await proven(a, m, verify, now) } };
         if (!h) return delivery;
         // The question asks for nobody, so it is answered for the node alone (`proven` with no proof).
         await question(a, { ...node, nodes: m.nodes }, await proven(a, m, verify, now), h, now);

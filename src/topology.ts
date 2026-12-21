@@ -27,8 +27,8 @@ export const ENTITIES: EntityKind[] = [
   { id: 'tool', label: 'Tool (and its secret)', partOf: 'installation' },
   { id: 'person', label: 'Person (as a door knows them)' },
   { id: 'rule', label: 'Rule', partOf: 'installation' },
-  { id: 'link', label: 'Link (a pair of installations, sealed)' },
-  { id: 'organisation', label: 'Organisation (a group of links)' },
+  { id: 'link', label: 'Link (two installations in one organisation, sealed)' },
+  { id: 'organisation', label: 'Organisation (a key; an installation has its own)' },
   { id: 'provider', label: 'Identity provider' },
 ];
 
@@ -41,7 +41,7 @@ export const EDGES: EdgeKind[] = [
   { from: 'project', to: 'project', label: 'asks an agent of, over a link' },
   { from: 'door', to: 'project', label: "reaches another installation's, over a link", optional: true },
   { from: 'project', to: 'tool', label: "calls another installation's, over a link", optional: true },
-  { from: 'organisation', to: 'link', label: 'groups', optional: true },
+  { from: 'organisation', to: 'link', label: 'makes, by admitting a second installation' },
   { from: 'provider', to: 'person', label: 'proves on another installation', optional: true },
 ];
 
