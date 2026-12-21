@@ -119,7 +119,7 @@ export interface LinkTransport {
 }
 
 /** An envelope from another node, after the receiver's order: handled by the link, or an agent message for the service. */
-export type Inbound = { delivery: { env: Envelope; payload: Payload } } | { handled: true };
+export type Inbound = { delivery: { env: Envelope; payload: Payload; proven?: Proven } } | { handled: true };
 
 /** What the transport asks of the link (`hubclient.ts`); while `known().held` is empty it asks nothing else. */
 export interface LinkPort {
@@ -516,6 +516,8 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
         }
         keepRows(deps.state, node.nodes, m.nodes);
         const h = method === 'agents' ? (handlers.get('agents') as AskHandler<'agents'> | undefined) : undefined;
+        // A member node's task message goes on with what it proved: the receiver's rules decide it (own-organisation D4).
+        if (method === 'ask') return { delivery: { ...delivery.delivery, proven: await proven(a, m, verify, now) } };
         if (!h) return delivery;
         // The question asks for nobody, so it is answered for the node alone (`proven` with no proof).
         await question(a, { ...node, nodes: m.nodes }, await proven(a, m, verify, now), h, now);

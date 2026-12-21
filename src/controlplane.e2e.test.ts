@@ -601,7 +601,8 @@ test('node-login "Leaving" — Owen runs `aven org leave bluefin` on vm: vm hold
   // leave("vm", "owen", "bluefin"), at vm's command line
   const left = await leaves(w, w.vm, 'bluefin');
   assert.deepEqual(left.confirmed, [], 'it keeps no key, so there is nothing to confirm');
-  assert.deepEqual(w.vm.plane.contexts(), []);
+  // own-organisation: vm made its own at its first start, and that one is never left
+  assert.deepEqual(w.vm.plane.contexts().map((c) => c.name), ['vm']);
   assert.deepEqual(w.vm.plane.authority.table(Date.now()).filter((r) => orgsNamed(r).includes('bluefin')), []);
   assert.equal(existsSync(signinsDir(w.vm.dir, 'bluefin')), false);
   // the project stays as it is, and its session's next call of server's tool leaves vm no more
@@ -635,8 +636,9 @@ test('node-login "Told it was removed", and admittedAgainTest — Mira removes v
   await until(() => w.vm.alerts.length > 0, 'vm read that it was removed');
   await until(() => !accepts(w.laptop, w.bluefin, 'vm'), 'and laptop, that vm is out');
   assert.deepEqual(w.vm.alerts.map((a) => a.split(':')[0]), ['This node (`vm`) was removed from the organisation bluefin']);
-  assert.deepEqual(w.vm.plane.link.listing(), []);
-  assert.deepEqual(w.vm.plane.contexts().map((c) => c.name), ['bluefin'], 'the context stays, with its rules and sign-ins, until its own operator leaves');
+  // own-organisation: vm is listed under its own organisation, made at its first start, still
+  assert.deepEqual(w.vm.plane.link.listing(), [w.vm.orgId('vm')]);
+  assert.deepEqual(w.vm.plane.contexts().map((c) => c.name).sort(), ['bluefin', 'vm'], 'the context stays, with its rules and sign-ins, until its own operator leaves');
   const asks = (): number => between(w, 'vm', 'server').filter((x) => x.includes('"ask"')).length;
   const before = asks();
   assert.deepEqual(await call(), { text: 'not a member', isError: true });
@@ -646,7 +648,7 @@ test('node-login "Told it was removed", and admittedAgainTest — Mira removes v
   const code = (await ran(w, w.vm, ['org', 'join'], { running: true })).out;
   await ran(w, w.server, ['org', 'admit', 'bluefin', code], { running: true });
   await listed(w.bluefin, [w.server, w.laptop, w.vm], w.since);
-  await until(() => w.vm.plane.link.listing().length === 1, 'vm read that it is in again');
+  await until(() => w.vm.plane.link.listing().length === 2, 'vm read that it is in again');
   assert.deepEqual(await call(), { text: `error_rate: ${RESULT_MARKER}`, isError: false });
   safe(w);
 });

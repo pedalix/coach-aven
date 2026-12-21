@@ -46,6 +46,10 @@ import type { AskHandler, LinkStore, NodeLink } from './nodelink.js';
 import { isMember, letGo, type HeldOrg } from './nodes.js';
 import { MAX_CONTENT } from './link.js';
 import { log } from '../log.js';
+import type { Authority } from '../authority.js';
+import type { Proven } from '../org/proof.js';
+import { projectOrganisation } from '../org/own.js';
+import type { Ask } from '../rules.js';
 
 /** The turn engine as the service uses it. */
 export type MessagingEngine = Pick<TurnEngine, 'liveTurn' | 'turnOn' | 'noteInjection' | 'liveSession' | 'sessionFor' | 'isAsk' | 'cancelKey' | 'closeSession' | 'retireSession' | 'hasKey'>;
@@ -87,8 +91,14 @@ export interface MessagingDeps {
 
 /** What the service needs of the link and the plane to answer a member node's question and to put its own (`memberNodes`). */
 export interface MemberNodes {
-  /** The organisations this node holds, by name and id, each with its member nodes now (this node not among them). */
-  orgs(): readonly { name: string; id: string; nodes: readonly string[] }[];
+  /** The organisations this node holds, by name and id, each with its member nodes now (this node not among them); `own`: the node's own organisation. */
+  orgs(): readonly { name: string; id: string; nodes: readonly string[]; own?: true }[];
+  /**
+   * A member node's task message, made in one organisation (own-organisation D4): whether this node's rules let the
+   * sender open a session in the target project, asked as that node's ask with what its envelope proved (`proving`),
+   * with the ask's one record line. Absent: no member node's message is taken.
+   */
+  opens?(ask: Ask, proven: Proven): boolean;
   /** Where the answer to a member node's question is registered: the link's `onAsk('agents', …)`. */
   onAsk(kind: 'agents', h: AskHandler<'agents'>): void;
   /** What a tool of this node's lists, for the answer: the tool server's kept listing. */
@@ -108,15 +118,21 @@ export interface NodeAnswer {
 export function memberNodes(o: {
   link: Pick<NodeLink, 'onAsk'>;
   state: Pick<LinkStore, 'linkNodes'>;
-  contexts: () => readonly (HeldOrg & { name: string })[];
+  contexts: () => readonly (HeldOrg & { name: string; own?: true })[];
   node: string;
   functions: (t: OwnTool) => Promise<readonly McpTool[]>;
+  /** The node's authority, read late: what decides a member node's task message (D4). */
+  authority?: () => Pick<Authority, 'proving'> | undefined;
 }): MemberNodes {
   return {
     orgs() {
       const held = o.contexts();
       const table = letGo(o.state.linkNodes(), held);
-      return held.map((c) => ({ name: c.name, id: c.id, nodes: Object.keys(table).filter((n) => n !== o.node && isMember(table, n, c)).sort() }));
+      return held.map((c) => ({ name: c.name, id: c.id, nodes: Object.keys(table).filter((n) => n !== o.node && isMember(table, n, c)).sort(), ...(c.own ? { own: true as const } : {}) }));
+    },
+    opens(ask, proven) {
+      const a = o.authority?.();
+      return !!a && a.proving(proven, ask.from).decide(ask, 'link').ok;
     },
     onAsk: (kind, h) => o.link.onAsk(kind, h),
     functions: o.functions,
@@ -170,20 +186,54 @@ export function createMessaging(d: MessagingDeps) {
     const m = messaging(project(slug));
     return !!m && accepts(m.accept, sender, { ownInstallation: d.installation, ownDomain: domainOfProject(slug), senderDomain });
   };
-  const transportFor = (installation: string): PeerTransport | undefined =>
-    installation === d.installation ? d.local : d.hub && isPinned(d.peers(), installation) ? d.hub : undefined;
+  /** A message made in an organisation goes through the hub, which seals it to the member node (own-organisation D4); any other to a pinned peer. */
+  const transportFor = (installation: string, inOrg: boolean): PeerTransport | undefined =>
+    installation === d.installation ? d.local : d.hub && (inOrg || isPinned(d.peers(), installation)) ? d.hub : undefined;
+
+  // ── organisations (own-organisation D4) ─────────────────────────────────────────────────────
+  // A task to a member node is made in the organisation of the sending project, its run-time one (`projectOrganisation`:
+  // its field, else the node's own organisation; none for a host project), and every message of it stays there: sealed
+  // in it, checked by the receiver's rules, its answers taken only from that node in it. Its record keeps the
+  // organisation's name (`org`); the wire carries the id.
+  const held = (): readonly { name: string; id: string; nodes: readonly string[]; own?: true }[] => d.nodes?.orgs() ?? [];
+  const orgOfProject = (slug: string): string => {
+    const p = project(slug);
+    return p ? projectOrganisation(p, held().find((o) => o.own)?.name) : '';
+  };
+  const orgIdOf = (name: string): string | undefined => held().find((o) => o.name === name)?.id;
+  /** The organisation an envelope was made in, by its name here; '' for one this node does not hold; undefined for none. */
+  const orgNamed = (id: string | undefined): string | undefined => (id === undefined ? undefined : (held().find((o) => o.id === id)?.name ?? ''));
 
   // ── envelopes ───────────────────────────────────────────────────────────────────────────────
-  function post(h: Omit<EnvelopeHeader, 'v' | 'id'> & { id?: string }, payload: Payload): void {
+  /** Send an envelope; `org` (a name): made in that organisation, which it is not sent outside of. */
+  function post(h: Omit<EnvelopeHeader, 'v' | 'id'> & { id?: string }, payload: Payload, org?: string): void {
     const env: Envelope = { v: PROTOCOL_VERSION, id: h.id ?? newId(), from: h.from, to: h.to, method: h.method, task: h.task };
-    const t = transportFor(parseAddress(h.to)!.installation);
+    const id = org === undefined ? undefined : orgIdOf(org);
+    if (org !== undefined && id === undefined) {
+      ev('hub.rejected', { from: env.from, to: env.to, method: env.method, reason: `this node no longer holds ${org}, the organisation the task was made in` });
+      return;
+    }
+    const t = transportFor(parseAddress(h.to)!.installation, id !== undefined);
     if (!t) {
       ev('hub.rejected', { from: env.from, to: env.to, method: env.method, reason: 'unknown installation' });
       return;
     }
     // Outcomes of the hub come back through applyHubReports; the local transport routes at once.
-    void t.send(env, payload).catch((e) => ev('hub.rejected', { from: env.from, to: env.to, method: env.method, reason: e instanceof Error ? e.message : String(e) }));
+    void t.send(env, id !== undefined ? { ...payload, org: id } : payload).catch((e) => ev('hub.rejected', { from: env.from, to: env.to, method: env.method, reason: e instanceof Error ? e.message : String(e) }));
   }
+  /**
+   * The receiving node's rules on a member node's task message (D4): an `open` of the target project by the sending
+   * node, in the organisation it was made in, for whoever its proof names, from the asking agent's session there (the
+   * task's id stands for it, as rulescommands.ts `senderAsk` has it). Without the link's proof of that organisation, no.
+   */
+  const memberOpens = (slug: string, env: Envelope, org: string, proven: Proven | undefined): boolean => {
+    const sender = parseAddress(env.from);
+    if (!sender || !proven || proven.org !== org || !d.nodes?.opens) return false;
+    return d.nodes.opens({
+      id: env.id, from: sender.installation, org, ...(proven.signIn ? { person: proven.signIn.person } : {}),
+      session: { id: env.task, project: sender.agent, node: sender.installation }, act: 'open', on: { kind: 'project', name: slug },
+    }, proven);
+  };
   /** A status of a task to its asker (the answering side), under the marks of its shadow conversation. */
   function sendStatus(task: InTask, state: TaskState, o: { text?: string; reason?: string; cost?: number } = {}): boolean {
     // A person's task (agent-mcp-endpoint D1): there is no asking agent to tell. What would be sent is
@@ -206,6 +256,7 @@ export function createMessaging(d: MessagingDeps) {
     post(
       { from: self(task.slug), to: task.from, method: 'answer', task: task.id },
       { message, domain: domainOfProject(task.slug), toDomain: task.fromDomain, marks: content ? marks : {}, depth: task.depth, ...(o.cost !== undefined ? { cost: o.cost } : {}) },
+      task.org,
     );
     if (content) d.store.setMarks(task.key, markSent(marks, task.fromDomain));
     return true;
@@ -406,7 +457,7 @@ export function createMessaging(d: MessagingDeps) {
     for (const sub of d.store.messagingTasks().out) {
       if (!isOpen(sub) || sub.parent?.origin !== parent.origin || sub.parent.id !== parent.id) continue;
       d.store.patchOutTask(sub.id, { state: 'canceled', reason, updatedAt: iso() });
-      post({ from: self(sub.slug), to: sub.target, method: 'cancel', task: sub.id }, { domain: domainOfKey(sub.key), marks: {}, depth: sub.depth });
+      post({ from: self(sub.slug), to: sub.target, method: 'cancel', task: sub.id }, { domain: domainOfKey(sub.key), marks: {}, depth: sub.depth }, sub.org);
       ev('ask.canceled', { task: sub.id, from: self(sub.slug), to: sub.target });
     }
   }
@@ -431,11 +482,18 @@ export function createMessaging(d: MessagingDeps) {
     if (text.length > 64 * 1024) return { ok: false, error: '`text` is longer than 64 KiB' };
     if (isOtherHub(args.target)) return { ok: false, error: OTHER_HUB };
     const target = parseTarget(args.target, d.installation);
-    const peers = Object.keys(d.peers()).sort();
+    // A known peer: pinned, or a member node in the organisation of the sending project (D4).
+    const pinned = Object.keys(d.peers()).sort();
+    const members = membersFor(c.slug);
+    const peers = [...new Set([...pinned, ...members])].sort();
     if (!target) return { ok: false, error: `\`target\` must be "<installation>/<agent>", or "<agent>" for this installation (${d.installation}); known installations: ${[d.installation, ...peers].join(', ')}` };
     if (target.installation !== d.installation && !peers.includes(target.installation)) {
       return { ok: false, error: `unknown installation "${target.installation}"; known: ${[d.installation, ...peers].join(', ')} — targets are "<installation>/<agent>" or "<agent>"` };
     }
+    // One decider per message: to a member node in the sending project's organisation, that organisation and the
+    // receiver's rules; to anybody else, no organisation and the accept list (a pinned peer). A node both pinned and a
+    // member there is asked in the organisation.
+    const org = target.installation !== d.installation && members.includes(target.installation) ? orgOfProject(c.slug) : undefined;
     if (typeof args.taskId === 'string' && args.taskId) return reply(c, p!, target, text, args.taskId, requestId);
     // The skill a new task asks for (agent-skills): an id from the target's card. Only a task's first message carries one.
     if (args.skill !== undefined && args.skill !== '' && !isSkillId(args.skill)) return { ok: false, error: '`skill` must be a skill id from the target\'s card (lowercase letters, digits, hyphens)' };
@@ -478,6 +536,7 @@ export function createMessaging(d: MessagingDeps) {
       reply: replyTo,
       target: `${target.installation}/${target.agent}`,
       ...(toDomain ? { targetDomain: toDomain } : {}),
+      ...(org ? { org } : {}),
       question: text,
       ...(skill ? { skill } : {}),
       state: 'submitted',
@@ -517,6 +576,7 @@ export function createMessaging(d: MessagingDeps) {
     post(
       { from: self(task.slug), to: task.target, method: 'ask', task: task.id },
       { message: textMessage('user', text, messageId, task.id), domain: own, ...(task.targetDomain ? { toDomain: task.targetDomain } : {}), marks, depth: task.depth, ...(first && task.skill ? { skill: task.skill } : {}) },
+      task.org,
     );
     if (task.targetDomain) d.store.setMarks(task.key, markSent(marks, task.targetDomain));
   }
@@ -563,7 +623,7 @@ export function createMessaging(d: MessagingDeps) {
     if (!isOpen(t)) return { ok: true, data: { taskId: t.id, state: t.state } };
     d.store.patchOutTask(t.id, { state: 'canceled', reason: by, updatedAt: iso() });
     d.store.deleteHeld(t.id);
-    post({ from: self(t.slug), to: t.target, method: 'cancel', task: t.id }, { domain: domainOfKey(t.key), marks: {}, depth: t.depth });
+    post({ from: self(t.slug), to: t.target, method: 'cancel', task: t.id }, { domain: domainOfKey(t.key), marks: {}, depth: t.depth }, t.org);
     ev('ask.canceled', { task: t.id, from: self(t.slug), to: t.target });
     return { ok: true, data: { taskId: t.id, state: 'canceled' } };
   }
@@ -665,7 +725,7 @@ export function createMessaging(d: MessagingDeps) {
   async function installationCards(c: Caller, inst: string): Promise<InstallationCards | { error: string }> {
     const me = { installation: d.installation, agent: c.slug };
     if (inst === d.installation) return { installation: inst, agents: localCards(me, domainOfKey(c.conversationKey)) };
-    if (membersFor(c.slug).includes(inst)) return memberCards(inst, project(c.slug)!.organisation!);
+    if (membersFor(c.slug).includes(inst)) return memberCards(inst, orgOfProject(c.slug));
     if (!isPinned(d.peers(), inst) || !d.hub) {
       const known = [d.installation, ...Object.keys(d.peers()).sort()];
       return { error: `unknown installation "${inst}"; known: ${[...known, ...membersFor(c.slug).filter((n) => !known.includes(n))].join(', ')}` };
@@ -698,8 +758,8 @@ export function createMessaging(d: MessagingDeps) {
   // `not a member` itself. The answer names things and nobody: an `open` or a `call` can still be refused.
   /** The member nodes the agent `slug` reaches: those of its project's organisation, while this node holds it and has a link. */
   const membersFor = (slug: string): readonly string[] => {
-    const org = project(slug)?.organisation;
-    return (org && d.hub && d.nodes?.orgs().find((o) => o.name === org)?.nodes) || [];
+    const org = orgOfProject(slug);
+    return (org && d.hub && held().find((o) => o.name === org)?.nodes) || [];
   };
   async function memberCards(node: string, org: string): Promise<InstallationCards> {
     const a = await question(node, org, AGENTS_TIMEOUT_MS);
@@ -764,8 +824,9 @@ export function createMessaging(d: MessagingDeps) {
     const rules = authority.table(at);
     const f = authority.facts(at);
     const reg = d.reg.current;
+    const own = held().find((o) => o.own)?.name;
     const cards = reg.projects
-      .filter((p) => (!p.organisation || p.organisation === q.org) && openTo(rules, 'open', { kind: 'project', name: p.slug }, q.org, q.from, f))
+      .filter((p) => (!projectOrganisation(p, own) || projectOrganisation(p, own) === q.org) && openTo(rules, 'open', { kind: 'project', name: p.slug }, q.org, q.from, f))
       .map((p): AgentCard => ({ name: self(p.slug), description: p.messaging?.description ?? '', accepting: true, domain: domainOfProject(p.slug), skills: offered(p) }));
     const answer: NodeAnswer = { cards, tools: await opens(rules, nodeToolsOf(reg), q.org, q.from, f, d.nodes!.functions) };
     // Over the link's limit (D11; schemas weigh tens of KiB) it is not sent, for the hub to refuse unseen: the asker
@@ -790,11 +851,11 @@ export function createMessaging(d: MessagingDeps) {
     }
     switch (env.method) {
       case 'ask':
-        return onAsk(env, payload, ack);
+        return onAsk(env, payload, ack, del.proven);
       case 'answer':
         return onAnswer(env, payload, ack);
       case 'cancel':
-        return onCancel(env, ack);
+        return onCancel(env, payload, ack);
       case 'agents':
         return onAgents(env, payload, ack);
       case 'cards': {
@@ -825,13 +886,15 @@ export function createMessaging(d: MessagingDeps) {
   }
 
   /** The answering side: a new task, or a reply to a question asked back. */
-  async function onAsk(env: Envelope, payload: Payload, ack: () => Promise<void>): Promise<void> {
+  async function onAsk(env: Envelope, payload: Payload, ack: () => Promise<void>, proven?: Proven): Promise<void> {
     const origin = parseAddress(env.from)!.installation;
     const msg = parseMessage(payload.message);
     if (!msg) {
       ev('ask.unexpected', { task: env.task, from: env.from, expected: 'an A2A message' });
       return ack();
     }
+    // Made in an organisation (a member node's, the link checked it), by its name here: '' for one this node does not hold.
+    const inOrg = orgNamed(payload.org);
     const known = d.store.getInTask(origin, env.task);
     if (known) {
       if (known.seen.includes(env.id)) return ack();
@@ -839,22 +902,28 @@ export function createMessaging(d: MessagingDeps) {
         ev('ask.unexpected', { task: env.task, from: env.from, expected: known.from });
         return ack();
       }
+      // A task stays in the organisation it was asked in, or in none (D4): a message of it made elsewhere is not its.
+      if (inOrg !== known.org) {
+        ev('ask.unexpected', { task: env.task, from: env.from, expected: known.org ? `a message made in ${known.org}` : 'a message made in no organisation' });
+        return ack();
+      }
       if (!isOpen(known)) {
         ev('ask.after_end', { task: known.id, state: known.state, method: env.method });
         return ack();
       }
-      return onReply(known, env, payload, textOf(msg), ack);
+      return onReply(known, env, payload, textOf(msg), ack, proven);
     }
     const target = parseAddress(env.to)!;
     const slug = target.agent;
     const sender = parseAddress(env.from)!;
     const reject = (reason: string, text: string = reason): Promise<void> => {
       ev('ask.rejected', { from: env.from, to: env.to, task: env.task, reason, versions: `v${PROTOCOL_VERSION}` });
-      post({ from: env.to, to: env.from, method: 'answer', task: env.task }, { message: { state: 'rejected', timestamp: iso(), message: textMessage('agent', text, newId(), env.task) }, domain: project(slug) ? domainOfProject(slug) : d.installation, marks: {}, depth: payload.depth });
+      post({ from: env.to, to: env.from, method: 'answer', task: env.task }, { message: { state: 'rejected', timestamp: iso(), message: textMessage('agent', text, newId(), env.task) }, domain: project(slug) ? domainOfProject(slug) : d.installation, marks: {}, depth: payload.depth }, inOrg || undefined);
       return ack();
     };
-    // Not accepted, or no such agent: the same answer (D9 — it does not say whether the agent exists).
-    if (!project(slug) || !accepted(slug, sender, payload.domain)) return reject('not accepted');
+    // Not accepted, or no such agent: the same answer (D9 — it does not say whether the agent exists). One decider per
+    // message (D4): a member node's, made in an organisation, by this node's rules; any other by the accept list.
+    if (inOrg !== undefined ? !inOrg || !project(slug) || !memberOpens(slug, env, inOrg, proven) : !project(slug) || !accepted(slug, sender, payload.domain)) return reject('not accepted');
     if (payload.toDomain !== undefined && payload.toDomain !== domainOfProject(slug)) return reject('domain changed');
     if (payload.depth > MAX_DEPTH) return reject('too deep');
     // The skill asked for (agent-skills): after acceptance, so a sender this agent does not accept learns
@@ -865,23 +934,24 @@ export function createMessaging(d: MessagingDeps) {
       const offers = offered(project(slug)!);
       if (!isSkillId(payload.skill) || !offers.some((s) => s.id === payload.skill)) return reject('unknown skill', unknownSkill(self(slug), payload.skill, offers));
     }
-    const limits = messagingLimits(messaging(project(slug))!);
+    // A project the rules open to a member node needs no messaging block: its limits are then the defaults.
+    const limits = messagingLimits(messaging(project(slug)) ?? {});
     const today = localDate(tz, now());
     const countKey = acceptCountKey(slug, env.from, today);
     if (d.store.askCount(countKey) >= limits.acceptPerDay) return reject('budget');
     const key = shadowKey({ tenantId: tenantOfProject(slug), origin, taskId: env.task, slug });
-    const task: InTask = { id: env.task, origin, from: env.from, fromDomain: payload.domain, slug, key, question: textOf(msg), ...(payload.skill ? { skill: payload.skill } : {}), state: 'submitted', depth: payload.depth, rounds: 0, seen: [env.id], createdAt: iso(), updatedAt: iso() };
+    const task: InTask = { id: env.task, origin, from: env.from, fromDomain: payload.domain, ...(inOrg ? { org: inOrg } : {}), slug, key, question: textOf(msg), ...(payload.skill ? { skill: payload.skill } : {}), state: 'submitted', depth: payload.depth, rounds: 0, seen: [env.id], createdAt: iso(), updatedAt: iso() };
     d.store.putInTask(task);
     d.store.bumpAskCount(countKey, localDate(tz, new Date(now().getTime() - 86_400_000)));
     d.store.setMarks(key, markArrival({}, { own: domainOfProject(slug), from: payload.domain, carried: payload.marks }));
-    const maySend = !!messaging(project(slug))!.send && payload.depth < MAX_DEPTH;
+    const maySend = !!messaging(project(slug))?.send && payload.depth < MAX_DEPTH;
     deliver({ key, slug, reply: { key, driver: 'shadow' }, label: `↩ task ${env.task} from ${env.from}`, task: { dir: 'in', id: env.task, origin }, text: invokeSkill(payload.skill, wrapTask({ from: env.from, taskId: env.task, text: textOf(msg), maySend, maxRounds: limits.maxRounds })) }, { ownTurn: true });
     return ack();
   }
 
-  async function onReply(task: InTask, env: Envelope, payload: Payload, text: string, ack: () => Promise<void>): Promise<void> {
-    // Acceptance is checked for every message of a task (D2): withdrawn since → the task ends.
-    if (!accepted(task.slug, parseAddress(env.from)!, payload.domain)) {
+  async function onReply(task: InTask, env: Envelope, payload: Payload, text: string, ack: () => Promise<void>, proven?: Proven): Promise<void> {
+    // Acceptance is checked for every message of a task (D2): withdrawn since → the task ends. A member node's task by the rules (D4).
+    if (task.org !== undefined ? !memberOpens(task.slug, env, task.org, proven) : !accepted(task.slug, parseAddress(env.from)!, payload.domain)) {
       endIn(task.origin, task.id, 'failed', 'not accepted');
       sendStatus(task, 'failed', { reason: 'not accepted' });
       return ack();
@@ -893,15 +963,15 @@ export function createMessaging(d: MessagingDeps) {
     return ack();
   }
 
-  async function onCancel(env: Envelope, ack: () => Promise<void>): Promise<void> {
+  async function onCancel(env: Envelope, payload: Payload, ack: () => Promise<void>): Promise<void> {
     const origin = parseAddress(env.from)!.installation;
     const t = d.store.getInTask(origin, env.task);
     if (!t) {
       ev('ask.unexpected', { task: env.task, from: env.from, expected: 'a task of this installation' });
       return ack();
     }
-    if (t.from !== env.from) {
-      ev('ask.unexpected', { task: env.task, from: env.from, expected: t.from });
+    if (t.from !== env.from || orgNamed(payload.org) !== t.org) {
+      ev('ask.unexpected', { task: env.task, from: env.from, expected: t.org ? `${t.from} in ${t.org}` : t.from });
       return ack();
     }
     if (isOpen(t)) {
@@ -919,8 +989,9 @@ export function createMessaging(d: MessagingDeps) {
       ev('ask.unexpected', { task: env.task, from: env.from, expected: 'a task of this installation' });
       return ack();
     }
-    if (env.from !== t.target) {
-      ev('ask.unexpected', { task: env.task, from: env.from, expected: t.target });
+    // Only from the agent the task went to, in the organisation it was asked in, or in none (D4).
+    if (env.from !== t.target || orgNamed(payload.org) !== t.org) {
+      ev('ask.unexpected', { task: env.task, from: env.from, expected: t.org ? `${t.target} in ${t.org}` : t.target });
       return ack();
     }
     if (t.seen.includes(env.id)) return ack();
@@ -1307,6 +1378,8 @@ export function createMessaging(d: MessagingDeps) {
     const notes: string[] = [];
     for (const t of d.store.messagingTasks().in) {
       if (!isOpen(t)) continue;
+      // A member node's task is decided by the rules at each of its messages (D4): no reload ends it.
+      if (t.org !== undefined) continue;
       const email = senderPerson(t.from);
       if (!refused?.(t) && (email ? acceptsPerson(messaging(project(t.slug))?.accept, { email, groups: t.groups ?? [] }) : accepted(t.slug, parseAddress(t.from)!, t.fromDomain))) continue;
       d.engine.cancelKey(t.key);

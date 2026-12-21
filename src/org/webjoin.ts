@@ -41,7 +41,7 @@ export interface OrgNav {
   /** This node's name: the heading of the projects of its own. */
   node: string;
   /** By name. `signIn`: this viewer can sign in there and has not; `nodes`: the key is kept here and they are an operator. */
-  held: { name: string; signIn: boolean; nodes: boolean }[];
+  held: { name: string; signIn: boolean; nodes: boolean; own?: true }[];
   /** "Add organisation", for an operator. */
   add: boolean;
 }
@@ -193,7 +193,7 @@ export function createOrgWeb(d: OrgWebDeps): OrgWeb {
         node: d.chat.node,
         held: [...d.chat.contexts()]
           .sort((a, b) => a.name.localeCompare(b.name))
-          .map((c) => ({ name: c.name, signIn: hasProvider(c.entry) && d.chat.signedIn(c, forWho).length === 0, nodes: op && c.keeps === true })),
+          .map((c) => ({ name: c.name, signIn: hasProvider(c.entry) && d.chat.signedIn(c, forWho).length === 0, nodes: op && c.keeps === true, ...(c.own ? { own: true as const } : {}) })),
         add: op,
       };
     },

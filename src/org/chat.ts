@@ -35,6 +35,15 @@ export interface OrgChat {
   signedIn(ctx: Context, forWho: string): { person: string; until: number }[];
 }
 
+/**
+ * Whether a chat names an organisation the node holds (`organisation` "Off unless the node holds an organisation"): one
+ * with no other member and no provider — the own organisation of a node nobody else was admitted to — is named neither
+ * on a Home tab nor by `login`, which would offer a sign-in nobody can make and a node nobody else reaches.
+ */
+export const namedInChat = (c: Pick<Context, 'entry' | 'alone'>): boolean => hasProvider(c.entry) || !c.alone;
+/** The organisations a chat names. */
+const named = (d: Pick<OrgChat, 'contexts'>): Context[] => d.contexts().filter(namedInChat);
+
 /** What only the node's operators do, and where: the verbs of `aven org`, with a web chat's button for the first four. */
 const IN_THE_WEB_CHAT = ['create', 'admit', 'join', 'remove'];
 const COMMAND_LINE_ONLY = ['leave', 'provider'];
@@ -91,7 +100,7 @@ export function whoText(org: string, people: readonly { person: string; until: n
  */
 function listText(d: OrgChat, person: string, forWho: string, o: { tz: string; cmd: string }): string {
   if (person.includes('/')) return `Name the organisation: \`${o.cmd} login <organisation>\` signs you in, \`${o.cmd} logout <organisation>\` out.`;
-  const rows = d.contexts().map((c) => `• \`${c.name}\`: ${hasProvider(c.entry) ? whoText(c.name, d.signedIn(c, forWho), o) : 'it names no identity provider, so nobody signs in there.'}`);
+  const rows = named(d).map((c) => `• \`${c.name}\`: ${hasProvider(c.entry) ? whoText(c.name, d.signedIn(c, forWho), o) : 'it names no identity provider, so nobody signs in there.'}`);
   return [`\`${d.node}\` holds:`, ...rows, `\`${o.cmd} login <organisation>\` signs you in, \`${o.cmd} logout <organisation>\` out.`].join('\n');
 }
 
@@ -109,7 +118,7 @@ export function outcomeText(r: Outcome, org: string, people: readonly { person: 
 
 /** Why nobody signs in to `org` from a chat here, in one sentence; undefined where somebody can. */
 export function standsAgainst(org: string, forWho: string, d: OrgChat): string | undefined {
-  const ctx = d.contexts().find((c) => c.name === org);
+  const ctx = named(d).find((c) => c.name === org);
   if (!ctx) return notHeld(d.node, org);
   if (!hasProvider(ctx.entry)) return noProvider(org);
   return d.hub ? undefined : noHub(d.node, org, forWho === MACHINE);
@@ -131,7 +140,7 @@ async function login(org: string, forWho: string, d: OrgChat, say: (text: string
 }
 
 function logout(org: string, forWho: string, d: OrgChat): string {
-  if (!d.contexts().some((c) => c.name === org)) return notHeld(d.node, org);
+  if (!named(d).some((c) => c.name === org)) return notHeld(d.node, org);
   const r = d.signOut(org, forWho);
   if (!r.ok) return `:x: ${r.why}`;
   if (!r.people.length) return `You were not signed in to \`${org}\`.`;
@@ -143,7 +152,7 @@ function logout(org: string, forWho: string, d: OrgChat): string {
  * router goes on, and it is a question to the agent.
  */
 export async function orgCommand(text: string, person: string, d: OrgChat, say: (text: string, replace?: boolean) => Promise<void>, o: { tz: string; cmd: string }): Promise<boolean> {
-  const v = orgVerb(text, d.contexts().length > 0);
+  const v = orgVerb(text, named(d).length > 0);
   if (!v) return false;
   const forWho = d.keptFor(person);
   if (v.verb === 'org') await say(operatorsPlace(d.node, v.act));

@@ -46,6 +46,7 @@ import { activeGrants } from './grants.js';
 import { INSTALLATION_OAUTH_ENV, oauthEnvNames, resolveOAuthCredentials, type GatewayOAuth } from './gwtoken.js';
 import { HOST_SERVER_NAME, servedServers } from './hostrouter.js';
 import { MEMORY_PREFIX, type NodeTool } from './nodetools.js';
+import { projectOrganisation } from './org/own.js';
 import { everyoneRule, type OperatorEntry } from './operators.js';
 import { sharingTenants, type GitFlow, type McpServerSpec, type ProjectConfig, type ProjectsRegistry } from './projects.js';
 import { resolveSandboxOptions, type Mount } from './sandboxopts.js';
@@ -94,6 +95,7 @@ export interface InventorySettings {
   slack: boolean; // a Slack surface runs: its driver names no operator, so the everyone rule can hold there
   endpoint: boolean; // the people's MCP endpoint is switched on (AGENT_MCP_LISTEN and AGENT_MCP_TOKEN)
   writes?: boolean; // the bot may write its configuration (CONFIG_WRITES in force): a session's `host` has `propose_change`
+  own?: string; // the node's own organisation (own-organisation): a project without the field is in it
 }
 
 export interface InventoryDocument {
@@ -405,7 +407,7 @@ function projectInventory(reg: ProjectsRegistry, p: ProjectConfig, state: Invent
     sandbox: { privileged: box.privileged, dind: box.dind, mounts: box.mounts, ...(box.image ? { image: box.image } : {}) },
     ...(cli ? { cli } : {}),
     mcp: (p.mcp ?? []).map((m) => mcpEntry(p.slug, m, has)),
-    ...(kept ? { ...(p.organisation ? { organisation: p.organisation } : {}), tools: pluggedOf(p, kept) } : {}),
+    ...(kept ? { ...(projectOrganisation(p, s.own) ? { organisation: projectOrganisation(p, s.own) } : {}), tools: pluggedOf(p, kept) } : {}),
     served: servedOf(p, s),
     reach: reachOf(reg, p, state, s),
     settings: settingsOf(p, state, s),

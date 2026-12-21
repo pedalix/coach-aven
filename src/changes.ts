@@ -556,7 +556,12 @@ function fitsAdd(a: AddProject, on: Thing, config: ConfigJson, ctx: FitsContext)
   if (on.kind !== 'node') return no(`a project is added by a change of \`node\`, not of \`${formatThing(on)}\``);
   const sandboxes = sandboxesOf(ctx);
   // What the agent's tool passes is not parsed text: its shape is judged here too, as a definition's name is.
-  const { slug, organisation: org, repos, plug = [] } = a;
+  const { slug, repos, plug = [] } = a;
+  const afar = ctx.from !== ctx.node;
+  // From afar an add lands in the organisation the ask is made in (own-organisation D2), never in none: a project
+  // without the field would be this node's own organisation's at run time. One that names no context is judged, and
+  // written (`inAsksOrganisation`), as of that organisation.
+  const org = a.organisation ?? (afar ? ctx.org : undefined);
   if (typeof slug !== 'string' || !SLUG.test(slug)) {
     return no(`\`${String(slug)}\` is not a slug: a project's slug is 1 to 63 of a-z, 0-9 and -, the first a letter or a digit`);
   }
@@ -564,10 +569,6 @@ function fitsAdd(a: AddProject, on: Thing, config: ConfigJson, ctx: FitsContext)
   const odd = repos.find((r) => !REPO.test(r));
   if (odd !== undefined) return no(`\`${odd}\` is not a repository: \`<owner>/<name>\` or \`bitbucket.org/<workspace>/<name>\`, of letters, digits, \`.\`, \`-\` and \`_\``);
   if (!Array.isArray(plug) || !plug.every((t) => typeof t === 'string')) return no(`an ${definedThere(`\`${ctx.node}\``)}`);
-  const afar = ctx.from !== ctx.node;
-  // From afar an add lands in the organisation the ask is made in (own-organisation D2), never in none: a project
-  // without the field would be this node's own organisation's at run time. `inAsksOrganisation` names it before.
-  if (afar && org === undefined && ctx.org !== undefined) return no(`an ask from another node made in ${ctx.org}'s name adds a project of ${ctx.org}: the add names it`);
   if (org !== undefined) {
     // The model's `reaches`, applied to the project the edit names: an add in Bluefin's name never lands in
     // Harbor's context, whatever rule on the node let the ask through. Checked first, so the answer says nothing

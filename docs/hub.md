@@ -102,7 +102,8 @@ never leaves that node (`org-keys/<name>.json`).
    counts. A node removed is no member node to the others from then on, and admitting its key again takes it off the
    list.
 5. **Leave.** `aven org leave bluefin` takes this node out. On the node that keeps the key it is refused while another
-   node is admitted, since nobody could then admit or remove; for the last node it ends the organisation.
+   node is admitted, since nobody could then admit or remove; for the last node it ends the organisation. The node's own
+   organisation is never left: `DEFAULT_ORG` names another one first ([Linking two installations](#linking-two-installations)).
 
 Losing the key file freezes the organisation: its nodes go on, and nobody can admit, remove or change the entry. Back it
 up; no node copies it.
@@ -112,6 +113,27 @@ its navigation, **Nodes** beside the name of an organisation whose key it keeps 
 
 The node has no hub in all of this. It is the next part that needs one: a node that holds an organisation and is on a hub
 lists itself under the organisation's id, and its peers find it there ([Organisations at the hub](#organisations-at-the-hub)).
+
+### Linking two installations
+
+With `RULES=1` every installation has an organisation of its own: the one `DEFAULT_ORG` names, or one it made at its
+first start when it held none, named by its `INSTALLATION_ID` ([`runtime-config.md`](runtime-config.md#organisations-orgsjson-signins)).
+A link between two installations is membership: both in one organisation. No other command and no other transport.
+
+An owner's installation is linked to a client's as **the second member of the client's organisation**, so that a rule
+the client writes for its organisation (`nodes:caldora open project:shop`) reaches the client's installation and the
+owner's, and nobody else. Either way round works, with the steps above:
+
+- the client's installation keeps its own organisation (it made it at its first start), and the owner's is admitted into
+  it: on the owner's machine `aven org join` prints its code, the client's operator admits it there (`aven org admit
+  caldora <code>`, or **Nodes** in its web chat), and the owner's machine joins with the admission;
+- or the owner's installation makes the client's organisation and keeps its key, admits the client's installation, which
+  joins and sets `DEFAULT_ORG=caldora` so that it is its own there.
+
+Two clients are never members of one organisation: a rule for one client's organisation would reach the other. What
+passes over the link is what the deciding installation's rules let; agent tasks between the two are asks to `open` a
+session there, decided by those rules. Pins in `hub.peers.json` keep working for agent tasks between installations in no
+common organisation.
 
 ### `aven login <organisation>`: a person
 

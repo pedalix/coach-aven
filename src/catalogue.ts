@@ -15,6 +15,7 @@ import type { Opens } from './changeconfig.js';
 import { log } from './log.js';
 import type { McpTool } from './mcpprobe.js';
 import { parseOpenedTool, type OpenedTool } from './nodetools.js';
+import { ownOf, projectOrganisation } from './org/own.js';
 import type { ProjectConfig } from './projects.js';
 import { entryOf } from './toolserve.js';
 
@@ -33,9 +34,9 @@ export interface CatalogueDeps {
   /** This node's name: an entry naming it is its own tool, asked of nobody. */
   node: string;
   /** The projects in force, read at each use: a reload counts at the next refresh. */
-  projects: () => readonly Pick<ProjectConfig, 'slug' | 'organisation' | 'tools'>[];
+  projects: () => readonly Pick<ProjectConfig, 'slug' | 'organisation' | 'tools' | 'driver'>[];
   /** The organisations this node holds now, by name and id (the plane's contexts): a question goes only in one of them. */
-  orgs: () => readonly { name: string; id: string }[];
+  orgs: () => readonly { name: string; id: string; own?: true }[];
   /** The question to `holder` in the organisation `org` (by name): the tools it opens to this node, or undefined when none came. */
   ask: (holder: string, org: string) => Promise<readonly OpenedTool[] | undefined>;
   clock?: () => number;
@@ -83,14 +84,19 @@ export function parseCatalogue(text: string): CatalogueFile {
   return out;
 }
 
-/** The holders a project plugs from (`<node>/<name>` entries naming another node), with the project's organisation. */
-function plugged(projects: CatalogueDeps['projects'], node: string): { holder: string; org: string }[] {
+/**
+ * The holders a project plugs from (`<node>/<name>` entries naming another node), with the project's organisation at
+ * run time (`projectOrganisation`). Another node's tool loads only in a project that names its organisation, so for
+ * every project that plugs one the two are the same.
+ */
+function plugged(projects: CatalogueDeps['projects'], node: string, own: string | undefined): { holder: string; org: string }[] {
   const pairs = new Map<string, { holder: string; org: string }>();
   for (const p of projects()) {
-    if (!p.organisation) continue; // another node's tool loads only in a project of an organisation
+    const org = projectOrganisation(p, own);
+    if (!org) continue;
     for (const e of p.tools ?? []) {
       const holder = entryOf(e).node;
-      if (holder !== undefined && holder !== node) pairs.set(`${holder} ${p.organisation}`, { holder, org: p.organisation });
+      if (holder !== undefined && holder !== node) pairs.set(`${holder} ${org}`, { holder, org });
     }
   }
   return [...pairs.values()];
@@ -130,11 +136,11 @@ export function createCatalogue(deps: CatalogueDeps): Catalogue {
   };
   return {
     async refresh() {
-      await Promise.all(plugged(deps.projects, deps.node).map(({ holder, org }) => ask(holder, org)));
+      await Promise.all(plugged(deps.projects, deps.node, ownOf(deps.orgs())).map(({ holder, org }) => ask(holder, org)));
     },
     askCatalogue: ask,
-    functions: async (node, name, project) => toolOf(node, name, project.organisation)?.functions ?? [],
-    risky: (node, name, project) => toolOf(node, name, project.organisation)?.risky ?? false,
+    functions: async (node, name, project) => toolOf(node, name, projectOrganisation(project, ownOf(deps.orgs())))?.functions ?? [],
+    risky: (node, name, project) => toolOf(node, name, projectOrganisation(project, ownOf(deps.orgs())))?.risky ?? false,
     riskyTool: (t) => t.node !== undefined && Object.values(own(file, t.node) ?? {}).some((k) => k.tools.some((x) => x.name === t.name && x.risky)),
     kept: (holder, org) => {
       const id = idOf(org);

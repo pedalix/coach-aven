@@ -6,6 +6,7 @@
 import type { ProjectConfig } from '../../projects.js';
 import type { OrgNav } from '../../org/webjoin.js';
 import type { FarNav } from '../node/far.js';
+import { ownOf, projectOrganisation } from '../../org/own.js';
 
 export interface Org {
   /** `org:<name>`, or `node` for the node's projects of no organisation it holds. */
@@ -25,11 +26,13 @@ export const PLAIN_TITLE = 'CoachAven';
 export const orgId = (name: string): string => `org:${name}`;
 
 /**
- * Where a project is listed: the organisation it names when the node holds it, else the node's own. With
- * `organisation-doors` this is the one place that changes (design D12): every project then has an organisation.
+ * Where a project is listed: its organisation at run time (`projectOrganisation`: the one it names, else the node's own
+ * organisation, own-organisation D5) when the node holds it, else the node's own list. A host project is in no
+ * organisation and keeps that list, so a node with host projects beside its own organisation shows a rail of two.
  */
 export function orgOf(p: ProjectConfig, orgs: OrgNav | undefined): string {
-  return p.organisation && orgs?.held.some((o) => o.name === p.organisation) ? orgId(p.organisation) : NODE;
+  const org = projectOrganisation(p, ownOf(orgs?.held));
+  return org && orgs?.held.some((o) => o.name === org) ? orgId(org) : NODE;
 }
 
 /** Every organisation the switcher lists, in the node's order, then the node's own projects when it has any. */

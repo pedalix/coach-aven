@@ -18,6 +18,7 @@ import { endpointEnv } from './messaging/config.js';
 import { configWritesEnv, operatorControlsEnv, rulesEnv, webConfigFrom, type WebConfig } from './config.js';
 import { configFingerprint, inventory, inventoryText, onlyProject, type HasSecret, type InventoryDocument, type InventorySettings, type InventoryState, type KeptAnswer } from './inventory.js';
 import { readContexts, type Context } from './org/orgs.js';
+import { ownOf } from './org/own.js';
 import { cataloguePath, installDir, projectsConfigDefault, settingPath, statePath } from './paths.js';
 import { loadProjects, setOwnTenants, type ProjectsRegistry } from './projects.js';
 import { secretValue } from './secrets.js';
@@ -126,7 +127,8 @@ export async function runInventory(args: { slug?: string; json?: boolean }, io: 
   let doc: InventoryDocument;
   try {
     const say = (text: string): void => io.err(`${text}\n`);
-    const orgs = existsSync(cataloguePath(io.env)) ? readContexts({ dir: installDir(io.env), rules: rulesEnv(io.env.RULES), log: { info: say, warn: say } }) : [];
+    // The organisations: to name the kept answers by, and the own one, which a project without the field is in.
+    const orgs = existsSync(cataloguePath(io.env)) || rulesEnv(io.env.RULES) ? readContexts({ dir: installDir(io.env), rules: rulesEnv(io.env.RULES), log: { info: say, warn: say } }) : [];
     doc = inventoryOf({ reg, state: store, path, fingerprint, orgs }, io.env, io.now?.() ?? new Date());
   } catch (e) {
     io.err(message(e));
@@ -143,14 +145,15 @@ export async function runInventory(args: { slug?: string; json?: boolean }, io: 
  * `orgs`: the organisations the node holds, to name the kept answers by.
  */
 export function inventoryOf(
-  src: { reg: ProjectsRegistry; state: InventoryState; path: string; fingerprint?: string; orgs: readonly Pick<Context, 'id' | 'name'>[] },
+  src: { reg: ProjectsRegistry; state: InventoryState; path: string; fingerprint?: string; orgs: readonly Pick<Context, 'id' | 'name' | 'own'>[] },
   env: Env,
   now: Date,
 ): InventoryDocument {
   const has = (name: string) => (env[name] ?? '') !== '';
   // Whether the bot may write its configuration here, judged as the bot judges it (config.ts): then a session's `host` has `propose_change`.
   const writes = configWritesEnv(env, src.path).on;
-  return inventory(src.reg, src.state, has, { ...inventorySettings(env), ...(writes ? { writes } : {}) }, now, src.fingerprint, { hasSecret: secretIsSet(env), kept: keptAnswers(env, src.orgs) });
+  const own = ownOf(src.orgs);
+  return inventory(src.reg, src.state, has, { ...inventorySettings(env), ...(writes ? { writes } : {}), ...(own ? { own } : {}) }, now, src.fingerprint, { hasSecret: secretIsSet(env), kept: keptAnswers(env, src.orgs) });
 }
 
 /**

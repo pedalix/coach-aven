@@ -580,7 +580,7 @@ describe('6.4 an add, or its undo, goes through changeConfig with `via: link` on
     const file = readFileSync(w.laptop.path);
     // in Bluefin's name (`--org bluefin`), in context:harbor, which laptop holds: only `reaches` stops it
     const [inHarbor] = asked(w.server, { person: MIRA, speaker: MIRA }, project('clientsite', 'laptop'), { add: { ...CLIENTSITE, organisation: 'harbor' } });
-    assert.deepEqual(await w.server.remote.change('laptop', { ...inHarbor!, org: 'bluefin' }), { ok: false, why: "not allowed on `laptop`: an ask from another node made in bluefin's name adds a project of bluefin or of none, not of `harbor`" });
+    assert.deepEqual(await w.server.remote.change('laptop', { ...inHarbor!, org: 'bluefin' }), { ok: false, why: "not allowed on `laptop`: an ask from another node made in bluefin's name adds a project of bluefin, not of `harbor`" });
     // Harbor's project's slug: the answer names no project, organisation or sandbox
     assert.deepEqual(await add(w.server, MIRA, 'laptop', { slug: 'harborsite', organisation: 'bluefin', repos: ['Bluefin/harborsite'] }), { ok: false, why: 'not allowed on `laptop`: the slug `harborsite` is not available on `laptop`' });
     assert.deepEqual(readFileSync(w.laptop.path), file);
@@ -629,7 +629,7 @@ describe('6.4 an add, or its undo, goes through changeConfig with `via: link` on
     assert.deepEqual(await add(w.server, MIRA, 'vm', inHarbor), { ok: false, why: 'nothing was sent to `vm`: this node does not hold harbor' });
     const [named] = asked(w.server, { person: MIRA, speaker: MIRA }, project('harborsite', 'vm'), { add: inHarbor });
     const harbor = await w.server.remote.change('vm', { ...named!, org: 'bluefin' });
-    assert.deepEqual(harbor, { ok: false, why: "not allowed on `vm`: an ask from another node made in bluefin's name adds a project of bluefin or of none, not of `harbor`" });
+    assert.deepEqual(harbor, { ok: false, why: "not allowed on `vm`: an ask from another node made in bluefin's name adds a project of bluefin, not of `harbor`" });
     // the slug vm has: Mira is told it is not available; Sam, whom no rule lets change vm, reads `not allowed` and nothing more
     assert.deepEqual(await add(w.server, MIRA, 'vm', CLIENTSITE), { ok: false, why: 'not allowed on `vm`: the slug `clientsite` is not available on `vm`' });
     assert.deepEqual(await add(w.server, SAM, 'vm', CLIENTSITE), { ok: false, why: `not allowed on \`vm\`${rulesDecide('vm')}` });
