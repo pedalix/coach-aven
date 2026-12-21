@@ -1642,3 +1642,25 @@ test('the activity (topology-map D5): a held task, released by Send, is publishe
   ]);
   assert.ok(!JSON.stringify(seen).includes('orders'), 'no text');
 });
+
+test('the activity: a task between local agents is published when sent and when its answer ends it, completed or failed (topology-map review)', async () => {
+  const bus = createActivity();
+  const seen: Activity[] = [];
+  bus.subscribe((x) => x.kind === 'task' && seen.push(x));
+  const h = harness([owenOps(), caldora()], { scripts: { caldora: () => 'Because of the deploy.' }, activity: bus });
+  send(h, 'caldora', 'why did orders drop?');
+  await flush(30);
+  assert.deepEqual(seen, [
+    { kind: 'task', from: 'owen-ops', to: 'caldora', state: 'submitted' },
+    { kind: 'task', from: 'owen-ops', to: 'caldora', state: 'completed' },
+  ]);
+  seen.length = 0;
+  const h2 = harness([owenOps(), caldora()], { scripts: { caldora: () => undefined }, activity: bus });
+  send(h2, 'caldora', 'q');
+  await flush(20);
+  h2.svc.tick();
+  await flush(20);
+  h2.svc.tick();
+  await flush(20);
+  assert.deepEqual(seen.at(-1), { kind: 'task', from: 'owen-ops', to: 'caldora', state: 'failed' });
+});

@@ -1046,3 +1046,26 @@ test('map.js draws details as text: it never sets markup', () => {
   assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
   assert.match(js, /textContent/);
 });
+
+test('the map keeps a project working while another of its turns runs, and held while another message waits (topology-map review)', async () => {
+  const busy = ['shop'];
+  const held = ['shop'];
+  const { node, bus } = mapNode({ busy, held });
+  const w = harness({}, fakeOidc(), { node });
+  const at = `http://127.0.0.1:${(await w.server.listen()).port}`;
+  try {
+    const res = await fetch(`${at}/map/stream`, { headers: { cookie: sessionCookie('owen') } });
+    const got = frames(res, 3);
+    await new Promise((r) => setTimeout(r, 100));
+    bus.publish({ kind: 'turn', project: 'shop', state: 'ended' }); // another turn of shop still runs: nothing to send
+    bus.publish({ kind: 'held', project: 'shop', released: true }); // another message still waits: nothing to send
+    busy.length = 0;
+    bus.publish({ kind: 'turn', project: 'shop', state: 'ended', failed: true });
+    held.length = 0;
+    bus.publish({ kind: 'held', project: 'shop', released: true });
+    const f = await got;
+    assert.deepEqual(f.slice(1).map((x) => x.data), [{ marks: [{ id: 'project:shop', mark: 'idle' }, { id: 'project:shop', mark: 'error' }] }, { marks: [{ id: 'project:shop', mark: 'released' }] }]);
+  } finally {
+    await w.server.close();
+  }
+});
