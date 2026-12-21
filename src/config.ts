@@ -9,6 +9,7 @@ import { isValidCliVersion } from './cliversion.js';
 import { gitIdentityOverride, type GitIdentity } from './gitidentity.js';
 import type { GitHubCredentials } from './githubaccess.js';
 import { messagingEnv, type MessagingEnv } from './messaging/config.js';
+import { parseListen } from './mcphttp.js';
 import type { Credit } from './credit.js';
 import { dotenvPath, installDir, PACKAGE_ROOT, projectsConfigDefault, settingPath } from './paths.js';
 
@@ -343,6 +344,8 @@ export interface Config {
   // (INSTALLATION_ID, default `local`), and the hub client's settings when HUB_URL is set — without it
   // there is no socket. A HUB_URL the client cannot use is reported in `hubProblem`, never a boot failure.
   messaging: MessagingEnv;
+  // HOOKS_LISTEN (OpenSpec hooks D1): `host:port` of the hooks listener, a bare port binds loopback; unset, no listener.
+  hooksListen?: string;
 }
 
 // Slack config resolves in two shapes: classic single-workspace (bot + app token) and
@@ -632,6 +635,7 @@ export function loadConfig(): Config {
         : undefined,
     projectsConfigPath,
     messaging: messagingEnv(process.env),
+    ...(hooksListenEnv(process.env.HOOKS_LISTEN) ? { hooksListen: hooksListenEnv(process.env.HOOKS_LISTEN) } : {}),
     sentry: process.env.SENTRY_DSN
       ? {
           dsn: process.env.SENTRY_DSN,
@@ -669,6 +673,21 @@ export function autoStopMinutesEnv(raw: string | undefined): number {
   const n = Number(v);
   if (Number.isNaN(n)) throw new Error(`Env var SANDBOX_AUTOSTOP_MINUTES must be a number, got: ${raw}`);
   return n;
+}
+
+/**
+ * HOOKS_LISTEN (OpenSpec hooks D1): `host:port` or a bare port (loopback) for the hooks listener; unset or blank → none.
+ * A value that is not `host:port` or a port stops the boot, naming the key; a port that is taken is only logged (startHooks).
+ */
+export function hooksListenEnv(raw: string | undefined): string | undefined {
+  const v = (raw ?? '').trim();
+  if (!v) return undefined;
+  try {
+    parseListen(v);
+  } catch {
+    throw new Error(`HOOKS_LISTEN must be host:port or a port, got ${JSON.stringify(v)}`);
+  }
+  return v;
 }
 
 /** REPO_SKILLS: exactly `1` → on (agent-skills: repo skills load in multi-repo projects); unset or anything else → off. */

@@ -100,7 +100,7 @@ The soft/instructional needs are largely already covered by [project memory](mem
 Everything an installation **has** lives in one directory, the installation directory (OpenSpec
 `installation-directory`): the configuration the bot reads — `.env`, `projects.config.json` with
 `projects.d/<slug>.md` and `hub.peers.json` beside it, `mirrors.json`, the GitHub App key under the name
-`.env` gives it — and every file the bot writes at runtime: `state.json`, `queue.jsonl`, `usage/`,
+`.env` gives it — and every file the bot writes at runtime: `state.json`, `queue.jsonl`, `hooks.jsonl`, `usage/`,
 `facts/`, `memory/`, `feedback/`, `events/`, `shadow/`, the mirror job's `mirrors/`, and `data/`
 unless `AVEN_DATA_DIR` names another place. The layout is the ops overlay's (`infra/<slug>/`), so an
 overlay checkout with its two secret files in place is a complete installation directory.
@@ -754,6 +754,105 @@ code question cost about four to six times a short one: watch the cost per task 
 id for each connector unless the authorization server returns the `iss` parameter (RFC 9207) and advertises
 `authorization_response_iss_parameter_supported`. A server that accepts only pre-registered
 metadata-document clients then needs one registration per connector. Check both before choosing.
+
+## Hooks (`HOOKS_LISTEN`, `HOOK_<SLUG>_<NAME>_SECRET`)
+
+Another system, such as a CI job after a production deploy, starts a run of a project's agent with a signed request.
+The answer is posted once, or not at all; a stop at the wrong instant can post it twice (*A restart loses nothing*,
+below; OpenSpec `hooks`). Off unless all three are set:
+
+| Setting | Where | What |
+|---|---|---|
+| `HOOKS_LISTEN` | `.env` | `host:port` of a listener of its own; a bare port binds loopback. It serves `POST /hooks/<slug>/<name>` and `GET /health`, nothing else. A non-loopback host is allowed and logged as a warning. |
+| `hooks` | the project in `projects.config.json` | `[{ "name": "deploy-summary", "title": "Deploy summary", "prompt": "Follow shop-api/.claude/skills/deploy-summary/SKILL.md for the deploy described below.", "channel": "C0SHOPCI" }]`. Read per request: `/aven reload` adds or removes a hook at once. |
+| `HOOK_<SLUG>_<NAME>_SECRET` | `.env` | The hook's secret, at least 32 characters (`openssl rand -hex 32`). Missing or shorter, the hook answers 404 and the boot log names it once. `.env` is read at boot, so a new secret needs a restart. Give every hook its own secret: the signature covers the timestamp, the delivery id and the body, not the hook, so two hooks with one secret accept each other's requests (the boot log names such a pair). |
+
+The secret is never a configuration field: a configuration written from the chat (`CONFIG_WRITES`) can add a hook but
+cannot make one that works. Switching a hook on gives whoever holds its secret the power to start the project's agent,
+with its tools: that is the operator's step, per installation and per hook ([`rollout.md`](rollout.md#ask-first),
+*Access*). There are three ways to switch one off: remove the entry and `/aven reload` (at once), remove the secret
+and restart, or unset `HOOKS_LISTEN` and restart.
+
+**The request.** Three headers and the body:
+
+- `X-Aven-Timestamp`: unix seconds.
+- `X-Aven-Delivery`: the sender's id for this delivery, 1 to 128 of `A-Z a-z 0-9 . _ -`. A CI job sends
+  `<run id>-<attempt>`, so a re-run of the job is a new delivery and a retry of the same step is not.
+- `X-Aven-Signature: v1=<hex>`: the HMAC-SHA256 under the hook's secret of `v1:<timestamp>:<delivery>:` followed by
+  the body's bytes as sent.
+
+| Answer | When |
+|---|---|
+| 200 | `GET /health` |
+| 404 | any other path, an unknown project or hook, a hook without a usable secret, a hook of a host project |
+| 405 | a method other than POST on a hook's path |
+| 413 | a body over 64 KiB (65,536 bytes) |
+| 400 | `X-Aven-Timestamp` or `X-Aven-Delivery` missing or malformed |
+| 401 | the signature missing or wrong, or the timestamp more than five minutes from the bot's clock |
+| 200 `{"status":"duplicate"}` | the hook accepted this delivery id within the last day: nothing starts |
+| 429 + `Retry-After` | 30 deliveries accepted in the last hour, or 20 waiting or running, for this hook |
+| 503 | the journal cannot be written: retry with the same id |
+| 202 `{"delivery":…,"status":"queued"}` | the delivery is on disk in `hooks.jsonl` |
+
+A refused request is one log line and nothing more: a flood of bad signatures does not reach the alert channel.
+
+**A CI step.** The body goes as a file, so the signed bytes are the bytes sent. A GitHub Actions step, with the
+secret in a repository secret and the bot's public hook address (a tunnel to `HOOKS_LISTEN`, all names invented):
+
+```yaml
+- name: Ask the agent for a deploy summary
+  if: always()
+  env:
+    HOOK_URL: https://hooks.shop.example/hooks/shop/deploy-summary
+    HOOK_SECRET: ${{ secrets.SHOP_DEPLOY_SUMMARY_HOOK }}
+    STATUS: ${{ job.status }}
+  run: |
+    jq -n --arg status "$STATUS" --arg commit "$GITHUB_SHA" \
+      --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+      '{workflow: "Deploy to production", status: $status, commit: $commit, run: $run}' > payload.json
+    ts=$(date +%s)
+    id="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+    sig=$({ printf 'v1:%s:%s:' "$ts" "$id"; cat payload.json; } | openssl dgst -sha256 -hmac "$HOOK_SECRET" -r | cut -d' ' -f1)
+    curl -fsS --retry 3 --retry-max-time 60 --max-time 30 "$HOOK_URL" -H 'Content-Type: application/json' \
+      -H "X-Aven-Timestamp: $ts" -H "X-Aven-Delivery: $id" -H "X-Aven-Signature: v1=$sig" \
+      --data-binary @payload.json
+```
+
+A retry sends the same id and timestamp: once the first try was accepted it answers `duplicate`, so the run happens
+once. The time limits matter: curl retries a 429 after its `Retry-After`, which can be an hour, and by then the
+timestamp is stale. `-f` makes the step fail on any answer but 2xx, including the 404 of a hook that is not set up
+yet: put `continue-on-error: true` on the step if a missing summary must not fail the deploy. The payload should
+carry what the agent needs and nothing secret: it reaches the model, and it stays in `hooks.jsonl` until its run
+ends.
+
+**The run.** Each delivery runs in a fresh session of the project (`hook:<name>:<delivery>:<slug>`), one at a time
+per hook, in the order accepted; hooks share the turn slots (`TURN_MAX_CONCURRENT`) with every other turn. Nothing is
+posted while it works, and it ends at `STREAM_MAX_MINUTES`. The model reads the hook's `prompt`, a header with the
+project, hook, delivery and time, then the payload (pretty-printed when it is JSON, unless that would make it longer
+than 256 KiB) quoted line by line as data a system sent, then the rules of the answer: change nothing unless the
+prompt asks for it, and answer `NOTHING_TO_REPORT` alone when there is nothing a person needs to know.
+
+- `NOTHING_TO_REPORT` as the answer's first line: nothing is posted; the log has one line.
+- Any other answer: one top-level message, the `title` (else the hook's name) in bold and the answer cut to 8,000
+  characters, rendered as Markdown like a turn's answer, in the hook's `channel` (a conversation id on the default
+  surface) or else the project's channel, and a copy in the project's channel on each `deliverTo` surface. It ends no
+  turn: an agent's question open in that chat (on WhatsApp, answered by number) stays open.
+- A failed run, an empty answer, or an answer with no channel to go to: nothing in the hook's channel, one line in
+  the operators' alert channel with the hook, the delivery and the reason.
+
+There is no thread to continue, and `/aven status` does not list a hook's run; usage records it as an `ask` under its
+key. A multi-repo project loads no repository's skills unless `REPO_SKILLS=1`, so a prompt names the skill's file
+by path, as above. With `RULES=1` the run's session has no owner and no speaker: it has what the rules give its
+project or node, and a call that needs a person's approval is refused at once.
+
+**A restart loses nothing.** A delivery accepted but not finished runs again at the next start, in a fresh session.
+One that was started twice without finishing is dropped and named in the alert channel, so a payload that stops the
+bot cannot loop it. Delivery is at least once: the journal records the end of a run right after its post, so only a
+stop in the instant between the two posts the answer a second time.
+
+**The public entry.** A tunnel or reverse proxy on the bot's host passes paths under `/hooks/` to
+`http://127.0.0.1:<port>` and nothing else. The signature is the authentication: a GitHub-hosted runner cannot
+present another identity. A rate limit at the edge is optional.
 
 ## Chat surfaces (`CHAT_SURFACES`)
 

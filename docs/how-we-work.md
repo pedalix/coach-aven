@@ -155,7 +155,9 @@ else from the chat — is in [`vision.md`](vision.md).
 The one-time admin steps, honestly:
 
 - **Slack.** Create the app from `slack-app-manifest.json` and note two tokens. Minutes. Slack
-  dials out, so the bot host needs no public endpoint.
+  dials out, so the bot host needs no public endpoint for the chat. Only hooks, another system starting a run with a
+  signed request, need one: a tunnel to a loopback port that carries `/hooks/` alone
+  ([`runtime-config.md`](runtime-config.md#hooks-hooks_listen-hook_slug_name_secret)).
 - **Microsoft Teams.** One Entra tenant per installation; people from other organisations join it
   as guests. An Entra app registration, an Azure Bot and a Teams app package, created by the
   `infra/teams/` Terraform module under an `az login` that may create app registrations.

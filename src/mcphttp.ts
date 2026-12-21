@@ -5,7 +5,8 @@
 // server-initiated message. The only client of either listener is the installation's gateway.
 //
 // What is here is the part that must not differ between the two: the listen address, the constant-time
-// bearer check, the body limit, and the JSON-RPC framing of a POST (one message or a batch → 200 +
+// bearer check, the body limit (a listener may set its own, in bytes: the hooks listener, src/hookserve.ts, which
+// uses only this shell), and the JSON-RPC framing of a POST (one message or a batch → 200 +
 // JSON, notifications only → 202 with no body, junk → 400). What a message MEANS is the caller's.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
@@ -79,6 +80,11 @@ export function rpcReply(responses: unknown[], isBatch: boolean, headers: Header
   return { status: 200, body: JSON.stringify(isBatch ? responses : responses[0]), headers: { ...JSON_TYPE, ...extra } };
 }
 
+/** A listener's own limits. `maxBodyBytes`: the body cap in bytes as received (the hooks' 64 KiB); absent, MAX_BODY characters after decoding. */
+export interface ListenOptions {
+  maxBodyBytes?: number;
+}
+
 /**
  * Start a listener: each request is read whole (413 past the body limit), handed to `handle` with
  * lower-cased headers, and answered with what it returns; a handler that throws answers 500 and is
@@ -88,16 +94,19 @@ export function listenHttp(
   listen: string,
   handle: (method: string, url: string, headers: Headers, body: string) => HttpReply | Promise<HttpReply>,
   onError: (e: unknown) => void,
+  opts: ListenOptions = {},
 ): Promise<Server> {
   const { host, port } = parseListen(listen);
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     let body = '';
+    let bytes = 0;
     let over = false;
     const dec = utf8Chunks(); // a per-chunk toString splits multibyte chars in the JSON body
     req.on('data', (chunk: Buffer) => {
       if (over) return;
       body += dec.push(chunk);
-      if (body.length > MAX_BODY) {
+      bytes += chunk.length;
+      if (opts.maxBodyBytes !== undefined ? bytes > opts.maxBodyBytes : body.length > MAX_BODY) {
         over = true;
         res.writeHead(413).end();
         req.destroy();

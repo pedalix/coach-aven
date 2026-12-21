@@ -10,6 +10,8 @@ hub/node_modules
 state.json
 state.json.tmp
 queue.jsonl
+hooks.jsonl
+hooks.jsonl.tmp
 projects.config.json
 /projects.history.jsonl
 /projects.d

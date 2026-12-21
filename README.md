@@ -72,6 +72,7 @@ Start here:
  Slack ⇄ Socket Mode (the bot dials out: no public endpoint needed)
  Teams ⇄ HTTPS (Microsoft dials in: a public endpoint behind your reverse proxy)
  Web   ⇄ HTTPS (the installation serves it: OIDC login, or a sign-in link on localhost)
+ Hooks ⇐ HTTPS (optional: another system signs a request; a tunnel to a loopback port)
    │       one chat driver per installation
  orchestrator  (Node, one process; state.json; pollers for routines / PR review / tickets)
    │  sandbox driver: containers on a Docker host you own, over SSH (or this host's own Docker)
@@ -121,7 +122,7 @@ contributor's path, also beside a production bot: [`docs/local-dev.md`](docs/loc
 | `projects.config.json` | you | the project registry: `slug`, `repos[]`, `mcp[]`, `gitFlow`, `youtrackProjects[]`, `asanaProjects[]`, `sources`, optional `workspaces` (tenant → slugs) |
 | `projects.d/<slug>.md` | you | the project's system prompt (wins over the JSON `systemPrompt` field) |
 | `state.json` | the bot | sandboxes, tasks, thread → session bindings, installations, routines — never hand-edited |
-| `queue.jsonl`, `usage/`, `feedback/`, `facts/`, `memory/`, `data/` | the bot | journals and derived state beside `state.json` (`docs/`) |
+| `queue.jsonl`, `hooks.jsonl`, `usage/`, `feedback/`, `facts/`, `memory/`, `data/` | the bot | journals and derived state beside `state.json` (`docs/`) |
 
 Rule of thumb: a **secret or endpoint** → `.env`; a **description of a project** →
 `projects.config.json` + `projects.d/`; everything else the bot derives and you may delete.

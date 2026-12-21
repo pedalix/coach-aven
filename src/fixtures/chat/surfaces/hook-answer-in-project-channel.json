@@ -1,0 +1,26 @@
+{
+  "slack": [
+    {
+      "method": "chat.postMessage",
+      "token": "xoxb-home",
+      "payload": {
+        "channel": "C_ALPHA",
+        "text": "nightly",
+        "blocks": "[{\"type\":\"markdown\",\"text\":\"**nightly**\\n\\nTwo flaky tests: **checkout** and **refunds**.\"}]"
+      }
+    }
+  ],
+  "teams": [
+    {
+      "op": "send",
+      "conv": "19:ALPHA@thread.tacv2",
+      "activity": {
+        "type": "message",
+        "text": "**nightly**\n\nTwo flaky tests: **checkout** and **refunds**.",
+        "textFormat": "extendedmarkdown"
+      }
+    }
+  ],
+  "engine": [],
+  "result": 2
+}

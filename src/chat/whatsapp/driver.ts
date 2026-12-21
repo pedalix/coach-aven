@@ -152,14 +152,20 @@ export function whatsappDriver(client: WaClient, opts: WhatsAppDriverOpts): What
     const s = stateOf(q.chat);
     if (s.turnId === q.turnId) delete s.turnId;
   }
-  /** What a view sent into a chat (as a new message, or over `msgId`) tells the chat's words. */
-  function note(chat: string, view: MessageView, msgId?: string): void {
+  /**
+   * What a view sent into a chat (as a new message, or over `msgId`) tells the chat's words. `ends` is false for a
+   * view posted as a new message: such an answer replaces no turn's message (a hook's answer, a background update), so
+   * a question still open in the chat stays answerable by number; a question closes through its own message, or when
+   * the turn's working message turns into its answer. A backgrounded or recovered turn posts its answer anew, so its
+   * question closes when the turn settles: `src/turn.ts` rewrites every question it left open to "Question closed".
+   */
+  function note(chat: string, view: MessageView, msgId?: string, ends = true): void {
     const s = stateOf(chat);
     const live = view.kind === 'status' || view.kind === 'background';
     // The question's own message turned into something else: withdrawn, canceled, closed.
     if (msgId !== undefined && s.question?.msgId === msgId && view.kind !== 'question') delete s.question;
     if (live) s.turnId = view.turnId;
-    if (view.kind === 'answer') delete s.question; // the turn answered: no question of it is open any more
+    if (view.kind === 'answer' && ends) delete s.question; // the turn answered: no question of it is open any more
     if (view.kind === 'question') {
       if (view.done) delete s.question;
       else {
@@ -229,7 +235,7 @@ export function whatsappDriver(client: WaClient, opts: WhatsAppDriverOpts): What
         return ref;
       }
       const ref = await send(to.conv, renderMessageView(view, nameOf));
-      note(to.conv, view);
+      note(to.conv, view, undefined, false);
       if (view.kind === 'question' && !view.done && stateOf(to.conv).question) stateOf(to.conv).question!.msgId = ref.id;
       return ref;
     },

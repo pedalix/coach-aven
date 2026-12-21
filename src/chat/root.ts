@@ -7,7 +7,7 @@
 // Order of boot, the same each driver had on its own: prepare every surface (SDK clients, the home
 // tenant the default resolves) → messaging runtime (it needs the home tenant) → engine → channels →
 // pollers → wire each surface's handlers → recover in-flight and queued turns → start each surface's
-// connection or listener → pollers → retention → graceful shutdown.
+// connection or listener → pollers → hooks (HOOKS_LISTEN) → retention → graceful shutdown.
 
 import { checkLocalDocker } from '../sshdocker.js';
 import { configWritesEnv, type Config } from '../config.js';
@@ -40,6 +40,7 @@ import { driverForKey, type DriverFor } from './surfaces.js';
 import { personOf } from '../ruletable.js';
 import { splitTeam } from '../teamkeys.js';
 import { alertOps, setAlertSink, type AlertLevel } from './slack/blocks.js';
+import { startHooks } from '../hookserve.js';
 
 /** What the root hands every surface once the shared pieces exist. */
 export interface SharedDeps {
@@ -333,6 +334,16 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
     }
   }
   if (def.hasHome) pollers.startAll();
+  // Hooks (OpenSpec hooks): a listener of its own, only with HOOKS_LISTEN, and only where the pollers run — a hook's
+  // answer is posted the way a poller's delivery is. After the queued turns' recovery, so a delivery a restart left
+  // unfinished runs again behind them.
+  if (cfg.hooksListen && def.hasHome) {
+    void startHooks({ listen: cfg.hooksListen, projects: () => reg.current.projects, engine, deliver: pollers.deliver, alert: (text) => alertOps(text, 'warning'), log }).catch((e) =>
+      log.error(`hooks: ${e instanceof Error ? e.message : String(e)}`),
+    );
+  } else if (cfg.hooksListen) {
+    log.warn('hooks: HOOKS_LISTEN is set, but the default surface has no home to post in — no listener');
+  }
   // A workspaces block that leaves out the home workspace makes every home channel answer "no projects": say so at boot.
   const homeWarning = homeWorkspaceWarning(reg.current, def.homeTenantId());
   if (homeWarning) log.warn(homeWarning);

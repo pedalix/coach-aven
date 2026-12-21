@@ -29,6 +29,7 @@ tokens on the host and hands only those to a sandbox.
 | Bot → relay hub (only with `HUB_URL`) | sealed envelopes between installations; the hub sees installation names, sizes, times and allow-lists, and keeps an undelivered envelope 7 days | end-to-end sealing (`src/messaging/seal.ts`) |
 | Sources (extension, only when configured) | mail, chat, calendars, trackers pulled with refresh tokens under `~/.config/coach-aven/sources/<slug>/`; raw and indexed data under `data/<slug>/`; the agent reaches it only through the bot's host tools | scrubbed at ingest; read-only tools |
 | Teams (only on a Teams installation) | an inbound HTTPS endpoint behind your proxy; tenant-wide consent for the files people share | Microsoft's bot authentication |
+| Another system → bot (only with `HOOKS_LISTEN` and a hook's secret) | a signed request through your tunnel or proxy to a listener on loopback; its body becomes part of one run's prompt, quoted as data, and the run's answer is posted in the project's channel | HMAC-SHA256 under the hook's own secret over the timestamp, the delivery id and the body; a five-minute window; a day of delivery ids; a 64 KiB body, 30 an hour and 20 waiting per hook ([Hooks](runtime-config.md#hooks-hooks_listen-hook_slug_name_secret)) |
 
 Nothing goes to this project: an installation has **no telemetry**.
 
@@ -149,6 +150,7 @@ A rule `nodes:bluefin open …` lets people of Bluefin's other nodes talk to thi
 | This node's copies of its people's conversations in other nodes' projects | `<data dir>/node-chat/copies/` | until you delete them; read again from the other node, while it still opens the project |
 | Chat event metadata | `events/` | only with `AVEN_EVENT_LOG=1` (raw bodies only with `=full`); until you delete them |
 | Queued turns (each with its speaker's user id), agent-messaging journals | `queue.jsonl`, `shadow/` | until the turn runs / you delete them |
+| Hook deliveries: project, hook, the sender's delivery id, when, and the body as sent (file 0600) | `hooks.jsonl` | the body until the delivery's run ends; then its id and time for a day (the dedupe and the hourly cap), then nothing. Rewritten at start and every hundred lines |
 | Session transcripts | inside the sandbox (`/root/.claude/projects/`) | until the container is recreated |
 | Project memory | `memory/<slug>/` (a git repository) | until you delete it |
 | Company brain | `brain/<slug>/` — an index and a lint report derived from project memory (no record text), the nightly tidy's counts, a use log (record names per turn, no text) and an answer log: for turns about an investigation, the question as the sandbox received it and the answer as posted, with the asker's user id (never for a direct message). Answers are not scrubbed, so the log can hold what an answer held | until you delete it; the index and lint are rebuilt at the next turn, the logs are not |
@@ -221,6 +223,15 @@ tools' values again (`aven secret set`). **`org-keys/` is the one of them nothin
   that connects a project's path takes what its tools answer into its context: connect a project whose tools'
   holders you trust as you trust a local MCP server
   ([`agent-messaging.md`](agent-messaging.md#a-persons-own-client-at-a-projects-path)).
+- **A hook lets another system start the agent** (`HOOKS_LISTEN`, off by default). Whoever holds a hook's secret
+  starts a run of its project's agent, with the project's tools, and nobody watches the run. The payload is text from
+  that system: the run's prompt quotes it line by line as data under the operator's instruction, but a model can
+  still be persuaded by what it reads. Send a hook what your own systems produce, never text a third party wrote; a
+  reduced tool set for such a source is noted, not built. A hook run started while an operator's `/aven grant` is
+  active holds the grant like any turn: its GitHub token carries the granted permission. Replays are refused (the
+  window and a day of delivery ids); if `hooks.jsonl` is lost within five minutes of a request, that request can run
+  once more. The signature covers the timestamp, the delivery id and the body, not the hook: give every hook its own
+  secret, or a request captured for one hook is accepted by another that shares it (the boot log names such a pair).
 - **The web chat's sign-in link** (`WEB_AUTH=link`, the quickstart) is in the bot's log until the next restart; anyone
   who can read that log can sign in. A shared host uses OIDC.
 - **The sessions of one project share a sandbox** (`RULES=1`). They run as one UNIX user in one container, so one

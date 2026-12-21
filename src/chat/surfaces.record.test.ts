@@ -1,7 +1,8 @@
 // Two chat surfaces over one set of pollers (multi-driver-installation D4): a Slack default surface
 // and a Teams additional one, one project bound on both. A routine delivers where it was created;
 // a review runs once and its answer is mirrored to the project's other delivery surface; a ticket
-// investigation lands on one surface. Recorded against both twins, like the per-driver recorders.
+// investigation lands on one surface; a hook's answer is one post on the default surface and a copy
+// on the other. Recorded against both twins, like the per-driver recorders.
 
 import { test, mock, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -139,6 +140,36 @@ test('surfaces record: a review asked on the default surface runs once and its a
 
 test('surfaces record: a review asked on the additional surface runs there and is mirrored to the default surface', () =>
   record('review-from-teams', async (h) => h.pollers.fireReview(h.teams, h.reg.current.projects[0] as never, 'Org/alpha', 8, T_ALPHA, 'med', undefined, 'teams')));
+
+const HOOK_ANSWER = '## Deploy failed\n\n**deploy-web** stopped at the migration step: see [the run](https://ci.example/runs/4711).\n\n- `2026_12_21_add_index` timed out';
+
+test('surfaces record: a hook\'s answer is one top-level post in the hook\'s channel on the default surface, and one copy on Teams (deliverTo)', () =>
+  record('hook-answer-in-hook-channel', async (h) => h.pollers.deliver(h.reg.current.projects[0] as never, 'Deploy summary', HOOK_ANSWER, 'C_SHOPCI')));
+
+test('surfaces record: a hook without a channel posts in the project\'s channel, and one copy on Teams', () =>
+  record('hook-answer-in-project-channel', async (h) => h.pollers.deliver(h.reg.current.projects[0] as never, 'nightly', 'Two flaky tests: **checkout** and **refunds**.')));
+
+test('surfaces: a hook\'s answer whose default-surface post fails rejects, and no copy goes to Teams', async () => {
+  api.calls.length = 0;
+  api.failures['chat.postMessage'] = 'channel_not_found';
+  try {
+    const h = harness();
+    await assert.rejects(h.pollers.deliver(h.reg.current.projects[0] as never, 'Deploy summary', HOOK_ANSWER, 'C_SHOPCI'), /channel_not_found/);
+    assert.deepEqual(api.calls.map((c) => c.method), ['chat.postMessage']);
+    assert.deepEqual(h.teamsApi.calls, []);
+  } finally {
+    delete api.failures['chat.postMessage'];
+  }
+});
+
+test('surfaces: a hook\'s answer for a project with no channel on any surface posts nothing and counts 0', async () => {
+  api.calls.length = 0;
+  const h = harness();
+  h.reg.current.projects[0] = { slug: 'alpha', repos: ['Org/alpha'], deliverTo: ['teams'] } as never;
+  assert.equal(await h.pollers.deliver(h.reg.current.projects[0] as never, 'nightly', 'Two flaky tests.'), 0);
+  assert.deepEqual(api.calls.filter((c) => c.method === 'chat.postMessage'), []);
+  assert.deepEqual(h.teamsApi.calls, []);
+});
 
 test('access is per surface: an allow-list on the Slack home grants nothing on the Teams tenant', () => {
   const h = harness();

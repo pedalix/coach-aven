@@ -13,7 +13,7 @@ feature off or leaves the choice to someone else (the CLI, the image), as the ro
 ## Where each file lives, and what applies when
 
 The **installation directory** holds an installation's configuration and state: `.env`,
-`projects.config.json`, `state.json`, the journals, `data/`. It is `AVEN_DIR`, which only the process
+`projects.config.json`, `state.json`, the journals (`queue.jsonl`, `hooks.jsonl`), `data/`. It is `AVEN_DIR`, which only the process
 environment can set (the compose file or the shell, never `.env`, which it locates), and which must be
 absolute; unset, it is the package root. Relative path settings (`PROJECTS_CONFIG_PATH`, `AVEN_DATA_DIR`,
 `MIRRORS_CONFIG`, `GITHUB_APP_PRIVATE_KEY_PATH`, `HUB_KEY_PATH`) resolve against it, never against the
@@ -26,7 +26,7 @@ beside it, `projects.d/<slug>.md` is the project's system prompt (a non-empty fi
 under compose). **`/aven reload`** (operator-only) re-reads `projects.config.json`, `projects.d/*.md` and
 `hub.peers.json` and swaps the registry in place; a config that fails validation keeps the old one. A
 reload reaches what is read per use (channel bindings, `youtrackProjects`, `asanaProjects`, `deliverTo`, `webRoom`, `whatsapp`,
-`messaging`, `sources`) at once, but a running conversation keeps the prompt, MCP servers and options its
+`messaging`, `sources`, `hooks`) at once, but a running conversation keeps the prompt, MCP servers and options its
 session was opened with, and an existing container keeps the `sandbox` options it was created with. The
 `projects.config.json` table below says which applies where.
 
@@ -214,6 +214,13 @@ the project's developers (cause, evidence, smallest fix), not for a support desk
 | `AGENT_MCP_LISTEN` | off | `host:port` (a bare port binds loopback) of the agents' MCP endpoint for people; needs `AGENT_MCP_TOKEN`. [Agents' MCP endpoint](runtime-config.md#agents-mcp-endpoint-for-people-agent_mcp_listen-agent_mcp_token). |
 | `AGENT_MCP_TOKEN` | required with `AGENT_MCP_LISTEN` | The bearer the installation's gateway sends to that endpoint. |
 
+### Hooks
+
+| Variable | Default | What it does |
+|---|---|---|
+| `HOOKS_LISTEN` | off | `host:port` (a bare port binds loopback) of the hooks listener, which serves `POST /hooks/<slug>/<name>` and `GET /health` and nothing else. A value that is not `host:port` or a port stops the boot; a port that is taken is logged and no listener starts. [Hooks](runtime-config.md#hooks-hooks_listen-hook_slug_name_secret). |
+| `HOOK_<SLUG>_<NAME>_SECRET` | — (the hook answers 404) | The secret a sender signs a project's hook requests with (slug and name upper-cased, other characters `_`), at least 32 characters; shorter counts as missing. Never in `projects.config.json`. |
+
 ### Observability
 
 | Variable | Default | What it does |
@@ -273,7 +280,8 @@ in force): there an empty list loads, and the first project comes from `add`.
 | `teamsChannel` | string | — | The Teams channel id (`19:…@thread.tacv2`); Teams binds by id only. [Teams](teams.md). | read per message |
 | `webRoom` | boolean | `true` | `false` hides the project from the web chat (no room, no deliveries). [Web chat](web.md). | read per request |
 | `whatsapp` | array of strings | — | The WhatsApp chats the project serves: a person's number (digits, country code first) is their 1:1 chat with the bot, a group id (`…@g.us`) a group. One project per chat; the numbers listed are the people the WhatsApp surface reads. [WhatsApp](whatsapp.md). | read per message |
-| `deliverTo` | string[] | — (the default surface) | Chat drivers that background deliveries (reviews, investigations) also go to. [Chat surfaces](runtime-config.md#chat-surfaces-chat_surfaces). | read per delivery |
+| `deliverTo` | string[] | — (the default surface) | Chat drivers that background deliveries (reviews, investigations, hooks' answers) also go to. [Chat surfaces](runtime-config.md#chat-surfaces-chat_surfaces). | read per delivery |
+| `hooks` | array of objects | — | Signed requests from another system (a CI job) that start a run of the project's agent: `{ "name", "prompt", "title", "channel" }` each, `name` of `a-z`, `0-9` and `-`, `title` and `channel` optional. The answer is one post in `channel` (a conversation id on the default surface) or the project's channel, copied to `deliverTo`, or nothing when it is `NOTHING_TO_REPORT`. Any other field fails the load; the secret is `HOOK_<SLUG>_<NAME>_SECRET` in `.env`. Refused on a host project. [Hooks](runtime-config.md#hooks-hooks_listen-hook_slug_name_secret). | read per request |
 | `systemPrompt` | string | — | The project's prompt layer, appended after the base prompt; `projects.d/<slug>.md` wins when present. | new sessions |
 | `gitFlow` | `"pr"` \| `"direct"` | `"pr"` | How changes leave the sandbox: a worktree and a pull request, or commit and push on the checkout's branch. | new sessions |
 | `githubReadOrg` | string | — | A GitHub organisation whose **every** repository this project's agent may read: each turn also gets a read-only token for it in `/root/.gh-read-token` (`git` and `gh` keep the project's own). For a project that answers across an organisation, reading through the API instead of cloning. Everyone who may talk to the project can read that code through it, so name it only where they may. Needs the App as the project's credential (`GITHUB_APP_ID` without `GITHUB_TOKEN`, or `"githubAuth": "app"`); with another credential the field does nothing. Its scripts and prompt have to use the file by name. | new sessions |

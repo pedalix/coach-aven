@@ -382,6 +382,7 @@ test('host — what reaches the project from outside the node, or what the drive
       [{ gitFlow: 'direct' }, /"gitFlow"/],
       [{ hostDir: '../etc' }, /"hostDir"/],
       [{ hostDir: '~/my code' }, /"hostDir"/],
+      [{ hooks: [{ name: 'notes', prompt: 'p' }] }, /"hooks"/],
     ];
     for (const [extra, re] of cases) {
       writeFileSync(cfg, JSON.stringify({ projects: [{ slug: 'desk', driver: 'host', ...extra }] }));
@@ -393,6 +394,37 @@ test('host — what reaches the project from outside the node, or what the drive
     // A sandbox project still needs a repo.
     writeFileSync(cfg, JSON.stringify({ projects: [{ slug: 'shop', repos: [] }] }));
     assert.throws(() => loadProjects(cfg), /at least one repo/);
+  });
+});
+
+// ── hooks (OpenSpec hooks) ─────────────────────────────────────────────────────────────────────────────────────
+
+test('hooks — a project lists its hooks; the entries are kept as written', () => {
+  withConfigDir((_dir, cfg) => {
+    const hooks = [{ name: 'deploy-summary', title: 'Deploy summary', prompt: 'Summarise the deploy.', channel: 'C0SHOPCI' }, { name: 'nightly', prompt: 'p' }];
+    writeFileSync(cfg, JSON.stringify({ projects: [{ slug: 'shop', repos: ['Org/shop'], hooks }] }));
+    assert.deepEqual(loadProjects(cfg).projects[0]!.hooks, hooks);
+  });
+});
+
+test('hooks — a secret or any other unknown field, a bad name, a name twice, or two hooks on one secret fail the load', () => {
+  withConfigDir((_dir, cfg) => {
+    const cases: [unknown, RegExp][] = [
+      [[{ name: 'deploy-summary', prompt: 'p', secret: 'x'.repeat(40) }], /project "shop" hook "deploy-summary": unknown field "secret"/],
+      [[{ name: 'deploy-summary', prompt: 'p', skill: 'deploy-summary' }], /project "shop" hook "deploy-summary": unknown field "skill"/],
+      [[{ name: 'Deploy Summary', prompt: 'p' }], /project "shop" a hook's "name" must be 1 to 40/],
+      [[{ name: 'a', prompt: 'p' }, { name: 'a', prompt: 'q' }], /project "shop" hook "a" is listed twice/],
+      [{ name: 'a', prompt: 'p' }, /project "shop" "hooks" must be a list/],
+    ];
+    for (const [hooks, re] of cases) {
+      writeFileSync(cfg, JSON.stringify({ projects: [{ slug: 'shop', repos: ['Org/shop'], hooks }] }));
+      assert.throws(() => loadProjects(cfg), re, JSON.stringify(hooks));
+    }
+    writeFileSync(
+      cfg,
+      JSON.stringify({ projects: [{ slug: 'shop', repos: ['Org/shop'], hooks: [{ name: 'deploy-summary', prompt: 'p' }] }, { slug: 'shop-deploy', repos: ['Org/shop-deploy'], hooks: [{ name: 'summary', prompt: 'p' }] }] }),
+    );
+    assert.throws(() => loadProjects(cfg), /hooks "shop\/deploy-summary" and "shop-deploy\/summary" would read one secret, HOOK_SHOP_DEPLOY_SUMMARY_SECRET/);
   });
 });
 
