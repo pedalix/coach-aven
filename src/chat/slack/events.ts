@@ -130,7 +130,24 @@ export function registerEvents(app: bolt.App, deps: EventDeps): void {
 
   // ── @mention → the message core (public thread, one session per thread) ─────────
   app.event('app_mention', async ({ event, client, context }) => {
-    const e = event as { channel: string; ts: string; thread_ts?: string; text?: string; user?: string; files?: unknown[] };
+    const e = event as { channel: string; ts: string; thread_ts?: string; text?: string; user?: string; bot_id?: string; subtype?: string; files?: unknown[] };
+    // A mention written by a bot (another app, an incoming webhook, a workflow) is not a command: an open
+    // workspace lets anyone drive, a user-less webhook post included, and a reply to a bot invites ping-pong.
+    // So no turn and no reply, one event-log line for the operator. Our own posts never get here (Bolt's ignoreSelf).
+    if (e.bot_id || e.subtype === 'bot_message') {
+      eventLog?.append({
+        at: new Date().toISOString(),
+        kind: 'app_mention',
+        team: context.teamId,
+        channel: e.channel,
+        ts: e.ts,
+        ...(e.subtype ? { subtype: e.subtype } : {}),
+        ...(e.user ? { user: e.user } : {}),
+        ...(e.bot_id ? { botId: e.bot_id } : {}),
+        decision: 'bot-mention',
+      });
+      return;
+    }
     await messages.onMention(
       {
         conv: e.channel,

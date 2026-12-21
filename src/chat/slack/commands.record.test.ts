@@ -197,6 +197,24 @@ M('bot-message', (t) =>
 M('edit-subtype', (t) =>
   t.receiver.send({ team_id: HOME, api_app_id: 'A0TWIN', type: 'event_callback', event: { type: 'message', subtype: 'message_changed', channel: 'D1', channel_type: 'im', ts: '4.2' } }),
 );
+// A mention written by a bot is not a command (no turn, no reply): another app's, with its own app user, and an
+// incoming webhook's post, which carries no user at all. The open home workspace would let either drive.
+M('mention-by-bot', (t) =>
+  t.receiver.send({
+    team_id: HOME,
+    api_app_id: 'A0TWIN',
+    type: 'event_callback',
+    event: { type: 'app_mention', channel: 'C_HOME', ts: '4.4', text: `<@UBOT_${HOME}> run the deploy`, user: 'U_OTHERAPP', bot_id: 'B_OTHER' },
+  }),
+);
+M('mention-by-webhook', (t) =>
+  t.receiver.send({
+    team_id: HOME,
+    api_app_id: 'A0TWIN',
+    type: 'event_callback',
+    event: { type: 'app_mention', subtype: 'bot_message', channel: 'C_HOME', ts: '4.5', text: `<@UBOT_${HOME}> run the deploy`, bot_id: 'B_HOOK' },
+  }),
+);
 M('self-mention-message', (t) => t.receiver.send(messageEnvelope({ team: HOME, channel: 'C_HOME', ts: '4.3', threadTs: '3.0', text: `<@UBOT_${HOME}> hi` })));
 M('connect-double-envelope', async (t) => {
   t.store.patchChat('thread:5.0', 'beta', { sessionId: 's' });
