@@ -639,6 +639,15 @@ describe('6.4 an add, or its undo, goes through changeConfig with `via: link` on
     assert.deepEqual(linkLines(w.vm).map((l) => [l.person, l.answer]), [[MIRA, 'refused'], [MIRA, 'done'], [MIRA, 'refused'], [MIRA, 'refused'], [SAM, 'refused'], [MIRA, 'refused']]);
   });
 
+  test('config-writes "From afar, never into the node\'s own organisation" — Mira asks from server, in Bluefin\'s name, to add clientsite naming no context: it lands in Bluefin\'s context', async () => {
+    const w = await world();
+    allow(w.vm, 'bluefin:group:operators change node');
+    const made = await add(w.server, MIRA, 'vm', { slug: 'clientsite', repos: ['Bluefin/clientsite'] });
+    assert.ok(made.ok, made.ok ? '' : made.why);
+    assert.deepEqual(JSON.parse(readFileSync(w.vm.path, 'utf8')).projects.at(-1), { slug: 'clientsite', repos: ['Bluefin/clientsite'], organisation: 'bluefin' }, 'the organisation the ask was made in, written');
+    assert.deepEqual(w.vm.history().map((l) => [l.on, 'add' in l.edit ? l.edit.add.organisation : undefined]), [['node', 'bluefin']]);
+  });
+
   test('"A project added from afar" — Owen\'s rule on vm, his Apply on laptop: vm decides with its own rules and checks, asks server whether it opens monitoring to Bluefin, adds clientsite; one change on node in vm\'s history and record, one line on laptop', async () => {
     const w = await world();
     allow(w.vm, `bluefin:${OWEN} change node`);

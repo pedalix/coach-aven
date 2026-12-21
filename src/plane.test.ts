@@ -334,6 +334,75 @@ test('the command line\'s requests: the part that owns an `op` answers it, an un
   }
 });
 
+test('own-organisation: the first start of a node with a key file and no organisation makes `server` its own, and a project without the field is in its context; a host project in none; a second start makes nothing', async (t) => {
+  const n = node({ rules: true });
+  const lines: string[] = [];
+  t.mock.method(log, 'info', (m: string) => void lines.push(m));
+  try {
+    writeFileSync(join(n.dir, 'hub-key.json'), JSON.stringify(n.keys), { mode: 0o600 });
+    n.reg.current = parseRegistry(JSON.stringify({ projects: [...REGISTRY.projects, { slug: 'desk', driver: 'host' }] }), join(n.dir, 'registry.json'), {});
+    const plane = (await n.make())!;
+    assert.deepEqual(plane.contexts().map((c) => [c.name, c.own]), [['server', true]]);
+    const f = plane.authority.facts(0);
+    assert.equal(f.ownOrg, 'server');
+    assert.equal(f.projectOrg({ kind: 'project', name: 'ops' }), 'server', 'no field: the own organisation\'s');
+    assert.equal(f.projectOrg({ kind: 'project', name: 'caldora' }), 'bluefin', 'its field, whatever the own one is');
+    assert.equal(f.projectOrg({ kind: 'project', name: 'desk' }), '', 'a host project is in no organisation');
+    assert.ok(lines.some((l) => /^own organisation: server, created at this start/.test(l)));
+    assert.ok(lines.some((l) => /^own organisation: server moved the projects without "organisation" \(`ops`\) from local into server's context\.$/.test(l)), lines.join('\n'));
+    plane.stop();
+    lines.length = 0;
+    const again = (await n.make())!;
+    assert.deepEqual(again.contexts().map((c) => [c.name, c.id]), plane.contexts().map((c) => [c.name, c.id]));
+    assert.equal(lines.some((l) => l.startsWith('own organisation')), false, 'nothing to say the second time');
+    again.stop();
+  } finally {
+    n.done();
+  }
+});
+
+test('own-organisation: a node holding an organisation without DEFAULT_ORG is unchanged — its project without the field stays local, and the start says what DEFAULT_ORG=bluefin would change; DEFAULT_ORG naming one it does not hold stops the start', async (t) => {
+  const n = node({ rules: true, orgs: true });
+  const lines: string[] = [];
+  t.mock.method(log, 'info', (m: string) => void lines.push(m));
+  try {
+    writeFileSync(join(n.dir, 'hub-key.json'), JSON.stringify(n.keys), { mode: 0o600 });
+    const plane = (await n.make())!;
+    assert.deepEqual(plane.contexts().map((c) => [c.name, c.own]), [['bluefin', undefined]]);
+    assert.equal(plane.authority.facts(0).projectOrg({ kind: 'project', name: 'ops' }), '');
+    assert.ok(lines.some((l) => /^own organisation: DEFAULT_ORG=bluefin would move the projects without "organisation" \(`ops`\)/.test(l)), lines.join('\n'));
+    plane.stop();
+    const stopped = createPlane({
+      cfg: { rules: true, operatorControls: false, messaging: { installation: 'server' } as never },
+      store: n.store, reg: n.reg, tz: 'UTC', env: { AVEN_DIR: n.dir, DEFAULT_ORG: 'harbor' }, surfaces: [{ name: 'web', home: () => 'local', isOperator: (u) => u === 'mira' }],
+    });
+    await assert.rejects(stopped, /^Error: DEFAULT_ORG=harbor names an organisation this node does not hold, so it does not start\. It holds: `bluefin`\./);
+    // Switched over: DEFAULT_ORG=bluefin makes it the own one, ops in its context
+    const switched = (await createPlane({
+      cfg: { rules: true, operatorControls: false, messaging: { installation: 'server' } as never },
+      store: n.store, reg: n.reg, tz: 'UTC', env: { AVEN_DIR: n.dir, DEFAULT_ORG: 'bluefin' }, surfaces: [{ name: 'web', home: () => 'local', isOperator: (u) => u === 'mira' }],
+    }))!;
+    assert.equal(switched.authority.facts(0).projectOrg({ kind: 'project', name: 'ops' }), 'bluefin');
+    assert.ok(lines.some((l) => /^own organisation: bluefin moved the projects without "organisation"/.test(l)));
+    switched.stop();
+  } finally {
+    n.done();
+  }
+});
+
+test('own-organisation: DEFAULT_ORG with RULES unset is ignored, with one line', async (t) => {
+  const n = node({ rules: false });
+  const lines: string[] = [];
+  t.mock.method(log, 'info', (m: string) => void lines.push(m));
+  try {
+    const plane = await createPlane({ cfg: { rules: false, operatorControls: false, messaging: { installation: 'server' } as never }, store: n.store, reg: n.reg, tz: 'UTC', env: { AVEN_DIR: n.dir, DEFAULT_ORG: 'bluefin' }, surfaces: [] });
+    assert.equal(plane, undefined);
+    assert.deepEqual(lines, ['DEFAULT_ORG=bluefin is ignored: an own organisation needs RULES=1.']);
+  } finally {
+    n.done();
+  }
+});
+
 test('organisationsOf: another node\'s project is not this node\'s to place, and between asks no other node is a member node or signed in anywhere', () => {
   const reg: RegistryRef = { current: parseRegistry(JSON.stringify(REGISTRY), 'registry.json', {}) };
   const orgs = organisationsOf(reg, 'server', () => [{ name: 'bluefin' }] as never);

@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { gunzipSync } from 'node:zlib';
 import {
-  TOOL_NAME_MAX, apply, fits, formatChange, parseChange, sameTools, undoAsk, writtenByAsk,
+  TOOL_NAME_MAX, apply, fits, formatChange, inAsksOrganisation, parseChange, sameTools, undoAsk, writtenByAsk,
   type AddProject, type ChangeText, type ConfigEdit, type ConfigJson, type Fit, type FitsContext, type HistoryLine, type ProjectJson, type ToolDefinition,
 } from './changes.js';
 import { callNodeTool, createNodeToolTokens, listNodeTool, parseNodeTools, type NodeToolDeps } from './nodetools.js';
@@ -799,6 +799,19 @@ test("fits: a project's memory from another node — an ask in Bluefin's name re
   }
   assert.deepEqual(fits({ plug: 'memory-ops' }, project('ops'), LAPTOP, [], fromServer({ org: undefined })), { ok: true });
   assert.deepEqual(fits({ plug: 'memory-harborsite' }, project('ops'), LAPTOP, [], onLaptop()), { ok: true });
+  // own-organisation: where laptop's own organisation is Harbor, ops (no field) is Harbor's at run time, so its memory is
+  // out of reach of an ask in Bluefin's name; where it is Bluefin's, within it. On laptop itself the load's check alone.
+  assert.equal(why(fits({ plug: 'memory-ops' }, project('caldora'), LAPTOP, [], fromServer({ own: 'harbor' }))).replace('memory-ops', '<tool>'), unknown);
+  assert.deepEqual(fits({ plug: 'memory-ops' }, project('caldora'), LAPTOP, [], fromServer({ own: 'bluefin' })), { ok: true });
+  assert.deepEqual(fits({ plug: 'memory-ops' }, project('caldora'), LAPTOP, [], onLaptop({ own: 'harbor' })), { ok: true });
+});
+
+test('inAsksOrganisation: an add from afar naming no context is made in the ask\'s organisation; on the node itself, one naming a context, or another edit, as it is', () => {
+  assert.deepEqual(inAsksOrganisation(add(), true, 'bluefin'), add({ organisation: 'bluefin' }));
+  assert.deepEqual(inAsksOrganisation(add(), true, undefined), add(), 'in no organisation\'s name: of none');
+  assert.deepEqual(inAsksOrganisation(add(), false, 'bluefin'), add());
+  assert.deepEqual(inAsksOrganisation(add({ organisation: 'harbor' }), true, 'bluefin'), add({ organisation: 'harbor' }), 'fits refuses that one');
+  assert.deepEqual(inAsksOrganisation({ plug: 'notes' }, true, 'bluefin'), { plug: 'notes' });
 });
 
 test('fits refuses: a slug the node has, or has a sandbox for, in another case — on a filesystem that ignores case they share one directory', () => {

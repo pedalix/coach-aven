@@ -1198,7 +1198,7 @@ interface Member {
  * A node of the mesh: its projects and tools, the rules Mira wrote there (in force since a minute before the question),
  * its pins, and what its tools' servers list (`orders` its function, any other one `records`).
  */
-function member(m: Machine, mesh: LocalNodes, projects: ProjectConfig[], o: { tools?: NodeTool[]; rules?: string[]; peers?: Peers; functions?: Record<string, McpTool[]> } = {}): Member {
+function member(m: Machine, mesh: LocalNodes, projects: ProjectConfig[], o: { tools?: NodeTool[]; rules?: string[]; peers?: Peers; functions?: Record<string, McpTool[]>; engine?: MessagingEngine } = {}): Member {
   const dir = mkdtempSync(join(tmpdir(), `aven-msg-${m.name}-`));
   const store = new Store(join(dir, 'state.json'));
   const reg = { current: { projects, ...(o.tools ? { tools: o.tools } : {}) } } as unknown as RegistryRef;
@@ -1220,9 +1220,9 @@ function member(m: Machine, mesh: LocalNodes, projects: ProjectConfig[], o: { to
   const listed: string[] = [];
   const fns = (name: string): McpTool[] => o.functions?.[name] ?? (name === 'orders' ? ORDERS_FNS : [{ name: 'records' }]);
   const svc = createMessaging({
-    installation: m.name, store, reg, home: () => undefined, peers, engine: {} as MessagingEngine, local, hub: toMembers(m, link, local),
+    installation: m.name, store, reg, home: () => undefined, peers, engine: o.engine ?? ({} as MessagingEngine), local, hub: toMembers(m, link, local),
     shadow: shadowDriver({ dir: join(dir, 'shadow') }), platform: 'slack', driverFor: () => undefined, now: () => new Date(Q_NOW),
-    nodes: memberNodes({ link, state: store, contexts: () => contextsOf(m), node: m.name, functions: async (t) => (listed.push(t.name), fns(t.name)) }),
+    nodes: memberNodes({ link, state: store, contexts: () => contextsOf(m), node: m.name, functions: async (t) => (listed.push(t.name), fns(t.name)), authority: () => authority }),
   });
   local.onDeliver((x) => svc.onDelivery(local, x));
   local.onWire(async (wire) => {
@@ -1504,4 +1504,113 @@ test('with member nodes wired, a pinned peer that is none is asked as today — 
   await a.cards('server', BLUEFIN_ID, { cards: [SHOP_CARD], tools: [] });
   await flush();
   assert.deepEqual(listed(), { ok: true, data: { installations: [{ installation: 'laptop', agents: [] }, { installation: 'home', agents: [ledger] }, { installation: 'server', agents: [SHOP_CARD] }] } });
+});
+
+// ── own-organisation D4: agent tasks between member nodes, by the receiver's rules ───────────────────────────
+
+/** An engine that starts no turn of its own: it keeps which shadow conversations would have run. */
+function quietEngine(turns: string[]): MessagingEngine {
+  return {
+    liveTurn: async (_d, _c, _m, _t, key) => void turns.push(key),
+    turnOn: () => undefined, noteInjection: () => {}, liveSession: () => undefined, sessionFor: async () => ({}) as ChatSession,
+    isAsk: () => false, cancelKey: () => {}, closeSession: async () => {}, retireSession: async () => {}, hasKey: () => false,
+  };
+}
+const OWEN_DM = 'dm:D0OWEN:caldora';
+const SAM_DM = 'dm:D0SAM:shop';
+const ask = (n: Member, slug: string, key: string, target: string, text = 'Which orders are late?') => n.svc.sendMessage({ slug, conversationKey: key }, { target, text }, `r-${text}`);
+const outOf = (n: Member, id: string) => n.store.getOutTask(id);
+const inTasks = (n: Member) => n.store.messagingTasks().in;
+
+async function tasksMesh(o: { serverRules?: string[]; laptopRules?: string[] } = {}) {
+  const sTurns: string[] = [];
+  const lTurns: string[] = [];
+  const w = await bluefinMesh({
+    serverProjects: [proj('shop', 'bluefin', { messaging: { send: true, accept: ['owen-ops'] } } as Partial<ProjectConfig>)],
+    laptopProjects: [proj('caldora', 'bluefin', { messaging: { send: true } } as Partial<ProjectConfig>)],
+    server: { rules: o.serverRules ?? [], engine: quietEngine(sTurns) },
+    laptop: { rules: o.laptopRules ?? [], engine: quietEngine(lTurns) },
+  });
+  return { ...w, sTurns, lTurns };
+}
+
+test("Scenario: One project's agent asks another's — server lets Bluefin's nodes open sessions in shop, and Owen's session on laptop asks server/shop: shop answers in a session of its own, though its accept list names nobody of laptop", async () => {
+  const w = await tasksMesh({ serverRules: ['nodes:bluefin open project:shop'] });
+  const r = ask(w.laptop, 'caldora', OWEN_DM, 'server/shop');
+  assert.ok(r.ok, JSON.stringify(r));
+  const id = (r as Any).data.taskId as string;
+  assert.equal(outOf(w.laptop, id)!.org, 'bluefin', 'the task is asked in the sending project\'s organisation, and its record keeps it');
+  await until(() => inTasks(w.server).length === 1);
+  const t = inTasks(w.server)[0]!;
+  assert.deepEqual([t.from, t.slug, t.org], ['laptop/caldora', 'shop', 'bluefin']);
+  await until(() => w.sTurns.length === 1);
+  assert.match(w.sTurns[0]!, /a2a:laptop:.*:shop$/);
+  assert.equal(lines(w.server).length, 1, 'one record line for the open the rules decided');
+});
+
+test("Scenario: One project's agent asks another's — the same ask from server to laptop/caldora is refused until laptop lets shop's sessions open one there", async () => {
+  const w = await tasksMesh({ serverRules: ['nodes:bluefin open project:shop'] });
+  const first = ask(w.server, 'shop', SAM_DM, 'laptop/caldora', 'Is the stock in?');
+  assert.ok(first.ok, JSON.stringify(first));
+  const id = (first as Any).data.taskId as string;
+  await until(() => outOf(w.server, id)!.state === 'rejected');
+  assert.equal(outOf(w.server, id)!.reason, 'not accepted');
+  assert.deepEqual(inTasks(w.laptop), [], 'no task, no turn');
+  const r = parseRule('project:server/shop open project:caldora', Q_NOW, 'UTC');
+  assert.ok(!('error' in r));
+  w.laptop.journal.allow({ ...r, since: Q_NOW - MIN, by: 'slack:U0OWEN' }, 'rule-shop');
+  const again = ask(w.server, 'shop', SAM_DM, 'laptop/caldora', 'Is the stock in now?');
+  const id2 = (again as Any).data.taskId as string;
+  await until(() => inTasks(w.laptop).length === 1);
+  assert.deepEqual([inTasks(w.laptop)[0]!.from, inTasks(w.laptop)[0]!.org], ['server/shop', 'bluefin']);
+  assert.notEqual(outOf(w.server, id2)!.state, 'rejected');
+});
+
+test('a task to a member node: its answer is taken only from that node in the task\'s organisation; a reload ends no member node\'s task', async () => {
+  const w = await tasksMesh({ serverRules: ['nodes:bluefin open project:shop'] });
+  const r = ask(w.laptop, 'caldora', OWEN_DM, 'server/shop');
+  const id = (r as Any).data.taskId as string;
+  await until(() => inTasks(w.server).length === 1);
+  // A status from server/shop made in no organisation (as a pinned peer's would be) is not this task's.
+  const status = (org?: string) => ({ seq: 9, env: { v: 2, id: newId(), from: 'server/shop', to: 'laptop/caldora', method: 'answer' as const, task: id }, payload: { domain: 'server', marks: {}, depth: 0, ...(org ? { org } : {}), message: { state: 'completed', timestamp: new Date(Q_NOW).toISOString(), message: { role: 'agent', parts: [{ kind: 'text', text: 'All on time.' }], messageId: 'm1', taskId: id } } } });
+  const before = outOf(w.laptop, id)!.state;
+  await w.laptop.svc.onDelivery(w.laptop.local, status() as Any);
+  assert.equal(outOf(w.laptop, id)!.state, before, 'made in no organisation: ignored');
+  // On server, a reload (the accept list names nobody of laptop) leaves the task as it is: the rules decide at each message.
+  assert.deepEqual(w.server.svc.reload(), []);
+  assert.equal(inTasks(w.server)[0]!.state === 'canceled', false);
+  // Revoked: the next message of the task is refused by the rules.
+  revokeOn(w.server, 'nodes:bluefin open project:shop');
+  const t = inTasks(w.server)[0]!;
+  w.server.store.patchInTask(t.origin, t.id, { state: 'input-required', awaitingInput: true });
+  w.laptop.store.patchOutTask(id, { state: 'input-required' });
+  const reply = w.laptop.svc.sendMessage({ slug: 'caldora', conversationKey: OWEN_DM }, { target: 'server/shop', text: 'And tomorrow?', taskId: id }, 'r-reply');
+  assert.ok(reply.ok, JSON.stringify(reply));
+  await until(() => inTasks(w.server)[0]!.state === 'failed');
+  assert.equal(inTasks(w.server)[0]!.reason, 'not accepted');
+});
+
+test('Scenario: A local sending project — laptop and server both members of Bluefin, pinned; a task from the host project `notes` goes as a pinned message, one from Bluefin\'s `caldora` in Bluefin; a project without the field asks in laptop\'s own organisation', () => {
+  const sent: [Any, Any][] = [];
+  const hub = { kind: 'hub', send: async (env: Any, p: Any) => (sent.push([env, p]), { routed: true }), onDeliver: () => {}, ack: async () => {}, presence: () => ({ online: [], removed: [] }) };
+  const nodes: MemberNodes = {
+    orgs: () => [{ name: 'bluefin', id: BLUEFIN_ID, nodes: ['server'] }, { name: 'laptop', id: HARBOR_ID, nodes: ['vm'], own: true }],
+    onAsk: () => {}, functions: async () => [],
+  };
+  const send = { send: true } as const;
+  const h = harness([
+    owenOps({ slug: 'notes', driver: 'host', repos: [], messaging: send } as Partial<ProjectConfig>),
+    owenOps({ slug: 'caldora', organisation: 'bluefin', messaging: send } as Partial<ProjectConfig>),
+    owenOps({ slug: 'ops', messaging: send }),
+  ], { installation: 'laptop', hub, nodes, peers: { server: [{ sign: 'x', box: 'y' }] } });
+  const from = (slug: string, target: string) => h.svc.sendMessage(h.tool(OWEN, slug), { target, text: 'q' }, `r-${slug}-${target}`);
+  assert.ok(from('notes', 'server/shop').ok);
+  assert.ok(from('caldora', 'server/shop').ok);
+  assert.ok(from('ops', 'vm/clientsite').ok, 'vm is no pinned peer: a member node of laptop\'s own organisation, where ops is');
+  const notesTo = from('notes', 'vm/clientsite');
+  assert.equal(notesTo.ok, false, 'from the host project, vm is no known peer');
+  assert.match((notesTo as Any).error, /^unknown installation "vm"; known: laptop, server/);
+  assert.deepEqual(sent.map(([e, p]) => [e.from, e.to, p.org]), [['laptop/notes', 'server/shop', undefined], ['laptop/caldora', 'server/shop', BLUEFIN_ID], ['laptop/ops', 'vm/clientsite', HARBOR_ID]]);
+  const tasks = h.store.messagingTasks().out.map((t) => [t.slug, t.org]);
+  assert.deepEqual(tasks.sort(), [['caldora', 'bluefin'], ['notes', undefined], ['ops', 'laptop']].sort());
 });

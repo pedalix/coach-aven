@@ -95,3 +95,25 @@ node requirement and task 2.5 have moved out of `control-plane-next`.
   or "a local project" about what the registry's load checks, it means a project without the `organisation` field
   (a requirement of `organisation` says so); at run time a project without the field is in the own organisation where
   there is one.
+
+## Built as
+
+- D1: decided by `src/org/own.ts` (pure) and applied by `settleOwn` in `src/plane.ts`, after the rules' boot stop and
+  before the authority, so a start that stops for its operators creates nothing. The start's line for a creation is the
+  plane's (`create`'s own line is left out). The report (D1a) is printed for a creation too, as "changed" from local.
+- D1a: `src/switchover.ts` evaluates each rule with the kernel's `covers` and `within` under the facts before and
+  after; another node's sessions are tried only in the organisations where the link's table counts that node a member.
+- D2: the catalogue reads `projectOrganisation` too, which for every project that may plug another node's tool (the load
+  wants the field) is its field. A no-context add from afar is judged and written as of the ask's organisation
+  (`inAsksOrganisation`, in `changeconfig.ts`); the undo of an add from afar takes only a project whose run-time
+  organisation is the ask's, so a project of none on a node without an own organisation is no longer undone from afar
+  in an organisation's name (the spec's "only the add of a project of that organisation").
+- D4: the link hands the service what a member node's task message proved (`Delivery.proven`), and the service asks the
+  rules through `MemberNodes.opens` (`proving(…).decide`, one record line per message), the asking session named by the
+  task's id as `rulescommands.ts` names it. Such a task needs no `messaging` block on the target (default limits). A
+  reload skips member nodes' tasks altogether, so a revoke ends one at its next message, not at the revoke.
+- D5: an organisation with no other member is `Context.alone` (the node keeps its key and admitted nobody else in
+  force); one joined from elsewhere never is. The web's `OrgNav` marks the own organisation. `orch inventory` reads the
+  organisations whenever `RULES=1`, to know the own one.
+- The formal model is not extended: `Facts.ownOrg` is optional and the model's cast leaves it out, so the comparison
+  test reads as before.

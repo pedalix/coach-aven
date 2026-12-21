@@ -12,7 +12,7 @@ import { testOrg } from '../fixtures/org/orgs.js';
 import { atHubPage as hubPageOf, planeWorld } from '../fixtures/org/planes.js';
 import type { SignInAnswer } from '../messaging/protocol.js';
 import type { Plane } from '../plane.js';
-import { addressText, orgCommand, orgVerb } from './chat.js';
+import { addressText, namedInChat, orgCommand, orgVerb } from './chat.js';
 import { loopback, MACHINE, signIn, signInsOf, SIGNIN_WAIT_MS } from './node.js';
 
 const T0 = Date.UTC(2026, 11, 12, 9, 0, 0);
@@ -227,4 +227,21 @@ test('several accounts signed in on the machine: its own chat acts for none of t
   assert.ok((await w.type('web:local', 'login')).said[0]!.includes(why));
   assert.deepEqual((await w.type('web:local', 'logout bluefin')).said, ['Signed out of `bluefin`: `mira@bluefin.example`, `owen@bluefin.example`. The node stays in it.']);
   assert.deepEqual(signedIn(w, MACHINE), []);
+});
+
+test('Scenario: Rules on, no organisation yet — server holds its own organisation, made at this start; while it has no other member and no provider no `login` verb names it, and once a node is admitted it does', async () => {
+  const w = await server({ holds: false });
+  assert.deepEqual(w.plane.contexts().map((c) => [c.name, c.own, c.alone]), [['server', true, true]]);
+  for (const text of ['login', 'login server', 'logout server']) assert.deepEqual(await w.type(SAM, text), { taken: false, said: [] }, text);
+  assert.equal(namedInChat(w.plane.contexts()[0]!), false);
+  // vm admitted into server's own organisation: a second member, so the chat names it
+  const { admit } = await import('./orgs.js');
+  const { codeOf } = await import('./admission.js');
+  const { nodeKey } = await import('../fixtures/org/provider.js');
+  assert.ok(admit('server', codeOf({ name: 'vm', key: nodeKey() }), { dir: w.dir, now }).ok);
+  await w.plane.reload();
+  assert.equal(namedInChat(w.plane.contexts()[0]!), true);
+  const listed = await w.type(SAM, 'login');
+  assert.equal(listed.taken, true);
+  assert.match(listed.said[0]!, /• `server`: it names no identity provider, so nobody signs in there\./);
 });

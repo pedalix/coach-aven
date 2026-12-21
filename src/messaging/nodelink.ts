@@ -16,7 +16,8 @@
 //   again after a restart is dropped as seen — and a stranger never costs a disk write (D9: cheap checks first). A `do`
 //   is decided (`decide`), the table it leaves kept, its answer sealed under a fresh envelope id; a `done` goes to the
 //   ask it answers (`answered`), never to `admit`; an agent message or the question (`agents`) made in an organisation
-//   passes steps 4 and 5 (`member`) before the service sees it; a pinned peer's envelope made in no organisation goes
+//   passes steps 4 and 5 (`member`) before the service sees it, a task's message (`ask`) with what its proof proved,
+//   which the receiving node's rules decide (own-organisation D4); a pinned peer's envelope made in no organisation goes
 //   on to the service as today. A proof that cannot be verified for want of the providers' keys refuses nothing: the
 //   ask is left without an answer, an agent message unacked for the hub to deliver again.
 // - entries (D16): an organisation's entry that an envelope carries is kept first, where it is newer than the one held
