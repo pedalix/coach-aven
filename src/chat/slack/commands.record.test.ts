@@ -215,6 +215,15 @@ M('mention-by-webhook', (t) =>
     event: { type: 'app_mention', subtype: 'bot_message', channel: 'C_HOME', ts: '4.5', text: `<@UBOT_${HOME}> run the deploy`, bot_id: 'B_HOOK' },
   }),
 );
+// The subtype alone, with no bot id and no user, is dropped too (each half of the guard has its own scenario).
+M('mention-by-legacy-bot', (t) =>
+  t.receiver.send({
+    team_id: HOME,
+    api_app_id: 'A0TWIN',
+    type: 'event_callback',
+    event: { type: 'app_mention', subtype: 'bot_message', channel: 'C_HOME', ts: '4.6', text: `<@UBOT_${HOME}> run the deploy` },
+  }),
+);
 M('self-mention-message', (t) => t.receiver.send(messageEnvelope({ team: HOME, channel: 'C_HOME', ts: '4.3', threadTs: '3.0', text: `<@UBOT_${HOME}> hi` })));
 M('connect-double-envelope', async (t) => {
   t.store.patchChat('thread:5.0', 'beta', { sessionId: 's' });
