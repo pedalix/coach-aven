@@ -8,14 +8,14 @@
 // - `createHookWorkers`: ONE serial worker per hook, in accept order (D6). A delivery is `start` → `engine.runAsk` on
 //   a fresh key (`hook:<name>:<delivery>:<slug>`; no status message, no live UI) → silence on NOTHING_TO_REPORT, or
 //   one post through the pollers' `deliver` (the hook's channel or the project's, a copy per `deliverTo` surface) →
-//   close the session → `done`. A failure goes to the alert channel, never to the hook's channel. At boot an
+//   `done` → close the session. A failure goes to the alert channel, never to the hook's channel. At boot an
 //   unfinished delivery runs again after `restartSession` (the old process may still hold the key), and one started
 //   twice without an end is dropped with an alert, so a payload that kills the bot cannot loop it.
 // - `startHooks`: the listener of its own (`HOOKS_LISTEN`, D1), on the shared HTTP shell with a 64 KiB byte cap. Not
 //   a path of the agents' MCP endpoint: that listener counts a loopback caller as the machine itself, and a tunnel
 //   daemon on the same machine connects from loopback.
 import type { Server } from 'node:http';
-import { HookJournal, type HookDelivery, type HookOutcome } from './hookjournal.js';
+import { HookJournal, type HookDelivery } from './hookjournal.js';
 import {
   admit,
   checkHookRequest,
@@ -133,6 +133,9 @@ export interface HookWorkers {
   idle(): Promise<void>;
 }
 
+/** An answer that says nothing: empty, or the engine's stand-in for an empty one. A failed run, never a post. */
+const isNoAnswer = (answer: string): boolean => answer.trim() === '' || answer.trim() === '(no output)';
+
 const firstLine = (e: unknown): string => (e instanceof Error ? e.message : String(e)).split('\n')[0]!.slice(0, 300);
 
 export function createHookWorkers(w: WorkerDeps): HookWorkers {
@@ -151,28 +154,28 @@ export function createHookWorkers(w: WorkerDeps): HookWorkers {
     const { project, hook } = found;
     const key = hookKey(d);
     w.journal.start(ref);
-    let outcome: HookOutcome = 'failed';
+    // The outcome is journalled the moment it is known, before the session is closed: closing is a remote call that
+    // can take its time, and a stop between a post and its `done` line runs the delivery, and posts, again.
     try {
       if (rerun) await w.engine.restartSession(key, project);
       w.log.info(`hooks: ${label} — run started${rerun ? ' again after a restart' : ''}`);
       const prompt = hookFrame({ slug: d.slug, hook: d.hook, prompt: hook.prompt, delivery: d.delivery, receivedAt: new Date(d.at).toISOString(), body: d.body });
       const answer = await w.engine.runAsk(key, project, prompt);
+      if (isNoAnswer(answer)) throw new Error('the run ended without an answer');
       if (isNothingToReport(answer)) {
-        outcome = 'silent';
+        w.journal.done(ref, 'silent');
         w.log.info(`hooks: ${label} — nothing to report, nothing posted`);
       } else {
         const posts = await w.deliver(project, hook.title ?? hook.name, cutAnswer(answer), hook.channel);
         if (!posts) throw new Error(`no channel to post the answer in${hook.channel ? '' : ` (the project ${d.slug} has none on any delivery surface)`}`);
-        outcome = 'posted';
+        w.journal.done(ref, 'posted');
         w.log.info(`hooks: ${label} — answer posted (${posts} post${posts > 1 ? 's' : ''})`);
       }
     } catch (e) {
-      outcome = 'failed';
+      w.journal.done(ref, 'failed');
       w.alert(`${label} failed: ${firstLine(e)}`);
-    } finally {
-      await w.engine.closeSession(key).catch(() => {});
-      w.journal.done(ref, outcome);
     }
+    await w.engine.closeSession(key).catch(() => {});
   }
 
   function enqueue(d: HookDelivery, rerun = false): void {

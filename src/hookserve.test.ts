@@ -11,6 +11,7 @@ import { HookJournal, type HookDelivery } from './hookjournal.js';
 import { HOOK_BODY_MAX, hookSignature, NOTHING_TO_REPORT } from './hooks.js';
 import { createHookWorkers, handleHook, hookKey, startHooks, type HandleDeps, type HookLog, type WorkerDeps } from './hookserve.js';
 import type { ProjectConfig } from './projects.js';
+import { turnSpeaker } from './turn.js';
 
 const SECRET = 'a-test-secret-of-at-least-32-characters';
 const NOW = Date.parse('2026-12-21T09:30:00.000Z');
@@ -255,6 +256,47 @@ test('worker — an answer with nowhere to go is a failure the operators hear ab
   assert.equal(t.alerts.length, 1);
   assert.match(t.alerts[0]!, /hook shop\/nightly delivery n-1 failed: no channel to post the answer in/);
   assert.equal(outcome(t.journal, 'n-1'), 'failed');
+});
+
+test('worker — an empty answer is a failed run: nothing posted, one alert', async () => {
+  for (const empty of ['', '  \n', '(no output)']) {
+    const t = worker({ answers: [empty] });
+    t.w.enqueue(accepted(t.journal, delivery('e-1')));
+    await t.w.idle();
+    assert.deepEqual(t.posts, [], JSON.stringify(empty));
+    assert.deepEqual(t.alerts, ['hook shop/deploy-summary delivery e-1 failed: the run ended without an answer'], JSON.stringify(empty));
+    assert.equal(outcome(t.journal, 'e-1'), 'failed');
+  }
+});
+
+test('worker — the outcome is on disk as soon as the answer is posted: a session that never closes cannot make a restart post twice', async () => {
+  const path = tmpPath();
+  const journal = new HookJournal(path);
+  let posts = 0;
+  const w = createHookWorkers({
+    journal,
+    projects: () => PROJECTS,
+    engine: { runAsk: async () => 'The deploy failed.', restartSession: async () => {}, closeSession: () => new Promise<void>(() => {}) },
+    deliver: async () => ++posts,
+    alert: (t) => assert.fail(`no alert expected: ${t}`),
+    log: quietLog(),
+  });
+  w.enqueue(accepted(journal, delivery('4711-1')));
+  for (let i = 0; i < 100 && posts === 0; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(posts, 1);
+  assert.deepEqual(linesOf(path).map((l) => JSON.parse(l).op), ['accept', 'start', 'done'], 'done before the session is closed');
+  // The bot stops here, with the close still pending, and starts again: nothing to run, nothing posted again.
+  const after = new HookJournal(path);
+  assert.deepEqual(after.recover(), { rerun: [], drop: [] });
+  const again = worker({ answers: ['The deploy failed.'] }, { journal: after });
+  again.w.recover();
+  await again.w.idle();
+  assert.deepEqual([again.posts, again.calls, again.alerts], [[], [], []]);
+  assert.equal(posts, 1);
+});
+
+test('worker — a hook run\'s key names no speaker, so its session has no owner', () => {
+  assert.equal(turnSpeaker(hookKey(delivery('4711-1')), undefined), undefined);
 });
 
 test('worker — one run at a time per hook, in accept order; another hook does not wait', async () => {
