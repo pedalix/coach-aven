@@ -449,7 +449,9 @@ export async function openChat(
     // Called whenever a session (re)opens, with its command coords — persist immediately
     // so even a mid-FIRST-turn crash leaves a reattachable record. `ledger`: the mode it was
     // spawned with (or reattached in), for the chat record.
-    onOpen?: (info: { sessionKey: string; cmdId: string; ledger: boolean }) => void;
+    // `sessionId`: a Codex session's thread id, known at the open — kept at once, so a conversation whose first turn
+    // never settled (canceled: its process is ended) still resumes its thread after a restart of the bot.
+    onOpen?: (info: { sessionKey: string; cmdId: string; ledger: boolean; sessionId?: string }) => void;
     // The message ledger (agent-messaging D13): a fresh session is spawned with it when `ledger`
     // (the project has a `messaging` configuration); a reattach follows `attachLedger`, the mode the
     // running process was spawned with (the chat record), never the current configuration.
@@ -557,7 +559,8 @@ export async function openChat(
   const systemPrompt = codex ? '' : buildPrompt(false);
   const emitOpen = () => {
     const a = session?.attachInfo();
-    if (a) opts.onOpen?.({ ...a, ledger: session!.hasLedger() });
+    const thread = codex ? session!.sessionId() : undefined;
+    if (a) opts.onOpen?.({ ...a, ledger: session!.hasLedger(), ...(thread ? { sessionId: thread } : {}) });
   };
 
   // Wake the sandbox (the bot's idle stop stops it when idle, idlestop.ts) + re-seed the CC

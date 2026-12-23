@@ -943,7 +943,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       // still running), and persist the command coords the moment a session (re)opens so
       // even a crash mid-first-turn leaves a reattachable record.
       attach: prior?.sessionKey && prior?.cmdId ? { sessionKey: prior.sessionKey, cmdId: prior.cmdId } : undefined,
-      onOpen: (info) => store.patchChat(key, project.slug, { sessionKey: info.sessionKey, cmdId: info.cmdId, ...(info.ledger || prior?.ledger ? { ledger: info.ledger ? true : undefined } : {}), ...(o.owner ? { owner: o.owner } : {}) }),
+      onOpen: (info) => store.patchChat(key, project.slug, { sessionKey: info.sessionKey, cmdId: info.cmdId, ...(info.sessionId ? { sessionId: info.sessionId } : {}), ...(info.ledger || prior?.ledger ? { ledger: info.ledger ? true : undefined } : {}), ...(o.owner ? { owner: o.owner } : {}) }),
       // The message ledger (agent-messaging D13): a fresh session of a project with a `messaging`
       // configuration is spawned with it; a reattach follows the mode its process was spawned with.
       ledger: project.messaging !== undefined,

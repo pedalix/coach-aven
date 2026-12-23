@@ -47,6 +47,7 @@ import type { RateLimitInfo } from './ratelimit.js';
 import { scrubSummary, scrubText } from './scrub.js';
 
 const CANCEL_GRACE_MS = 10_000; // after turn/interrupt, wait this long for the interrupted turn's end
+const RETIRE_WAIT_MS = 5_000; // after a cancel, wait this long for the process's end before saying "canceled"
 const RPC_TIMEOUT_MS = 120_000; // a request of the open (initialize, login, thread) the server never answers
 
 /** The sandbox session key of every Codex process: a Claude reattach never adopts one (tasks.ts). */
@@ -122,6 +123,9 @@ export class CodexSession implements AgentSession {
   private limits?: CodexLimits;
   // Why the login could not be renewed when Codex last asked: the reason of the `unauthorized` failure that follows.
   private renewalError?: string;
+  // A canceled turn's result while its process is being ended (retire): what the turn settles with, whichever comes
+  // first — the end of the deletion or of the process.
+  private afterCancel?: Omit<TurnResult, 'started'>;
   private buf = '';
   private dead = false;
   private threadId?: string;
@@ -380,13 +384,26 @@ export class CodexSession implements AgentSession {
       p.canceled = true;
       for (const ac of this.asks.values()) ac.abort();
       void this.interrupt();
-      p.cancelTimer = setTimeout(() => {
-        this.dead = true;
-        this.settle({ status: 'canceled', resultText: '', isError: true });
-      }, CANCEL_GRACE_MS);
+      p.cancelTimer = setTimeout(() => this.retire({ status: 'canceled', resultText: '', isError: true }), CANCEL_GRACE_MS);
     };
     if (signal.aborted) onAbort();
     else signal.addEventListener('abort', onAbort, { once: true });
+  }
+
+  // ✖ Cancel ends more than the turn. Codex's `turn/interrupt` stops the model, not the command the turn had started:
+  // that runs on for as long as its app-server lives (measured on 0.179.0; the protocol has no request that ends it).
+  // So a canceled turn retires the conversation's process — the command goes with it — and the next message resumes
+  // the thread in a new one (tasks.ts reopens a dead session; the thread's history is on the sandbox's disk). The turn
+  // says "canceled" when the process's output ends (onExit) — so nothing of it is running when the person reads that
+  // — or after RETIRE_WAIT_MS, should the sandbox not answer. Once per turn: the interrupted turn's end and the grace
+  // timer can both get here.
+  private retire(r: Omit<TurnResult, 'started'>): void {
+    if (this.afterCancel) return;
+    this.dead = true;
+    this.afterCancel = r;
+    if (this.pending?.cancelTimer) clearTimeout(this.pending.cancelTimer);
+    void this.close();
+    setTimeout(() => this.settle(r), RETIRE_WAIT_MS).unref();
   }
 
   async interrupt(): Promise<void> {
@@ -562,7 +579,9 @@ export class CodexSession implements AgentSession {
       this.onIdleUsage?.({ usage, isError: turn.status === 'failed', durationMs: typeof turn.durationMs === 'number' ? turn.durationMs : 0 });
       return;
     }
-    this.settle(codexTurnResult(turn, p, usage, failure));
+    const r = codexTurnResult(turn, p, usage, failure);
+    if (r.status === 'canceled') return this.retire(r);
+    this.settle(r);
   }
 
   // A failed turn's text (codex.ts codexFailureText): the usage limit and the refused login, in words.
@@ -676,7 +695,9 @@ export class CodexSession implements AgentSession {
       this.waiters.delete(id);
     }
     for (const ac of this.asks.values()) ac.abort();
-    this.settle({ status: 'error', resultText: 'codex process exited', isError: true });
+    // A turn being canceled whose process ended before Codex said "interrupted" is canceled all the same.
+    const p = this.pending;
+    this.settle(this.afterCancel ?? (p?.canceled ? { status: 'canceled', resultText: p.message ?? '', isError: true } : { status: 'error', resultText: 'codex process exited', isError: true }));
   }
 
   private settle(r: Omit<TurnResult, 'started'>): void {

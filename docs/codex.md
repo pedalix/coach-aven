@@ -89,6 +89,11 @@ itself takes any model id. A value set while the project ran the other agent is 
   turn that was running is ever handed over: each turn carries the id of its message, so a bot that stopped while it
   was still preparing a turn says the message never reached the agent instead of repeating the answer before it. A
   process started by a version before this one is ended at the restart, as it was then.
+- **✖ Cancel stops what the turn started.** Codex's own interrupt stops the model and leaves the command the turn
+  had started running. So a canceled turn ends the conversation's Codex process, and every command of it with it; the
+  conversation says "Canceled" once that process is gone. The thread stays: the next message resumes it in a new
+  process (a few seconds slower), with what was said before. A command the agent had left running in the background of
+  that conversation ends with the cancel too.
 - Usage records carry each turn's tokens (cached input apart) and the credit kind; Codex reports no dollars.
 - A turn that fails on the credit says so in words: a usage limit names the credit, the window and when it resets; a
   refused login names why it could not be renewed and the login command.

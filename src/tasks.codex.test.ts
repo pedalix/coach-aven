@@ -56,3 +56,11 @@ test('openChat — a model-refused Codex turn is not resent; a dead process is d
 test('openChat — a Claude reattach never adopts a Codex process (the project changed its agent)', () => {
   assert.match(src, /if \(attach\?\.sessionKey\.startsWith\(CODEX_SESSION_PREFIX\)\) \{\n\s+await sandbox\.deleteSession\(attach\.sessionKey\)/);
 });
+
+
+// OpenSpec codex-cancel-stops-commands: a canceled first turn ends its process, so the thread id is kept from the open.
+test('openChat — a Codex session\'s thread id is handed to the engine at the open; a Claude session\'s open is what it was', () => {
+  assert.match(src, /const thread = codex \? session!\.sessionId\(\) : undefined;\n\s+if \(a\) opts\.onOpen\?\.\(\{ \.\.\.a, ledger: session!\.hasLedger\(\), \.\.\.\(thread \? \{ sessionId: thread \} : \{\}\) \}\);/);
+  const turn = readFileSync(new URL('./turn.ts', import.meta.url), 'utf8');
+  assert.match(turn, /onOpen: \(info\) => store\.patchChat\(key, project\.slug, \{ sessionKey: info\.sessionKey, cmdId: info\.cmdId, \.\.\.\(info\.sessionId \? \{ sessionId: info\.sessionId \} : \{\}\),/);
+});
