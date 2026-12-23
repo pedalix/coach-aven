@@ -1,6 +1,6 @@
 // The installation directory (OpenSpec `installation-directory`, container-deploy D1): the ONE place an
 // installation's configuration and state live — `.env`, the projects config, the mirror list, and every
-// file the bot writes at runtime (state.json, queue.jsonl, hooks.jsonl, usage/, facts/, memory/, feedback/,
+// file the bot writes at runtime (state.json, queue.jsonl, hooks.jsonl, usage/, facts/, memory/, sessions/, feedback/,
 // events/, shadow/, data/, mirrors/). Named by `AVEN_DIR`; unset = the package root, which is where every
 // unit and npm script runs today, so nothing moves until an installation sets it.
 //
@@ -52,6 +52,8 @@ export const factsDir = (env?: Env): string => installPath('facts', env);
 export const feedbackDir = (env?: Env): string => installPath('feedback', env);
 export const memoryDir = (env?: Env): string => installPath('memory', env);
 export const brainDir = (env?: Env): string => installPath('brain', env);
+/** `sessions/<slug>/<session id>.jsonl`: the host's copy of each conversation's transcript (OpenSpec `session-journal`, sessionjournal.ts). */
+export const sessionsDir = (env?: Env): string => installPath('sessions', env);
 export const eventsDir = (env?: Env): string => installPath('events', env);
 export const shadowDir = (env?: Env): string => installPath('shadow', env);
 export const mirrorsCacheDir = (env?: Env): string => installPath('mirrors', env);

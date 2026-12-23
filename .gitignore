@@ -34,6 +34,8 @@ projects.config.json
 memory/
 # per-project company-brain files derived from the memory journal (index, lint, logs; BRAIN=1):
 /brain/
+# the host's copies of the conversations' transcripts (session journal; conversation text, never committed):
+/sessions/
 # per-project derived facts (facts/<slug>.json — machine-written, re-derivable; see docs/project-facts.md):
 facts/
 *.log

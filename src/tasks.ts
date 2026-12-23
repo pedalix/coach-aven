@@ -37,6 +37,7 @@ import { eachLimit } from './pool.js';
 import { reachableDependencyRepos, scanDependencyRepos, tokenRepos } from './deps.js';
 import { recordSessionCommands, scanProjectSkills } from './skills.js';
 import { memoryRepoDir, mirrorMemory, restoreMemoryIfEmpty, type MirrorExec, type MirrorResult } from './memjournal.js';
+import { hostTranscriptPath, isSessionId, mirrorTranscript, pruneTranscripts, restoreTranscript, sandboxTranscriptPath, type MirrorOutcome } from './sessionjournal.js';
 import { hostMemoryDir, hostMemorySettingsScript, memoryDir } from './memory.js';
 import { log } from './log.js';
 import { ClaudeSession, type InjectOutcome, type OnQuestion, type SessionIdleState, type TurnUsage } from './claudeSession.js';
@@ -215,6 +216,9 @@ export interface ChatSession {
   mirrorMemory?(message: string): Promise<MirrorResult>;
   // The memory record files the last turn's tool inputs named (a heuristic; company-brain's use log).
   memoryReads?(): string[];
+  // Session journal (sessionjournal.ts, OpenSpec session-journal): copy what the conversation's transcript gained
+  // to the host. Never throws; absent for a Codex session and a host project. The turn engine calls it after a turn.
+  mirrorTranscript?(): Promise<MirrorOutcome | undefined>;
   // Kill the sandbox-side persistent session-command and mark this object dead — an
   // explicit "forget this conversation" (vs. the LRU/prune paths, which only drop the
   // reference and leave the process to the sandbox's idle stop — the bot's, idlestop.ts).
@@ -358,7 +362,7 @@ async function sessionTranscriptValid(
   id: string,
 ): Promise<boolean> {
   // A host project's transcript is under its machine user's home, its directory named by the CLI's full rule.
-  const path = sandbox.home !== undefined ? `'${hostClaudeProjectDir(sandbox.home, cwd)}/${id}.jsonl'` : `/root/.claude/projects/${cwd.replace(/\//g, '-')}/${id}.jsonl`;
+  const path = sandbox.home !== undefined ? `'${hostClaudeProjectDir(sandbox.home, cwd)}/${id}.jsonl'` : sandboxTranscriptPath(cwd, id);
   const r = await sandbox.exec(`test -s ${path} && grep -ql '"uuid"' ${path} && echo ok || echo no`);
   return r.result.trim() === 'ok';
 }
@@ -652,6 +656,14 @@ export async function openChat(
     return withSandboxLock(opts.slug, async () => {
       if (session && !session.isDead()) return session;
       sandbox = await driver.ensureSandbox(proj.sandboxName, opts.slug, opts.sandbox);
+      // A container created anew under this conversation (removed by hand, a repair on the sandbox host) holds
+      // no checkout, and a process started in a directory that is not there never answers. The project is
+      // prepared again — tooling, clones, the memory from its journal — before anything opens in it; the
+      // session's transcript follows below (OpenSpec session-journal).
+      if (!host && (await sandbox.exec(`test -d '${cwd}' && echo there || echo gone`)).result.trim() === 'gone') {
+        log.warn(`sandbox '${proj.sandboxName}' holds no checkout at ${cwd} — a new container; preparing ${opts.slug} again`);
+        sandbox = (await prepareChat(cfg, store, opts.slug, opts.repos, opts.driver, opts.cliVersion, opts.upgradeCli, opts.sandbox, opts.scanSkills === true, opts.composerAuth, opts.agent)).sandbox;
+      }
       let mcpConfigPath: string | undefined;
       if (!host) {
         if (!codex) await seedClaudeAuth(sandbox, cfg.credit);
@@ -703,8 +715,21 @@ export async function openChat(
       }
       let resume: string | undefined;
       if (sessionId) {
-        if (await sessionTranscriptValid(sandbox, cwd, sessionId)) resume = sessionId;
-        else droppedResume = true; // had an id but its transcript is gone → start fresh
+        let valid = await sessionTranscriptValid(sandbox, cwd, sessionId);
+        // The sandbox no longer holds the transcript (a container created anew): the host's copy, when there is
+        // one, goes back first, and the conversation resumes where it was (OpenSpec session-journal).
+        if (!valid && !host && isSessionId(sessionId)) {
+          try {
+            if (await restoreTranscript(sandbox, hostTranscriptPath(opts.slug, sessionId), sandboxTranscriptPath(cwd, sessionId))) {
+              valid = await sessionTranscriptValid(sandbox, cwd, sessionId);
+              log.info(`session journal ${opts.slug}: transcript ${sessionId} put back into the sandbox${valid ? '' : ' — but the CLI\'s check still fails'}`);
+            }
+          } catch (e) {
+            log.warn(`session journal ${opts.slug}: transcript ${sessionId} not restored — ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+        if (valid) resume = sessionId;
+        else droppedResume = true; // had an id, and neither the sandbox nor the host holds its transcript → start fresh
       }
       session = new ClaudeSession(sandbox, {
         cwd,
@@ -807,6 +832,19 @@ export async function openChat(
       );
     } }),
     memoryReads: () => session?.memoryReads() ?? [],
+    // A Codex thread's files are Codex's own, and a host project's transcript is on a machine nobody recreates.
+    ...(codex || host ? {} : { mirrorTranscript: async () => {
+      const id = session?.sessionId();
+      if (!id || !isSessionId(id)) return undefined;
+      try {
+        const outcome = await mirrorTranscript((c) => sandbox.exec(c, { timeout: MIRROR_EXEC_TIMEOUT_S }), hostTranscriptPath(opts.slug, id), sandboxTranscriptPath(cwd, id));
+        await pruneTranscripts(opts.slug, new Date());
+        return outcome;
+      } catch (e) {
+        log.warn(`session journal ${opts.slug}: transcript ${id} not copied — ${e instanceof Error ? e.message : String(e)}`);
+        return undefined;
+      }
+    } }),
     ask: async (
       prompt: string,
       onStep?: (step: string) => void,
