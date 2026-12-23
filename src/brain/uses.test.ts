@@ -12,6 +12,19 @@ test('memoryNames — record files a tool input names: a Read path, a shell comm
   assert.deepEqual(memoryNames(undefined), []);
 });
 
+test('memoryNames — bare names in an input that names the memory directory: the way agents read most records', () => {
+  assert.deepEqual(memoryNames({ command: `cd ${MEM} && cat glacier-12.md pricing.md` }), ['glacier-12.md', 'pricing.md']);
+  assert.deepEqual(memoryNames({ command: `M=${MEM}; sed -n 1,40p "$M/glacier-12.md"; head -5 $M/MEMORY.md` }), ['glacier-12.md']);
+  assert.deepEqual(memoryNames({ command: `cd ${MEM} && grep -l voucher *.md` }), [], 'a search names no file');
+  assert.deepEqual(memoryNames({ command: 'cd /root/work/skishop && cat docs/pricing.md' }), [], 'no memory directory in the input');
+  // The index being written is not a record being read: names inside markdown links do not count.
+  assert.deepEqual(
+    memoryNames({ file_path: `${MEM}/MEMORY.md`, content: '- [Pricing](pricing.md) — how a voucher is priced\n- [Glacier 12](./glacier-12.md) — refund' }),
+    [],
+  );
+  assert.deepEqual(memoryNames({ command: `cd ${MEM} && cat > lift-pass.md <<'EOF'\nsee also pricing.md\nEOF` }), ['lift-pass.md', 'pricing.md']);
+});
+
 const base = { at: '2026-05-01T08:00:00.000Z', key: 'thread:1', turnId: 't1', by: 'person' as const };
 
 test('useEntry — names only; a name the host does not hold is not a use; a changed record is not also "read"', () => {

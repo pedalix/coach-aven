@@ -68,7 +68,7 @@ export function historyText(o: {
   query: string;
   answers: readonly AnswerEntry[];
   later: (e: AnswerEntry) => Later;
-  records: readonly { name: string; kind?: string; status?: string; ticket?: string; provenance?: Provenance }[];
+  records: readonly { name: string; kind?: string; status?: string; ticket?: string; provenance?: Provenance; ticketResolved?: string }[];
   maxAnswerChars?: number;
 }): string {
   const cap = o.maxAnswerChars ?? 4000;
@@ -79,7 +79,9 @@ export function historyText(o: {
     const checked = p?.revisedAfterReply
       ? `revised after a person's reply on ${day(p.revisedAfterReply)}`
       : 'never revised after a person\'s reply — your own note, checked by nobody';
-    out.push(`Record ${r.name}${r.kind ? ` (${r.kind}${r.status ? `, ${r.status}` : ''}${r.ticket ? `, ${r.ticket}` : ''})` : ' (no kind)'}: ${used}; ${checked}.`);
+    // The tracker's word about the ticket: that people closed it, not that this record is right.
+    const outcome = r.ticket && r.ticketResolved ? ` The tracker resolved ${r.ticket} on ${day(r.ticketResolved)}.` : '';
+    out.push(`Record ${r.name}${r.kind ? ` (${r.kind}${r.status ? `, ${r.status}` : ''}${r.ticket ? `, ${r.ticket}` : ''})` : ' (no kind)'}: ${used}; ${checked}.${outcome}`);
   }
   if (!o.answers.length) {
     out.push(`No logged answer for "${o.query}" in this project.`);

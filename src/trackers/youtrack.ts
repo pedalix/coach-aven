@@ -20,6 +20,7 @@ interface RawIssue {
   summary?: string;
   description?: string;
   created?: number; // epoch ms
+  resolved?: number | null; // epoch ms; null while unresolved
   project?: { shortName?: string };
   tags?: Array<{ name?: string }>;
   reporter?: { login?: string; fullName?: string };
@@ -92,10 +93,11 @@ export const mapIssue = (r: RawIssue, baseUrl: string): Ticket => ({
         resolved: i.resolved != null,
       })),
   ),
+  ...(r.resolved != null ? { resolvedAt: new Date(r.resolved).toISOString() } : {}),
 });
 
 const ISSUE_FIELDS =
-  'idReadable,summary,description,created,project(shortName),tags(name),reporter(login,fullName),' +
+  'idReadable,summary,description,created,resolved,project(shortName),tags(name),reporter(login,fullName),' +
   'customFields(name,value(name,presentation,login,fullName,text)),' +
   'links(direction,linkType(name,sourceToTarget,targetToSource),issues(idReadable,summary,resolved))';
 

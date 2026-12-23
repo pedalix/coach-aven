@@ -22,13 +22,24 @@ export interface IndexedRecord {
   personal?: { email?: number; phone?: number };
   // Derived from the use log (uses.ts), when the caller has one; absent = no use logged yet.
   provenance?: Provenance;
+  // When the tracker resolved the record's ticket (tickets.ts), as the host last learned it; absent = not
+  // resolved, never asked, or no tracker of this installation knows the ticket.
+  ticketResolved?: string;
 }
 
 export interface BrainIndex {
   builtAt: string;
   records: IndexedRecord[]; // by name
   linked: string[]; // the files MEMORY.md links to, as written there
+  // MEMORY.md itself: its size as a session would load it, and its digest. Absent = the project has no index file.
+  indexFile?: { bytes: number; lines: number; hash: string };
 }
+
+// What a Claude Code session loads of MEMORY.md at its start: the first 200 lines or the first 25 KB, whichever
+// comes first (the CLI's documented limit; measured on a 28 KB index: the lines past 25,000 bytes were absent
+// from the session's instructions). A longer index still works as a file — its tail is just never read unasked.
+export const INDEX_MAX_LINES = 200;
+export const INDEX_MAX_BYTES = 25_000;
 
 export const sha256 = (s: string | Buffer): string => createHash('sha256').update(s).digest('hex');
 
@@ -51,7 +62,13 @@ export function linkedFiles(indexText: string): string[] {
   return [...out].sort();
 }
 
-export function buildIndex(files: Record<string, string>, now: Date, prev?: BrainIndex, prov?: ReadonlyMap<string, Provenance>): BrainIndex {
+export function buildIndex(
+  files: Record<string, string>,
+  now: Date,
+  prev?: BrainIndex,
+  prov?: ReadonlyMap<string, Provenance>,
+  resolved?: ReadonlyMap<string, string>, // ticket (upper-cased) → when the tracker resolved it
+): BrainIndex {
   const before = new Map((prev?.records ?? []).map((r) => [r.name, r]));
   const at = now.toISOString();
   const records: IndexedRecord[] = [];
@@ -74,7 +91,20 @@ export function buildIndex(files: Record<string, string>, now: Date, prev?: Brai
       lastChange: old ? (old.hash === hash ? old.lastChange : at) : at,
       ...(personal ? { personal } : {}),
       ...(prov?.get(name) ? { provenance: prov.get(name) } : {}),
+      ...(p.ticket && resolved?.get(ticketKey(p.ticket)) ? { ticketResolved: resolved.get(ticketKey(p.ticket)) } : {}),
     });
   }
-  return { builtAt: at, records, linked: linkedFiles(files[INDEX_FILE] ?? '') };
+  const indexText = files[INDEX_FILE];
+  return {
+    builtAt: at,
+    records,
+    linked: linkedFiles(indexText ?? ''),
+    ...(indexText !== undefined ? { indexFile: { bytes: Buffer.byteLength(indexText, 'utf8'), lines: lineCount(indexText), hash: sha256(indexText) } } : {}),
+  };
 }
+
+/** One spelling per ticket: trimmed, upper-cased (records and trackers differ in case). */
+export const ticketKey = (t: string): string => t.trim().toUpperCase();
+
+// Lines as a reader counts them: a final newline ends the last line, it does not start another.
+const lineCount = (text: string): number => (text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0));

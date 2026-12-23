@@ -65,3 +65,13 @@ test('historyText — nothing logged; a revised record says when; a long answer 
   const long = historyText({ query: 'GLACIER-12', answers: [a('2026-05-02T08:00:00.000Z', 'k', 'x'.repeat(50))], later: () => ({ count: 0 }), records: [], maxAnswerChars: 10 });
   assert.match(long, /Answered: x{10} … \[cut, 50 characters\]/);
 });
+
+test('historyText — a record whose ticket the tracker resolved says so, beside "checked by nobody"', () => {
+  const text = historyText({
+    query: 'GLACIER-12',
+    answers: [],
+    later: () => ({ count: 0 }),
+    records: [{ name: 'glacier-12.md', kind: 'investigation', status: 'closed', ticket: 'GLACIER-12', ticketResolved: '2026-06-02T10:00:00.000Z' }],
+  });
+  assert.match(text, /checked by nobody\. The tracker resolved GLACIER-12 on 2026-06-02\.\n/);
+});

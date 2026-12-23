@@ -48,6 +48,7 @@ import { projectCwd, reapWorktrees, repoCheckout } from './project.js';
 import { housekeepingScript, lastTurnBySlug, parseHousekeepingReport, passDue, pruneThreshold, serialRounds } from './housekeeping.js';
 import { cliUpgradeNotice, cliPinDrift, fetchCliDistTags } from './cliversion.js';
 import { nightlyTidy } from './brain/night.js';
+import type { TicketState } from './brain/tickets.js';
 import { tidyDay } from './brain/tidy.js';
 import { memoryDir } from './memory.js';
 import { nowParts } from './schedule.js';
@@ -318,8 +319,23 @@ export function createPollers(
   // are written (brain/night.ts). Silent: the trace is the journal commit, the log line and the usage record
   // (key `cron:tidy:<slug>`).
   const tidying = new Set<string>();
-  const tidyProject = (project: ProjectConfig, day: string): Promise<unknown> =>
-    nightlyTidy(
+  // What the project's own trackers say about a ticket a record names (brain/tickets.ts): the first tracker
+  // that serves the project, knows the id and owns the ticket for this project answers. The same reads, with
+  // the same credentials and for the same tickets, as the investigation poller's — nothing new is reached.
+  const ticketStateOf = (project: ProjectConfig): ((ticket: string) => Promise<TicketState>) | undefined => {
+    const mine = trackersOf(cfg).filter((t) => t.serves(project));
+    if (!mine.length) return undefined;
+    return async (id) => {
+      for (const tracker of mine) {
+        const ticket = await tracker.ticket(id);
+        if (ticket && tracker.owns(project, ticket)) return ticket.resolvedAt ? { resolvedAt: ticket.resolvedAt } : {};
+      }
+      return null;
+    };
+  };
+  const tidyProject = (project: ProjectConfig, day: string): Promise<unknown> => {
+    const ticketState = ticketStateOf(project);
+    return nightlyTidy(
       {
         projectBusy: (slug) => engine.projectBusy(slug),
         fresh: (key) => engine.restartSession(key, project),
@@ -327,10 +343,12 @@ export function createPollers(
         key: keyFor(undefined, undefined, home(), `cron:tidy:${project.slug}`),
         memoryDir: memoryDir(projectCwd(cfg, project.slug, project.repos)),
         tidying,
+        ...(ticketState ? { ticketState } : {}),
       },
       project.slug,
       day,
     );
+  };
   // One nightly pass per project (OpenSpec nightly-housekeeping D1, D5): housekeeping when the project had a turn
   // since its last pass, then the memory tidy in the same awake sandbox. A busy project is left for the next
   // minute of the hour; a failed janitor does not stop the tidy.

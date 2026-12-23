@@ -172,15 +172,33 @@ memory files into records a team can rely on, without a model on the host.
   their frontmatter — it moves a key it does not know under `metadata:` — so the host reads each key from the
   top level first and from `metadata` otherwise (the probe's `memory-keys-survive-edit`, `docs/cli-probe.md`).
 - **The index.** `brain/<slug>/index.json` in the installation directory lists every record: its file, title,
-  `kind`, `status` and `ticket` when its frontmatter carries them, when the host first saw it and when its
-  content last changed. No record text.
+  `kind`, `status` and `ticket` when its frontmatter carries them, when the host first saw it, when its
+  content last changed, and when the tracker resolved its ticket (below). It also holds the size of `MEMORY.md`
+  itself, in bytes and lines. No record text.
 - **The lint.** `brain/<slug>/lint.json` lists what code can find: a record without a kind, an investigation
-  without a status or `open` for more than 30 days, several records for one ticket, a file `MEMORY.md` does not
+  without a status or `open` for more than 30 days, an `open` investigation whose ticket the tracker has
+  resolved (listed as that, not also as stale), several records for one ticket, a file `MEMORY.md` does not
   link and a link without a file, an e-mail address or an international phone number (the pattern and a count,
-  never the text), and a repository's `CLAUDE.md` that changed since the last tidy.
+  never the text), a `MEMORY.md` longer than a session loads, and a repository's `CLAUDE.md` that changed since
+  the last tidy.
+- **The index has a limit that is not ours.** A Claude Code session loads the first 200 lines or the first 25 KB
+  of `MEMORY.md`, whichever comes first, and nothing tells the agent that the rest was dropped: on one project a
+  28 KB index left its 19 newest records out of every session's start. The lint reports an index over either
+  limit and the tidy shortens it to one short line per record. The ceiling stays: about 200 records per project
+  before the index needs another shape.
 - **The use log.** `brain/<slug>/uses.jsonl`: one line per turn that read or changed a record — the time, the
   conversation, what started the turn (a person, a routine, a poller, another agent) and the record names. No
-  text. "Read" is a heuristic (a memory file named in a tool input); "changed" is the mirror's diff.
+  text. "Changed" is the mirror's diff. "Read" is a heuristic over the turn's tool inputs: a memory file named
+  by its path, and a bare file name in an input that also names the memory directory (`cd …/memory && cat
+  a.md`) — the way agents read three records in four, which the first version did not count. Still not counted:
+  a search that names no file, whose hits are in its output. A name inside a markdown link is the index being
+  written, not a record being read.
+- **The tracker's word.** During the tidy hour, before the lint is read, the host asks the project's own
+  trackers about the tickets its investigation records name: at most 40 a night, `open` records first, a
+  ticket found resolved never again. The answers are in `brain/<slug>/tickets.json`. It is the one fact about a
+  record that comes from people's own work without anyone opening the memory — and it says that the ticket
+  was closed, not that the record is right. The reads are the investigation poller's: same credentials, same
+  tickets (a ticket the project does not own is ignored).
 - **Provenance.** From the use log the index carries per record how many turns started by a person used it,
   when last, and when it was last *revised after a person's reply* — changed by a person's turn in a
   conversation that had already used it. Nobody marks anything and the agent cannot write it. It is evidence
@@ -190,8 +208,9 @@ memory files into records a team can rely on, without a model on the host.
   thread link. Not written for a marked (cross-domain) or shadow conversation, nor for a direct message or a
   command's own conversation — the log is read by the whole project. The nightly tidy logs no answer.
 - **`brain_history`.** A host tool on the session's own channel: for a ticket id or a record's file name it
-  returns the record's provenance and the logged answers oldest first, each with how many turns followed in
-  that conversation (from the usage log). The project is the caller's; another project's ticket finds nothing.
+  returns the record's provenance, the date the tracker resolved its ticket when it has, and the logged answers
+  oldest first, each with how many turns followed in that conversation (from the usage log). The project is the
+  caller's; another project's ticket finds nothing.
 
 ### The nightly tidy
 
@@ -205,9 +224,14 @@ session transcripts every night): there is no command, no routine and no schedul
 - **What it may do.** Memory only: the prompt forbids code, branches, pull requests and edits to any
   `CLAUDE.md`, and it does not read transcripts. It resolves the findings it was given and touches no other
   record.
+- **A resolved ticket.** An `open` record whose ticket the tracker resolved is closed by the tidy: with the
+  status the record's own text supports, or `closed` and one line with the tracker's date. It never writes an
+  outcome the record does not hold.
 - **When it stops.** A finding given to three tidies and still listed no longer starts one — a false positive
-  of the personal-data pattern must not buy a turn every night. It stays in the lint. A record someone changes
-  later is due again.
+  of the personal-data pattern must not buy a turn every night. An investigation that is only `open` for too
+  long gets one: all a tidy can do is read the record, and a second reading of the same text finds the same
+  (a month of nightly turns on one project, most of them without a change). Either stays in the lint, and a
+  record someone changes later is due again.
 - **`CLAUDE.md`.** The mirror also notes, per repository, git's id of `CLAUDE.md` on the default branch as last
   fetched (`origin/HEAD`) — not the file in the checkout, which conversations in worktrees never update, and
   nothing is pulled. A repository git cannot read just then keeps what was known about it. The first one is a
@@ -220,9 +244,10 @@ session transcripts every night): there is no command, no routine and no schedul
   retried that night.
 
 The index and the lint are derived: delete them and the next turn rebuilds them from the mirror and the use
-log. The two logs are not: deleting `brain/<slug>/` forgets what was answered. Not there yet: the tracker
-check and the `/aven memory open` / `unchecked` forms. Implemented in `src/brain/` (pure parts tested apart;
-`night.ts` runs one project's tidy), `src/memjournal.ts`, `src/pollers.ts` and `src/hostrouter.ts`.
+log. The two logs are not: deleting `brain/<slug>/` forgets what was answered; `tickets.json` is asked for
+again over the next nights. Not there yet: the `/aven memory open` / `unchecked` forms. Implemented in
+`src/brain/` (pure parts tested apart; `night.ts` runs one project's tidy, `tickets.ts` chooses what to ask
+the trackers), `src/trackers/`, `src/memjournal.ts`, `src/pollers.ts` and `src/hostrouter.ts`.
 
 ## Reading another project's memory
 

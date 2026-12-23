@@ -7,7 +7,7 @@ import type { Ticket, TicketComment, Tracker } from './tracker.js';
 
 const API = 'https://app.asana.com/api/1.0';
 const TASK_FIELDS =
-  'name,notes,completed,created_at,permalink_url,created_by.name,assignee.name,tags.name,' +
+  'name,notes,completed,completed_at,created_at,permalink_url,created_by.name,assignee.name,tags.name,' +
   'memberships.project.gid,memberships.project.name,memberships.section.name,custom_fields.name,custom_fields.display_value';
 
 export interface RawAsanaTask {
@@ -15,6 +15,7 @@ export interface RawAsanaTask {
   name?: string;
   notes?: string;
   completed?: boolean;
+  completed_at?: string | null;
   created_at?: string;
   permalink_url?: string;
   created_by?: { name?: string } | null;
@@ -62,6 +63,7 @@ export const mapTask = (r: RawAsanaTask): Ticket => ({
     ...(r.custom_fields ?? []).map((f) => ({ name: f.name ?? '', value: f.display_value ?? '' })),
   ].filter((f) => f.name && f.value),
   links: [],
+  ...(r.completed && r.completed_at ? { resolvedAt: r.completed_at } : {}),
 });
 
 export function asanaTracker(asana: NonNullable<Config['asana']>): Tracker {

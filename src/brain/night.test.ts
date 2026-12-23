@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { memoryRepoDir, mirrorMemory, type MirrorExec } from '../memjournal.js';
-import { brainAfterTurn, brainProjectDir, readLint, readTidy, readUses, updateTidy } from './store.js';
+import { brainAfterTurn, brainProjectDir, readIndex, readLint, readTickets, readTidy, readUses, updateTidy } from './store.js';
 import { nightlyTidy, type NightDeps } from './night.js';
 
 const DIR = mkdtempSync(join(tmpdir(), 'aven-night-'));
@@ -170,4 +170,48 @@ test('tidy.json — a mirror noting digests and a tidy settling its night do not
   assert.equal(s.lastDay, '05-10');
   assert.equal(s.seen?.['api/CLAUDE.md'], 'e1');
   assert.equal(s.given['no-kind:x.md']?.n, 1);
+});
+
+test('the night asks the tracker first: a resolved ticket turns its open record into a finding the tidy is given', async () => {
+  const open = '---\nname: Glacier 12\nkind: investigation\nstatus: open\nticket: GLACIER-12\n---\nRefund not booked. Cause unknown.\n';
+  const files: Record<string, string> = { 'MEMORY.md': '- [Glacier 12](glacier-12.md)\n', 'glacier-12.md': open };
+  await brainAfterTurn(sandbox('desk', files), 'desk', turn);
+  const asked: string[] = [];
+  const night = deps('desk', files, {}, () => {
+    files['glacier-12.md'] = open.replace('status: open', 'status: closed') + 'Ticket resolved in the tracker on 2026-06-02; how it ended is not recorded here.\n';
+  });
+  night.d.ticketState = async (ticket) => (asked.push(ticket), { resolvedAt: '2026-06-02T10:00:00.000Z' });
+  assert.equal(await nightlyTidy(night.d, 'desk', '06-03'), 'tidied');
+  assert.deepEqual(asked, ['GLACIER-12']);
+  assert.match(night.prompts[0], /- \[ticket-resolved\] glacier-12\.md: `open`, but the tracker resolved GLACIER-12 on 2026-06-02/);
+  assert.deepEqual(await readLint('desk'), []);
+  assert.equal((await readIndex('desk'))!.records[0].ticketResolved, '2026-06-02T10:00:00.000Z', 'the next mirror keeps the tracker\'s date');
+  assert.equal((await readTickets('desk'))['GLACIER-12'].resolvedAt, '2026-06-02T10:00:00.000Z');
+  // The next night a resolved ticket is not asked about again, and nothing is due.
+  assert.equal(await nightlyTidy(night.d, 'desk', '06-04'), 'nothing-due');
+  assert.deepEqual(asked, ['GLACIER-12']);
+});
+
+test('a ticket still open, or a tracker that fails, starts nothing; a busy project does not ask twice in one night', async () => {
+  const open = '---\nname: Glacier 30\nkind: investigation\nstatus: open\nticket: GLACIER-30\n---\nLift pass not printed.\n';
+  const files: Record<string, string> = { 'MEMORY.md': '- [Glacier 30](glacier-30.md)\n', 'glacier-30.md': open };
+  await brainAfterTurn(sandbox('lift', files), 'lift', turn);
+  let asked = 0;
+  const failing = deps('lift', files, {}, () => {});
+  failing.d.ticketState = async () => {
+    asked += 1;
+    throw new Error('tracker unreachable');
+  };
+  assert.equal(await nightlyTidy(failing.d, 'lift', '05-02'), 'nothing-due');
+  assert.equal(asked, 1);
+  assert.deepEqual(failing.prompts, []);
+  assert.deepEqual(await readTickets('lift'), {}, 'nothing was learned, so it is asked again');
+  const unresolved = deps('lift', files, {}, () => {});
+  unresolved.d.ticketState = async () => ((asked += 1), {});
+  assert.equal(await nightlyTidy(unresolved.d, 'lift', '05-03'), 'nothing-due');
+  assert.equal(asked, 2);
+  // The scheduler ticks every minute of the hour: within one night the tracker is asked once.
+  await updateTidy('lift', (s) => ({ ...s, lastDay: undefined }));
+  assert.equal(await nightlyTidy(unresolved.d, 'lift', '05-03'), 'nothing-due');
+  assert.equal(asked, 2);
 });

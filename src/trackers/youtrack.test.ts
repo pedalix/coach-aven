@@ -52,6 +52,12 @@ test('linkTypeLabel: direction-aware, falls back to name then a generic label', 
   assert.equal(linkTypeLabel(undefined, undefined), 'relates to');
 });
 
+test('mapIssue: a resolved issue carries when it was resolved; an unresolved one does not', () => {
+  assert.equal(mapIssue({ idReadable: 'GLACIER-42', resolved: null }, 'https://yt.example.com').resolvedAt, undefined);
+  assert.equal(mapIssue({ idReadable: 'GLACIER-42' }, 'https://yt.example.com').resolvedAt, undefined);
+  assert.equal(mapIssue({ idReadable: 'GLACIER-42', resolved: Date.UTC(2026, 5, 2, 10) }, 'https://yt.example.com').resolvedAt, '2026-06-02T10:00:00.000Z');
+});
+
 test('mapIssue: maps fields (dropping unset), date custom fields, and flattens links', () => {
   const mapped = mapIssue({
     idReadable: 'GLACIER-42',
