@@ -258,23 +258,26 @@ test('a finished turn — the latest message is the answer; interrupted is cance
 const OUTPUT = readFileSync(new URL('./fixtures/codex/process-output.jsonl', import.meta.url), 'utf8');
 const lines = (n: number): string => OUTPUT.split('\n').slice(0, n).join('\n') + '\n';
 
-test('snapshot — a turn running at the end: its id, the total at its start, what it said, the calls nobody answered', () => {
+test('snapshot — a turn running at the end: its id and message id, the total at its start, what it said, the calls nobody answered', () => {
   const snap = readCodexSnapshot(OUTPUT);
   assert.equal(snap.threadId, 'th-orchard-1');
   assert.equal(snap.maxId, 5);
+  assert.equal(snap.login, 'subscription'); // what the process logged in with, from the answer to its login
   assert.deepEqual(snap.tokens, { inputTokens: 34000, cachedInputTokens: 22000, outputTokens: 120 });
-  assert.deepEqual(snap.turn, { id: 'tu-2', start: { inputTokens: 22576, cachedInputTokens: 11225, outputTokens: 73 }, message: 'Running the suite, then I will ask.' });
+  assert.deepEqual(snap.turn, { id: 'tu-2', start: { inputTokens: 22576, cachedInputTokens: 11225, outputTokens: 73 }, clientId: 'u-2', message: 'Running the suite, then I will ask.' });
   assert.equal(snap.last, undefined);
-  // The first turn's call completed; the second turn's two did not. A subagent's thread is not this conversation.
-  assert.deepEqual(snap.calls.map((c) => [c.id, c.params.callId, c.params.tool]), [[1, 'call-2', 'echo'], [2, 'call-3', 'ask_user']]);
+  // The first turn's call completed; the second turn's two did not, and neither did the call of a subagent's thread:
+  // the bot serves a call of any thread. A subagent's turns and messages are not this conversation's.
+  assert.deepEqual(snap.calls.map((c) => [c.id, c.params.callId, c.params.tool]), [[1, 'call-2', 'echo'], [2, 'call-3', 'ask_user'], [3, 'call-4', 'echo']]);
   assert.deepEqual(snap.limits, { primary: { usedPercent: 13, windowDurationMins: 10080, resetsAt: 1798621200 } });
   assert.equal(snap.refresh, undefined);
 });
 
-test('snapshot — the turn ended while nobody read: its payload and the totals around it; no open call', () => {
-  const snap = readCodexSnapshot(lines(23));
+test('snapshot — the turn ended while nobody read: its payload, its message id and the totals around it; no open call', () => {
+  const snap = readCodexSnapshot(lines(25));
   assert.equal(snap.turn, undefined);
   assert.equal((snap.last?.turn as { id: string }).id, 'tu-1');
+  assert.equal(snap.last?.clientId, 'u-1');
   assert.deepEqual(snap.last?.start, { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 });
   assert.deepEqual(snap.last?.end, { inputTokens: 22576, cachedInputTokens: 11225, outputTokens: 73 });
   assert.equal(snap.last?.message, 'pong-42');
@@ -282,16 +285,27 @@ test('snapshot — the turn ended while nobody read: its payload and the totals 
 });
 
 test('snapshot — a call is open until its item completes; a line cut short is not read; a cleared request is closed', () => {
-  // Cut right after the first turn's `item/tool/call` (line 12): unanswered as far as the output says.
-  const open = readCodexSnapshot(lines(12));
+  // Cut right after the first turn's `item/tool/call` (line 14): unanswered as far as the output says.
+  const open = readCodexSnapshot(lines(14));
   assert.deepEqual(open.calls.map((c) => c.params.callId), ['call-1']);
   assert.equal(open.turn?.id, 'tu-1');
   // The same output with the next line half written: still open, and nothing of the half line is taken.
-  const half = lines(12) + OUTPUT.split('\n')[12]!.slice(0, 40);
+  const half = lines(14) + OUTPUT.split('\n')[14]!.slice(0, 40);
   assert.deepEqual(readCodexSnapshot(half).calls.map((c) => c.params.callId), ['call-1']);
-  const cleared = lines(12) + JSON.stringify({ method: 'serverRequest/resolved', params: { threadId: 'th-orchard-1', requestId: 0 } }) + '\n';
+  const cleared = lines(14) + JSON.stringify({ method: 'serverRequest/resolved', params: { threadId: 'th-orchard-1', requestId: 0 } }) + '\n';
   assert.deepEqual(readCodexSnapshot(cleared).calls, []);
   assert.deepEqual(readCodexSnapshot(''), { tokens: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 }, maxId: 0, calls: [] });
+});
+
+test('snapshot — a turn whose message has not been written yet has no message id; a key login reads as a key', () => {
+  // Through `turn/started` of the second turn (line 27): running, its user message not out yet.
+  const early = readCodexSnapshot(lines(27));
+  assert.deepEqual([early.turn?.id, early.turn?.clientId], ['tu-2', undefined]);
+  // Through the answer to its `turn/start` only (line 26): the last turn is still the first one.
+  const before = readCodexSnapshot(lines(26));
+  assert.deepEqual([before.turn, before.last?.clientId], [undefined, 'u-1']);
+  const key = readCodexSnapshot(lines(1) + JSON.stringify({ id: 2, result: { type: 'apiKey' } }) + '\n');
+  assert.equal(key.login, 'api-key');
 });
 
 test('snapshot — a token refresh is open until a model answer follows it', () => {

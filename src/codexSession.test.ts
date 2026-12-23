@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { CodexSession, type CodexSessionOpts } from './codexSession.js';
+import { CODEX_REATTACH_PREFIX, CODEX_SESSION_PREFIX, CodexSession, NEVER_REACHED, type CodexSessionOpts } from './codexSession.js';
 import type { CodexCredit } from './codex.js';
 import type { SandboxHandle } from './driver.js';
 import { DEFAULT_GIT_IDENTITY } from './gitidentity.js';
@@ -319,7 +319,8 @@ test('a usage limit — the turn\'s error names the credit, the window and the r
 
 const OUTPUT = readFileSync(new URL('./fixtures/codex/process-output.jsonl', import.meta.url), 'utf8');
 const firstLines = (n: number): string => OUTPUT.split('\n').slice(0, n).join('\n') + '\n';
-const ATTACH = { sessionKey: 'codex-sess-old', cmdId: 'cmd-old' };
+const ATTACH = { sessionKey: `${CODEX_REATTACH_PREFIX}old`, cmdId: 'cmd-old' };
+const ended = (id: string, items: unknown[] = []) => ({ method: 'turn/completed', params: { threadId: 'th-orchard-1', turn: { id, status: 'completed', items } } });
 
 async function reattach(snapshot: string, o: Partial<CodexSessionOpts> = {}, running = true) {
   const f = fakeServer(standard, { snapshot, running });
@@ -329,7 +330,18 @@ async function reattach(snapshot: string, o: Partial<CodexSessionOpts> = {}, run
   return { s, ...f };
 }
 
-test('reattach — nothing is started or logged in; the running turn\'s unanswered tool call is served; its end is the adopted result', async () => {
+test('a new process is one a later bot may reattach to; every turn carries its message\'s id', async () => {
+  const { s, writes, push } = await openFake();
+  assert.ok(s.attachInfo()!.sessionKey.startsWith(CODEX_REATTACH_PREFIX));
+  assert.ok(CODEX_REATTACH_PREFIX.startsWith(CODEX_SESSION_PREFIX)); // still a Codex process to a Claude reattach
+  const turn = s.send('go', undefined, undefined, undefined, undefined, 'u-7');
+  await tick();
+  assert.equal(writes.find((w) => w.method === 'turn/start').params.clientUserMessageId, 'u-7');
+  push({ method: 'turn/completed', params: { threadId: THREAD, turn: { id: TURN, status: 'completed', items: [{ type: 'agentMessage', text: 'ok' }] } } });
+  assert.equal((await turn).resultText, 'ok');
+});
+
+test('reattach — nothing is started or logged in; the unanswered tool calls are served; the running turn\'s end is the adopted result', async () => {
   const calls: Any[] = [];
   const host = mcpServer('host', [{ name: 'echo', description: 'Echo.', inputSchema: { type: 'object' }, call: async (a) => (calls.push(a), { text: 'pong again' }) }]);
   const { s, push, writes, started } = await reattach(OUTPUT, { hostServers: [{ name: 'host', handle: host }] });
@@ -337,20 +349,22 @@ test('reattach — nothing is started or logged in; the running turn\'s unanswer
   assert.deepEqual(methods(writes), []); // no initialize, no login, no thread request: the process has all of it
   assert.equal(s.sessionId(), 'th-orchard-1');
   assert.deepEqual(s.attachInfo(), ATTACH);
-  // The call of the second turn (request id 1) is answered now, once; the first turn's was answered by the old bot.
-  assert.deepEqual(calls, [{ text: 'again' }]);
+  // The second turn's call (request 1) and the call of a subagent's thread (request 3) are answered now, once; the
+  // first turn's was answered by the old bot.
+  assert.deepEqual(calls, [{ text: 'again' }, { text: 'from the subagent' }]);
   assert.deepEqual(writes.find((w) => w.id === 1).result, { contentItems: [{ type: 'inputText', text: 'pong again' }], success: true });
+  assert.equal(writes.find((w) => w.id === 3).result.success, true);
   assert.equal(writes.filter((w) => w.id === 0).length, 0);
   // The question whose buttons died with the old bot: the agent is told to decide.
   assert.match(writes.find((w) => w.id === 2).result.contentItems[0].text, /decide yourself/);
 
   const steps: string[] = [];
-  const turn = s.adoptInflight((x) => steps.push(x));
+  const turn = s.adoptInflight((x) => steps.push(x), undefined, undefined, 'u-2');
   await tick();
   push({ method: 'item/started', params: { threadId: 'th-orchard-1', item: { type: 'commandExecution', command: 'npm test' } } });
   push({ method: 'item/completed', params: { threadId: 'th-orchard-1', item: { type: 'agentMessage', text: 'All 12 tests pass.' } } });
   push({ method: 'thread/tokenUsage/updated', params: { threadId: 'th-orchard-1', tokenUsage: { total: { inputTokens: 40000, cachedInputTokens: 27000, outputTokens: 200 } } } });
-  push({ method: 'turn/completed', params: { threadId: 'th-orchard-1', turn: { id: 'tu-2', status: 'completed', items: [] } } });
+  push(ended('tu-2'));
   const r = await turn;
   assert.deepEqual([r.status, r.resultText, r.started], ['ok', 'All 12 tests pass.', true]);
   // The turn's own usage: from the total at its start (in the snapshot) to the total at its end.
@@ -360,18 +374,49 @@ test('reattach — nothing is started or logged in; the running turn\'s unanswer
 });
 
 test('reattach — the turn ended while no bot ran: its answer comes from the snapshot, and the next message is a normal turn', async () => {
-  const { s, push, writes } = await reattach(firstLines(23));
-  const r = await s.adoptInflight();
+  const { s, push, writes } = await reattach(firstLines(25));
+  const r = await s.adoptInflight(undefined, undefined, undefined, 'u-1');
   assert.deepEqual([r.status, r.resultText, r.started], ['ok', 'pong-42', true]);
   assert.deepEqual(r.usage, { inputTokens: 22576 - 11225, cacheReadTokens: 11225, outputTokens: 73, credit: 'subscription' });
-  assert.equal((await s.adoptInflight()).status, 'error'); // taken once
+  assert.equal((await s.adoptInflight(undefined, undefined, undefined, 'u-1')).status, 'error'); // taken once
   const next = s.send('and now?');
   await tick();
   const start = writes.find((w) => w.method === 'turn/start');
   assert.equal(start.params.threadId, 'th-orchard-1');
   assert.ok(start.id > 1000, 'new request ids continue far above the old bot\'s');
-  push({ method: 'turn/completed', params: { threadId: 'th-orchard-1', turn: { id: TURN, status: 'completed', items: [{ type: 'agentMessage', text: 'done' }] } } });
+  push(ended(TURN, [{ type: 'agentMessage', text: 'done' }]));
   assert.equal((await next).resultText, 'done');
+});
+
+test('reattach — the engine\'s turn never reached the process: the turn before it is not handed over as its answer', async () => {
+  // The engine marks a turn in flight before the process hears of it (the sandbox is prepared, attachments are
+  // fetched). A bot that stops there leaves a process whose last turn is the PREVIOUS message's, long answered.
+  const stale = await reattach(firstLines(25));
+  const r = await stale.s.adoptInflight(undefined, undefined, undefined, 'u-2');
+  assert.deepEqual([r.status, r.resultText, r.started], ['error', NEVER_REACHED, false]);
+  // No id in the marker: the bot stopped before the turn was given one — the same case.
+  const unmarked = await reattach(firstLines(25));
+  assert.equal((await unmarked.s.adoptInflight()).resultText, NEVER_REACHED);
+  // A process with a turn running for another message (a canceled one that never ended) is not this turn either.
+  const other = await reattach(OUTPUT);
+  assert.equal((await other.s.adoptInflight(undefined, undefined, undefined, 'u-9')).resultText, NEVER_REACHED);
+  // An idle process that never ran a turn.
+  const idle = await reattach(firstLines(4));
+  assert.equal((await idle.s.adoptInflight(undefined, undefined, undefined, 'u-1')).resultText, NEVER_REACHED);
+});
+
+test('reattach — the turn starts on the stream after the snapshot was read: it is tracked and adopted by its message id', async () => {
+  // The snapshot ends on the answer to the old bot's `turn/start` (line 26); `turn/started` and the user message
+  // come on the stream.
+  const { s, push } = await reattach(firstLines(26));
+  push({ method: 'turn/started', params: { threadId: 'th-orchard-1', turn: { id: 'tu-2', status: 'inProgress', items: [] } } });
+  push({ method: 'item/started', params: { threadId: 'th-orchard-1', item: { type: 'userMessage', id: 'user-2', clientId: 'u-2' } } });
+  const turn = s.adoptInflight(undefined, undefined, undefined, 'u-2');
+  await tick();
+  push({ method: 'item/completed', params: { threadId: 'th-orchard-1', item: { type: 'agentMessage', text: 'Second answer.' } } });
+  push(ended('tu-2'));
+  const r = await turn;
+  assert.deepEqual([r.status, r.resultText], ['ok', 'Second answer.']);
 });
 
 test('reattach — the turn ends on the stream before anyone adopts it: the result waits', async () => {
@@ -379,24 +424,38 @@ test('reattach — the turn ends on the stream before anyone adopts it: the resu
   const { s, push } = await reattach(OUTPUT);
   s.onIdleUsage = () => idle++;
   push({ method: 'item/completed', params: { threadId: 'th-orchard-1', item: { type: 'agentMessage', text: 'Finished early.' } } });
-  push({ method: 'turn/completed', params: { threadId: 'th-orchard-1', turn: { id: 'tu-2', status: 'completed', items: [] } } });
-  const r = await s.adoptInflight();
+  push(ended('tu-2'));
+  const r = await s.adoptInflight(undefined, undefined, undefined, 'u-2');
   assert.deepEqual([r.status, r.resultText], ['ok', 'Finished early.']);
   assert.equal(idle, 0); // it is the adopted turn's usage, not an idle turn's
 });
 
+test('reattach — a turn nobody adopted is still running: a new message does not start a second one beside it', async () => {
+  const { s, push, writes } = await reattach(OUTPUT);
+  const busy = await s.send('hello?');
+  assert.deepEqual([busy.status, busy.started], ['busy', false]);
+  assert.equal(writes.some((w) => w.method === 'turn/start'), false);
+  push(ended('tu-2'));
+  const next = s.send('hello again');
+  await tick();
+  assert.equal(writes.filter((w) => w.method === 'turn/start').length, 1);
+  push(ended(TURN, [{ type: 'agentMessage', text: 'hi' }]));
+  assert.equal((await next).resultText, 'hi');
+  // The old turn's result was not this message's, and is no longer kept for an adoption either.
+  assert.equal((await s.adoptInflight(undefined, undefined, undefined, 'u-2')).resultText, NEVER_REACHED);
+});
+
 test('reattach — the replayed log is not read twice, and a last line cut short is read from the stream', async () => {
   const all = OUTPUT.split('\n').filter(Boolean);
-  // The snapshot ends inside the line that carries the running turn's message (line 27); by the time the stream is
+  // The snapshot ends inside the line that carries the running turn's message (line 31); by the time the stream is
   // subscribed the process has finished that line and ended the turn. The stream replays everything from the start.
-  const cut = all.slice(0, 26).join('\n') + '\n' + all[26]!.slice(0, 30);
-  const ended = JSON.stringify({ method: 'turn/completed', params: { threadId: 'th-orchard-1', turn: { id: 'tu-2', status: 'completed', items: [] } } });
-  const f = fakeServer(standard, { snapshot: cut, replay: all.slice(0, 27).join('\n') + '\n' + ended + '\n' });
+  const cut = all.slice(0, 30).join('\n') + '\n' + all[30]!.slice(0, 30);
+  const f = fakeServer(standard, { snapshot: cut, replay: all.slice(0, 31).join('\n') + '\n' + JSON.stringify(ended('tu-2')) + '\n' });
   const s = new CodexSession(f.handle, { cwd: '/w', model: 'm', identity: DEFAULT_GIT_IDENTITY, credit: () => SUB, attach: ATTACH });
   let idle = 0;
   s.onIdleUsage = () => idle++;
   await s.open();
-  const r = await s.adoptInflight();
+  const r = await s.adoptInflight(undefined, undefined, undefined, 'u-2');
   // The answer is the message of the line the snapshot had only half of.
   assert.deepEqual([r.status, r.resultText], ['ok', 'Running the suite, then I will ask.']);
   // The first turn's end was in the replay too: it is not taken for a turn of this bot's.
@@ -406,7 +465,7 @@ test('reattach — the replayed log is not read twice, and a last line cut short
 test('reattach — ✖ Cancel interrupts the adopted turn', async () => {
   const { s, push, writes } = await reattach(OUTPUT);
   const ac = new AbortController();
-  const turn = s.adoptInflight(undefined, ac.signal);
+  const turn = s.adoptInflight(undefined, ac.signal, undefined, 'u-2');
   await tick();
   ac.abort();
   await tick();
@@ -419,9 +478,22 @@ test('reattach — ✖ Cancel interrupts the adopted turn', async () => {
 test('reattach — a process that is gone, or one that never opened a thread, is not adopted', async () => {
   await assert.rejects(reattach(OUTPUT, {}, false), /no longer running/);
   await assert.rejects(reattach(firstLines(2)), /never opened a thread/);
-  // An idle process (nothing ran since its last turn was answered and cleared) has no turn to adopt.
-  const idle = await reattach(firstLines(4));
-  assert.match((await idle.s.adoptInflight()).resultText, /no turn was running/);
+});
+
+test('reattach — the process keeps the login it started with: its usage and its token renewal follow that, not the configuration now', async () => {
+  // Since the process started on the subscription, the operator set OPENAI_API_KEY: the configuration reads as a key.
+  let renewals = 0;
+  const { s, push, writes } = await reattach(OUTPUT, { credit: () => ({ kind: 'api-key', apiKey: 'sk-test', source: 'OPENAI_API_KEY' }), renew: async () => (renewals++, { ...SUB, accessToken: 'acc-renewed' }) });
+  push({ id: 9, method: 'account/chatgptAuthTokens/refresh', params: { reason: 'unauthorized' } });
+  await tick();
+  await tick();
+  assert.equal(renewals, 1);
+  assert.equal(writes.find((w) => w.id === 9).result.accessToken, 'acc-renewed');
+  const turn = s.adoptInflight(undefined, undefined, undefined, 'u-2');
+  await tick();
+  push({ method: 'thread/tokenUsage/updated', params: { threadId: 'th-orchard-1', tokenUsage: { total: { inputTokens: 40000, cachedInputTokens: 27000, outputTokens: 200 } } } });
+  push(ended('tu-2'));
+  assert.equal((await turn).usage?.credit, 'subscription');
 });
 
 test('reattach — an unanswered token refresh is renewed now', async () => {

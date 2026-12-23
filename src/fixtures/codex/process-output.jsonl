@@ -6,6 +6,8 @@
 {"method":"thread/status/changed","params":{"threadId":"th-orchard-1","status":{"type":"active","activeFlags":[]}}}
 {"method":"turn/started","params":{"threadId":"th-orchard-1","turn":{"id":"tu-1","status":"inProgress","items":[],"startedAt":1798048745}}}
 {"method":"account/login/completed","params":{"loginId":null,"success":true,"error":null}}
+{"method":"item/started","params":{"threadId":"th-orchard-1","turnId":"tu-1","item":{"type":"userMessage","id":"user-1","clientId":"u-1","content":[{"type":"text","text":"Call the echo tool, then say what it returned.","text_elements":[]}]}}}
+{"method":"item/completed","params":{"threadId":"th-orchard-1","turnId":"tu-1","item":{"type":"userMessage","id":"user-1","clientId":"u-1","content":[{"type":"text","text":"Call the echo tool, then say what it returned.","text_elements":[]}]}}}
 {"method":"item/started","params":{"threadId":"th-orchard-1","turnId":"tu-1","item":{"type":"agentMessage","id":"msg-1","phase":"commentary"}}}
 {"method":"item/completed","params":{"threadId":"th-orchard-1","turnId":"tu-1","item":{"type":"agentMessage","id":"msg-1","text":"I will run both calls in order.","phase":"commentary"}}}
 {"method":"item/started","params":{"threadId":"th-orchard-1","turnId":"tu-1","item":{"type":"dynamicToolCall","id":"call-1","namespace":"host","tool":"echo","arguments":{"text":"ping"},"status":"inProgress"}}}
@@ -23,6 +25,8 @@
 {"method":"turn/completed","params":{"threadId":"th-orchard-1","turn":{"id":"tu-1","status":"completed","error":null,"items":[{"type":"agentMessage","id":"msg-2","text":"pong-42"}],"startedAt":1798048745,"completedAt":1798048755,"durationMs":9250}}}
 {"id":5,"result":{"turn":{"id":"tu-2","status":"inProgress","items":[]}}}
 {"method":"turn/started","params":{"threadId":"th-orchard-1","turn":{"id":"tu-2","status":"inProgress","items":[],"startedAt":1798049000}}}
+{"method":"item/started","params":{"threadId":"th-orchard-1","turnId":"tu-2","item":{"type":"userMessage","id":"user-2","clientId":"u-2","content":[{"type":"text","text":"Run the suite and ask me before you ship.","text_elements":[]}]}}}
+{"method":"item/completed","params":{"threadId":"th-orchard-1","turnId":"tu-2","item":{"type":"userMessage","id":"user-2","clientId":"u-2","content":[{"type":"text","text":"Run the suite and ask me before you ship.","text_elements":[]}]}}}
 {"method":"item/started","params":{"threadId":"th-orchard-1","turnId":"tu-2","item":{"type":"agentMessage","id":"msg-3","phase":"commentary"}}}
 {"method":"item/completed","params":{"threadId":"th-orchard-1","turnId":"tu-2","item":{"type":"agentMessage","id":"msg-3","text":"Running the suite, then I will ask.","phase":"commentary"}}}
 {"method":"thread/tokenUsage/updated","params":{"threadId":"th-orchard-1","turnId":"x","tokenUsage":{"total":{"totalTokens":34120,"inputTokens":34000,"cachedInputTokens":22000,"cacheWriteInputTokens":0,"outputTokens":120,"reasoningOutputTokens":0},"last":{},"modelContextWindow":258400}}}
@@ -33,3 +37,5 @@
 {"id":1,"method":"item/tool/call","params":{"threadId":"th-orchard-1","turnId":"tu-2","callId":"call-2","namespace":"host","tool":"echo","arguments":{"text":"again"}}}
 {"method":"item/started","params":{"threadId":"th-orchard-1","turnId":"tu-2","item":{"type":"dynamicToolCall","id":"call-3","namespace":null,"tool":"ask_user","arguments":{"questions":[{"question":"Ship it?","options":[{"label":"Yes"},{"label":"No"}]}]},"status":"inProgress"}}}
 {"id":2,"method":"item/tool/call","params":{"threadId":"th-orchard-1","turnId":"tu-2","callId":"call-3","namespace":null,"tool":"ask_user","arguments":{"questions":[{"question":"Ship it?","options":[{"label":"Yes"},{"label":"No"}]}]}}}
+{"method":"item/started","params":{"threadId":"th-subagent-9","turnId":"tu-s2","item":{"type":"dynamicToolCall","id":"call-4","namespace":"host","tool":"echo","arguments":{"text":"from the subagent"},"status":"inProgress"}}}
+{"id":3,"method":"item/tool/call","params":{"threadId":"th-subagent-9","turnId":"tu-s2","callId":"call-4","namespace":"host","tool":"echo","arguments":{"text":"from the subagent"}}}

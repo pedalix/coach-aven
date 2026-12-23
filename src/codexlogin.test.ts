@@ -120,3 +120,30 @@ test('renew — a renewed login that cannot be written says so; a login whose ac
   const credit = await renewCodexLogin('/srv/aven/codex/auth.json', noAccount.deps);
   assert.equal(credit.kind === 'subscription' && credit.accountId, 'from-jwt');
 });
+
+test('renew — a login made by hand while the request ran is not replaced by the renewal of the old one', async () => {
+  const p = '/srv/aven/codex/auth.json';
+  const byHand = loginFile({ access: 'acc-hand', refresh: 'ref-hand', renewed: '2026-03-02T09:59:59.000Z' });
+  const f = fake(loginFile(), () => {
+    f.state.file = byHand; // a `codex login` finished during the request
+    return { status: 200, body: { access_token: 'acc-2', refresh_token: 'ref-2' } };
+  });
+  const credit = await renewCodexLogin(p, f.deps);
+  assert.equal(credit.kind === 'subscription' && credit.accessToken, 'acc-hand');
+  assert.equal(f.state.file, byHand);
+  assert.equal(f.state.writes.length, 1); // the proof of writability only
+});
+
+test('renew — the file write itself: a replace that fails leaves no second copy of the login beside it', async () => {
+  const { mkdtempSync, mkdirSync, readdirSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'aven-codex-login-'));
+  // The login "file" is a directory here, so the rename over it fails — as it does over a file mounted on its own.
+  mkdirSync(join(dir, 'auth.json'));
+  const f = fake(loginFile(), () => ({ status: 200, body: { access_token: 'acc-2' } }));
+  const { write: _fake, ...rest } = f.deps; // the real write
+  await assert.rejects(renewCodexLogin(join(dir, 'auth.json'), rest), /cannot be written \(E[A-Z]+\)/);
+  assert.deepEqual(readdirSync(dir), ['auth.json']);
+  assert.equal(f.state.posts.length, 0);
+});

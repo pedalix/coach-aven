@@ -6,7 +6,7 @@
 // What is asked and what the answer means is codex.ts (pure). Here: the file, the request, and two rules a refresh
 // token needs because its use spends it — renewals of one file run one at a time, and a file renewed a moment ago
 // (by a session that asked first, or by a person's `codex login`) is used as it is.
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { applyCodexRenewal, codexLoginRenewedAt, codexRenewalFailure, codexRenewalRequest, resolveCodexCredit, type CodexCredit } from './codex.js';
 import { log } from './log.js';
 
@@ -26,8 +26,13 @@ const fsDeps: RenewDeps = {
   read: (p) => readFileSync(p, 'utf8'),
   write: (p, text) => {
     const tmp = `${p}.renew-${process.pid}`;
-    writeFileSync(tmp, text, { mode: 0o600 });
-    renameSync(tmp, p);
+    try {
+      writeFileSync(tmp, text, { mode: 0o600 });
+      renameSync(tmp, p);
+    } catch (e) {
+      rmSync(tmp, { force: true }); // never a second copy of the login left beside it
+      throw e;
+    }
   },
   fetch: (url, init) => fetch(url, init),
   now: () => Date.now(),
@@ -86,6 +91,18 @@ async function renew(path: string, d: RenewDeps): Promise<CodexCredit> {
   }
   if (!res.ok) throw new Error(codexRenewalFailure(res.status, answer).why);
   const text = JSON.stringify(applyCodexRenewal(login, answer, new Date(d.now())), null, 2) + '\n';
+  // Somebody logged in by hand while the request ran (it may take most of a minute): that login is the newer one,
+  // and the renewal of the old one must not replace it.
+  let current = raw;
+  try {
+    current = d.read(path);
+  } catch {
+    /* gone meanwhile: the renewed login is written below */
+  }
+  if (current !== raw) {
+    log.info(`codex: the login file changed during the renewal — the file's login is used (${path})`);
+    return subscription(path, current);
+  }
   try {
     d.write(path, text);
   } catch (e) {

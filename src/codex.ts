@@ -501,8 +501,13 @@ export function codexFailureText(o: { message: string; info?: unknown; credit?: 
   return o.message;
 }
 
-/** What a session has seen of a turn besides its end: the latest agent message and the last error that will not be retried. */
+/**
+ * What a session has seen of a turn besides its end: the id the bot gave the turn's message (`clientUserMessageId` on
+ * `turn/start`, echoed as the user message item's `clientId`), the latest agent message and the last error that will
+ * not be retried.
+ */
 export interface CodexTurnSeen {
+  clientId?: string;
   message?: string;
   error?: string;
   errorInfo?: unknown;
@@ -542,11 +547,13 @@ export interface CodexSnapshot {
   tokens: CodexTokens;
   /** The highest id among the answers to the old bot's requests: new requests continue above it. */
   maxId: number;
+  /** What the process logged in with (the answer to `account/login/start`) — not what the configuration says now. */
+  login?: CreditKind;
   /** The turn still running, with the total at its start and what was seen of it so far. */
   turn?: { id: string; start: CodexTokens } & CodexTurnSeen;
   /** The last turn that ended, when none is running: its `turn/completed` payload and the totals around it. */
   last?: { turn: unknown; start: CodexTokens; end: CodexTokens } & CodexTurnSeen;
-  /** `item/tool/call` requests of the running turn whose item never completed. */
+  /** `item/tool/call` requests since the running turn began whose item never completed — a subagent's included. */
   calls: CodexOpenRequest[];
   /** A token refresh asked after the last model answer: nothing tells whether the old bot answered it. */
   refresh?: CodexOpenRequest;
@@ -557,7 +564,9 @@ export interface CodexSnapshot {
  * Read a `codex app-server` process's output from its start. Our own requests are not in it — only their answers,
  * the server's requests and its notifications — so what the old bot answered is told from what followed: an answered
  * tool call's item completes (its id is the request's `callId`), and a turn's `turn/completed` ends everything of it.
- * Notifications of other threads (a subagent's) are not this conversation's. A last line cut short is not a line yet.
+ * A turn is told from the one before it by the id the bot gave its message (CodexTurnSeen.clientId). The turns and
+ * messages of other threads (a subagent's) are not this conversation's — their tool calls are: the bot serves a call
+ * of any thread. A last line cut short is not a line yet.
  */
 export function readCodexSnapshot(stdout: string): CodexSnapshot {
   const snap: CodexSnapshot = { tokens: ZERO_TOKENS, maxId: 0, calls: [] };
@@ -578,15 +587,24 @@ export function readCodexSnapshot(stdout: string): CodexSnapshot {
       if (typeof m.id === 'number' && m.id > snap.maxId) snap.maxId = m.id;
       const id = m.result?.thread?.id;
       if (!snap.threadId && typeof id === 'string' && id) snap.threadId = id;
+      if (m.result?.type === 'chatgptAuthTokens') snap.login = 'subscription';
+      else if (m.result?.type === 'apiKey') snap.login = 'api-key';
       continue;
     }
     const params = m.params ?? {};
-    if (params.threadId !== undefined && snap.threadId !== undefined && params.threadId !== snap.threadId) continue;
+    // The server's requests and their ends, whatever thread they name.
     if (m.id !== undefined && m.id !== null) {
       if (m.method === 'item/tool/call' && typeof params.callId === 'string') calls.set(params.callId, { id: m.id, params });
       else if (m.method === 'account/chatgptAuthTokens/refresh') snap.refresh = { id: m.id, params };
       continue;
     }
+    if (m.method === 'item/completed' && params.item?.type === 'dynamicToolCall' && typeof params.item.id === 'string') calls.delete(params.item.id);
+    if (m.method === 'serverRequest/resolved') {
+      for (const [callId, c] of calls) if (String(c.id) === String(params.requestId)) calls.delete(callId);
+      if (snap.refresh && String(snap.refresh.id) === String(params.requestId)) snap.refresh = undefined;
+      continue;
+    }
+    if (params.threadId !== undefined && snap.threadId !== undefined && params.threadId !== snap.threadId) continue;
     switch (m.method) {
       case 'turn/started':
         if (typeof params.turn?.id !== 'string') break;
@@ -594,10 +612,11 @@ export function readCodexSnapshot(stdout: string): CodexSnapshot {
         snap.last = undefined;
         calls.clear();
         break;
+      case 'item/started':
       case 'item/completed': {
         const item = params.item;
-        if (item?.type === 'dynamicToolCall' && typeof item.id === 'string') calls.delete(item.id);
-        if (item?.type === 'agentMessage' && typeof item.text === 'string' && snap.turn) snap.turn.message = item.text;
+        if (item?.type === 'userMessage' && typeof item.clientId === 'string' && snap.turn) snap.turn.clientId = item.clientId;
+        if (m.method === 'item/completed' && item?.type === 'agentMessage' && typeof item.text === 'string' && snap.turn) snap.turn.message = item.text;
         break;
       }
       case 'thread/tokenUsage/updated': {
@@ -614,10 +633,6 @@ export function readCodexSnapshot(stdout: string): CodexSnapshot {
           snap.turn.error = params.error.message;
           snap.turn.errorInfo = params.error.codexErrorInfo;
         }
-        break;
-      case 'serverRequest/resolved':
-        for (const [callId, c] of calls) if (String(c.id) === String(params.requestId)) calls.delete(callId);
-        if (snap.refresh && String(snap.refresh.id) === String(params.requestId)) snap.refresh = undefined;
         break;
       case 'turn/completed': {
         const { id: _id, start, ...seen } = snap.turn ?? { id: '', start: snap.tokens };

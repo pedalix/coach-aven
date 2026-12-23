@@ -20,8 +20,11 @@ test('openChat — a Codex project opens a CodexSession: the thread resumed, the
 // OpenSpec codex-agent-hardening.
 test('openChat — a Codex process left by a restart is reattached to once; one that is gone, or is not Codex\'s, is ended', () => {
   // The reattach comes first and returns; only when it throws does the old session get deleted and a new process start.
-  assert.match(openCodex, /if \(old\.sessionKey\.startsWith\(CODEX_SESSION_PREFIX\)\) \{\n\s+try \{\n\s+const s = make\(old\);\n\s+await s\.open\(\);\n\s+session = s;\n\s+emitOpen\(\);\n\s+return s;\n\s+\} catch \{/);
+  // Only a process of this version's making (CODEX_REATTACH_PREFIX): one started before it marks no turn and has the
+  // account's apps on.
+  assert.match(openCodex, /if \(old\.sessionKey\.startsWith\(CODEX_REATTACH_PREFIX\)\) \{\n\s+try \{\n\s+const s = make\(old\);\n\s+await s\.open\(\);\n\s+session = s;\n\s+emitOpen\(\);\n\s+return s;\n\s+\} catch \{/);
   assert.match(openCodex, /attach = undefined;\n\s+if \(old\.sessionKey\.startsWith/); // consumed before the attempt: tried once
+  assert.match(src, /tagsTurns: \(\) => codex,/); // the engine then gives every Codex turn a message id
   assert.match(openCodex, /\}\n\s+await sandbox\.deleteSession\(old\.sessionKey\)\.catch\(\(\) => \{\}\);\n\s+\}\n\s+const s = make\(\);/);
   assert.match(openCodex, /\.\.\.\(reattach \? \{ attach: reattach \} : \{\}\),/);
 });

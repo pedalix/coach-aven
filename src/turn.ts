@@ -1391,8 +1391,9 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       const live = await sessionFor(key, project, slackUrl, { outbox: outboxOn(chat) }); // prepare (warm sandbox + clone) here
       session = live; // `live` keeps the non-undefined narrowing inside the closures below
       // With the message ledger the turn's message carries a uuid, kept beside the inflight marker,
-      // so a restart's recovery settles this turn only on its own result (agent-messaging D13).
-      const uuid = live.hasLedger() ? randomUUID() : undefined;
+      // so a restart's recovery settles this turn only on its own result (agent-messaging D13). A Codex session
+      // marks its turns the same way without a ledger (codex-agent-hardening D5).
+      const uuid = live.hasLedger() || live.tagsTurns?.() ? randomUUID() : undefined;
       if (uuid) {
         const inf = store.getChat(key)?.inflight;
         if (inf) store.patchChat(key, project.slug, { inflight: { ...inf, uuid } });
@@ -1696,10 +1697,13 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
               store.patchChat(chat.threadTs, project.slug, { prCreated: true });
             await settleMark(driver, inf, 'done');
           } else {
+            // A Codex turn's error is worded for the person (a usage limit, a refused login, a message that never
+            // reached the agent: codex.ts codexFailureText, codexSession.ts NEVER_REACHED): say it, not only the status.
+            const why = project.agent === 'codex' && r.status === 'error' && r.text !== '(no output)' ? ` — ${r.text.slice(0, 800).replace(/\.\s*$/, '')}` : '';
             await working.deliver(
               {
                 kind: 'text',
-                text: `⚠️ The bot restarted mid-turn and couldn't recover the live result (${r.status}). The work may have finished in the thread or a PR — send a new message to continue.`,
+                text: `⚠️ The bot restarted mid-turn and couldn't recover the live result (${r.status})${why}. The work may have finished in the thread or a PR — send a new message to continue.`,
               },
               '⚠️ Failed — details below',
             );

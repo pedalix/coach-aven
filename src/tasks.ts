@@ -41,7 +41,7 @@ import { hostMemoryDir, hostMemorySettingsScript, memoryDir } from './memory.js'
 import { log } from './log.js';
 import { ClaudeSession, type InjectOutcome, type OnQuestion, type SessionIdleState, type TurnUsage } from './claudeSession.js';
 import type { AgentKind, AgentSession } from './agent.js';
-import { CODEX_SESSION_PREFIX, CodexSession } from './codexSession.js';
+import { CODEX_REATTACH_PREFIX, CODEX_SESSION_PREFIX, CodexSession } from './codexSession.js';
 import { CODEX_DEFAULT_EFFORT, CODEX_DEFAULT_MODEL, codexAuthFile, codexLoginHint, resolveCodexCredit } from './codex.js';
 import { renewCodexLogin } from './codexlogin.js';
 import { settingFor } from './operators.js';
@@ -176,6 +176,9 @@ export interface ChatSession {
   // per-session contract check), and the CLI's running background tasks. No live session yet →
   // no ledger, `session not open`, none.
   hasLedger(): boolean;
+  // The session marks each turn with its message's id without a ledger (a Codex session: codexSession.ts send), so a
+  // restart's recovery takes only that turn's result — the engine gives every turn an id then, as with the ledger.
+  tagsTurns?(): boolean;
   injectRefusal(): string | undefined;
   backgroundTasks(): unknown[];
   // A pending turn the CLI has taken up (its echo came) — a turn a message may fold into.
@@ -574,9 +577,10 @@ export async function openChat(
   }
 
   // A Codex session. The process a restarted bot left running is reattached to, once (OpenSpec codex-agent-hardening
-  // D5): its running turn goes on and adoptInflight takes its end. When that process is gone — or is not Codex's: the
-  // project ran Claude before its `agent` field changed — it is ended and the conversation's thread resumes in a new
-  // one. Called under the sandbox lock, seeded.
+  // D5): its running turn goes on and adoptInflight takes its end. When that process is gone, was started by the
+  // version before this (no turn marks, the account's apps on: CODEX_REATTACH_PREFIX), or is not Codex's — the project
+  // ran Claude before its `agent` field changed — it is ended and the conversation's thread resumes in a new one.
+  // Called under the sandbox lock, seeded.
   async function openCodex(): Promise<AgentSession> {
     const authFile = codexAuthFile(process.env, process.env.HOME);
     const make = (reattach?: { sessionKey: string; cmdId: string }): CodexSession => {
@@ -605,7 +609,7 @@ export async function openChat(
     if (attach) {
       const old = attach;
       attach = undefined;
-      if (old.sessionKey.startsWith(CODEX_SESSION_PREFIX)) {
+      if (old.sessionKey.startsWith(CODEX_REATTACH_PREFIX)) {
         try {
           const s = make(old);
           await s.open();
@@ -847,6 +851,7 @@ export async function openChat(
     },
     lastUsage: () => lastUsage,
     hasLedger: () => session?.hasLedger() ?? false,
+    tagsTurns: () => codex,
     injectRefusal: () => (session ? session.injectRefusal() : 'session not open'),
     backgroundTasks: () => session?.backgroundTasks() ?? [],
     idleState: () => session?.idleState() ?? { background: 0, injected: 0, selfTurn: false },

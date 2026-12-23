@@ -85,7 +85,10 @@ itself takes any model id. A value set while the project ran the other agent is 
   it: it reads the process's output from its start, serves the tool calls the old bot left unanswered, and posts the
   turn's answer when it ends — or at once, when the turn ended while no bot ran. ✖ Cancel works on the adopted turn. A
   question whose buttons were lost is answered "decide yourself". When the process is gone (the sandbox stopped), the
-  conversation says the turn was not recovered and the next message resumes the thread in a new process.
+  conversation says the turn was not recovered and the next message resumes the thread in a new process. Only the
+  turn that was running is ever handed over: each turn carries the id of its message, so a bot that stopped while it
+  was still preparing a turn says the message never reached the agent instead of repeating the answer before it. A
+  process started by a version before this one is ended at the restart, as it was then.
 - Usage records carry each turn's tokens (cached input apart) and the credit kind; Codex reports no dollars.
 - A turn that fails on the credit says so in words: a usage limit names the credit, the window and when it resets; a
   refused login names why it could not be renewed and the login command.

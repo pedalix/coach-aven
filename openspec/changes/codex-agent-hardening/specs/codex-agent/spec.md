@@ -75,6 +75,21 @@ A Codex turn that was running when the bot restarted SHALL keep running in its s
 - **WHEN** a person presses ✖ Cancel on the adopted turn
 - **THEN** the bot interrupts it and the turn ends as canceled
 
+### Requirement: Only the turn that was running is adopted
+The restarted bot SHALL post, as a recovered turn's answer, only the result of that same turn. When the process never received the turn — the bot stopped while it was preparing it — the conversation SHALL be told that the message did not reach the agent, and the answer to an earlier message SHALL NOT be posted again.
+
+#### Scenario: The bot stops while it prepares a turn
+- **WHEN** the first message of a conversation was answered, a second message is accepted, and the bot restarts before the second reaches the Codex process
+- **THEN** the conversation says the second message never reached the agent, and the first answer is not posted under it
+
+#### Scenario: A process started before this capability
+- **WHEN** the bot restarts onto this version while a Codex process of the earlier version runs a turn
+- **THEN** that process is ended and the conversation says the turn was not recovered, as before
+
+#### Scenario: A recovered turn that failed
+- **WHEN** an adopted Codex turn ends because the usage limit is reached
+- **THEN** the conversation's recovery notice carries the worded reason, not only the status
+
 ### Requirement: Tool calls and questions left unanswered by a restart are answered
 A tool call of the bot's that the Codex agent made and the old bot never answered SHALL be served by the restarted bot. A question whose buttons were lost with the old bot SHALL be answered by telling the agent to decide itself and say what it chose.
 
