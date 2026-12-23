@@ -15,7 +15,8 @@ type Any = any;
 // `o.snapshot`: the output a process has written already — what a reattaching bot reads, and what a new subscription
 // replays first (the driver's contract); `o.replay`: that replay when the process wrote more in between.
 // `o.running: false`: the process is gone.
-function fakeServer(answer: (m: Any) => unknown = () => ({}), o: { snapshot?: string; replay?: string; running?: boolean } = {}) {
+// `o.deleting`: the deletion of the sandbox session waits for it (a slow container).
+function fakeServer(answer: (m: Any) => unknown = () => ({}), o: { snapshot?: string; replay?: string; running?: boolean; deleting?: Promise<void> } = {}) {
   let onStdout: ((chunk: string) => void) | undefined;
   let exit: (() => void) | undefined;
   const writes: Any[] = [];
@@ -52,6 +53,7 @@ function fakeServer(answer: (m: Any) => unknown = () => ({}), o: { snapshot?: st
     },
     deleteSession: async (k) => {
       deleted.push(k);
+      await o.deleting;
     },
   };
   return { handle, push, writes, started, deleted, exit: () => exit?.() };
@@ -153,7 +155,7 @@ test('a failed turn carries the reason; a second send while one runs is busy', a
 });
 
 test('cancel — turn/interrupt for the running turn, then the turn ends canceled', async () => {
-  const { s, push, writes } = await openFake();
+  const { s, push, writes, exit } = await openFake();
   const ac = new AbortController();
   const turn = s.send('long job', undefined, ac.signal);
   await tick();
@@ -162,7 +164,99 @@ test('cancel — turn/interrupt for the running turn, then the turn ends cancele
   const intr = writes.find((w) => w.method === 'turn/interrupt');
   assert.deepEqual(intr.params, { threadId: THREAD, turnId: TURN });
   push({ method: 'turn/completed', params: { threadId: THREAD, turn: { id: TURN, status: 'interrupted', items: [] } } });
+  await tick();
+  exit();
   assert.equal((await turn).status, 'canceled');
+});
+
+// `turn/interrupt` stops the model, not the command the turn had started: the conversation's process is ended with it.
+test('cancel — the conversation\'s process is ended, and the turn says canceled only once it is gone', async () => {
+  const f = fakeServer(standard);
+  const s = new CodexSession(f.handle, { cwd: '/w', model: 'm', identity: DEFAULT_GIT_IDENTITY, credit: () => SUB });
+  await s.open();
+  const ac = new AbortController();
+  let settled = false;
+  const turn = s.send('long job', undefined, ac.signal).then((r) => ((settled = true), r));
+  await tick();
+  ac.abort();
+  await tick();
+  f.push({ method: 'item/completed', params: { threadId: THREAD, item: { type: 'agentMessage', text: 'Half done.' } } });
+  f.push({ method: 'turn/completed', params: { threadId: THREAD, turn: { id: TURN, status: 'interrupted', items: [] } } });
+  await tick();
+  assert.deepEqual(f.deleted, [s.attachInfo()!.sessionKey]); // the process is being ended …
+  assert.equal(s.isDead(), true); // … no further turn goes to it …
+  assert.equal(settled, false); // … and the person is not told "canceled" while its command may still run
+  f.exit(); // the process's output ends: it is gone
+  const r = await turn;
+  assert.deepEqual([r.status, r.resultText], ['canceled', 'Half done.']);
+  assert.equal((await s.send('next')).resultText, 'session not open'); // the chat session opens a new process for it
+});
+
+test('cancel — a sandbox that does not answer: the turn is canceled after the wait all the same, once', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fakeServer(standard, { deleting: new Promise<void>(() => {}) });
+  const s = new CodexSession(f.handle, { cwd: '/w', model: 'm', identity: DEFAULT_GIT_IDENTITY, credit: () => SUB });
+  await s.open();
+  const ac = new AbortController();
+  let results = 0;
+  const turn = s.send('long job', undefined, ac.signal).then((r) => (results++, r));
+  await tick();
+  ac.abort();
+  await tick();
+  f.push({ method: 'item/completed', params: { threadId: THREAD, item: { type: 'agentMessage', text: 'Half done.' } } });
+  f.push({ method: 'turn/completed', params: { threadId: THREAD, turn: { id: TURN, status: 'interrupted', items: [] } } });
+  await tick();
+  t.mock.timers.tick(4_999);
+  await tick();
+  assert.equal(results, 0);
+  t.mock.timers.tick(1);
+  const r = await turn;
+  assert.deepEqual([r.status, r.resultText], ['canceled', 'Half done.']);
+  // The grace timer of the interrupt (10 s) no longer fires a second, emptier result.
+  t.mock.timers.tick(20_000);
+  f.exit();
+  await tick();
+  assert.equal(results, 1);
+  assert.equal(f.deleted.length, 1);
+});
+
+test('cancel — Codex never answers the interrupt: after the grace the process is ended and the turn canceled', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fakeServer(standard);
+  const s = new CodexSession(f.handle, { cwd: '/w', model: 'm', identity: DEFAULT_GIT_IDENTITY, credit: () => SUB });
+  await s.open();
+  const ac = new AbortController();
+  const turn = s.send('long job', undefined, ac.signal);
+  await tick();
+  ac.abort();
+  await tick();
+  assert.equal(f.deleted.length, 0);
+  t.mock.timers.tick(10_000);
+  await tick();
+  assert.equal(f.deleted.length, 1);
+  f.exit();
+  assert.equal((await turn).status, 'canceled');
+});
+
+test('cancel — the process ends before Codex says "interrupted": the turn is canceled, not "process exited"', async () => {
+  const f = fakeServer(standard);
+  const s = new CodexSession(f.handle, { cwd: '/w', model: 'm', identity: DEFAULT_GIT_IDENTITY, credit: () => SUB });
+  await s.open();
+  const ac = new AbortController();
+  const turn = s.send('long job', undefined, ac.signal);
+  await tick();
+  f.push({ method: 'item/completed', params: { threadId: THREAD, item: { type: 'agentMessage', text: 'So far.' } } });
+  ac.abort();
+  await tick();
+  f.exit();
+  const r = await turn;
+  assert.deepEqual([r.status, r.resultText], ['canceled', 'So far.']);
+  // Without a cancel the same end is an error, as it was.
+  const g = await openFake();
+  const plain = g.s.send('go');
+  await tick();
+  g.exit();
+  assert.deepEqual([(await plain).status, (await plain).resultText], ['error', 'codex process exited']);
 });
 
 test('a bot tool call — the namespace route answers a tools/call, its text comes back', async () => {
@@ -463,7 +557,7 @@ test('reattach — the replayed log is not read twice, and a last line cut short
 });
 
 test('reattach — ✖ Cancel interrupts the adopted turn', async () => {
-  const { s, push, writes } = await reattach(OUTPUT);
+  const { s, push, writes, deleted, exit } = await reattach(OUTPUT);
   const ac = new AbortController();
   const turn = s.adoptInflight(undefined, ac.signal, undefined, 'u-2');
   await tick();
@@ -472,7 +566,10 @@ test('reattach — ✖ Cancel interrupts the adopted turn', async () => {
   const interrupt = writes.find((w) => w.method === 'turn/interrupt');
   assert.deepEqual(interrupt.params, { threadId: 'th-orchard-1', turnId: 'tu-2' });
   push({ method: 'turn/completed', params: { threadId: 'th-orchard-1', turn: { id: 'tu-2', status: 'interrupted', items: [] } } });
+  await tick();
+  exit();
   assert.equal((await turn).status, 'canceled');
+  assert.deepEqual(deleted, [ATTACH.sessionKey]); // and the reattached process is ended, with what the turn had started
 });
 
 test('reattach — a process that is gone, or one that never opened a thread, is not adopted', async () => {
