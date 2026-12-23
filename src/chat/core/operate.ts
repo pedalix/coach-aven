@@ -15,7 +15,9 @@ import { projectGitHub } from '../../githubaccess.js';
 import { githubRepos } from '../../repohost.js';
 import { effectNote, grantNotice, isActive, type CapabilityName, type GrantRecord } from '../../grants.js';
 import { errText } from '../slack/blocks.js';
-import { isOperatorNow, operatorPart, operatorProject, settingSetText, settingShowText, type OperatorCtx, type OperatorPart, type OperatorProject, type SettingName } from '../../operators.js';
+import { isOperatorNow, operatorPart, operatorProject, settingFor, settingSetText, settingShowText, settingValues, type OperatorCtx, type OperatorPart, type OperatorProject, type SettingName } from '../../operators.js';
+import { CODEX_DEFAULT_EFFORT, CODEX_DEFAULT_MODEL } from '../../codex.js';
+import type { AgentKind } from '../../agent.js';
 import type { Actor, ChatDriver } from '../driver.js';
 import { log } from '../../log.js';
 
@@ -87,9 +89,12 @@ export function createOperate(deps: OperateDeps): Operate {
     list: store.listOperators(),
   });
   const isOperator = (actor: Pick<Actor, 'tenant' | 'user'>): boolean => isOperatorNow(ctx(actor.tenant), actor.user);
-  const installationOf = (name: SettingName): string | undefined => (name === 'model' ? cfg.claudeModel : undefined);
-  const defaults = cfg.claudeModel ? { model: cfg.claudeModel } : {};
-  const project = (slug: string): OperatorProject => operatorProject(slug, store.getProjectSettings(slug), defaults, store.listGrants(), Date.now(), ROUTINE_TZ);
+  // The project's agent decides which names its model and effort take, and what "the installation's" is (D7).
+  const agentOf = (slug: string): AgentKind | undefined => reg.current.projects.find((p) => p.slug === slug)?.agent;
+  const codexDefaults = { model: cfg.codexModel ?? CODEX_DEFAULT_MODEL, effort: cfg.codexEffort ?? CODEX_DEFAULT_EFFORT };
+  const installationOf = (name: SettingName, slug: string): string | undefined => (agentOf(slug) === 'codex' ? codexDefaults[name] : name === 'model' ? cfg.claudeModel : undefined);
+  const defaults = { ...(cfg.claudeModel ? { model: cfg.claudeModel } : {}), codex: codexDefaults };
+  const project = (slug: string): OperatorProject => operatorProject(slug, store.getProjectSettings(slug), defaults, store.listGrants(), Date.now(), ROUTINE_TZ, agentOf(slug));
 
   return {
     ctx,
@@ -167,13 +172,16 @@ export function createOperate(deps: OperateDeps): Operate {
     },
 
     setSetting(name, slug, value, by) {
+      // A menu drawn before the project changed its agent can still carry the other agent's name.
+      const accepted = settingValues(agentOf(slug))[name];
+      if (value && !accepted.includes(value)) return `:x: *${slug}*'s agent takes no ${name} \`${value}\` — accepted: ${accepted.map((v) => `\`${v}\``).join(', ')}.`;
       store.patchProjectSettings(slug, { [name]: value ? { value, by, at: new Date().toISOString() } : undefined });
       log.info(`${name}: ${slug} → ${value ?? 'default'} by ${by}`);
-      return settingSetText(name, slug, value, installationOf(name), installationOf(name) ? undefined : project(slug).defaults[name]);
+      return settingSetText(name, slug, value, installationOf(name, slug), installationOf(name, slug) ? undefined : project(slug).defaults[name]);
     },
 
     showSetting(name, slug) {
-      return settingShowText(name, slug, store.getProjectSettings(slug)[name], installationOf(name), project(slug).defaults[name]);
+      return settingShowText(name, slug, settingFor(agentOf(slug), name, store.getProjectSettings(slug)[name]), installationOf(name, slug), project(slug).defaults[name]);
     },
 
     part(actor, note) {
@@ -183,7 +191,7 @@ export function createOperate(deps: OperateDeps): Operate {
       const grants = store.listGrants();
       return operatorPart(
         { ...c, configuredNames: deps.configuredOperators ?? [] },
-        teamProjects(reg.current, actor.tenant, homeTeamId).map((p) => operatorProject(p.slug, store.getProjectSettings(p.slug), defaults, grants, now, ROUTINE_TZ)),
+        teamProjects(reg.current, actor.tenant, homeTeamId).map((p) => operatorProject(p.slug, store.getProjectSettings(p.slug), defaults, grants, now, ROUTINE_TZ, p.agent)),
         note,
       );
     },

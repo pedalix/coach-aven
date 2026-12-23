@@ -484,3 +484,25 @@ test('Scenario: A reload that fails — the record still carries the fingerprint
   assert.deepEqual(new Store(t.statePath).getConfigLoaded(), good);
   assert.deepEqual(t.rest(), t.seed);
 });
+
+// OpenSpec codex-agent-hardening D7: the names a project's model and effort take are its agent's.
+test('a Codex project: Codex\'s names only, CODEX_MODEL as the installation\'s default, a Claude name left in the state not in force', () => {
+  const store = new Store(join(mkdtempSync(join(tmpdir(), 'aven-operate-codex-')), 'state.json'));
+  const cfg = { operatorControls: true, codexModel: 'gpt-6-luna', projectsConfigPath: '/nonexistent/projects.config.json' } as unknown as Config;
+  const reg = { current: { projects: [{ slug: 'orchard', repos: ['Org/orchard'], agent: 'codex' }, { slug: 'atlas', repos: ['Org/atlas'] }] } };
+  const operate = createOperate({ cfg, store, reg: reg as never, pollers: {} as never, homeTeamId: 'H' });
+  assert.match(operate.showSetting('model', 'orchard'), /`gpt-6-luna`, the installation's default/);
+  assert.match(operate.showSetting('effort', 'orchard'), /`medium`, the installation's default/);
+  assert.match(operate.setSetting('model', 'orchard', 'opus', 'UDANA'), /^:x: \*orchard\*'s agent takes no model `opus` — accepted: `gpt-6\.3-astra`/);
+  assert.deepEqual(store.getProjectSettings('orchard'), {});
+  assert.match(operate.setSetting('model', 'orchard', 'gpt-6.2-sol', 'UDANA'), /model: `gpt-6\.2-sol`/);
+  assert.equal(store.getProjectSettings('orchard').model?.value, 'gpt-6.2-sol');
+  assert.match(operate.showSetting('model', 'orchard'), /`gpt-6\.2-sol`, set in chat by <@UDANA>/);
+  assert.match(operate.setSetting('model', 'orchard', undefined, 'UDANA'), /the installation's default \(`gpt-6-luna`\)/);
+  // The same check the other way round: a Claude project takes no Codex name.
+  assert.match(operate.setSetting('model', 'atlas', 'gpt-6.2-sol', 'UDANA'), /takes no model `gpt-6\.2-sol` — accepted: `fable`/);
+  // Set while `orchard` still ran Claude: read as not set.
+  store.patchProjectSettings('orchard', { model: { value: 'opus', by: 'UDANA', at: '2026-03-02T10:00:00.000Z' } });
+  assert.match(operate.showSetting('model', 'orchard'), /`gpt-6-luna`, the installation's default/);
+  assert.deepEqual(operate.project('orchard').model, { value: 'gpt-6-luna', set: false });
+});

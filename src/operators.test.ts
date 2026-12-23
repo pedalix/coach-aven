@@ -5,8 +5,13 @@ import {
   isOperatorNow,
   operatorsListText,
   parseOperatorsCmd,
+  operatorControls,
+  operatorProject,
+  parseOperatorChoice,
   parseSettingCmd,
+  settingFor,
   settingInForce,
+  settingValues,
   settingSetText,
   settingShowText,
   type OperatorEntry,
@@ -111,4 +116,58 @@ test('the value in force and its source', () => {
   assert.match(settingShowText('effort', 'atlas', undefined, undefined), /own default/);
   assert.match(settingSetText('model', 'atlas', 'opus', undefined), /running conversation keeps/);
   assert.match(settingSetText('model', 'atlas', undefined, 'sonnet'), /installation's default \(`sonnet`\)/);
+});
+
+// ── a Codex project (OpenSpec codex-agent-hardening D7) ─────────────────────────────────────────────────────────────
+
+test('settings follow the project\'s agent: Codex\'s names in a Codex project, Claude Code\'s elsewhere', () => {
+  assert.deepEqual(settingValues().model, settingValues('claude').model);
+  assert.ok(settingValues('codex').model.includes('gpt-6.3-astra'));
+  assert.equal(settingValues('codex').model.includes('opus'), false);
+  assert.deepEqual(parseSettingCmd('model', 'GPT-6.2-Sol', '/aven', 'codex'), { action: 'set', value: 'gpt-6.2-sol' });
+  assert.deepEqual(parseSettingCmd('effort', 'xhigh', '/aven', 'codex'), { action: 'set', value: 'xhigh' });
+  const claudeName = parseSettingCmd('model', 'opus', '/aven', 'codex');
+  assert.ok(claudeName.action === 'error' && /gpt-6\.3-astra/.test(claudeName.message) && !/`opus`/.test(claudeName.message));
+  assert.equal(parseSettingCmd('effort', 'xhigh', '/aven').action, 'error'); // not one of Claude Code's levels
+  assert.equal(parseSettingCmd('model', 'gpt-6.2-sol', '/aven', 'claude').action, 'error');
+});
+
+test('a stored value of the other agent is not in force', () => {
+  const opus = { value: 'opus', by: 'UDANA', at: '2026-03-02T10:00:00.000Z' };
+  const sol = { ...opus, value: 'gpt-6.2-sol' };
+  assert.equal(settingFor('codex', 'model', opus), undefined);
+  assert.equal(settingFor(undefined, 'model', opus), opus);
+  assert.equal(settingFor('codex', 'model', sol), sol);
+  assert.equal(settingFor('claude', 'model', sol), undefined);
+  assert.equal(settingFor('codex', 'effort', { ...opus, value: 'high' })?.value, 'high'); // a level both take stays
+  assert.equal(settingFor('codex', 'model', undefined), undefined);
+});
+
+test('a Codex project as an operator sees it: Codex\'s defaults by name, Codex\'s lists in the menus', () => {
+  const defaults = { model: 'claude-sonnet-5-5', codex: { model: 'gpt-6.3-astra', effort: 'medium' } };
+  const opus = { value: 'opus', by: 'UDANA', at: '2026-03-02T10:00:00.000Z' };
+  // Set to a Claude name while the project ran Claude: shown as not set, on Codex's default.
+  const p = operatorProject('orchard', { model: opus, cliModel: 'claude-sonnet-5-5' }, defaults, [], 0, 'UTC', 'codex');
+  assert.deepEqual(p.model, { value: 'gpt-6.3-astra', set: false });
+  assert.deepEqual(p.effort, { value: 'medium', set: false });
+  assert.deepEqual(p.defaults, { model: 'gpt-6.3-astra', effort: 'medium' });
+  assert.match(p.line, /model `gpt-6\.3-astra` _\(default\)_ · effort `medium` _\(default\)_/);
+  const c = operatorControls(p, true);
+  assert.ok(c.model.options.some((o) => o.label === 'gpt-6.2-sol'));
+  assert.equal(c.model.options.some((o) => o.label === 'opus'), false);
+  assert.equal(c.model.current.label, 'gpt-6.3-astra (default)');
+  assert.ok(c.effort.options.some((o) => o.label === 'xhigh'));
+  const set = operatorProject('orchard', { model: { ...opus, value: 'gpt-6.2-sol' }, effort: { ...opus, value: 'max' } }, defaults, [], 0, 'UTC', 'codex');
+  assert.deepEqual([set.model, set.effort], [{ value: 'gpt-6.2-sol', set: true }, { value: 'max', set: true }]);
+  // A Claude project is drawn as before, whatever the Codex defaults are.
+  const claude = operatorProject('atlas', { model: opus }, defaults, [], 0, 'UTC');
+  assert.deepEqual(claude.model, { value: 'opus', set: true });
+  assert.ok(operatorControls(claude, false).model.options.some((o) => o.label === 'opus'));
+});
+
+test('a control\'s value may name either agent\'s model or level; anything else is dropped', () => {
+  assert.equal(parseOperatorChoice(JSON.stringify({ s: 'orchard', w: 'model', v: 'gpt-6.2-sol' }))?.v, 'gpt-6.2-sol');
+  assert.equal(parseOperatorChoice(JSON.stringify({ s: 'orchard', w: 'effort', v: 'xhigh' }))?.v, 'xhigh');
+  assert.equal(parseOperatorChoice(JSON.stringify({ s: 'atlas', w: 'model', v: 'opus' }))?.v, 'opus');
+  assert.equal(parseOperatorChoice(JSON.stringify({ s: 'atlas', w: 'model', v: 'fastest' })), undefined);
 });

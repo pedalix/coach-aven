@@ -21,20 +21,47 @@ As for Claude, from the installation, one of two:
 | | How | What reaches the sandbox |
 |---|---|---|
 | API key | `OPENAI_API_KEY` in `.env` | the key, sent over the session's protocol |
-| ChatGPT subscription | `codex login` on the bot's machine; `CODEX_AUTH_FILE` names the file (default `$HOME/.codex/auth.json`) | the login's access token only, never its refresh token |
+| ChatGPT subscription | a Codex login in a file the bot may write; `CODEX_AUTH_FILE` names it (default `$HOME/.codex/auth.json`) | the login's access token only, never its refresh token |
 
-The key wins when both exist. The credit is read at every session open and again when Codex asks for a fresh token,
-so a login renewed on the machine is used at once. Neither present: a Codex turn fails naming both settings; nothing
-else in the bot needs them.
+The key wins when both exist. The credit is read at every session open. Neither present: a Codex turn fails naming
+both settings and the login command; nothing else in the bot needs them.
 
-The subscription's access token is kept fresh by whoever runs Codex on that machine (`codex login`, any `codex` use).
-On a server where nobody does, it expires: use `OPENAI_API_KEY` there. OpenAI's app-server documentation also says its
-ChatGPT login is not for commercial or hosted services — an installation that serves clients should run on a key.
+### The subscription login
+
+Give the bot a Codex home of its own and log in there, once:
+
+```
+CODEX_HOME=/srv/aven/codex codex login --device-auth -c 'cli_auth_credentials_store="file"'
+```
+
+with `CODEX_AUTH_FILE=/srv/aven/codex/auth.json` in `.env` (a directory the bot's container sees and may write).
+`--device-auth` shows a link and a one-time code, so the machine needs no browser; the `-c` setting keeps the login in
+the file instead of the system keyring. A session opened after the login uses it: no restart.
+
+**The bot renews it.** OpenAI refuses an access token long before the date the token itself names (31 hours after the
+login, measured). Codex then asks its client for a fresh one, and the bot renews the login at OpenAI's token endpoint
+with the file's refresh token — the request the Codex CLI makes for itself —, writes the renewed login back to the
+file and hands Codex the new access token; the turn goes on. Renewals of one file run one at a time, and a file
+renewed in the last minute is used as it is.
+
+- The file is the bot's: a refresh token is spent by its use, so a second bot, or a person's own Codex, on the same
+  file would end each other's login. That is why the default `~/.codex/auth.json` of the bot's user is a poor choice
+  on a machine where that user runs Codex too.
+- When the renewal fails — the login expired or was revoked, the file cannot be written, OpenAI cannot be reached —
+  the turn fails saying which, with the login command above.
+
+OpenAI's app-server documentation says its ChatGPT login is not for commercial or hosted services — an installation
+that serves clients should run on a key.
 
 ## Model and effort
 
 `CODEX_MODEL` (default `gpt-6.3-astra`) and `CODEX_EFFORT` (default `medium`), per installation, for new sessions.
-`/aven model` and `/aven effort` set Claude's and do not apply to a Codex project yet.
+
+With `OPERATOR_CONTROLS=1` an operator sets them per project from chat, as for Claude: `/aven model <name>` and
+`/aven effort <level>` in the project's conversation, `default` to return to the installation's. In a Codex project
+the names are Codex's (`CODEX_MODEL_NAMES` and `CODEX_EFFORT_LEVELS` in `src/codex.ts`: the models the pinned CLI
+lists, and `low`, `medium`, `high`, `xhigh`, `max`); a name it does not know is refused with the list. `CODEX_MODEL`
+itself takes any model id. A value set while the project ran the other agent is not in force.
 
 ## How it runs
 
@@ -46,16 +73,25 @@ ChatGPT login is not for commercial or hosted services — an installation that 
   repository's `AGENTS.md` or `CLAUDE.md` in a multi-repo project.
 - The project's MCP servers go with the thread (`config.mcp_servers`): commands, URLs with headers, and gateway
   entries through the same headers helper Claude uses.
+- **No tools of the ChatGPT account.** A session on a subscription login would otherwise load every app, connector
+  and plugin of the account behind it (file storage, a code host, whatever the person connected). Every thread starts
+  and resumes with them off (`features.apps` and `features.plugins`): a session's tools are Codex's own (shell, edits,
+  web search), the project's MCP servers and the bot's. A project that needs a service names its server in `mcp`.
 - The bot's own tools (`host`, `sources`, plugged tools) are the thread's dynamic tools, one namespace per server,
   answered by the bot over the process channel under the same checks. The agent asks a person through `ask_user`,
   which the conversation shows as buttons.
-- A conversation keeps its Codex thread: the next process resumes it. After a restart of the bot, the old process is
-  ended and the thread resumed in a new one; a turn that was running then is not recovered.
+- A conversation keeps its Codex thread: the next process resumes it.
+- **A restart of the bot loses no turn.** The process keeps running in the sandbox. The restarted bot reattaches to
+  it: it reads the process's output from its start, serves the tool calls the old bot left unanswered, and posts the
+  turn's answer when it ends — or at once, when the turn ended while no bot ran. ✖ Cancel works on the adopted turn. A
+  question whose buttons were lost is answered "decide yourself". When the process is gone (the sandbox stopped), the
+  conversation says the turn was not recovered and the next message resumes the thread in a new process.
 - Usage records carry each turn's tokens (cached input apart) and the credit kind; Codex reports no dollars.
+- A turn that fails on the credit says so in words: a usage limit names the credit, the window and when it resets; a
+  refused login names why it could not be renewed and the login command.
 
-## Not yet (part two)
+## Not yet
 
 Memory records and the company brain, skills, background commands and scheduled wakeups, a message folded into a
-running turn (agent messaging queues a turn instead), recovering a running turn after a restart, subagent labels in
-the trail, cost in dollars, the CLI probe, `/aven model` and `/aven effort`, quota alerts, the host driver, and a
-bot-side refresh of the subscription login.
+running turn (agent messaging queues a turn instead), subagent labels in the trail, cost in dollars, the CLI probe,
+quota alerts, the host driver, and images as a turn's input.

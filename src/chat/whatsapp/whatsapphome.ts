@@ -28,7 +28,7 @@ export function whatsappHomeBullets(opts: { messaging?: boolean; operatorControl
     '• *Operators* — `/usage [days]` for tokens, cost and turns per project and how many answers helped; `/reload` re-reads the project registry (new conversations); `/grant workflows [30m|2h]` lets my GitHub token change CI workflows for a while, `/grant actions [30m|2h]` start, re-run and cancel workflow runs (`/grant` lists, `/grant <capability> off` ends one).',
     ...(opts.operatorControls
       ? [
-          `• *Model and effort* — \`/model\` and \`/effort\` show what the project's agent runs on; an operator changes it with \`/model ${CLI_MODEL_NAMES.join('|')}\` or \`/effort ${CLI_EFFORT_LEVELS.join('|')}\` (\`default\` returns to the installation's setting). It applies to conversations that start afterwards — \`/new\` brings this one over.`,
+          `• *Model and effort* — \`/model\` and \`/effort\` show what the project's agent runs on; an operator changes it with \`/model ${CLI_MODEL_NAMES.join('|')}\` or \`/effort ${CLI_EFFORT_LEVELS.join('|')}\` (\`default\` returns to the installation's setting). It applies to conversations that start afterwards — \`/new\` brings this one over. A Codex project takes Codex's own names instead; a name it does not know is refused with the list.`,
           '• *Operators* — `/operators` lists who may run the operator commands: the numbers the installation\'s settings name. _(Operators.)_',
         ]
       : []),

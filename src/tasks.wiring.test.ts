@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Config } from './config.js';
 import { FactStore } from './facts.js';
-import { grantExtras, sessionModel, sessionWiring } from './tasks.js';
+import { grantExtras, codexSessionModel, sessionModel, sessionWiring } from './tasks.js';
 import { addDirArgs, claudeLaunch } from './claudeSession.js';
 
 const cfg = (repoSkills = false) => ({ sandbox: { workDir: '/root/work' }, repoSkills }) as unknown as Config;
@@ -207,4 +207,25 @@ test('claudeLaunch: --effort follows the model, and no effort leaves the command
   assert.equal(withEffort.command('/w'), base.command('/w').replace("--model 'opus' ", "--model 'opus' --effort 'high' "));
   assert.deepEqual(withEffort.args.slice(withEffort.args.indexOf('--model'), withEffort.args.indexOf('--model') + 4), ['--model', 'opus', '--effort', 'high']);
   assert.ok(!base.command('/w').includes('--effort') && !base.args.includes('--effort'));
+});
+
+// codex-agent-hardening D7: one store for both agents; a value the session's agent does not accept is not in force.
+test('codexSessionModel: the chat-set Codex value, else CODEX_MODEL / CODEX_EFFORT, else the built-in defaults', () => {
+  const at = { by: 'UDANA', at: '2026-03-02T10:00:00Z' };
+  const none = { getProjectSettings: () => ({}) };
+  assert.deepEqual(codexSessionModel({ codexModel: undefined, codexEffort: undefined, operatorControls: true }, none, 'orchard'), { model: 'gpt-6.3-astra', effort: 'medium' });
+  assert.deepEqual(codexSessionModel({ codexModel: 'gpt-6-luna', codexEffort: 'low', operatorControls: true }, none, 'orchard'), { model: 'gpt-6-luna', effort: 'low' });
+  const set = { getProjectSettings: () => ({ model: { value: 'gpt-6.2-sol', ...at }, effort: { value: 'xhigh', ...at } }) };
+  assert.deepEqual(codexSessionModel({ codexModel: 'gpt-6-luna', codexEffort: 'low', operatorControls: true }, set, 'orchard'), { model: 'gpt-6.2-sol', effort: 'xhigh' });
+  // The flag off: the chat-set values are not read.
+  assert.deepEqual(codexSessionModel({ codexModel: 'gpt-6-luna', codexEffort: 'low', operatorControls: false }, set, 'orchard'), { model: 'gpt-6-luna', effort: 'low' });
+  // Set while the project ran Claude: Claude's model name is not Codex's; `high` is a level both take.
+  const claude = { getProjectSettings: () => ({ model: { value: 'opus', ...at }, effort: { value: 'high', ...at } }) };
+  assert.deepEqual(codexSessionModel({ codexModel: undefined, codexEffort: undefined, operatorControls: true }, claude, 'orchard'), { model: 'gpt-6.3-astra', effort: 'high' });
+});
+
+test('sessionModel: a value set while the project ran Codex does not reach a Claude session', () => {
+  const at = { by: 'UDANA', at: '2026-03-02T10:00:00Z' };
+  const codex = { getProjectSettings: () => ({ model: { value: 'gpt-6.2-sol', ...at }, effort: { value: 'xhigh', ...at } }) };
+  assert.deepEqual(sessionModel({ claudeModel: 'claude-sonnet-5-5', operatorControls: true }, codex, 'atlas'), { model: 'claude-sonnet-5-5' });
 });

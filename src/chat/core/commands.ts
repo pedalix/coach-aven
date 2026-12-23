@@ -588,14 +588,15 @@ export function createCommands(deps: CommandDeps) {
     // `/aven model|effort [<value>|default]` → what a NEW session of this channel's project starts with (OpenSpec
     // operator-controls D3). Reading is open to viewers, like `/aven grant`; changing is the operators'.
     if ((verb === 'model' || verb === 'effort') && cfg.operatorControls) {
-      const parsed = parseSettingCmd(verb, cmdText.slice(verb.length), CMD);
-      if (parsed.action === 'error') {
-        await say(`:x: ${parsed.message}`);
-        return;
-      }
       const { project } = await channels.pickProject(d, cmd.conv, '', tenant);
       if (!project) {
         await say(':x: Use `' + CMD + ' ' + verb + '` from a project channel (e.g. `' + `${channels.prefixFor(tenant)}${myProjects[0]?.slug ?? 'my-project'}` + '`).');
+        return;
+      }
+      // The names accepted are those of the project's agent (Claude Code's, or Codex's), so the project comes first.
+      const parsed = parseSettingCmd(verb, cmdText.slice(verb.length), CMD, project.agent);
+      if (parsed.action === 'error') {
+        await say(`:x: ${parsed.message}`);
         return;
       }
       if (parsed.action === 'show') {
