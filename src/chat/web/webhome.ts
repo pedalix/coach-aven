@@ -33,7 +33,7 @@ export function webHomeBullets(opts: { messaging?: boolean; outboundFiles?: bool
     '• *Operators* — `/usage [days]` for tokens, cost and turns per project and how many answers helped; `/reload` re-reads the project registry (new conversations); `/grant workflows [30m|2h]` in a project\'s room lets my GitHub token change CI workflows for a while, `/grant actions [30m|2h]` start, re-run and cancel workflow runs (`/grant` lists, `/grant <capability> off` ends one).',
     ...(opts.operatorControls
       ? [
-          `• *Model and effort* — \`/model\` and \`/effort\` in a project's room show what its agent runs on; an operator changes it with \`/model ${CLI_MODEL_NAMES.join('|')}\` or \`/effort ${CLI_EFFORT_LEVELS.join('|')}\` (\`default\` returns to the installation's setting). It applies to threads that start afterwards — *🔄 Restart session* brings a running one over.`,
+          `• *Model and effort* — \`/model\` and \`/effort\` in a project's room show what its agent runs on; an operator changes it with \`/model ${CLI_MODEL_NAMES.join('|')}\` or \`/effort ${CLI_EFFORT_LEVELS.join('|')}\` (\`default\` returns to the installation's setting). It applies to threads that start afterwards — *🔄 Restart session* brings a running one over. A Codex project takes Codex's own names instead; a name it does not know is refused with the list.`,
           '• *Operators* — `/operators` lists who may run the operator commands. Here they are the people the installation\'s settings name. An operator\'s Home and *⚙️ Session* card also show each project\'s model, effort and grants. _(Operators.)_',
         ]
       : []),

@@ -4,6 +4,10 @@
 // the next. The bot's tools are the thread's dynamic tools, answered here (`item/tool/call`); the agent's questions
 // come as calls of our `ask_user` (design D5, D6). Cancel is `turn/interrupt` — never a kill.
 //
+// A restarted bot reattaches to the process it finds running (`attach`, OpenSpec codex-agent-hardening D5): it reads
+// the process's whole output once (codex.ts readCodexSnapshot), follows the stream past it, serves the tool calls the
+// old bot left unanswered and hands the running turn's end to adoptInflight — as ClaudeSession does for Claude.
+//
 // The wire: JSON-RPC 2.0 without the `jsonrpc` field, one message per line (codex.ts). Our requests carry our ids;
 // the server's requests carry its own (they never collide with ours: different directions).
 import type { AgentSession } from './agent.js';
@@ -11,20 +15,27 @@ import { STREAM_HARD_MAX_MS, STREAM_MAX_MS, type InjectOutcome, type OnQuestion,
 import {
   ASK_USER_SPEC,
   ASK_USER_TOOL,
+  CODEX_UNREAD_NOTIFICATIONS,
   answersText,
   askQuestions,
   codexCommand,
-  codexMcpServers,
+  codexFailureText,
+  codexThreadConfig,
+  codexTurnResult,
   dynamicToolSpecs,
   itemSteps,
+  limitsOf,
   loginParams,
+  readCodexSnapshot,
   refreshAnswer,
   tokensOf,
   toolCallAnswer,
   turnUsage,
   ZERO_TOKENS,
   type CodexCredit,
+  type CodexLimits,
   type CodexTokens,
+  type CodexTurnSeen,
 } from './codex.js';
 import type { SandboxHandle } from './driver.js';
 import { narrationLabel } from './format.js';
@@ -40,6 +51,14 @@ const RPC_TIMEOUT_MS = 120_000; // a request of the open (initialize, login, thr
 
 /** The sandbox session key of every Codex process: a Claude reattach never adopts one (tasks.ts). */
 export const CODEX_SESSION_PREFIX = 'codex-sess-';
+/**
+ * The key of a process a restarted bot may reattach to (OpenSpec codex-agent-hardening D5): one started by a version
+ * that marks every turn with its message's id and switches the account's apps off. A process of the version before
+ * has neither — its key lacks the `2-` — and is ended at a restart, as it was then.
+ */
+export const CODEX_REATTACH_PREFIX = `${CODEX_SESSION_PREFIX}2-`;
+/** adoptInflight's answer when the process never got the turn the engine asks about. */
+export const NEVER_REACHED = 'the message never reached the agent';
 
 export interface CodexSessionOpts {
   cwd: string;
@@ -55,6 +74,13 @@ export interface CodexSessionOpts {
   identity: GitIdentity;
   // The installation's credit, resolved at open and again at every token refresh (codex.ts resolveCodexCredit).
   credit: () => CodexCredit;
+  // Renew the installation's subscription login and return its credit (codexlogin.ts) — what answers Codex when
+  // OpenAI refused its access token. Absent (tests): the login file is re-read as it is.
+  renew?: () => Promise<CodexCredit>;
+  // How to log in again, for the error of a turn whose login was refused (codex.ts codexLoginHint).
+  loginHint?: string;
+  // A process a previous bot left running: reattach to it instead of starting one (design D5).
+  attach?: { sessionKey: string; cmdId: string };
 }
 
 interface Pending {
@@ -70,6 +96,13 @@ interface Pending {
   // The text of the turn's latest agent message: a narration step when work follows it, the answer when the turn ends.
   message?: string;
   error?: string;
+  errorInfo?: unknown;
+}
+
+// A turn found running at a reattach, until adoptInflight takes it: what the stream says of it meanwhile is kept here.
+interface Orphan extends CodexTurnSeen {
+  id: string;
+  start: CodexTokens;
 }
 
 interface Waiter {
@@ -79,8 +112,16 @@ interface Waiter {
 }
 
 export class CodexSession implements AgentSession {
-  private readonly sessionKey = `${CODEX_SESSION_PREFIX}${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+  private readonly sessionKey: string;
   private cmdId?: string;
+  private attached = false; // opened by reattaching to a running process
+  // After a reattach: the turn that was running (until adopted), or the result of the one that had ended — with the
+  // id of its message, so only the turn the engine asks about is ever handed over.
+  private orphan?: Orphan;
+  private orphanDone?: { clientId?: string; result: Omit<TurnResult, 'started'> };
+  private limits?: CodexLimits;
+  // Why the login could not be renewed when Codex last asked: the reason of the `unauthorized` failure that follows.
+  private renewalError?: string;
   private buf = '';
   private dead = false;
   private threadId?: string;
@@ -105,7 +146,9 @@ export class CodexSession implements AgentSession {
   constructor(
     private readonly sandbox: SandboxHandle,
     private readonly opts: CodexSessionOpts,
-  ) {}
+  ) {
+    this.sessionKey = opts.attach?.sessionKey ?? `${CODEX_REATTACH_PREFIX}${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+  }
 
   sessionId(): string | undefined {
     return this.threadId;
@@ -150,14 +193,43 @@ export class CodexSession implements AgentSession {
   recoverInjected(): Promise<InjectOutcome> {
     return Promise.resolve({ kind: 'lost', takenUp: false });
   }
-  // A turn that ran while the bot restarted ended with the old process (tasks.ts deletes it, design D8).
-  async adoptInflight(): Promise<TurnResult> {
-    return { status: 'error', resultText: 'a Codex turn is not recovered after a restart of the bot', isError: true, started: false };
+  // The turn that was running when the bot restarted (design D5): its result if it ended meanwhile — in the snapshot
+  // or on the stream since the reattach —, else the running turn, awaited with a live turn's deadlines and cancel.
+  // Nothing is written: the turn runs already. Its questions cannot be shown (the buttons died with the old bot).
+  // `uuid`: the id the engine gave the turn's message and send() passed on. Only that turn is handed over: the engine
+  // marks a turn in flight before the process hears of it, so the last turn of a process can be the one before — whose
+  // answer was posted long ago. No id (the bot stopped while it prepared the turn) is the same case.
+  async adoptInflight(onStep?: (s: string) => void, signal?: AbortSignal, onLongRunning?: () => void, uuid?: string): Promise<TurnResult> {
+    if (this.dead || !this.cmdId) return { status: 'error', resultText: 'session not open', isError: true, started: false };
+    // The old process was gone and a new one resumed the thread: there is no turn to wait for.
+    if (!this.attached) return { status: 'error', resultText: 'not reattached', isError: true, started: false };
+    const never: TurnResult = { status: 'error', resultText: NEVER_REACHED, isError: true, started: false };
+    if (!uuid) return never;
+    const done = this.orphanDone;
+    if (done && done.clientId === uuid) {
+      this.orphanDone = undefined;
+      return { ...done.result, started: true };
+    }
+    // A running turn whose message is not known yet (the snapshot ended before its first item) is the one asked
+    // about: nothing else starts a turn in this conversation's process.
+    const o = this.orphan;
+    if (!o || (o.clientId !== undefined && o.clientId !== uuid)) return never;
+    if (this.pending) return { status: 'busy', resultText: 'session busy', isError: true, started: true };
+    this.orphan = undefined;
+    this.turnStarted = true;
+    this.turnId = o.id;
+    return await new Promise<TurnResult>((resolve) => {
+      const p: Pending = { resolve, onStep, onLongRunning, settled: false, canceled: false, start: o.start, message: o.message, error: o.error, errorInfo: o.errorInfo };
+      this.pending = p;
+      this.armDeadlines(p);
+      this.onCancel(p, signal);
+    });
   }
 
   // ── open ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   async open(): Promise<void> {
+    if (this.opts.attach) return this.reattach(this.opts.attach.cmdId);
     const credit = this.opts.credit(); // before any process: no credit → no process
     this.creditKind = credit.kind;
     await this.sandbox.createSession(this.sessionKey);
@@ -168,7 +240,10 @@ export class CodexSession implements AgentSession {
       .then(() => this.onExit())
       .catch(() => this.onExit());
     try {
-      await this.request('initialize', { clientInfo: { name: 'coach-aven', title: 'CoachAven', version: '1' }, capabilities: { experimentalApi: true, requestAttestation: false } });
+      await this.request('initialize', {
+        clientInfo: { name: 'coach-aven', title: 'CoachAven', version: '1' },
+        capabilities: { experimentalApi: true, requestAttestation: false, optOutNotificationMethods: CODEX_UNREAD_NOTIFICATIONS },
+      });
       this.notify('initialized');
       await this.request('account/login/start', loginParams(credit));
       const thread = {
@@ -177,7 +252,7 @@ export class CodexSession implements AgentSession {
         sandbox: 'danger-full-access',
         model: this.opts.model,
         ...(this.opts.systemPrompt ? { developerInstructions: this.opts.systemPrompt } : {}),
-        config: { mcp_servers: codexMcpServers(this.opts.mcp, this.opts.avenSession) },
+        config: codexThreadConfig(this.opts.mcp, this.opts.avenSession),
       };
       let r: unknown;
       if (this.opts.resumeSessionId) {
@@ -202,11 +277,66 @@ export class CodexSession implements AgentSession {
     }
   }
 
+  // Reattach to the process a previous bot started (design D5). Throws when it is gone or never opened a thread, so
+  // the caller ends it and resumes the thread in a new process. Re-subscribing replays the whole log: the snapshot's
+  // complete lines are skipped by length, as in ClaudeSession.open — a last line cut short is read from the stream.
+  private async reattach(cmdId: string): Promise<void> {
+    if (!(await this.sandbox.sessionCommandRunning(this.sessionKey, cmdId))) throw new Error('attach: command no longer running');
+    const stdout = await this.sandbox.sessionCommandLogs(this.sessionKey, cmdId);
+    const snap = readCodexSnapshot(stdout);
+    if (!snap.threadId) throw new Error('attach: the process never opened a thread');
+    this.cmdId = cmdId;
+    this.attached = true;
+    this.threadId = snap.threadId;
+    this.tokens = snap.tokens;
+    this.limits = snap.limits;
+    this.nextId = snap.maxId + 1000; // above any request of the old bot still unanswered
+    // The process keeps the login it started with, whatever the configuration says now: its usage is labelled with
+    // that kind, and a refused token is renewed when that login is the subscription's.
+    this.creditKind = snap.login;
+    if (!this.creditKind) {
+      try {
+        this.creditKind = this.opts.credit().kind;
+      } catch {
+        /* no credit now: the running process still has its own */
+      }
+    }
+    if (snap.turn) {
+      this.orphan = snap.turn;
+      this.turnId = snap.turn.id;
+    } else if (snap.last) {
+      const { turn, start, end, ...seen } = snap.last;
+      this.orphanDone = { clientId: seen.clientId, result: codexTurnResult(turn, seen, turnUsage(start, end, this.creditKind), (message, info) => this.failureText(message, info)) };
+    }
+    let skip = stdout.lastIndexOf('\n') + 1;
+    const onStdout = (c: string) => {
+      if (skip > 0) {
+        if (c.length <= skip) {
+          skip -= c.length;
+          return;
+        }
+        c = c.slice(skip);
+        skip = 0;
+      }
+      this.onChunk(c);
+    };
+    void this.sandbox
+      .streamSessionCommandLogs(this.sessionKey, cmdId, onStdout)
+      .then(() => this.onExit())
+      .catch(() => this.onExit());
+    // What the old bot never answered, served now: the turn must not wait for adoptInflight to be called.
+    for (const c of snap.calls) void this.serve({ id: c.id, method: 'item/tool/call', params: c.params });
+    if (snap.refresh) void this.serve({ id: snap.refresh.id, method: 'account/chatgptAuthTokens/refresh', params: snap.refresh.params });
+  }
+
   // ── turns ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  async send(text: string, onStep?: (s: string) => void, signal?: AbortSignal, onQuestion?: OnQuestion, onLongRunning?: () => void): Promise<TurnResult> {
+  async send(text: string, onStep?: (s: string) => void, signal?: AbortSignal, onQuestion?: OnQuestion, onLongRunning?: () => void, uuid?: string): Promise<TurnResult> {
     if (this.dead || !this.threadId) return { status: 'error', resultText: 'session not open', isError: true, started: false };
     if (this.pending) return { status: 'busy', resultText: 'session busy', isError: true, started: false };
+    // A turn found running at a reattach that nobody adopted: a second one must not start beside it.
+    if (this.orphan) return { status: 'busy', resultText: 'a turn is still running in this conversation', isError: true, started: false };
+    this.orphanDone = undefined;
     this.turnStarted = false;
     this.turnId = undefined;
     return await new Promise<TurnResult>((resolve) => {
@@ -215,7 +345,8 @@ export class CodexSession implements AgentSession {
       this.armDeadlines(p);
       this.onCancel(p, signal);
       const input = [{ type: 'text', text: this.scrub(text), text_elements: [] }];
-      this.request('turn/start', { threadId: this.threadId, input, ...(this.opts.effort ? { effort: this.opts.effort } : {}) })
+      // The message's id marks the turn (the user message item echoes it): what a restarted bot tells this turn by.
+      this.request('turn/start', { threadId: this.threadId, input, ...(uuid ? { clientUserMessageId: uuid } : {}), ...(this.opts.effort ? { effort: this.opts.effort } : {}) })
         .then((r) => {
           const id = (r as { turn?: { id?: unknown } })?.turn?.id;
           if (typeof id === 'string') this.turnId = id;
@@ -354,9 +485,20 @@ export class CodexSession implements AgentSession {
     // chunk, and a turn's usage is counted from it (design D9).
     if (params.threadId !== undefined && params.threadId !== (this.threadId ?? this.opts.resumeSessionId)) return;
     const p = this.pending;
+    // What is kept of a turn nobody awaits yet: one found running at a reattach (adoptInflight takes it over).
+    const seen: CodexTurnSeen | undefined = p ?? this.orphan;
     switch (method) {
+      case 'turn/started':
+        // A turn that begins on a reattached process before anyone here sent one: the old bot's last request, taken
+        // up after the snapshot was read. Kept until adoptInflight asks for it.
+        if (!p && this.attached && !this.orphan && typeof params.turn?.id === 'string') {
+          this.orphan = { id: params.turn.id, start: this.tokens };
+          this.turnId = params.turn.id;
+        }
+        return;
       case 'item/started': {
         const item = params.item;
+        if (item?.type === 'userMessage' && typeof item.clientId === 'string' && this.orphan) this.orphan.clientId = item.clientId;
         if (!item || item.type === 'userMessage' || item.type === 'agentMessage' || item.type === 'reasoning') return;
         this.turnStarted = true;
         if (p?.message) {
@@ -371,13 +513,13 @@ export class CodexSession implements AgentSession {
       }
       case 'item/completed': {
         const item = params.item;
-        if (item?.type !== 'agentMessage' || typeof item.text !== 'string' || !p) return;
+        if (item?.type !== 'agentMessage' || typeof item.text !== 'string' || !seen) return;
         this.turnStarted = true;
-        if (p.message) {
-          const label = narrationLabel(p.message);
-          if (label) p.onStep?.(label);
+        if (seen.message) {
+          const label = narrationLabel(seen.message);
+          if (label) p?.onStep?.(label);
         }
-        p.message = item.text;
+        seen.message = item.text;
         return;
       }
       case 'thread/tokenUsage/updated': {
@@ -385,8 +527,14 @@ export class CodexSession implements AgentSession {
         if (t) this.tokens = t;
         return;
       }
+      case 'account/rateLimits/updated':
+        this.limits = limitsOf(params.rateLimits, this.limits);
+        return;
       case 'error':
-        if (p && params.willRetry !== true && typeof params.error?.message === 'string') p.error = params.error.message;
+        if (seen && params.willRetry !== true && typeof params.error?.message === 'string') {
+          seen.error = params.error.message;
+          seen.errorInfo = params.error.codexErrorInfo;
+        }
         return;
       case 'serverRequest/resolved':
         this.asks.get(String(params.requestId))?.abort();
@@ -400,20 +548,26 @@ export class CodexSession implements AgentSession {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private onTurnCompleted(turn: any): void {
     const p = this.pending;
+    const failure = (message: string, info: unknown): string => this.failureText(message, info);
+    // The turn found running at a reattach ended before adoptInflight was called: its result waits there.
+    const o = this.orphan;
+    if (!p && o && (!turn.id || turn.id === o.id)) {
+      this.orphan = undefined;
+      this.orphanDone = { clientId: o.clientId, result: codexTurnResult(turn, o, turnUsage(o.start, this.tokens, this.creditKind), failure) };
+      return;
+    }
     const usage = turnUsage(p?.start ?? this.tokens, this.tokens, this.creditKind);
     if (!p || (this.turnId && turn.id && turn.id !== this.turnId)) {
       // A turn nobody here started: metered, never posted as an answer.
       this.onIdleUsage?.({ usage, isError: turn.status === 'failed', durationMs: typeof turn.durationMs === 'number' ? turn.durationMs : 0 });
       return;
     }
-    const lastItem = Array.isArray(turn.items) ? [...turn.items].reverse().find((i: { type?: string }) => i?.type === 'agentMessage') : undefined;
-    const text = p.message ?? (typeof lastItem?.text === 'string' ? lastItem.text : '');
-    if (turn.status === 'interrupted' || p.canceled) return this.settle({ status: 'canceled', resultText: text, isError: true, usage });
-    if (turn.status === 'failed') {
-      const why = (typeof turn.error?.message === 'string' && turn.error.message) || p.error || 'codex turn failed';
-      return this.settle({ status: 'error', resultText: why, isError: true, usage });
-    }
-    this.settle({ status: 'ok', resultText: text, isError: false, usage });
+    this.settle(codexTurnResult(turn, p, usage, failure));
+  }
+
+  // A failed turn's text (codex.ts codexFailureText): the usage limit and the refused login, in words.
+  private failureText(message: string, info: unknown): string {
+    return codexFailureText({ message, info, credit: this.creditKind, limits: this.limits, loginHint: this.opts.loginHint, renewal: this.renewalError });
   }
 
   // ── the server's requests ───────────────────────────────────────────────────────────────────────────────────────
@@ -425,15 +579,8 @@ export class CodexSession implements AgentSession {
       case 'item/tool/call':
         if (!params.namespace && params.tool === ASK_USER_TOOL) return this.ask(m.id, params.arguments);
         return this.callTool(m.id, params);
-      case 'account/chatgptAuthTokens/refresh': {
-        let answer: Record<string, unknown> | undefined;
-        try {
-          answer = refreshAnswer(this.opts.credit());
-        } catch (e) {
-          log.warn(`codex: the login could not be re-read for a refresh — ${e instanceof Error ? e.message : String(e)}`);
-        }
-        return answer ? this.respond(m.id, answer) : this.respondError(m.id, 'no ChatGPT login to refresh', -32000);
-      }
+      case 'account/chatgptAuthTokens/refresh':
+        return this.refresh(m.id);
       // Approvals never come with `approvalPolicy: never`; should one come, it is the container's to allow (design D4).
       case 'item/commandExecution/requestApproval':
       case 'item/fileChange/requestApproval':
@@ -447,6 +594,25 @@ export class CodexSession implements AgentSession {
         return this.respond(m.id, { answers: {} });
       default:
         return this.respondError(m.id, `not supported by this client: ${m.method}`);
+    }
+  }
+
+  // OpenAI refused the session's access token (codex-agent-hardening D1): renew the installation's login and hand
+  // Codex the new token — it then repeats what was refused. A key has nothing to renew. A renewal that fails is
+  // answered with an error; Codex ends the turn `unauthorized`, and the reason kept here is that turn's text.
+  private async refresh(id: unknown): Promise<void> {
+    // What the process logged in with decides, not what the configuration says now (a reattached process keeps its
+    // login when a key was set meanwhile).
+    if (this.creditKind !== 'subscription') return this.respondError(id, 'no ChatGPT login to renew', -32000);
+    try {
+      const answer = refreshAnswer(this.opts.renew ? await this.opts.renew() : this.opts.credit());
+      if (!answer) throw new Error('the installation now runs on OPENAI_API_KEY, and this session was started on the ChatGPT login');
+      this.renewalError = undefined;
+      return this.respond(id, answer);
+    } catch (e) {
+      this.renewalError = e instanceof Error ? e.message : String(e);
+      log.warn(`codex: the ChatGPT login could not be renewed — ${this.renewalError}`);
+      return this.respondError(id, 'the ChatGPT login could not be renewed', -32000);
     }
   }
 

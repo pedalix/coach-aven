@@ -8,13 +8,31 @@ import { readFileSync } from 'node:fs';
 const src = readFileSync(new URL('./tasks.ts', import.meta.url), 'utf8');
 const openCodex = src.slice(src.indexOf('async function openCodex('), src.indexOf('async function ensureSession('));
 
-test('openChat — a Codex project opens a CodexSession: the old process ended, the thread resumed, the credit read at open', () => {
+test('openChat — a Codex project opens a CodexSession: the thread resumed, the credit read at open, the model in force', () => {
   assert.ok(openCodex.length > 0);
-  assert.match(openCodex, /await sandbox\.deleteSession\(old\.sessionKey\)/);
   assert.match(openCodex, /resumeSessionId: sessionId/);
   assert.match(openCodex, /credit: \(\) => resolveCodexCredit\(process\.env, process\.env\.HOME,/);
-  assert.match(openCodex, /model: cfg\.codexModel \?\? CODEX_DEFAULT_MODEL/);
+  // The operators' chat-set model and effort, else the installation's (codexSessionModel, tasks.wiring.test.ts).
+  assert.match(openCodex, /\.\.\.codexSessionModel\(cfg, store, opts\.slug\),/);
   assert.match(openCodex, /if \(s\.resumeDropped\(\)\) droppedResume = true/);
+});
+
+// OpenSpec codex-agent-hardening.
+test('openChat — a Codex process left by a restart is reattached to once; one that is gone, or is not Codex\'s, is ended', () => {
+  // The reattach comes first and returns; only when it throws does the old session get deleted and a new process start.
+  // Only a process of this version's making (CODEX_REATTACH_PREFIX): one started before it marks no turn and has the
+  // account's apps on.
+  assert.match(openCodex, /if \(old\.sessionKey\.startsWith\(CODEX_REATTACH_PREFIX\)\) \{\n\s+try \{\n\s+const s = make\(old\);\n\s+await s\.open\(\);\n\s+session = s;\n\s+emitOpen\(\);\n\s+return s;\n\s+\} catch \{/);
+  assert.match(openCodex, /attach = undefined;\n\s+if \(old\.sessionKey\.startsWith/); // consumed before the attempt: tried once
+  assert.match(src, /tagsTurns: \(\) => codex,/); // the engine then gives every Codex turn a message id
+  assert.match(openCodex, /\}\n\s+await sandbox\.deleteSession\(old\.sessionKey\)\.catch\(\(\) => \{\}\);\n\s+\}\n\s+const s = make\(\);/);
+  assert.match(openCodex, /\.\.\.\(reattach \? \{ attach: reattach \} : \{\}\),/);
+});
+
+test('openChat — the Codex session renews the installation\'s login file and names the login command of that file', () => {
+  assert.match(openCodex, /const authFile = codexAuthFile\(process\.env, process\.env\.HOME\);/);
+  assert.match(openCodex, /renew: \(\) => renewCodexLogin\(authFile\),/);
+  assert.match(openCodex, /loginHint: codexLoginHint\(authFile\),/);
 });
 
 test('openChat — a Codex session gets no Claude token or MCP file on a warm turn, its gateway tokens and repo auth still', () => {

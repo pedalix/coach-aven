@@ -9,7 +9,9 @@
 // driver names nobody, that is everyone in the home workspace. All of it only with OPERATOR_CONTROLS=1; without
 // the flag the earlier rule is the whole rule.
 
+import type { AgentKind } from './agent.js';
 import { CLI_EFFORT_LEVELS, CLI_MODEL_NAMES, defaultEffortFor } from './cliversion.js';
+import { CODEX_EFFORT_LEVELS, CODEX_MODEL_NAMES } from './codex.js';
 import { CAPABILITIES, DEFAULT_GRANT_MS, activeGrants, type GrantRecord } from './grants.js';
 import { MENTION_RE, noMention } from './mention.js';
 
@@ -111,14 +113,26 @@ export interface ChatSetValue {
   at: string; // ISO
 }
 
-export const SETTING_VALUES: Record<SettingName, readonly string[]> = { model: CLI_MODEL_NAMES, effort: CLI_EFFORT_LEVELS };
+/** What a project's agent accepts (OpenSpec codex-agent-hardening D7): Claude Code's names, or Codex's. */
+export function settingValues(agent?: AgentKind): Record<SettingName, readonly string[]> {
+  return agent === 'codex' ? { model: CODEX_MODEL_NAMES, effort: CODEX_EFFORT_LEVELS } : { model: CLI_MODEL_NAMES, effort: CLI_EFFORT_LEVELS };
+}
+export const SETTING_VALUES: Record<SettingName, readonly string[]> = settingValues();
+
+/**
+ * A chat-set value as far as it is in force for the project's agent: one the agent does not accept — set while the
+ * project ran the other agent — is as good as not set. One store for both agents, and no migration when a project
+ * changes its `agent`.
+ */
+export const settingFor = (agent: AgentKind | undefined, name: SettingName, v: ChatSetValue | undefined): ChatSetValue | undefined =>
+  v && settingValues(agent)[name].includes(v.value) ? v : undefined;
 
 export type SettingCmd = { action: 'show' } | { action: 'set'; value: string } | { action: 'default' } | { action: 'error'; message: string };
 
-export function parseSettingCmd(name: SettingName, rest: string, cmd: string): SettingCmd {
+export function parseSettingCmd(name: SettingName, rest: string, cmd: string, agent?: AgentKind): SettingCmd {
   const words = rest.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return { action: 'show' };
-  const accepted = SETTING_VALUES[name];
+  const accepted = settingValues(agent)[name];
   if (words.length === 1 && words[0] === 'default') return { action: 'default' };
   if (words.length === 1 && accepted.includes(words[0])) return { action: 'set', value: words[0] };
   return { action: 'error', message: `Usage: \`${cmd} ${name} ${accepted.join('|')}|default\` — accepted: ${accepted.map((v) => `\`${v}\``).join(', ')}.` };
@@ -156,6 +170,7 @@ export interface OperatorProject {
   model: ShownSetting;
   effort: ShownSetting;
   defaults: { model?: string; effort?: string }; // what `default` would give, by name, when known
+  values: Record<SettingName, readonly string[]>; // what the project's agent accepts: the menus' lists
   grants: { capability: string; until: string; by: string }[];
   line: string; // the read-out, in mrkdwn (operatorProjectLine)
   rev: string; // changes with every render: a control drawn from it starts from this state, not the last press
@@ -168,9 +183,11 @@ export interface OperatorPart {
   note?: string;
 }
 
-/** The installation's own model setting (CLAUDE_MODEL), when it has one. */
+/** The installation's own model setting (CLAUDE_MODEL), when it has one; and what a Codex project starts on
+ *  (CODEX_MODEL / CODEX_EFFORT or the built-in defaults — always known by name). */
 export interface Defaults {
   model?: string;
+  codex?: { model: string; effort: string };
 }
 
 /** `opus` when set in chat; `claude-sonnet-5-5 (default)` for a known default; `default` while it is not known. */
@@ -185,17 +202,23 @@ export function operatorProject(
   grants: GrantRecord[],
   now: number,
   tz: string,
+  agent?: AgentKind,
 ): OperatorProject {
+  const codex = agent === 'codex';
+  const model = settingFor(agent, 'model', settings.model);
+  const effort = settingFor(agent, 'effort', settings.effort);
   // "Default", by name: the installation's setting, else what the CLI last reported for this project; the effort's
-  // default follows the model in force (cliversion.ts defaultEffortFor).
-  const dm = defaults.model ?? settings.cliModel;
-  const de = defaultEffortFor(settings.model?.value ?? dm);
+  // default follows the model in force (cliversion.ts defaultEffortFor). A Codex project's are the installation's
+  // Codex settings.
+  const dm = codex ? defaults.codex?.model : (defaults.model ?? settings.cliModel);
+  const de = codex ? defaults.codex?.effort : defaultEffortFor(model?.value ?? dm);
   const p = {
     slug,
-    model: settings.model ? { value: settings.model.value, set: true } : { ...(dm ? { value: dm } : {}), set: false },
-    effort: settings.effort ? { value: settings.effort.value, set: true } : { ...(de ? { value: de } : {}), set: false },
+    model: model ? { value: model.value, set: true } : { ...(dm ? { value: dm } : {}), set: false },
+    effort: effort ? { value: effort.value, set: true } : { ...(de ? { value: de } : {}), set: false },
     // What choosing `default` would give: the default model, and the effort the model in force defaults to.
     defaults: { ...(dm ? { model: dm } : {}), ...(de ? { effort: de } : {}) },
+    values: settingValues(agent),
     grants: activeGrants(grants, slug, now).map((g) => ({ capability: g.capability, until: g.until, by: g.by })),
   };
   return { ...p, line: operatorProjectLine(p, tz), rev: now.toString(36) };
@@ -248,8 +271,8 @@ export function operatorControls(p: OperatorProject, home: boolean): {
   };
   const mins = DEFAULT_GRANT_MS / 60_000;
   return {
-    model: list('model', CLI_MODEL_NAMES, p.model),
-    effort: list('effort', CLI_EFFORT_LEVELS, p.effort),
+    model: list('model', p.values.model, p.model),
+    effort: list('effort', p.values.effort, p.effort),
     grants: Object.keys(CAPABILITIES).map((c) => {
       const held = p.grants.some((g) => g.capability === c);
       return { ...(held ? opt(`End ${c} grant`, 'ungrant', c) : opt(`Grant ${c} ${mins} min`, 'grant', c)), held, capability: c };
@@ -261,7 +284,8 @@ export function parseOperatorChoice(raw: string): OperatorChoice | undefined {
   try {
     const v = JSON.parse(raw) as Partial<OperatorChoice>;
     if (typeof v.s !== 'string' || typeof v.v !== 'string') return undefined;
-    if (v.w === 'model' || v.w === 'effort') return SETTING_VALUES[v.w].includes(v.v) || v.v === 'default' ? (v as OperatorChoice) : undefined;
+    // A name of either agent: whether the project's own accepts it is checked where the project is known (setSetting).
+    if (v.w === 'model' || v.w === 'effort') return v.v === 'default' || settingValues()[v.w].includes(v.v) || settingValues('codex')[v.w].includes(v.v) ? (v as OperatorChoice) : undefined;
     if (v.w === 'grant' || v.w === 'ungrant') return Object.hasOwn(CAPABILITIES, v.v) ? (v as OperatorChoice) : undefined;
     return undefined;
   } catch {

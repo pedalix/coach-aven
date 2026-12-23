@@ -47,7 +47,8 @@ import { INSTALLATION_OAUTH_ENV, oauthEnvNames, resolveOAuthCredentials, type Ga
 import { HOST_SERVER_NAME, servedServers } from './hostrouter.js';
 import { MEMORY_PREFIX, type NodeTool } from './nodetools.js';
 import { projectOrganisation } from './org/own.js';
-import { everyoneRule, type OperatorEntry } from './operators.js';
+import { everyoneRule, settingFor, type OperatorEntry } from './operators.js';
+import { CODEX_DEFAULT_EFFORT, CODEX_DEFAULT_MODEL } from './codex.js';
 import { sharingTenants, type GitFlow, type McpServerSpec, type ProjectConfig, type ProjectsRegistry } from './projects.js';
 import { resolveSandboxOptions, type Mount } from './sandboxopts.js';
 import { SOURCES_SERVER_NAME } from './sources/mcp.js';
@@ -87,6 +88,8 @@ export interface InventorySettings {
   installation?: string; // INSTALLATION_ID, when the installation names itself
   operatorControls: boolean; // OPERATOR_CONTROLS: chat-set operators, model and effort are read only with it
   claudeModel?: string; // CLAUDE_MODEL
+  codexModel?: string; // CODEX_MODEL: what a Codex project starts on, else the built-in default
+  codexEffort?: string; // CODEX_EFFORT
   cliVersion?: string; // CLAUDE_CLI_VERSION, the installation's CLI pin
   /** The home workspace's ids the settings name (SLACK_HOME_TEAM_ID, TEAMS_TENANT_ID, the web's organisation).
    *  Empty when none does — a static-token Slack installation learns its own only by asking Slack. */
@@ -382,8 +385,15 @@ function reachOf(reg: ProjectsRegistry, p: ProjectConfig, state: InventoryState,
 // effort has no installation setting: its default follows the model in force (operators.ts operatorProject).
 function settingsOf(p: ProjectConfig, state: InventoryState, s: InventorySettings): ProjectInventory['settings'] {
   const ps = state.getProjectSettings(p.slug);
-  const chatModel = s.operatorControls ? ps.model : undefined;
-  const chatEffort = s.operatorControls ? ps.effort : undefined;
+  // Only a value the project's agent accepts is in force (operators.ts settingFor).
+  const chatModel = s.operatorControls ? settingFor(p.agent, 'model', ps.model) : undefined;
+  const chatEffort = s.operatorControls ? settingFor(p.agent, 'effort', ps.effort) : undefined;
+  if (p.agent === 'codex') {
+    // A Codex project: the installation's CODEX_MODEL / CODEX_EFFORT, else the built-in defaults — always named.
+    const inForce = (chat: typeof chatModel, env: string | undefined, dflt: string): InForce =>
+      chat ? { value: chat.value, source: 'chat', by: chat.by, at: chat.at } : env ? { value: env, source: 'installation' } : { value: dflt, source: 'default' };
+    return { model: inForce(chatModel, s.codexModel, CODEX_DEFAULT_MODEL), effort: inForce(chatEffort, s.codexEffort, CODEX_DEFAULT_EFFORT) };
+  }
   const model: InForce = chatModel
     ? { value: chatModel.value, source: 'chat', by: chatModel.by, at: chatModel.at }
     : s.claudeModel

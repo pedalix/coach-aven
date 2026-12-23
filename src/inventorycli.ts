@@ -57,6 +57,8 @@ export function inventorySettings(env: Env): InventorySettings {
     ...(installation ? { installation } : {}),
     operatorControls: operatorControlsEnv(env.OPERATOR_CONTROLS),
     ...(env.CLAUDE_MODEL ? { claudeModel: env.CLAUDE_MODEL } : {}),
+    ...(env.CODEX_MODEL?.trim() ? { codexModel: env.CODEX_MODEL.trim() } : {}),
+    ...(env.CODEX_EFFORT?.trim() ? { codexEffort: env.CODEX_EFFORT.trim() } : {}),
     ...(env.CLAUDE_CLI_VERSION ? { cliVersion: env.CLAUDE_CLI_VERSION } : {}),
     homeTenants: [...new Set([env.SLACK_HOME_TEAM_ID, env.TEAMS_TENANT_ID, web?.org, env.WHATSAPP_NUMBER?.replace(/[^0-9]/g, '')].filter((t): t is string => !!t))],
     // As the drivers pass them to the operator rule (chat/teams/app.ts, chat/web/app.ts — `local` is the link mode's one user).

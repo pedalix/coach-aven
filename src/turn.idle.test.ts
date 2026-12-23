@@ -733,3 +733,29 @@ test('turnSpeaker, personOfKey — who speaks on which key, and the name the rul
   assert.equal(personOfKey(keyFor(undefined, 'T0HOME', 'T0HOME', THREAD), 'U0MIRA', 'slack'), 'slack:U0MIRA');
   assert.equal(personOfKey(keyFor(undefined, 'T0HARB', 'T0HOME', THREAD), 'U0MIRA', 'slack'), 'slack:T0HARB/U0MIRA');
 });
+
+// OpenSpec codex-agent-hardening: a Codex turn's error is worded for the person; a recovery repeats it.
+test('a recovered Codex turn that failed says why; a Claude turn\'s recovery text is what it was', async () => {
+  const ORCHARD = { slug: 'orchard', repos: ['Org/orchard'], agent: 'codex' } as ProjectConfig;
+  const projects = reg.current.projects as ProjectConfig[];
+  projects.push(ORCHARD);
+  try {
+    const failedAs = async (slug: string, key: string): Promise<string> => {
+      const h = harness({
+        adopt: async () => ({ ok: false, status: 'error', text: "Codex's usage limit is reached: the installation's ChatGPT subscription (its weekly window). It resets at 2026-12-30 09:00 UTC." }),
+        seed: (store) => store.patchChat(key, slug, { sessionId: 's', sessionKey: 'sess-1', cmdId: '41', inflight: { channel: 'C1', statusTs: '1700000000.000006', startedAt: '2026-10-19T00:00:00Z' } }),
+      });
+      const views: MessageView[] = [];
+      const base = chatDriver();
+      const driver = { ...base, post: async (to: ConvTarget, view: MessageView) => (views.push(view), base.post(to, view)), update: async (_ref: unknown, view: MessageView) => void views.push(view) } as ChatDriver;
+      await h.engine.resumeInflightTurns(() => driver).get(key);
+      return views.map((v) => (v as { text?: string }).text ?? '').find((t) => t.includes("couldn't recover")) ?? '';
+    };
+    const codex = await failedAs('orchard', 'thread:1700000000.000041');
+    assert.match(codex, /couldn't recover the live result \(error\) — Codex's usage limit is reached: .* It resets at 2026-12-30 09:00 UTC\. The work may have finished/);
+    const claude = await failedAs('alpha', 'thread:1700000000.000042');
+    assert.equal(claude, "⚠️ The bot restarted mid-turn and couldn't recover the live result (error). The work may have finished in the thread or a PR — send a new message to continue.");
+  } finally {
+    projects.pop();
+  }
+});

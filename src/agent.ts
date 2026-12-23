@@ -11,7 +11,7 @@ export interface AgentSession {
   /** The agent's conversation id (Claude's session id, Codex's thread id): persisted, resumed on the next open. */
   sessionId(): string | undefined;
   isDead(): boolean;
-  /** The sandbox session command's coordinates, for persistence → a restarted bot reattaches (Claude) or ends it (Codex). */
+  /** The sandbox session command's coordinates, for persistence → a restarted bot reattaches to the process. */
   attachInfo(): { sessionKey: string; cmdId: string } | undefined;
   hasLedger(): boolean;
   injectRefusal(): string | undefined;

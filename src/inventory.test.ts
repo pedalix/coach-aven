@@ -615,3 +615,19 @@ test('the text table with tools — a golden text: this node\'s tools and kept a
   assert.equal(`${text}\n`, readFileSync(golden, 'utf8'), 'the table changed — re-snapshot on purpose with UPDATE_SNAPSHOTS=1');
   assert.equal(text.split('\n').at(-1), NOT_COVERED);
 });
+
+// codex-agent-hardening D7: a Codex project's model and effort in force — Codex's, always by name.
+test('settings — a Codex project: the chat-set Codex value, else CODEX_MODEL / CODEX_EFFORT, else the built-in defaults', () => {
+  const orchard = project('orchard', { agent: 'codex' });
+  const reg: ProjectsRegistry = { projects: [orchard] };
+  const at = { by: 'U0OWEN', at: '2026-03-01T09:00:00.000Z' };
+  const none = inventory(reg, stateWith(), hasOf({}), settings({ operatorControls: true, claudeModel: 'claude-sonnet-5-5' }), NOW);
+  assert.deepEqual(none.projects[0]!.settings, { model: { value: 'gpt-6.3-astra', source: 'default' }, effort: { value: 'medium', source: 'default' } });
+  const env = inventory(reg, stateWith(), hasOf({}), settings({ operatorControls: true, codexModel: 'gpt-6-luna', codexEffort: 'low' }), NOW);
+  assert.deepEqual(env.projects[0]!.settings, { model: { value: 'gpt-6-luna', source: 'installation' }, effort: { value: 'low', source: 'installation' } });
+  // A Claude name left from before the project changed agents is not in force; a Codex one is.
+  const claudeName = inventory(reg, stateWith({ projectSettings: { orchard: { model: { value: 'opus', ...at } } } }), hasOf({}), settings({ operatorControls: true }), NOW);
+  assert.deepEqual(claudeName.projects[0]!.settings.model, { value: 'gpt-6.3-astra', source: 'default' });
+  const chat = inventory(reg, stateWith({ projectSettings: { orchard: { model: { value: 'gpt-6.2-sol', ...at } } } }), hasOf({}), settings({ operatorControls: true }), NOW);
+  assert.deepEqual(chat.projects[0]!.settings.model, { value: 'gpt-6.2-sol', source: 'chat', ...at });
+});

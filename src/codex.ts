@@ -6,7 +6,7 @@
 // The protocol is `codex app-server` (JSON-RPC 2.0 without the `jsonrpc` field, one message per line on stdio), read
 // from the CLI's own `codex app-server generate-ts` at CODEX_CLI_VERSION and exercised against a scripted model server
 // (design D3). Shapes not listed there are not relied on.
-import type { AskQuestion, QuestionAnswers, TurnUsage } from './claudeSession.js';
+import type { AskQuestion, QuestionAnswers, TurnResult, TurnUsage } from './claudeSession.js';
 import { CLI_PATH_ENV, CLI_PREFIX } from './cliversion.js';
 import type { CreditKind } from './credit.js';
 import { gitIdentityEnv, type GitIdentity } from './gitidentity.js';
@@ -82,6 +82,19 @@ export const codexCreditKind = (c: CodexCredit): CreditKind => c.kind;
 export const codexAuthFile = (env: Record<string, string | undefined>, home: string | undefined): string =>
   env.CODEX_AUTH_FILE?.trim() || `${home ?? ''}/.codex/auth.json`;
 
+/**
+ * How to write the login file the bot reads, for an error's text. Codex keeps `auth.json` in its home, so the home is
+ * the file's directory — a plain `codex login` would write the user's `~/.codex` instead. `--device-auth` is the login
+ * that needs no browser on the machine. A file under another name cannot be written by the CLI directly.
+ */
+export function codexLoginHint(authFile: string): string {
+  const cut = authFile.lastIndexOf('/');
+  const dir = cut > 0 ? authFile.slice(0, cut) : cut === 0 ? '/' : '.';
+  return authFile.slice(cut + 1) === 'auth.json'
+    ? `\`CODEX_HOME=${dir} codex login --device-auth\``
+    : `\`codex login --device-auth\`, then copy its \`auth.json\` to ${authFile}`;
+}
+
 /** The account a ChatGPT access token (a JWT) names, when the file does not: the claim Codex itself reads. */
 function accountFromJwt(token: string): string | undefined {
   try {
@@ -106,7 +119,7 @@ export function resolveCodexCredit(env: Record<string, string | undefined>, home
   try {
     raw = read(path);
   } catch {
-    throw new Error(`No Codex credit: set OPENAI_API_KEY, or log in with \`codex login\` where the bot runs (CODEX_AUTH_FILE, now ${path})`);
+    throw new Error(`No Codex credit: set OPENAI_API_KEY, or log in where the bot runs with ${codexLoginHint(path)} (CODEX_AUTH_FILE, now ${path})`);
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let j: any;
@@ -118,10 +131,81 @@ export function resolveCodexCredit(env: Record<string, string | undefined>, home
   const fileKey = typeof j?.OPENAI_API_KEY === 'string' ? j.OPENAI_API_KEY.trim() : '';
   const access = typeof j?.tokens?.access_token === 'string' ? j.tokens.access_token.trim() : '';
   if (!access && fileKey) return { kind: 'api-key', apiKey: fileKey, source: path };
-  if (!access) throw new Error(`The Codex login file (CODEX_AUTH_FILE, ${path}) holds no ChatGPT login: run \`codex login\` again, or set OPENAI_API_KEY`);
+  if (!access) throw new Error(`The Codex login file (CODEX_AUTH_FILE, ${path}) holds no ChatGPT login: log in again with ${codexLoginHint(path)}, or set OPENAI_API_KEY`);
   const accountId = (typeof j.tokens.account_id === 'string' && j.tokens.account_id) || accountFromJwt(access);
-  if (!accountId) throw new Error(`The Codex login file (CODEX_AUTH_FILE, ${path}) names no ChatGPT account: run \`codex login\` again`);
+  if (!accountId) throw new Error(`The Codex login file (CODEX_AUTH_FILE, ${path}) names no ChatGPT account: log in again with ${codexLoginHint(path)}`);
   return { kind: 'subscription', accessToken: access, accountId, source: path };
+}
+
+// ── renewing the subscription login (OpenSpec codex-agent-hardening D1–D3) ──────────────────────────────────────────
+//
+// The request the pinned CLI itself sends (its source at the version's tag: codex-rs/login/src/auth/manager.rs and
+// oauth/client.rs): a JSON POST to the issuer's token endpoint with the login's refresh token. codexlogin.ts does the
+// posting and the writing; what is asked, what the answer changes in the file and what a refusal means are here.
+
+/** The CLI's own issuer and public client id, used when the login file names none (`tokens.oauth_provenance`). */
+export const CODEX_OAUTH_ISSUER = 'https://auth.openai.com';
+export const CODEX_OAUTH_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
+
+export interface CodexRenewalRequest {
+  url: string;
+  body: { client_id: string; grant_type: 'refresh_token'; refresh_token: string };
+}
+
+/** The renewal request of a parsed login file. Throws, naming no value, when the file holds nothing to renew with. */
+export function codexRenewalRequest(login: unknown): CodexRenewalRequest {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const t = (login as any)?.tokens;
+  const refresh = typeof t?.refresh_token === 'string' ? t.refresh_token.trim() : '';
+  if (!refresh) throw new Error('the login file holds no refresh token');
+  const issuer = typeof t.oauth_provenance?.issuer === 'string' ? t.oauth_provenance.issuer.trim().replace(/\/+$/, '') : '';
+  const client = typeof t.oauth_provenance?.client_id === 'string' ? t.oauth_provenance.client_id.trim() : '';
+  // The refresh token goes to this address: only an https issuer is taken from the file.
+  const base = issuer.startsWith('https://') ? issuer : CODEX_OAUTH_ISSUER;
+  return { url: `${base}/oauth/token`, body: { client_id: client || CODEX_OAUTH_CLIENT_ID, grant_type: 'refresh_token', refresh_token: refresh } };
+}
+
+/**
+ * The login file after a renewal: the tokens the answer carries replace the file's (a token it does not carry stays),
+ * `last_refresh` is now. Everything else in the file is kept as it is. Throws when the answer has no access token.
+ */
+export function applyCodexRenewal(login: unknown, answer: unknown, now: Date): Record<string, unknown> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const a = answer as any;
+  const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+  const access = str(a?.access_token);
+  if (!access) throw new Error("OpenAI's answer carried no access token");
+  const file = (login && typeof login === 'object' ? login : {}) as Record<string, unknown>;
+  const tokens = (file.tokens && typeof file.tokens === 'object' ? file.tokens : {}) as Record<string, unknown>;
+  return {
+    ...file,
+    tokens: { ...tokens, access_token: access, ...(str(a.id_token) ? { id_token: str(a.id_token) } : {}), ...(str(a.refresh_token) ? { refresh_token: str(a.refresh_token) } : {}) },
+    last_refresh: now.toISOString(),
+  };
+}
+
+/** When the login file was last renewed (`last_refresh`), in ms; undefined when it does not say. */
+export function codexLoginRenewedAt(login: unknown): number | undefined {
+  const v = (login as { last_refresh?: unknown } | undefined)?.last_refresh;
+  const ms = typeof v === 'string' ? Date.parse(v) : NaN;
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+/**
+ * What a refused renewal means, in words (the CLI's own reading: classify_refresh_token_failure). `final`: the login
+ * is gone and only a new login helps; otherwise the next request may succeed. The body is OpenAI's and may echo
+ * credential material: only its error code is read, never quoted.
+ */
+export function codexRenewalFailure(status: number, body: unknown): { final: boolean; why: string } {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const b = body as any;
+  const raw = typeof b?.error === 'string' ? b.error : typeof b?.error?.code === 'string' ? b.error.code : typeof b?.code === 'string' ? b.code : '';
+  const code = raw.toLowerCase();
+  if (code === 'refresh_token_expired') return { final: true, why: 'the login expired' };
+  if (code === 'refresh_token_reused') return { final: true, why: 'the login was renewed somewhere else, and this copy of it is spent' };
+  if (code === 'refresh_token_invalidated') return { final: true, why: 'the login was revoked' };
+  if (status === 401 || (status === 400 && code === 'invalid_grant')) return { final: true, why: 'OpenAI no longer accepts the login' };
+  return { final: false, why: `OpenAI answered the renewal with HTTP ${status}` };
 }
 
 /** The login request for a credit (`account/login/start`). */
@@ -161,6 +245,35 @@ export function codexMcpServers(mcp: readonly McpServerSpec[] | undefined, avenS
   }
   return out;
 }
+
+/**
+ * A thread's configuration, on `thread/start` and `thread/resume` alike: the project's MCP servers, and the ChatGPT
+ * account's own apps, connectors and plugins off (OpenSpec codex-agent-hardening D4). A session on a subscription
+ * login otherwise loads every app of the account behind it — tools no project configuration gave. `apps` alone is
+ * not enough: the account's plugins start MCP servers of their own.
+ */
+export function codexThreadConfig(mcp: readonly McpServerSpec[] | undefined, avenSession: string | undefined, source: Record<string, string | undefined> = process.env): Record<string, unknown> {
+  return { mcp_servers: codexMcpServers(mcp, avenSession, source), features: { apps: false, plugins: false } };
+}
+
+/**
+ * Notifications the session never reads, opted out of at `initialize` (D6): streamed text and command output, the
+ * moderation record, read-state changes. They are most of what a process writes, and a restarted bot reads the whole
+ * output once (readCodexSnapshot).
+ */
+export const CODEX_UNREAD_NOTIFICATIONS: readonly string[] = [
+  'item/agentMessage/delta',
+  'item/reasoning/summaryTextDelta',
+  'item/reasoning/summaryPartAdded',
+  'item/reasoning/textDelta',
+  'item/commandExecution/outputDelta',
+  'item/fileChange/outputDelta',
+  'item/plan/delta',
+  'item/mcpToolCall/progress',
+  'turn/moderationMetadata',
+  'thread/readState/changed',
+  'remoteControl/status/changed',
+];
 
 // ── the bot's tools and the questions tool ──────────────────────────────────────────────────────────────────────────
 
@@ -318,4 +431,219 @@ export function turnUsage(start: CodexTokens, end: CodexTokens, credit?: CreditK
   const output = d(end.outputTokens, start.outputTokens);
   if (!input && !output) return undefined;
   return { inputTokens: input - cached, cacheReadTokens: cached, outputTokens: output, ...(credit ? { credit } : {}) };
+}
+
+// ── model and effort from chat (OpenSpec codex-agent-hardening D7) ──────────────────────────────────────────────────
+
+/**
+ * What `/aven model` and `/aven effort` accept in a Codex project: the models `model/list` named at CODEX_CLI_VERSION
+ * and the effort levels every one of them takes. CODEX_MODEL takes any id for the installation; this list moves with
+ * the pin.
+ */
+export const CODEX_MODEL_NAMES: readonly string[] = ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-luna'];
+export const CODEX_EFFORT_LEVELS: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+// ── a failed turn, in words (D3) ────────────────────────────────────────────────────────────────────────────────────
+
+/** One usage window of the credit, as `account/rateLimits/updated` reports it. `resetsAt`: Unix seconds. */
+export interface CodexLimitWindow {
+  usedPercent: number;
+  windowDurationMins?: number;
+  resetsAt?: number;
+}
+export interface CodexLimits {
+  primary?: CodexLimitWindow;
+  secondary?: CodexLimitWindow;
+}
+
+/** The windows of a rate-limit snapshot, merged over what was known: an update is sparse, and a null clears nothing. */
+export function limitsOf(rateLimits: unknown, before?: CodexLimits): CodexLimits | undefined {
+  const win = (v: unknown): CodexLimitWindow | undefined => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const w = v as any;
+    if (!w || typeof w.usedPercent !== 'number') return undefined;
+    return { usedPercent: w.usedPercent, ...(typeof w.windowDurationMins === 'number' ? { windowDurationMins: w.windowDurationMins } : {}), ...(typeof w.resetsAt === 'number' ? { resetsAt: w.resetsAt } : {}) };
+  };
+  const r = rateLimits as { primary?: unknown; secondary?: unknown } | undefined;
+  const primary = win(r?.primary) ?? before?.primary;
+  const secondary = win(r?.secondary) ?? before?.secondary;
+  return primary || secondary ? { ...(primary ? { primary } : {}), ...(secondary ? { secondary } : {}) } : undefined;
+}
+
+const windowName = (mins: number): string => (mins === 10080 ? 'weekly' : mins % 1440 === 0 ? `${mins / 1440}-day` : mins % 60 === 0 ? `${mins / 60}-hour` : `${mins}-minute`);
+const utcMinute = (unixSeconds: number): string => `${new Date(unixSeconds * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+
+/** The protocol's error kind (`codexErrorInfo`) by name: a string, or an object with one key. */
+const errorKind = (info: unknown): string | undefined => (typeof info === 'string' ? info : info && typeof info === 'object' ? Object.keys(info)[0] : undefined);
+
+/**
+ * The text of a failed turn. Two failures a person can act on are said in words — the credit's usage limit (whose it
+ * is, which window, when it resets) and a refused login (why it could not be renewed, the command that logs in
+ * again); Codex's own message follows. Any other failure is Codex's message as it is.
+ */
+export function codexFailureText(o: { message: string; info?: unknown; credit?: CreditKind; limits?: CodexLimits; loginHint?: string; renewal?: string }): string {
+  const kind = errorKind(o.info);
+  const says = o.message ? ` Codex says: ${o.message}` : '';
+  if (kind === 'usageLimitExceeded') {
+    const whose = o.credit === 'api-key' ? "the installation's OpenAI API key" : "the installation's ChatGPT subscription";
+    const all = [o.limits?.primary, o.limits?.secondary].filter((w): w is CodexLimitWindow => Boolean(w));
+    const w = all.find((x) => x.usedPercent >= 100) ?? all[0];
+    const which = w?.windowDurationMins ? ` (its ${windowName(w.windowDurationMins)} window)` : '';
+    const reset = w?.resetsAt ? ` It resets at ${utcMinute(w.resetsAt)}.` : '';
+    return `Codex's usage limit is reached: ${whose}${which}.${reset}${says}`;
+  }
+  if (kind === 'unauthorized') {
+    if (o.credit === 'api-key') return `OpenAI refused the installation's API key (OPENAI_API_KEY).${says}`;
+    const why = o.renewal ? `, and it could not be renewed: ${o.renewal}` : '';
+    const how = o.loginHint ? ` Log in again where the bot runs: ${o.loginHint}.` : '';
+    return `OpenAI refused the installation's Codex login${why}.${how}${says}`;
+  }
+  return o.message;
+}
+
+/**
+ * What a session has seen of a turn besides its end: the id the bot gave the turn's message (`clientUserMessageId` on
+ * `turn/start`, echoed as the user message item's `clientId`), the latest agent message and the last error that will
+ * not be retried.
+ */
+export interface CodexTurnSeen {
+  clientId?: string;
+  message?: string;
+  error?: string;
+  errorInfo?: unknown;
+  canceled?: boolean;
+}
+
+/**
+ * A finished turn (`turn/completed`) as the session's result: the answer is the turn's latest agent message; an
+ * interrupted turn is canceled; a failed one carries `failure`'s text for its error.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function codexTurnResult(turn: any, seen: CodexTurnSeen, usage: TurnUsage | undefined, failure: (message: string, info: unknown) => string): Omit<TurnResult, 'started'> {
+  const lastItem = Array.isArray(turn?.items) ? [...turn.items].reverse().find((i: { type?: string }) => i?.type === 'agentMessage') : undefined;
+  const text = seen.message ?? (typeof lastItem?.text === 'string' ? lastItem.text : '');
+  if (turn?.status === 'interrupted' || seen.canceled) return { status: 'canceled', resultText: text, isError: true, usage };
+  if (turn?.status === 'failed') {
+    const message = (typeof turn.error?.message === 'string' && turn.error.message) || seen.error || 'codex turn failed';
+    return { status: 'error', resultText: failure(message, turn.error?.codexErrorInfo ?? seen.errorInfo), isError: true, usage };
+  }
+  return { status: 'ok', resultText: text, isError: false, usage };
+}
+
+// ── a process's output, read by a restarted bot (D5) ────────────────────────────────────────────────────────────────
+
+/** A request of the server nobody answered: its id and parameters, to be served now. */
+export interface CodexOpenRequest {
+  id: unknown;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  params: any;
+}
+
+/** What a process's whole output says about its conversation, for a bot that did not write to it. */
+export interface CodexSnapshot {
+  /** The thread the process opened (the answer to its `thread/start` or `thread/resume`). */
+  threadId?: string;
+  /** The thread's running token total at the snapshot's end. */
+  tokens: CodexTokens;
+  /** The highest id among the answers to the old bot's requests: new requests continue above it. */
+  maxId: number;
+  /** What the process logged in with (the answer to `account/login/start`) — not what the configuration says now. */
+  login?: CreditKind;
+  /** The turn still running, with the total at its start and what was seen of it so far. */
+  turn?: { id: string; start: CodexTokens } & CodexTurnSeen;
+  /** The last turn that ended, when none is running: its `turn/completed` payload and the totals around it. */
+  last?: { turn: unknown; start: CodexTokens; end: CodexTokens } & CodexTurnSeen;
+  /** `item/tool/call` requests since the running turn began whose item never completed — a subagent's included. */
+  calls: CodexOpenRequest[];
+  /** A token refresh asked after the last model answer: nothing tells whether the old bot answered it. */
+  refresh?: CodexOpenRequest;
+  limits?: CodexLimits;
+}
+
+/**
+ * Read a `codex app-server` process's output from its start. Our own requests are not in it — only their answers,
+ * the server's requests and its notifications — so what the old bot answered is told from what followed: an answered
+ * tool call's item completes (its id is the request's `callId`), and a turn's `turn/completed` ends everything of it.
+ * A turn is told from the one before it by the id the bot gave its message (CodexTurnSeen.clientId). The turns and
+ * messages of other threads (a subagent's) are not this conversation's — their tool calls are: the bot serves a call
+ * of any thread. A last line cut short is not a line yet.
+ */
+export function readCodexSnapshot(stdout: string): CodexSnapshot {
+  const snap: CodexSnapshot = { tokens: ZERO_TOKENS, maxId: 0, calls: [] };
+  const calls = new Map<string, CodexOpenRequest>();
+  const end = stdout.lastIndexOf('\n');
+  for (const line of (end < 0 ? '' : stdout.slice(0, end)).split('\n')) {
+    const raw = line.trim();
+    if (!raw) continue;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let m: any;
+    try {
+      m = JSON.parse(raw);
+    } catch {
+      continue; // not a protocol line
+    }
+    if (!m || typeof m !== 'object') continue;
+    if (typeof m.method !== 'string') {
+      if (typeof m.id === 'number' && m.id > snap.maxId) snap.maxId = m.id;
+      const id = m.result?.thread?.id;
+      if (!snap.threadId && typeof id === 'string' && id) snap.threadId = id;
+      if (m.result?.type === 'chatgptAuthTokens') snap.login = 'subscription';
+      else if (m.result?.type === 'apiKey') snap.login = 'api-key';
+      continue;
+    }
+    const params = m.params ?? {};
+    // The server's requests and their ends, whatever thread they name.
+    if (m.id !== undefined && m.id !== null) {
+      if (m.method === 'item/tool/call' && typeof params.callId === 'string') calls.set(params.callId, { id: m.id, params });
+      else if (m.method === 'account/chatgptAuthTokens/refresh') snap.refresh = { id: m.id, params };
+      continue;
+    }
+    if (m.method === 'item/completed' && params.item?.type === 'dynamicToolCall' && typeof params.item.id === 'string') calls.delete(params.item.id);
+    if (m.method === 'serverRequest/resolved') {
+      for (const [callId, c] of calls) if (String(c.id) === String(params.requestId)) calls.delete(callId);
+      if (snap.refresh && String(snap.refresh.id) === String(params.requestId)) snap.refresh = undefined;
+      continue;
+    }
+    if (params.threadId !== undefined && snap.threadId !== undefined && params.threadId !== snap.threadId) continue;
+    switch (m.method) {
+      case 'turn/started':
+        if (typeof params.turn?.id !== 'string') break;
+        snap.turn = { id: params.turn.id, start: snap.tokens };
+        snap.last = undefined;
+        calls.clear();
+        break;
+      case 'item/started':
+      case 'item/completed': {
+        const item = params.item;
+        if (item?.type === 'userMessage' && typeof item.clientId === 'string' && snap.turn) snap.turn.clientId = item.clientId;
+        if (m.method === 'item/completed' && item?.type === 'agentMessage' && typeof item.text === 'string' && snap.turn) snap.turn.message = item.text;
+        break;
+      }
+      case 'thread/tokenUsage/updated': {
+        const t = tokensOf(params.tokenUsage?.total);
+        if (t) snap.tokens = t;
+        snap.refresh = undefined; // a model call was answered: the login works
+        break;
+      }
+      case 'account/rateLimits/updated':
+        snap.limits = limitsOf(params.rateLimits, snap.limits);
+        break;
+      case 'error':
+        if (snap.turn && params.willRetry !== true && typeof params.error?.message === 'string') {
+          snap.turn.error = params.error.message;
+          snap.turn.errorInfo = params.error.codexErrorInfo;
+        }
+        break;
+      case 'turn/completed': {
+        const { id: _id, start, ...seen } = snap.turn ?? { id: '', start: snap.tokens };
+        snap.last = { turn: params.turn ?? {}, start, end: snap.tokens, ...seen };
+        snap.turn = undefined;
+        snap.refresh = undefined;
+        calls.clear();
+        break;
+      }
+    }
+  }
+  snap.calls = [...calls.values()];
+  return snap;
 }

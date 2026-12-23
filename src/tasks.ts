@@ -41,8 +41,10 @@ import { hostMemoryDir, hostMemorySettingsScript, memoryDir } from './memory.js'
 import { log } from './log.js';
 import { ClaudeSession, type InjectOutcome, type OnQuestion, type SessionIdleState, type TurnUsage } from './claudeSession.js';
 import type { AgentKind, AgentSession } from './agent.js';
-import { CODEX_SESSION_PREFIX, CodexSession } from './codexSession.js';
-import { CODEX_DEFAULT_EFFORT, CODEX_DEFAULT_MODEL, resolveCodexCredit } from './codex.js';
+import { CODEX_REATTACH_PREFIX, CODEX_SESSION_PREFIX, CodexSession } from './codexSession.js';
+import { CODEX_DEFAULT_EFFORT, CODEX_DEFAULT_MODEL, codexAuthFile, codexLoginHint, resolveCodexCredit } from './codex.js';
+import { renewCodexLogin } from './codexlogin.js';
+import { settingFor } from './operators.js';
 import { attributionSettings } from './gitidentity.js';
 import { readFileSync } from 'node:fs';
 
@@ -174,6 +176,9 @@ export interface ChatSession {
   // per-session contract check), and the CLI's running background tasks. No live session yet →
   // no ledger, `session not open`, none.
   hasLedger(): boolean;
+  // The session marks each turn with its message's id without a ledger (a Codex session: codexSession.ts send), so a
+  // restart's recovery takes only that turn's result — the engine gives every turn an id then, as with the ledger.
+  tagsTurns?(): boolean;
   injectRefusal(): string | undefined;
   backgroundTasks(): unknown[];
   // A pending turn the CLI has taken up (its echo came) — a turn a message may fold into.
@@ -385,10 +390,12 @@ export function sessionModel(
 ): { model: string | undefined; effort?: string; onInitModel?: (model: string) => void } {
   if (!cfg.operatorControls) return { model: cfg.claudeModel };
   const s = store.getProjectSettings(slug);
-  const model = s.model?.value ?? cfg.claudeModel;
+  // Only a value Claude Code accepts: one set while the project ran Codex is not in force (codex-agent-hardening D7).
+  const effort = settingFor('claude', 'effort', s.effort);
+  const model = settingFor('claude', 'model', s.model)?.value ?? cfg.claudeModel;
   return {
     model,
-    ...(s.effort ? { effort: s.effort.value } : {}),
+    ...(effort ? { effort: effort.value } : {}),
     // No model named anywhere: the CLI picks. Record what it reports, so "default" can be shown by its name.
     ...(!model && store.patchProjectSettings
       ? {
@@ -397,6 +404,19 @@ export function sessionModel(
           },
         }
       : {}),
+  };
+}
+
+/**
+ * The model and effort a NEW Codex session of the project starts with (OpenSpec codex-agent-hardening D7): what an
+ * operator set for the project in chat — a value Codex accepts, read only with OPERATOR_CONTROLS —, else the
+ * installation's CODEX_MODEL / CODEX_EFFORT, else the built-in defaults.
+ */
+export function codexSessionModel(cfg: Pick<Config, 'codexModel' | 'codexEffort' | 'operatorControls'>, store: Pick<Store, 'getProjectSettings'>, slug: string): { model: string; effort: string } {
+  const s = cfg.operatorControls ? store.getProjectSettings(slug) : {};
+  return {
+    model: settingFor('codex', 'model', s.model)?.value ?? cfg.codexModel ?? CODEX_DEFAULT_MODEL,
+    effort: settingFor('codex', 'effort', s.effort)?.value ?? cfg.codexEffort ?? CODEX_DEFAULT_EFFORT,
   };
 }
 
@@ -556,31 +576,53 @@ export async function openChat(
     await seedComposer(sandbox, cfg, opts.repos, opts.repos.map((r) => repoCheckout(cfg, opts.slug, r)), opts.composerAuth, gh);
   }
 
-  // A Codex session (OpenSpec codex-agent D8): the process a restarted bot left running is ended — its turn is not
-  // adopted — and the conversation's thread resumes in a new one. Called under the sandbox lock, seeded.
+  // A Codex session. The process a restarted bot left running is reattached to, once (OpenSpec codex-agent-hardening
+  // D5): its running turn goes on and adoptInflight takes its end. When that process is gone, was started by the
+  // version before this (no turn marks, the account's apps on: CODEX_REATTACH_PREFIX), or is not Codex's — the project
+  // ran Claude before its `agent` field changed — it is ended and the conversation's thread resumes in a new one.
+  // Called under the sandbox lock, seeded.
   async function openCodex(): Promise<AgentSession> {
+    const authFile = codexAuthFile(process.env, process.env.HOME);
+    const make = (reattach?: { sessionKey: string; cmdId: string }): CodexSession => {
+      const s = new CodexSession(sandbox, {
+        cwd,
+        ...(sessionId ? { resumeSessionId: sessionId } : {}),
+        systemPrompt: buildPrompt(true),
+        mcp,
+        avenSession: opts.avenSession,
+        ...codexSessionModel(cfg, store, opts.slug),
+        scrubSecrets: opts.scrubSecrets,
+        hostServers: opts.hostServers,
+        identity: gitIdentityOf(cfg),
+        // Read at every open and every token refresh: a login renewed on the bot's machine is used at once (D7).
+        credit: () => resolveCodexCredit(process.env, process.env.HOME, (p) => readFileSync(p, 'utf8')),
+        // Codex asks for a fresh token when OpenAI refused its own: the bot renews the login file (codexlogin.ts).
+        renew: () => renewCodexLogin(authFile),
+        loginHint: codexLoginHint(authFile),
+        ...(reattach ? { attach: reattach } : {}),
+      });
+      s.onIdleResult = idleNotify;
+      s.onIdleUsage = opts.onIdleUsage;
+      s.onTool = opts.onTool;
+      return s;
+    };
     if (attach) {
       const old = attach;
       attach = undefined;
+      if (old.sessionKey.startsWith(CODEX_REATTACH_PREFIX)) {
+        try {
+          const s = make(old);
+          await s.open();
+          session = s;
+          emitOpen();
+          return s;
+        } catch {
+          /* the process is gone or never opened a thread → end what is left of it, a new one below */
+        }
+      }
       await sandbox.deleteSession(old.sessionKey).catch(() => {});
     }
-    const s = new CodexSession(sandbox, {
-      cwd,
-      ...(sessionId ? { resumeSessionId: sessionId } : {}),
-      systemPrompt: buildPrompt(true),
-      mcp,
-      avenSession: opts.avenSession,
-      model: cfg.codexModel ?? CODEX_DEFAULT_MODEL,
-      effort: cfg.codexEffort ?? CODEX_DEFAULT_EFFORT,
-      scrubSecrets: opts.scrubSecrets,
-      hostServers: opts.hostServers,
-      identity: gitIdentityOf(cfg),
-      // Read at every open and every token refresh: a login renewed on the bot's machine is used at once (D7).
-      credit: () => resolveCodexCredit(process.env, process.env.HOME, (p) => readFileSync(p, 'utf8')),
-    });
-    s.onIdleResult = idleNotify;
-    s.onIdleUsage = opts.onIdleUsage;
-    s.onTool = opts.onTool;
+    const s = make();
     await s.open();
     if (s.resumeDropped()) droppedResume = true;
     session = s;
@@ -809,6 +851,7 @@ export async function openChat(
     },
     lastUsage: () => lastUsage,
     hasLedger: () => session?.hasLedger() ?? false,
+    tagsTurns: () => codex,
     injectRefusal: () => (session ? session.injectRefusal() : 'session not open'),
     backgroundTasks: () => session?.backgroundTasks() ?? [],
     idleState: () => session?.idleState() ?? { background: 0, injected: 0, selfTurn: false },

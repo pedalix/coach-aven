@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CodexSession, type CodexSessionOpts } from './codexSession.js';
+import { readFileSync } from 'node:fs';
+import { CODEX_REATTACH_PREFIX, CODEX_SESSION_PREFIX, CodexSession, NEVER_REACHED, type CodexSessionOpts } from './codexSession.js';
 import type { CodexCredit } from './codex.js';
 import type { SandboxHandle } from './driver.js';
 import { DEFAULT_GIT_IDENTITY } from './gitidentity.js';
@@ -11,7 +12,10 @@ type Any = any;
 
 // A fake sandbox running a scripted `codex app-server`: every line the session writes is parsed into `writes`, and
 // `answer` decides the reply to each request (by method). `push` sends a server message (a notification or request).
-function fakeServer(answer: (m: Any) => unknown = () => ({})) {
+// `o.snapshot`: the output a process has written already — what a reattaching bot reads, and what a new subscription
+// replays first (the driver's contract); `o.replay`: that replay when the process wrote more in between.
+// `o.running: false`: the process is gone.
+function fakeServer(answer: (m: Any) => unknown = () => ({}), o: { snapshot?: string; replay?: string; running?: boolean } = {}) {
   let onStdout: ((chunk: string) => void) | undefined;
   let exit: (() => void) | undefined;
   const writes: Any[] = [];
@@ -28,10 +32,11 @@ function fakeServer(answer: (m: Any) => unknown = () => ({})) {
       started.push(command);
       return { cmdId: 'cmd1' };
     },
-    sessionCommandRunning: async () => true,
-    sessionCommandLogs: async () => '',
+    sessionCommandRunning: async () => o.running !== false,
+    sessionCommandLogs: async () => o.snapshot ?? '',
     streamSessionCommandLogs: (_k, _c, cb) => {
       onStdout = cb;
+      if (o.replay ?? o.snapshot) cb((o.replay ?? o.snapshot)!);
       return new Promise<void>((resolve) => (exit = resolve));
     },
     sendSessionInput: async (_k, _c, line) => {
@@ -76,13 +81,17 @@ test('open — initialize, login with the access token, a thread with the bot to
   const { s, writes, started } = await openFake({ hostServers: [{ name: 'host', handle: host }], mcp: [{ name: 'web', url: 'https://mcp.example/x' }], avenSession: 'C1:2' });
   assert.deepEqual(methods(writes), ['initialize', 'initialized', 'account/login/start', 'thread/start']);
   assert.equal(writes[0].params.capabilities.experimentalApi, true);
+  // Streams the session never reads are opted out of; what it reads is not.
+  assert.ok(writes[0].params.capabilities.optOutNotificationMethods.includes('item/agentMessage/delta'));
+  assert.equal(writes[0].params.capabilities.optOutNotificationMethods.includes('item/completed'), false);
   assert.deepEqual(writes[2].params, { type: 'chatgptAuthTokens', accessToken: 'acc-1', chatgptAccountId: 'acct-1', chatgptPlanType: null });
   const t = writes[3].params;
   assert.equal(t.cwd, '/root/work/acme');
   assert.equal(t.approvalPolicy, 'never');
   assert.equal(t.sandbox, 'danger-full-access');
   assert.equal(t.developerInstructions, 'Be helpful.');
-  assert.deepEqual(t.config, { mcp_servers: { web: { url: 'https://mcp.example/x' } } });
+  // The project's MCP servers; the ChatGPT account's own apps and plugins are off (codex-agent-hardening D4).
+  assert.deepEqual(t.config, { mcp_servers: { web: { url: 'https://mcp.example/x' } }, features: { apps: false, plugins: false } });
   assert.deepEqual(t.dynamicTools.map((d: Any) => `${d.type}:${d.name}`), ['namespace:host', 'function:ask_user']);
   assert.equal(s.sessionId(), THREAD);
   assert.match(started[0]!, /AVEN_SESSION='C1:2' codex app-server$/);
@@ -93,6 +102,7 @@ test('open — a stored thread is resumed; one that cannot be is replaced and re
   const ok = await openFake({ resumeSessionId: 'th-old' });
   assert.deepEqual(methods(ok.writes).slice(-1), ['thread/resume']);
   assert.equal(ok.writes.at(-1).params.threadId, 'th-old');
+  assert.deepEqual(ok.writes.at(-1).params.config.features, { apps: false, plugins: false }); // a resumed thread too
   assert.equal(ok.s.resumeDropped(), false);
 
   const gone = await openFake({ resumeSessionId: 'th-old' }, (m) => (m.method === 'thread/resume' ? new Error('no rollout') : standard(m)));
@@ -212,12 +222,13 @@ test('the process ends — a running turn errors, the session is dead, close del
   assert.equal(deleted.length, 1);
 });
 
-test('part one — no ledger, no injected messages, no adopted turn', async () => {
+test('no ledger, no injected messages; a session that started its own process has no turn to adopt', async () => {
   const { s } = await openFake();
   assert.equal(s.hasLedger(), false);
   assert.match(s.injectRefusal()!, /Codex/);
   assert.deepEqual(await s.inject(), { kind: 'refused', reason: s.injectRefusal() });
-  assert.equal((await s.adoptInflight()).status, 'error');
+  const r = await s.adoptInflight();
+  assert.deepEqual([r.status, r.resultText, r.started], ['error', 'not reattached', false]);
 });
 
 test('resume — the running total of the thread, sent in the same chunk as the resume answer, is where the next turn starts', async () => {
@@ -254,4 +265,240 @@ test('a turn the model refused ends without work on a live process (the chat ses
   const r = await turn;
   assert.equal(r.started, false);
   assert.equal(s.isDead(), false); // tasks.ts resends only when the process ended (tasks.codex.test.ts)
+});
+
+// ── the login renewed by the bot (OpenSpec codex-agent-hardening D1, D3) ────────────────────────────────────────────
+
+test('a refused token — the bot renews the login and hands Codex the new token', async () => {
+  let renewals = 0;
+  const { push, writes } = await openFake({ renew: async () => (renewals++, { ...SUB, accessToken: 'acc-renewed' }) });
+  push({ id: 9, method: 'account/chatgptAuthTokens/refresh', params: { reason: 'unauthorized' } });
+  await tick();
+  await tick();
+  assert.equal(renewals, 1);
+  assert.deepEqual(writes.find((w) => w.id === 9).result, { accessToken: 'acc-renewed', chatgptAccountId: 'acct-1', chatgptPlanType: null });
+});
+
+test('a refused token on an API key — nothing to renew, nobody is called', async () => {
+  let renewals = 0;
+  const { push, writes } = await openFake({ credit: () => ({ kind: 'api-key', apiKey: 'sk-test', source: 'OPENAI_API_KEY' }), renew: async () => (renewals++, SUB) });
+  push({ id: 9, method: 'account/chatgptAuthTokens/refresh', params: { reason: 'unauthorized' } });
+  await tick();
+  assert.equal(renewals, 0);
+  assert.match(writes.find((w) => w.id === 9).error.message, /no ChatGPT login to renew/);
+});
+
+test('a renewal that fails — Codex is told so, and the turn\'s error says why and how to log in again', async () => {
+  const hint = '`CODEX_HOME=/srv/aven/codex codex login --device-auth`';
+  const { s, push, writes } = await openFake({ loginHint: hint, renew: async () => { throw new Error('the login expired'); } });
+  const turn = s.send('go');
+  await tick();
+  push({ id: 9, method: 'account/chatgptAuthTokens/refresh', params: { reason: 'unauthorized' } });
+  await tick();
+  await tick();
+  const refused = writes.find((w) => w.id === 9);
+  assert.equal(refused.error.message, 'the ChatGPT login could not be renewed'); // no reason of ours goes into the sandbox
+  push({ method: 'turn/completed', params: { threadId: THREAD, turn: { id: TURN, status: 'failed', error: { message: 'unauthorized (401)', codexErrorInfo: 'unauthorized' } } } });
+  const r = await turn;
+  assert.equal(r.status, 'error');
+  assert.equal(r.resultText, `OpenAI refused the installation's Codex login, and it could not be renewed: the login expired. Log in again where the bot runs: ${hint}. Codex says: unauthorized (401)`);
+});
+
+test('a usage limit — the turn\'s error names the credit, the window and the reset Codex last reported', async () => {
+  const { s, push } = await openFake();
+  const turn = s.send('go');
+  await tick();
+  push({ method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: 1798621200 }, secondary: null } } });
+  push({ method: 'error', params: { threadId: THREAD, willRetry: false, error: { message: "You've hit your usage limit.", codexErrorInfo: 'usageLimitExceeded' } } });
+  push({ method: 'turn/completed', params: { threadId: THREAD, turn: { id: TURN, status: 'failed', error: null } } });
+  const r = await turn;
+  assert.equal(r.resultText, "Codex's usage limit is reached: the installation's ChatGPT subscription (its weekly window). It resets at 2026-12-30 09:00 UTC. Codex says: You've hit your usage limit.");
+});
+
+// ── a restart of the bot (D5) ───────────────────────────────────────────────────────────────────────────────────────
+
+const OUTPUT = readFileSync(new URL('./fixtures/codex/process-output.jsonl', import.meta.url), 'utf8');
+const firstLines = (n: number): string => OUTPUT.split('\n').slice(0, n).join('\n') + '\n';
+const ATTACH = { sessionKey: `${CODEX_REATTACH_PREFIX}old`, cmdId: 'cmd-old' };
+const ended = (id: string, items: unknown[] = []) => ({ method: 'turn/completed', params: { threadId: 'th-orchard-1', turn: { id, status: 'completed', items } } });
+
+async function reattach(snapshot: string, o: Partial<CodexSessionOpts> = {}, running = true) {
+  const f = fakeServer(standard, { snapshot, running });
+  const s = new CodexSession(f.handle, { cwd: '/root/work/acme', model: 'gpt-6.3-astra', identity: DEFAULT_GIT_IDENTITY, credit: () => SUB, attach: ATTACH, ...o });
+  await s.open();
+  await tick();
+  return { s, ...f };
+}
+
+test('a new process is one a later bot may reattach to; every turn carries its message\'s id', async () => {
+  const { s, writes, push } = await openFake();
+  assert.ok(s.attachInfo()!.sessionKey.startsWith(CODEX_REATTACH_PREFIX));
+  assert.ok(CODEX_REATTACH_PREFIX.startsWith(CODEX_SESSION_PREFIX)); // still a Codex process to a Claude reattach
+  const turn = s.send('go', undefined, undefined, undefined, undefined, 'u-7');
+  await tick();
+  assert.equal(writes.find((w) => w.method === 'turn/start').params.clientUserMessageId, 'u-7');
+  push({ method: 'turn/completed', params: { threadId: THREAD, turn: { id: TURN, status: 'completed', items: [{ type: 'agentMessage', text: 'ok' }] } } });
+  assert.equal((await turn).resultText, 'ok');
+});
+
+test('reattach — nothing is started or logged in; the unanswered tool calls are served; the running turn\'s end is the adopted result', async () => {
+  const calls: Any[] = [];
+  const host = mcpServer('host', [{ name: 'echo', description: 'Echo.', inputSchema: { type: 'object' }, call: async (a) => (calls.push(a), { text: 'pong again' }) }]);
+  const { s, push, writes, started } = await reattach(OUTPUT, { hostServers: [{ name: 'host', handle: host }] });
+  assert.equal(started.length, 0);
+  assert.deepEqual(methods(writes), []); // no initialize, no login, no thread request: the process has all of it
+  assert.equal(s.sessionId(), 'th-orchard-1');
+  assert.deepEqual(s.attachInfo(), ATTACH);
+  // The second turn's call (request 1) and the call of a subagent's thread (request 3) are answered now, once; the
+  // first turn's was answered by the old bot.
+  assert.deepEqual(calls, [{ text: 'again' }, { text: 'from the subagent' }]);
+  assert.deepEqual(writes.find((w) => w.id === 1).result, { contentItems: [{ type: 'inputText', text: 'pong again' }], success: true });
+  assert.equal(writes.find((w) => w.id === 3).result.success, true);
+  assert.equal(writes.filter((w) => w.id === 0).length, 0);
+  // The question whose buttons died with the old bot: the agent is told to decide.
+  assert.match(writes.find((w) => w.id === 2).result.contentItems[0].text, /decide yourself/);
+
+  const steps: string[] = [];
+  const turn = s.adoptInflight((x) => steps.push(x), undefined, undefined, 'u-2');
+  await tick();
+  push({ method: 'item/started', params: { threadId: 'th-orchard-1', item: { type: 'commandExecution', command: 'npm test' } } });
+  push({ method: 'item/completed', params: { threadId: 'th-orchard-1', item: { type: 'agentMessage', text: 'All 12 tests pass.' } } });
+  push({ method: 'thread/tokenUsage/updated', params: { threadId: 'th-orchard-1', tokenUsage: { total: { inputTokens: 40000, cachedInputTokens: 27000, outputTokens: 200 } } } });
+  push(ended('tu-2'));
+  const r = await turn;
+  assert.deepEqual([r.status, r.resultText, r.started], ['ok', 'All 12 tests pass.', true]);
+  // The turn's own usage: from the total at its start (in the snapshot) to the total at its end.
+  assert.deepEqual(r.usage, { inputTokens: 40000 - 22576 - (27000 - 11225), cacheReadTokens: 27000 - 11225, outputTokens: 200 - 73, credit: 'subscription' });
+  assert.ok(steps.some((x) => /npm test/.test(x)));
+  assert.ok(steps.some((x) => /Running the suite/.test(x))); // what it said before the restart narrates the next step
+});
+
+test('reattach — the turn ended while no bot ran: its answer comes from the snapshot, and the next message is a normal turn', async () => {
+  const { s, push, writes } = await reattach(firstLines(25));
+  const r = await s.adoptInflight(undefined, undefined, undefined, 'u-1');
+  assert.deepEqual([r.status, r.resultText, r.started], ['ok', 'pong-42', true]);
+  assert.deepEqual(r.usage, { inputTokens: 22576 - 11225, cacheReadTokens: 11225, outputTokens: 73, credit: 'subscription' });
+  assert.equal((await s.adoptInflight(undefined, undefined, undefined, 'u-1')).status, 'error'); // taken once
+  const next = s.send('and now?');
+  await tick();
+  const start = writes.find((w) => w.method === 'turn/start');
+  assert.equal(start.params.threadId, 'th-orchard-1');
+  assert.ok(start.id > 1000, 'new request ids continue far above the old bot\'s');
+  push(ended(TURN, [{ type: 'agentMessage', text: 'done' }]));
+  assert.equal((await next).resultText, 'done');
+});
+
+test('reattach — the engine\'s turn never reached the process: the turn before it is not handed over as its answer', async () => {
+  // The engine marks a turn in flight before the process hears of it (the sandbox is prepared, attachments are
+  // fetched). A bot that stops there leaves a process whose last turn is the PREVIOUS message's, long answered.
+  const stale = await reattach(firstLines(25));
+  const r = await stale.s.adoptInflight(undefined, undefined, undefined, 'u-2');
+  assert.deepEqual([r.status, r.resultText, r.started], ['error', NEVER_REACHED, false]);
+  // No id in the marker: the bot stopped before the turn was given one — the same case.
+  const unmarked = await reattach(firstLines(25));
+  assert.equal((await unmarked.s.adoptInflight()).resultText, NEVER_REACHED);
+  // A process with a turn running for another message (a canceled one that never ended) is not this turn either.
+  const other = await reattach(OUTPUT);
+  assert.equal((await other.s.adoptInflight(undefined, undefined, undefined, 'u-9')).resultText, NEVER_REACHED);
+  // An idle process that never ran a turn.
+  const idle = await reattach(firstLines(4));
+  assert.equal((await idle.s.adoptInflight(undefined, undefined, undefined, 'u-1')).resultText, NEVER_REACHED);
+});
+
+test('reattach — the turn starts on the stream after the snapshot was read: it is tracked and adopted by its message id', async () => {
+  // The snapshot ends on the answer to the old bot's `turn/start` (line 26); `turn/started` and the user message
+  // come on the stream.
+  const { s, push } = await reattach(firstLines(26));
+  push({ method: 'turn/started', params: { threadId: 'th-orchard-1', turn: { id: 'tu-2', status: 'inProgress', items: [] } } });
+  push({ method: 'item/started', params: { threadId: 'th-orchard-1', item: { type: 'userMessage', id: 'user-2', clientId: 'u-2' } } });
+  const turn = s.adoptInflight(undefined, undefined, undefined, 'u-2');
+  await tick();
+  push({ method: 'item/completed', params: { threadId: 'th-orchard-1', item: { type: 'agentMessage', text: 'Second answer.' } } });
+  push(ended('tu-2'));
+  const r = await turn;
+  assert.deepEqual([r.status, r.resultText], ['ok', 'Second answer.']);
+});
+
+test('reattach — the turn ends on the stream before anyone adopts it: the result waits', async () => {
+  let idle = 0;
+  const { s, push } = await reattach(OUTPUT);
+  s.onIdleUsage = () => idle++;
+  push({ method: 'item/completed', params: { threadId: 'th-orchard-1', item: { type: 'agentMessage', text: 'Finished early.' } } });
+  push(ended('tu-2'));
+  const r = await s.adoptInflight(undefined, undefined, undefined, 'u-2');
+  assert.deepEqual([r.status, r.resultText], ['ok', 'Finished early.']);
+  assert.equal(idle, 0); // it is the adopted turn's usage, not an idle turn's
+});
+
+test('reattach — a turn nobody adopted is still running: a new message does not start a second one beside it', async () => {
+  const { s, push, writes } = await reattach(OUTPUT);
+  const busy = await s.send('hello?');
+  assert.deepEqual([busy.status, busy.started], ['busy', false]);
+  assert.equal(writes.some((w) => w.method === 'turn/start'), false);
+  push(ended('tu-2'));
+  const next = s.send('hello again');
+  await tick();
+  assert.equal(writes.filter((w) => w.method === 'turn/start').length, 1);
+  push(ended(TURN, [{ type: 'agentMessage', text: 'hi' }]));
+  assert.equal((await next).resultText, 'hi');
+  // The old turn's result was not this message's, and is no longer kept for an adoption either.
+  assert.equal((await s.adoptInflight(undefined, undefined, undefined, 'u-2')).resultText, NEVER_REACHED);
+});
+
+test('reattach — the replayed log is not read twice, and a last line cut short is read from the stream', async () => {
+  const all = OUTPUT.split('\n').filter(Boolean);
+  // The snapshot ends inside the line that carries the running turn's message (line 31); by the time the stream is
+  // subscribed the process has finished that line and ended the turn. The stream replays everything from the start.
+  const cut = all.slice(0, 30).join('\n') + '\n' + all[30]!.slice(0, 30);
+  const f = fakeServer(standard, { snapshot: cut, replay: all.slice(0, 31).join('\n') + '\n' + JSON.stringify(ended('tu-2')) + '\n' });
+  const s = new CodexSession(f.handle, { cwd: '/w', model: 'm', identity: DEFAULT_GIT_IDENTITY, credit: () => SUB, attach: ATTACH });
+  let idle = 0;
+  s.onIdleUsage = () => idle++;
+  await s.open();
+  const r = await s.adoptInflight(undefined, undefined, undefined, 'u-2');
+  // The answer is the message of the line the snapshot had only half of.
+  assert.deepEqual([r.status, r.resultText], ['ok', 'Running the suite, then I will ask.']);
+  // The first turn's end was in the replay too: it is not taken for a turn of this bot's.
+  assert.equal(idle, 0);
+});
+
+test('reattach — ✖ Cancel interrupts the adopted turn', async () => {
+  const { s, push, writes } = await reattach(OUTPUT);
+  const ac = new AbortController();
+  const turn = s.adoptInflight(undefined, ac.signal, undefined, 'u-2');
+  await tick();
+  ac.abort();
+  await tick();
+  const interrupt = writes.find((w) => w.method === 'turn/interrupt');
+  assert.deepEqual(interrupt.params, { threadId: 'th-orchard-1', turnId: 'tu-2' });
+  push({ method: 'turn/completed', params: { threadId: 'th-orchard-1', turn: { id: 'tu-2', status: 'interrupted', items: [] } } });
+  assert.equal((await turn).status, 'canceled');
+});
+
+test('reattach — a process that is gone, or one that never opened a thread, is not adopted', async () => {
+  await assert.rejects(reattach(OUTPUT, {}, false), /no longer running/);
+  await assert.rejects(reattach(firstLines(2)), /never opened a thread/);
+});
+
+test('reattach — the process keeps the login it started with: its usage and its token renewal follow that, not the configuration now', async () => {
+  // Since the process started on the subscription, the operator set OPENAI_API_KEY: the configuration reads as a key.
+  let renewals = 0;
+  const { s, push, writes } = await reattach(OUTPUT, { credit: () => ({ kind: 'api-key', apiKey: 'sk-test', source: 'OPENAI_API_KEY' }), renew: async () => (renewals++, { ...SUB, accessToken: 'acc-renewed' }) });
+  push({ id: 9, method: 'account/chatgptAuthTokens/refresh', params: { reason: 'unauthorized' } });
+  await tick();
+  await tick();
+  assert.equal(renewals, 1);
+  assert.equal(writes.find((w) => w.id === 9).result.accessToken, 'acc-renewed');
+  const turn = s.adoptInflight(undefined, undefined, undefined, 'u-2');
+  await tick();
+  push({ method: 'thread/tokenUsage/updated', params: { threadId: 'th-orchard-1', tokenUsage: { total: { inputTokens: 40000, cachedInputTokens: 27000, outputTokens: 200 } } } });
+  push(ended('tu-2'));
+  assert.equal((await turn).usage?.credit, 'subscription');
+});
+
+test('reattach — an unanswered token refresh is renewed now', async () => {
+  const ask = JSON.stringify({ id: 7, method: 'account/chatgptAuthTokens/refresh', params: { reason: 'unauthorized' } }) + '\n';
+  const { writes } = await reattach(firstLines(8) + ask, { renew: async () => ({ ...SUB, accessToken: 'acc-renewed' }) });
+  await tick();
+  assert.equal(writes.find((w) => w.id === 7).result.accessToken, 'acc-renewed');
 });
