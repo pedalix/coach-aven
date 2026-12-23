@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BrainIndex } from './index.js';
 import { lint, TIDY_FINDINGS, type Finding } from './lint.js';
-import { dueFindings, emptyTidyState, endTidy, findingKey, instructionsChanged, startTidy, tidyDay, tidyDigest, tidyPrompt, TIDY_RUNS, type TidyState } from './tidy.js';
+import { dueFindings, emptyTidyState, endTidy, findingKey, instructionsChanged, startTidy, tidyDay, tidyDigest, tidyPrompt, tidyRuns, TIDY_RUNS, type TidyState } from './tidy.js';
 
 const NOW = new Date('2026-05-10T03:00:00.000Z');
 const index = (records: Record<string, string>): BrainIndex => ({
@@ -155,4 +155,38 @@ test('a repository git could not read keeps its baseline; a branch without the f
   noted = instructionsChanged(noted.state, { 'shop/CLAUDE.md': null, 'api/CLAUDE.md': 'e1' });
   assert.deepEqual(noted.state.instructions, { 'api/CLAUDE.md': 'e1' });
   assert.deepEqual(noted.state.seen, { 'api/CLAUDE.md': 'e1' });
+});
+
+test('an investigation that stays open buys one tidy on its content, not three; a changed record is due again', () => {
+  const stale = (hash: string): BrainIndex => ({
+    builtAt: NOW.toISOString(),
+    records: [{ name: 'glacier-12.md', kind: 'investigation', status: 'open', ticket: 'GLACIER-12', hash, firstSeen: '2026-03-01T00:00:00.000Z', lastChange: '2026-03-01T00:00:00.000Z' }],
+    linked: ['glacier-12.md'],
+  });
+  assert.equal(tidyRuns('open-stale'), 1);
+  assert.equal(tidyRuns('ticket-resolved'), TIDY_RUNS);
+  const first = night(emptyTidyState(), stale('h1'), stale('h1'), '05-10');
+  assert.deepEqual(first.given, ['open-stale:glacier-12.md']);
+  assert.deepEqual(night(first.state, stale('h1'), stale('h1'), '05-11').given, [], 'the same record read a second time says the same');
+  assert.deepEqual(night(first.state, stale('h2'), stale('h2'), '05-11').given, ['open-stale:glacier-12.md'], 'someone changed it since');
+});
+
+test('an index over the load limit is given to the tidy with how to shorten it, and is due again when the index changes', () => {
+  const big = (hash: string): BrainIndex => ({ builtAt: NOW.toISOString(), records: [], linked: [], indexFile: { bytes: 28_322, lines: 152, hash } });
+  const f = findings(big('i1'));
+  assert.deepEqual(f.map((x) => x.code), ['index-over-limit']);
+  assert.match(tidyPrompt('/mem', f), /- index-over-limit: a session loads only the first 25 KB or 200 lines of MEMORY\.md/);
+  assert.match(tidyPrompt('/mem', f), /Keep a line for every record and delete no record/);
+  let s = emptyTidyState();
+  for (const day of ['05-10', '05-11', '05-12']) s = night(s, big('i1'), big('i1'), day).state;
+  assert.deepEqual(dueFindings(findings(big('i1')), big('i1'), s), [], 'three tidies could not shorten it');
+  assert.equal(dueFindings(findings(big('i2')), big('i2'), s).length, 1, 'the index changed: due again');
+});
+
+test('tidyPrompt — a resolved ticket closes the record with the tracker\'s date, and never with an invented outcome', () => {
+  const f: Finding[] = [{ code: 'ticket-resolved', records: ['glacier-12.md'], text: 'glacier-12.md: `open`, but the tracker resolved GLACIER-12 on 2026-06-02', since: '2026-05-01T00:00:00.000Z' }];
+  const p = tidyPrompt('/mem', f);
+  assert.match(p, /- \[ticket-resolved\] glacier-12\.md: `open`, but the tracker resolved GLACIER-12 on 2026-06-02/);
+  assert.match(p, /set `status: closed` and add one line with the date from the finding/);
+  assert.match(p, /Never invent an outcome/);
 });

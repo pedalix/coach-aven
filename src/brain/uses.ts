@@ -18,9 +18,15 @@ export interface UseEntry {
   changed: string[]; // record file names the mirror saw created or changed — exact
 }
 
-// The record files a tool input names: `…/memory/<file>.md` anywhere in it (a Read path, a shell command, a
-// grep target). A heuristic by design — a record read through `cd memory && cat x.md` is missed, and the only
-// cost is a use that is not counted.
+// The record files a tool input names. Two shapes, both seen in real sessions:
+//   - `…/memory/<file>.md` anywhere in it (a Read path, a grep target);
+//   - an input that names the memory directory and, apart from it, bare file names — `cd …/memory && cat a.md
+//     b.md`, `M=…/memory; sed -n 1,40p "$M/a.md"`. Agents read most records this way (measured on a month of
+//     sessions: three reads in four), and the shell's directory does not outlive the command, so the directory
+//     and the names always come in one input.
+// Still a heuristic, and the caller keeps only names of records that exist (useEntry). Not counted: a search
+// that names no file (`grep -rl word …/memory/`) — which records it showed is in its output, not its input — and
+// a name inside a markdown link, `](a.md)`: that is the index being written, not a record being read.
 export function memoryNames(input: unknown): string[] {
   let text: string;
   try {
@@ -30,6 +36,12 @@ export function memoryNames(input: unknown): string[] {
   }
   const out = new Set<string>();
   for (const m of text.matchAll(/\/memory\/([A-Za-z0-9._-]+\.md)(?![A-Za-z0-9._-])/g)) if (m[1] !== INDEX_FILE) out.add(m[1]);
+  if (/\/memory(?![A-Za-z0-9._-])/.test(text)) {
+    for (const m of text.matchAll(/(?<![A-Za-z0-9._(-])([A-Za-z0-9._-]+\.md)(?![A-Za-z0-9._-])/g)) {
+      // `(./a.md)`: the link's target with its `./` — the lookbehind above saw the slash, not the parenthesis.
+      if (m[1] !== INDEX_FILE && text.slice(Math.max(0, m.index - 3), m.index) !== '(./') out.add(m[1]);
+    }
+  }
   return [...out].sort();
 }
 

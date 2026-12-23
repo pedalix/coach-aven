@@ -37,6 +37,11 @@ function fakeAsana(routes: [string, unknown][]): { url: string; auth: string | n
 }
 const tracker = asanaTracker({ token: 'tok', tag: '1200000000000099', ping: ['U1'] });
 
+test('mapTask: a completed task carries when it was completed; an open one does not', () => {
+  assert.equal(mapTask(raw('1')).resolvedAt, undefined);
+  assert.equal(mapTask({ ...raw('1'), completed: true, completed_at: '2026-06-02T10:00:00.000Z' }).resolvedAt, '2026-06-02T10:00:00.000Z');
+});
+
 test('mapTask: fields that carry a value, the boards, the link', () => {
   const t = mapTask(raw('1'));
   assert.deepEqual(t.fields, [

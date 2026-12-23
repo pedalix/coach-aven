@@ -4,10 +4,14 @@
 // that carries the counts and the `CLAUDE.md` digests between nights (`brain/<slug>/tidy.json`, written by
 // store.ts).
 
-import { sha256, type BrainIndex } from './index.js';
-import { tidyShare, type Finding } from './lint.js';
+import { INDEX_FILE, INDEX_MAX_BYTES, INDEX_MAX_LINES, sha256, type BrainIndex } from './index.js';
+import { tidyShare, type Finding, type FindingCode } from './lint.js';
 
 export const TIDY_RUNS = 3; // a finding given to this many tidies and still there no longer starts one
+// `open-stale` gets one: all a tidy can do with it is read the record and set the status the record itself
+// supports. On the same content a second and a third reading find the same thing (measured: a month of nightly
+// turns on one project, most of them without a change). A record that changes is due again, like any other.
+export const tidyRuns = (code: FindingCode): number => (code === 'open-stale' ? 1 : TIDY_RUNS);
 
 export interface TidyState {
   // Per finding (code + records): how many tidies it was given to, and the records' content right after the last
@@ -31,9 +35,10 @@ export const emptyTidyState = (): TidyState => ({ given: {}, instructions: {} })
 
 export const findingKey = (f: Finding): string => `${f.code}:${f.records.join(',')}`;
 
-/** The content of the records a finding names, as one digest (a record that is gone counts as empty). */
+/** The content of the files a finding names, as one digest (a record that is gone counts as empty). */
 export function recordsHash(f: Finding, index: BrainIndex): string {
   const by = new Map(index.records.map((r) => [r.name, r.hash]));
+  if (index.indexFile) by.set(INDEX_FILE, index.indexFile.hash); // `index-over-limit` names the index itself
   return sha256(f.records.map((n) => by.get(n) ?? '').join('\n'));
 }
 
@@ -43,11 +48,11 @@ export function timesGiven(f: Finding, index: BrainIndex, state: TidyState): num
   return e && e.hash === recordsHash(f, index) ? e.n : 0;
 }
 
-/** The findings that may start a tidy: every one not yet given to TIDY_RUNS tidies on its present content. */
+/** The findings that may start a tidy: every one not yet given to its number of tidies (tidyRuns) on its present content. */
 export function dueFindings(findings: readonly Finding[], index: BrainIndex, state: TidyState): Finding[] {
   // A changed CLAUDE.md is cleared by the tidy that was given it (endTidy), so it is never counted — and it is
   // due only while the state itself says a file differs, whatever a stale lint still lists.
-  return findings.filter((f) => (f.code === 'instructions-changed' ? changedInstructions(state).length > 0 : timesGiven(f, index, state) < TIDY_RUNS));
+  return findings.filter((f) => (f.code === 'instructions-changed' ? changedInstructions(state).length > 0 : timesGiven(f, index, state) < tidyRuns(f.code)));
 }
 
 /** The repositories whose `CLAUDE.md`, as the last mirror read it, differs from the one the last tidy saw. */
@@ -159,10 +164,18 @@ export function tidyPrompt(memoryDir: string, share: readonly Finding[]): string
     `\`decision\` (why something was built or changed). An investigation also gets \`status\` (\`open\`, ` +
     `\`answered\`, \`fixed\` or \`closed\`, from what the record says) and \`ticket: <id>\` when it belongs to one.\n` +
     `- no-status: add the \`status\` the record's text supports.\n` +
-    `- open-stale, ticket-resolved: if the record itself says how it ended, set the \`status\` and rewrite the ` +
-    `sentence that is no longer true; if it does not, leave it \`open\`.\n` +
+    `- open-stale: if the record itself says how it ended, set the \`status\` and rewrite the sentence that is ` +
+    `no longer true; if it does not, leave it \`open\`.\n` +
+    `- ticket-resolved: the tracker has resolved the ticket, so the question is no longer open. If the record ` +
+    `says how it ended, set the \`status\` it supports (\`answered\`, \`fixed\` or \`closed\`) and rewrite what is ` +
+    `no longer true. If it does not, set \`status: closed\` and add one line with the date from the finding: ` +
+    `"Ticket resolved in the tracker on <date>; how it ended is not recorded here." Never invent an outcome.\n` +
     `- same-ticket: merge the records into one, or state in each what the other covers; fix MEMORY.md.\n` +
     `- not-linked, no-file: make MEMORY.md and the files agree — one line per record, no line without a file.\n` +
+    `- index-over-limit: a session loads only the first ${INDEX_MAX_BYTES / 1000} KB or ${INDEX_MAX_LINES} lines of ${INDEX_FILE}, so ` +
+    `the records listed after that are never offered at its start. Shorten the index until it is under both: ` +
+    `one line per record — the link and a hook of at most a dozen words — and anything longer moves into the ` +
+    `record itself. Keep a line for every record and delete no record.\n` +
     `- personal-data: remove names of customers or guests, e-mail addresses and phone numbers; keep the finding.\n` +
     `- instructions-changed: read that repository's CLAUDE.md as it is on its default branch ` +
     `(\`git show origin/HEAD:CLAUDE.md\` in the repository — read only: never pull, check out or switch a ` +

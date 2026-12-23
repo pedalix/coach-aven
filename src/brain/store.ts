@@ -14,6 +14,7 @@ import { lint, type Finding } from './lint.js';
 import { parseJsonl, provenance, useEntry, type Starter, type UseEntry } from './uses.js';
 import { answerEntry, type AnswerEntry } from './answers.js';
 import { changedInstructions, emptyTidyState, instructionsChanged, type Digests, type TidyState } from './tidy.js';
+import { applyOutcomes, resolvedTickets, ticketsToCheck, withOutcome, type TicketOutcomes, type TicketState } from './tickets.js';
 
 export const brainProjectDir = (slug: string): string => join(brainDir(), safeSlug(slug));
 
@@ -43,6 +44,8 @@ async function readJsonl<T>(path: string): Promise<T[]> {
 export const readUses = (slug: string): Promise<UseEntry[]> => readJsonl<UseEntry>(join(brainProjectDir(slug), 'uses.jsonl'));
 export const readAnswers = (slug: string): Promise<AnswerEntry[]> => readJsonl<AnswerEntry>(join(brainProjectDir(slug), 'answers.jsonl'));
 
+export const readTickets = async (slug: string): Promise<TicketOutcomes> => (await readJson<TicketOutcomes>(join(brainProjectDir(slug), 'tickets.json'))) ?? {};
+
 export const readTidy = async (slug: string): Promise<TidyState> => ({ ...emptyTidyState(), ...(await readJson<TidyState>(join(brainProjectDir(slug), 'tidy.json'))) });
 
 // tidy.json has two writers — a turn's mirror noting CLAUDE.md digests and the nightly tidy settling its counts —
@@ -71,13 +74,40 @@ export async function rebuildBrain(
 ): Promise<{ index: BrainIndex; findings: Finding[] }> {
   const dir = brainProjectDir(slug);
   await mkdir(dir, { recursive: true });
-  const index = buildIndex(files, now, await readIndex(slug), provenance(await readUses(slug)));
+  const index = buildIndex(files, now, await readIndex(slug), provenance(await readUses(slug)), resolvedTickets(await readTickets(slug)));
   let changed: string[] = [];
   if (instructions) changed = changedInstructions(await updateTidy(slug, (tidy) => instructionsChanged(tidy, instructions).state));
   const findings = lint(index, { now, instructionsChanged: changed });
   await writeJson(join(dir, 'index.json'), index);
   await writeJson(join(dir, 'lint.json'), findings);
   return { index, findings };
+}
+
+/**
+ * The night's look at the trackers (tickets.ts): ask about the tickets that are due, keep the answers, and bring
+ * the index and the lint up to date from them — without a mirror, so a stopped sandbox stays stopped. A ticket
+ * whose `ask` throws keeps what was known and is asked about again tomorrow. Returns how many were asked about.
+ */
+export async function refreshTickets(slug: string, now: Date, ask: (ticket: string) => Promise<TicketState>): Promise<number> {
+  const index = await readIndex(slug);
+  if (!index) return 0;
+  const before = await readTickets(slug);
+  const due = ticketsToCheck(index, before, now);
+  if (!due.length) return 0;
+  let known = before;
+  for (const ticket of due) {
+    try {
+      known = withOutcome(known, ticket, await ask(ticket), now);
+    } catch (e) {
+      log.warn(`brain ${slug}: ticket ${ticket} not checked — ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  const dir = brainProjectDir(slug);
+  await writeJson(join(dir, 'tickets.json'), known);
+  const next = applyOutcomes(index, known);
+  await writeJson(join(dir, 'index.json'), next);
+  await writeJson(join(dir, 'lint.json'), lint(next, { now, instructionsChanged: changedInstructions(await readTidy(slug)) }));
+  return due.length;
 }
 
 /** What the turn engine knows about the turn that just ended. */

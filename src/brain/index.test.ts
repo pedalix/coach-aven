@@ -57,3 +57,16 @@ test('personalData — counts, never the text; order ids, dates and amounts are 
 test('linkedFiles — local .md links only', () => {
   assert.deepEqual(linkedFiles('[a](a.md) [b](./b.md) [web](https://docs.example/x.md) [c](c.md#part) [img](p.png)'), ['a.md', 'b.md']);
 });
+
+test('buildIndex — the size of the index file as a session would load it; the outcome of a ticket on each of its records', () => {
+  const files = {
+    'MEMORY.md': '- [Glacier 12](glacier-12.md) — réfund\n- [Pricing](pricing.md)\n',
+    'glacier-12.md': '---\nkind: investigation\nstatus: open\nticket: glacier-12\n---\nBody.\n',
+    'pricing.md': '---\nkind: domain\n---\nBody.\n',
+  };
+  const i = buildIndex(files, new Date('2026-06-15T08:00:00.000Z'), undefined, undefined, new Map([['GLACIER-12', '2026-06-02T10:00:00.000Z']]));
+  assert.deepEqual(i.indexFile, { bytes: Buffer.byteLength(files['MEMORY.md']), lines: 2, hash: sha256(files['MEMORY.md']) });
+  assert.equal(i.indexFile!.bytes, files['MEMORY.md'].length + 3, 'bytes, not characters: the dash is three and the é two');
+  assert.deepEqual(i.records.map((r) => [r.name, r.ticketResolved]), [['glacier-12.md', '2026-06-02T10:00:00.000Z'], ['pricing.md', undefined]]);
+  assert.equal(buildIndex({ 'pricing.md': files['pricing.md'] }, new Date()).indexFile, undefined, 'no index file at all');
+});

@@ -18,6 +18,7 @@ export interface Ticket {
   reporter: string; // login or full name ("" if unknown)
   fields: TicketField[]; // fields that carry a value (Priority, State, Section, …)
   links: TicketLink[]; // linked issues, one entry per target ("duplicates GLACIER-30 …")
+  resolvedAt?: string; // ISO 8601 — when the tracker resolved (completed) the ticket; absent = still open
 }
 
 // A custom field flattened to display text ("Priority" → "Critical"). Unset fields dropped.
