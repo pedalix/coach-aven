@@ -14,9 +14,9 @@ so it stops re-learning "edits go to repo X, never Y" every conversation.
   set `autoMemoryDirectory`. The agent already writes memory by default; we just read it.
 - Memory is **per project**, isolated — no cross-project sharing (mirrors a Claude Tag
   *private* channel, not the workspace-shared model).
-- **v1 = volatile.** Memory lives only inside the project's warm sandbox. It survives
-  between turns/sessions on a live sandbox, and is **lost on a sandbox rebuild** — exactly
-  like the session transcript today (`contextLost`). Host-side persistence is deferred.
+- Memory lives inside the project's warm sandbox, which stays the source of truth. The host
+  keeps a journal of it and seeds a sandbox that was created anew from that journal; it does the
+  same for each conversation's transcript ([session journal](#session-journal)).
 - Reading is exposed via `/aven memory` (the learned layer) and read-only `/aven prompt`
   (the deliberate layer); writing memory happens through normal conversation. Editing the
   prompt is deferred to [runtime config](runtime-config.md).
@@ -134,9 +134,8 @@ prompt layer 2.5. Not needed today.
 
 ## v1 scope and limitations
 
-- **Volatile.** Memory is only in the sandbox; a rebuild wipes it (same failure mode as
-  the transcript). Acceptable for v1; surface it the way we surface `contextLost`.
-- **No host-side persistence.** Deferred (see below).
+- **One sandbox per project.** The journal seeds an empty sandbox; it does not merge the memory
+  of two sandboxes (a file one of them lacks is recorded as removed).
 - **No Slack editing of memory.** Writes are conversational only; `/aven memory` is read-only.
 - **No cross-project sharing.** Each `proj-<slug>` sandbox is isolated, so memory is too —
   by construction.
@@ -160,6 +159,29 @@ cross-project collision.
 
 The sandbox stays the working source of truth; the journal is the durable, restructurable
 log. Implemented in `src/memjournal.ts` (host git + sandbox file IO; pure helpers tested).
+
+## Session journal
+
+A conversation continues through `claude --resume`, which needs the session's transcript — a file in the
+sandbox's own file system (`~/.claude/projects/<working directory>/<session id>.jsonl`). A container created
+anew used to start every conversation of the project from nothing ("Lost the previous session context"). The
+bot now keeps a copy on its host (OpenSpec `session-journal`, `src/sessionjournal.ts`):
+
+- **After a turn** of a conversation, once the answer is out, one exec asks the sandbox for what the transcript
+  gained since the host's copy: its size, the digest of the part the host holds, and the rest. The usual case
+  appends a turn's lines; a file that is not a continuation of the copy is copied whole. Whole lines only. A
+  failure is logged and the answer stands.
+- **Before a resume**, when the sandbox does not hold the transcript and the host does, the file is put back
+  (`uploadFile`) and the session resumes. With neither, the conversation starts fresh and says so, as before.
+- **A container replaced under a running bot.** A session that reopens in a container without the project's
+  checkout prepares the project again first — tooling, clones, the memory from its journal. Before, the process
+  started in a directory that was not there and the turn never answered.
+- **Where and how long.** `sessions/<slug>/<session id>.jsonl` in the installation directory, directory 0700,
+  file 0600: it is the whole conversation, tool results included. A copy untouched for 90 days is removed.
+- **Not covered.** Turns that are not a conversation's own (a routine, the tidy, a review) are copied only when
+  their conversation next has a chat turn; a session the CLI filed under another directory (it entered a
+  worktree) is not found; a Codex thread and a host project are left alone. Work that was not pushed is not
+  part of any journal.
 
 ## Company brain
 

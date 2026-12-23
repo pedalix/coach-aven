@@ -151,7 +151,7 @@ A rule `nodes:bluefin open …` lets people of Bluefin's other nodes talk to thi
 | Chat event metadata | `events/` | only with `AVEN_EVENT_LOG=1` (raw bodies only with `=full`); until you delete them |
 | Queued turns (each with its speaker's user id), agent-messaging journals | `queue.jsonl`, `shadow/` | until the turn runs / you delete them |
 | Hook deliveries: project, hook, the sender's delivery id, when, and the body as sent (file 0600) | `hooks.jsonl` | the body until the delivery's run ends; then its id and time for a day (the dedupe and the hourly cap), then nothing. Rewritten at start and every hundred lines |
-| Session transcripts | inside the sandbox (`/root/.claude/projects/`) | until the container is recreated |
+| Session transcripts | inside the sandbox (`/root/.claude/projects/`), and a copy of each Claude conversation's on the bot's host: `sessions/<slug>/<session id>.jsonl` (directory 0700, file 0600; the whole conversation as the CLI wrote it, tool results included) | in the sandbox until the container is recreated; the host's copy until 90 days after the conversation's last turn |
 | Project memory | `memory/<slug>/` (a git repository) | until you delete it |
 | Company brain | `brain/<slug>/` — an index and a lint report derived from project memory (no record text), the nightly tidy's counts, a use log (record names per turn, no text) and an answer log: for turns about an investigation, the question as the sandbox received it and the answer as posted, with the asker's user id (never for a direct message). Answers are not scrubbed, so the log can hold what an answer held | until you delete it; the index and lint are rebuilt at the next turn, the logs are not |
 | Sources | `<data dir>/<slug>/` | until you delete them |

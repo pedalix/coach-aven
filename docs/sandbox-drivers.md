@@ -193,15 +193,25 @@ docker's own stderr in that error instead of a bare exit code.
 A sandbox is created once and kept: `ensureSandbox` reuses the container it finds, a recycle is `stop` +
 `start`, and nothing in the bot recreates one (the one-off exception above: containers of a pre-`--init`
 build). The bot mounts nothing of its own and a project's `mounts` are read-only, so everything the agent
-produces — the clones, the worktrees, the Claude Code session files under `~/.claude` (the conversation
-history), the caches — exists only in the container's writable layer. A host move, a disk failure or a
-`docker rm` loses it; back the host up accordingly.
+produces — the clones, the worktrees, the Claude Code session files under `~/.claude`, the caches — is in
+the container's writable layer.
 
-It follows that the sandbox image (`SANDBOX_IMAGE`, published with each release beside the bot's image)
-applies to NEW containers only — a new project, or a container an operator removed by hand. Running
-containers keep the image they were created from; the pinned Claude Code (`CLAUDE_CLI_VERSION`) upgrades in
-place inside them, so a pin bump never needs a recreation. Do not recreate a container to "pick up" a new
-image: that is its history gone.
+Two things the bot also keeps on its own host, so a container created anew does not start from nothing:
+
+| What | Where on the bot's host | Comes back |
+|---|---|---|
+| The memory records | `memory/<slug>/` ([memory journal](memory.md#memory-journal-durability--history)) | at the first turn in the new container, when it holds no memory |
+| Each Claude conversation's transcript | `sessions/<slug>/` ([session journal](memory.md#session-journal)) | when that conversation's next message arrives: the file goes back and the session resumes |
+
+What a `docker rm`, a host move or a disk failure still loses: **work that was not pushed** — worktrees,
+local branches, uncommitted files —, the caches and the inner Docker's images and volumes (rebuilt by the next
+turn that needs them), and a Codex conversation's thread. Before removing a container, look for unpushed
+branches in it.
+
+The sandbox image (`SANDBOX_IMAGE`, published with each release beside the bot's image) applies to NEW
+containers only — a new project, or a container an operator removed by hand. Running containers keep the
+image they were created from; the pinned Claude Code (`CLAUDE_CLI_VERSION`) upgrades in place inside them, so
+a pin bump never needs a recreation.
 
 ### Memory and CPU limits
 

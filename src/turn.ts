@@ -1503,6 +1503,9 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
           ...(slackUrl ? { link: slackUrl } : {}),
           logAnswer: !isShadowKey(key) && !isPrivateKey(key) && !Object.keys(store.getMarks(key)).length,
         });
+      // Session journal (sessionjournal.ts): what this turn added to the conversation's transcript goes to the host,
+      // so the conversation can be resumed in a sandbox that was created anew. Never throws.
+      await live.mirrorTranscript?.();
     } catch (err) {
       await working.settle(); // let any in-flight status tick land before the final canceled/error update
       outcome = ac.signal.aborted ? 'canceled' : 'error';
