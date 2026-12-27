@@ -28,7 +28,7 @@ const CLAUSES = [
   ['a rule counts at the moment it ends', 'f.now < r.until)', 'f.now <= r.until)'],
   ['a rule counts before it begins', 'r.since <= f.now && (r.until', '(r.until'],
   ["a rule for one organisation serves an ask made in another's name", "(a.from === f.node || (a.org ?? '') === o)", 'true'],
-  ["an organisation's people reach another organisation's things", "(thingOrg(a.on, f) === '' || thingOrg(a.on, f) === o) &&", ''],
+  ["an organisation's people reach another organisation's things", "(t === '' || t === o) &&", ''],
   ['a member is believed without a proof', ' && proves(f.node, w.member[0], a.from, p, f)', ''],
   ["a member's rule reaches past its organisation", 'w.member[1] === p && reaches(w.member[0], a, f) &&', 'w.member[1] === p &&'],
   ["a group's rule reaches past its organisation", 'return reaches(w.group[0], a, f) && provenGroups', 'return provenGroups'],
@@ -60,7 +60,7 @@ const CLAUSES = [
   ['a tool is plugged in twice', ' && !plugged(a.on, f).has(e.addTool.name)', ''],
   ['a tool nothing opens is plugged in', 'change && available(a.on, e.addTool, rules, f) && ', 'change && '],
   // not in the model (shared-tools D19): a project's memory belongs to its project's organisation; the stories of src/rules.test.ts hold these
-  ["another organisation's word reaches a project's memory", "memoryOrg(a.on, f) === '' || memoryOrg(a.on, f) === o || (o === '' && a.from === f.node);", 'true;'],
+  ["another organisation's word reaches a project's memory", "m === '' || m === o || (o === '' && a.from === f.node);", 'true;'],
   ["a session of another node that speaks in no organisation's name reaches an organisation's memory", "(o === '' && a.from === f.node);", "o === '';"],
   ["a project plugs in the memory of another organisation's project", "return p.kind === 'project' && sameOrg && (", "return p.kind === 'project' && ("],
   ['a tool that is not plugged in is taken out', 'return change && plugged(a.on, f).has(e.removeTool.name)', 'return change'],

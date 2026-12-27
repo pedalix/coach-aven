@@ -12,6 +12,8 @@
 
 import { applyProposal, dismissProposal, showDecision, waiting } from '../core/changecommands.js';
 import { createOperate } from '../core/operate.js';
+import { viewer, probe } from '../node/personal.js';
+import { servePersonal } from './personal.js';
 import { join } from 'node:path';
 import type { Config, WebConfig } from '../../config.js';
 import type { PreparedSurface, SharedDeps, SurfacePlugin, WiredSurface } from '../root.js';
@@ -82,7 +84,7 @@ export const webSurface: SurfacePlugin = {
         boundOnly: () => true,
       },
       hasHome: true,
-      async wire({ cfg, store, reg, engine, channels, pollers, messaging, surface, plane, nodes, changes, orgsRead }: SharedDeps): Promise<WiredSurface> {
+      async wire({ personal, cfg, store, reg, engine, channels, pollers, messaging, surface, plane, nodes, changes, orgsRead }: SharedDeps): Promise<WiredSurface> {
         // The control plane (RULES=1): the node's authority answers `/allow|revoke|rules` and a risky call's approval.
         const rules = plane ? { authority: plane.authority, surface: 'web' as const, tasks: openTasksOf(messaging.messaging, store), orgs: plane.people } : undefined;
         /** A person of this chat as the node's rules name them. */
@@ -90,7 +92,7 @@ export const webSurface: SurfacePlugin = {
         // The organisations in the navigation and their dialogs (organisation-membership D14), for the same node.
         const orgs = plane
           ? createOrgWeb({
-              chat: plane.people, dir: plane.dir, me: plane.me, isOperator, person,
+              web, chat: plane.people, dir: plane.dir, me: plane.me, isOperator, person,
               changed: async () => void (await orgsRead?.()), tz: ROUTINE_TZ, cmd: CMD,
             })
           : undefined;
@@ -142,7 +144,8 @@ export const webSurface: SurfacePlugin = {
         });
         // `link`: a fresh key per boot, so a link in an old log line is dead (sessions survive: the cookie's secret persists).
         const loginKey = web.auth === 'link' ? randomBytes(32).toString('base64url') : undefined;
-        const server = createWebServer({ cfg: web, store, reg, history, driver, core, messages, commands, filesRoot, ...(oidc ? { oidc } : {}), ...(loginKey ? { loginKey } : {}), ...(orgs ? { orgs } : {}), ...(far ? { far } : {}), ...(plane ? { node: nodeOf(plane) } : {}) });
+        if (personal && plane) personal.serve=servePersonal({ctx:plane,cfg:web,driver,history,filesRoot,core,reg,surface,engine,operator:isOperator});
+        const server = createWebServer({ personal: plane ? (s,room)=>viewer(plane.link,web,isOperator,s,plane,room) : undefined, cfg: web, store, reg, history, driver, core, messages, commands, filesRoot, ...(oidc ? { oidc } : {}), ...(loginKey ? { loginKey } : {}), ...(orgs ? { orgs } : {}), ...(far ? { far } : {}), ...(plane ? { node: nodeOf(plane) } : {}) });
         return {
           async start() {
             if (oidc) await oidc.warmup(); // a wrong issuer or an unreachable one fails the boot here, by name
@@ -150,6 +153,9 @@ export const webSurface: SurfacePlugin = {
             else log.warn(`web: WEB_AUTH=none — no login, a fixed local user; loopback listener only (${web.bind}:${web.port})`);
             const { port } = await server.listen();
             far?.copies.resume();
+            if (plane) setTimeout(()=>void probe(plane.link,web,isOperator).then(ok=>{
+              if(ok!==undefined) log.info('private access preflight: '+(ok?'ready':'unavailable'));
+            }).catch(()=>log.warn('private access preflight failed')),12000).unref();
             const rooms = reg.current.projects.filter((p) => p.webRoom !== false).length;
             log.info(`Web chat running (${web.baseUrl} ← ${web.bind}:${port}) — ${reg.current.projects.length} project(s), ${rooms} room(s)`);
             // Straight to stdout, never through log.* — that one can forward to the error tracker (SENTRY_LOGS).

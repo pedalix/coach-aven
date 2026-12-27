@@ -152,6 +152,8 @@ export interface TurnEngine {
 export type TurnOutcome = 'ok' | 'error' | 'canceled';
 
 export interface TurnOpts {
+  // A queued remote turn must still have its holder-side grant when its slot opens.
+  personalAccess?: () => boolean;
   // The person whose message started the turn (the platform's user id) — company-brain's answer log names who
   // asked. It is also the turn's speaker (turnSpeaker, OpenSpec session-authority D5): kept with the turn while it
   // waits in the queue and while it runs, and given back to a turn replayed after a restart.
@@ -1179,7 +1181,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       msgTs,
       question,
       // onAnswer alone keeps a turn replayable (a replay just skips the parent's headline update).
-      plain: !attachments?.refs.length,
+      plain: !attachments?.refs.length && !opts?.personalAccess,
       ...(opts?.origin ? { origin: opts.origin } : {}),
       ...(speaker ? { speaker } : {}),
     });
@@ -1325,7 +1327,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       await settleCanceled(); // canceled while waiting for a slot — never acquired one, nothing to release
       return;
     }
-    if (ac.signal.aborted) {
+    if (ac.signal.aborted || (opts?.personalAccess && !opts.personalAccess())) {
       // Rare race: canceled the instant the slot was granted — release it immediately
       // rather than let a dead turn hold a slot another turn is waiting on.
       releaseSlot();

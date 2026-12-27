@@ -318,11 +318,15 @@ export function renderOrgDialog(v: OrgDialog, c: RenderCtx = {}): { title: strin
         title: `Join ${v.org}?`,
         html: h`<p>The admission of <strong>${v.node}</strong> to an organisation:</p><table class="rows">${v.rows.map(([k, x]) => h`<tr><th>${k}</th><td><code>${x}</code></td></tr>`)}</table><p>Compare the id with the one the admitting node shows for ${v.org}: another id is another organisation of that name.</p>${orgForm('confirm', hidden('admission', v.admission), `The id is the same: join ${v.org}`)}`,
       };
-    case 'nodes':
+    case 'nodes': {
+      const account = v.binding;
+      const panel = account ? h`<h3>Personal node</h3><p><strong>${v.node}</strong> · ${account.person} · entry ${account.entry}</p><p><code>${account.key}</code></p><p>${account.confirmed ? 'This web account is connected.' : 'Use this account for authorised web conversations as this person. Other chat surfaces and scheduled work keep their own identity.'}</p>${orgForm(account.confirmed ? 'disconnect-owner' : 'connect-owner', h`${hidden('org',v.org)}${hidden('stamp',account.stamp)}`, account.confirmed ? 'Disconnect account' : 'Confirm this account')}` : '';
+      if (v.localOnly) return {title:`Nodes of ${v.org}`, html:h`${panel}`};
       return {
         title: `Nodes of ${v.org}`,
-        html: h`${whyHtml(v.why, c)}<ul class="org-nodes">${v.nodes.map((n) => h`<li><strong>${n.name}</strong> <code title="${n.key}">${n.key.slice(0, 12)}…</code>${n.own ? h` <span class="meta">this node, which keeps the key</span>` : orgForm('remove', h`${hidden('org', v.org)}${hidden('node', n.name)}`, 'Remove', { danger: `Remove ${n.name} from ${v.org}? The nodes of ${v.org} refuse it from then on.` })}</li>`)}</ul><h3>Admit a node</h3>${orgForm('admit', h`${hidden('org', v.org)}<label>Its code, as that node shows it <textarea name="code" rows="2" required spellcheck="false"></textarea></label>`, 'Admit')}<p class="meta">The id of ${v.org}: <code>${v.id}</code></p>`,
+        html: h`${panel}${whyHtml(v.why, c)}<ul class="org-nodes">${v.nodes.map((n) => h`<li><strong>${n.name}</strong> ${n.owner ?? 'shared'} <code title="${n.key}">${n.key.slice(0, 12)}…</code>${n.own ? h` <span class="meta">this node, which keeps the key</span>` : orgForm('remove', h`${hidden('org', v.org)}${hidden('node', n.name)}`, 'Remove', { danger: `Remove ${n.name} from ${v.org}? The nodes of ${v.org} refuse it from then on.` })}</li>`)}</ul><h3>Admit a node</h3>${orgForm('admit', h`${hidden('org', v.org)}<label>Its code, as that node shows it <textarea name="code" rows="2" required spellcheck="false"></textarea></label>`, 'Admit')}<p class="meta">The id of ${v.org}: <code>${v.id}</code></p>`,
       };
+    }
     case 'admitted':
       return {
         title: `${v.node.name} is admitted to ${v.org}`,

@@ -23,7 +23,7 @@ import { History } from './history.js';
 import { createWebServer } from './server.js';
 
 const SECRET = 'a-session-secret-of-the-tests-only';
-async function laptop(t: TestContext) {
+async function laptop(t: TestContext, personal?: Parameters<typeof createWebServer>[0]['personal']) {
   const dir = mkdtempSync(join(tmpdir(), 'aven-web-far-'));
   const store = new Store(join(dir, 'state.json'));
   const history = new History(join(dir, 'web'));
@@ -47,6 +47,7 @@ async function laptop(t: TestContext) {
       journal.append({ t: 'post', id, ...(input.say.thread ? { thread: input.say.thread } : {}), by: { id: farUser(input.say.as, 'laptop'), ...(input.say.name ? { name: input.say.name } : {}) }, text: input.say.text });
       return { ok: true, result: { id, thread: input.say.thread ?? id } };
     }
+    if ('file' in input) return { ok:true,result:undefined };
     if ('press' in input) return { ok: true, result: undefined };
     return { ok: true, result: { lines: await linesAfter(journal, input.read.after, Date.now() + 200, Date.now) } };
   };
@@ -57,7 +58,7 @@ async function laptop(t: TestContext) {
   const spy = (name: string) => async () => void core.push(name);
   const orgs = { nav: (): OrgNav => ({ node: 'laptop', held: w.orgs.map((o) => ({ name: o.name, signIn: false, nodes: o.name === 'harbor' })), add: false }), step: async () => ({ refused: 'no' }) };
   const server = createWebServer({
-    cfg, store, reg, history, driver, filesRoot: join(dir, 'web'), orgs, far: { ...far, person: (u) => `web:${u}` },
+    cfg, store, reg, history, driver, personal, filesRoot: join(dir, 'web'), orgs, far: { ...far, person: (u) => `web:${u}` },
     core: { actions: { cancel_turn: spy('cancel'), answer_q: spy('answer'), proposal_apply: spy('apply') }, submits: {}, home: spy('home'), homeView: () => ({ kind: 'home', projects: [], prefix: '' }) } as never,
     messages: { onMention: spy('mention'), onMessage: spy('message') } as never, commands: { run: spy('command') } as never,
   });
@@ -179,7 +180,7 @@ test('A message that was not taken — offline, refused, a command, a file: the 
   assert.equal(await say({ text: '/status' }), 'Commands for shop are typed on server, in a chat of its own. Nothing was sent.');
   assert.match((await say({ text: 'x', files: ['f1'] }))!, /Files cannot be sent/);
   assert.equal(await say({ text: 'x', thread: 'nothing' }), 'no such thread');
-  assert.deepEqual([l.asked.filter((a) => !('read' in a.input)), l.core], [[], []]);
+  assert.deepEqual([l.asked.filter((a) => !('read' in a.input) && !('file' in a.input)), l.core], [[], []]);
   l.w.fails = { unsent: 'no answer', why: '`server` is offline' };
   assert.equal(await say({ text: 'hello' }), 'server is offline. Nothing was sent.');
   l.w.fails = { ended: 'refused: not allowed' } as Sent;
@@ -275,4 +276,57 @@ test('A message for one person there is shown to nobody else here', async (t) =>
   await until(() => l.far.copies.conversation(conv).message('p1'), 'the copy');
   assert.match((await l.as('owen').page(`${ROOM}/t/r1`)).html, /only for Owen/);
   assert.doesNotMatch((await l.as('sam').page(`${ROOM}/t/r1`)).html, /only for Owen/);
+});
+
+
+test('a shared host is listed once under Private in its organisation with a stable link for its owner only', async t => {
+  const conv = 'personal:server:desk';
+  const at = '2026-12-27T18:00:00.000Z';
+  const l = await laptop(t, s => s.user === 'owen' ? {
+    conv, room:false, g: { role: 'viewer', peer: 'server', key: 'key', project: 'desk', org: 'bluefin', via: 'shop', driver: 'host', issuer: 'issuer', subject: s.user, until: Date.now() + 60000 },
+    call: async r => r.op === 'activity' ? { at } : undefined,
+  } : undefined);
+  const own = l.as('owen');
+  const path = '/p/server/desk';
+  for (const url of [path, '/personal']) {
+    const page = await own.page(url);
+    assert.equal(page.status, 200);
+    const sidebar = nav(page.html);
+    const group = /data-group="org:bluefin">.*?<\/section>/s.exec(sidebar)![0]!;
+    const [rooms, privateList] = group.split('<h2>Private</h2>');
+    assert.doesNotMatch(rooms!, /desk/);
+    assert.match(privateList!, /href="\/p\/server\/desk" data-personal data-conv="personal:server:desk" data-last="" class="active"/);
+    assert.match(privateList!, /class="far">server<\/span>/);
+    assert.equal(sidebar.split('data-personal').length, 2);
+    assert.match(page.html, /<section class="private" data-conv="personal:server:desk"/);
+  }
+  assert.equal((await own.page('/p/other/desk')).status, 404);
+  assert.equal((await own.page('/p/server/other')).status, 404);
+  const activity = '/api/personal/activity?conv=' + encodeURIComponent(conv);
+  assert.deepEqual(JSON.parse((await own.page(activity)).html), { at });
+  const guest = l.as('sam');
+  assert.doesNotMatch(nav((await guest.page('/')).html), /data-personal|\/p\/server\/desk/);
+  assert.equal((await guest.page(path)).status, 404);
+  assert.equal((await guest.page(activity)).status, 404);
+});
+
+test('a confirmed device lists both holder views and sends room replies to their thread only',async t=>{
+  const posted:unknown[]=[];
+  const l=await laptop(t,(s,room=false)=>s.user!=='owen'?undefined:{
+    conv:'personal:server:desk'+(room?':room':''),room,
+    g:{role:'viewer',peer:'server',key:'key',project:'desk',org:'bluefin',via:'desk',driver:'host',until:Date.now()+60000,
+      owner:{orgKey:'id-b',person:'owen@bluefin.example',user:s.user,holder:1,viewer:2}},
+    call:async r=>{
+      if(r.op==='info') return 'personal-v1';
+      if(r.op==='post'){posted.push([room,r.thread]);return {id:'m2'};}
+    }
+  });
+  const own=l.as('owen');
+  const page=await own.page('/r/server/desk/t/m1');
+  assert.equal(page.status,200);
+  assert.match(nav(page.html),/href="\/r\/server\/desk".*<h2>Private<\/h2>.*href="\/p\/server\/desk"/s);
+  assert.match(page.html,/data-thread="m1"/);
+  assert.equal((await l.as('sam').page('/r/server/desk')).status,404);
+  assert.equal((await own.post('/post',{conv:'personal:server:desk:room',text:'reply',thread:'m1'})).status,200);
+  assert.deepEqual(posted,[[true,'m1']]);
 });

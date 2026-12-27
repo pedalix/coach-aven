@@ -200,6 +200,8 @@ export function verifyProof(raw: unknown, o: { entry: OrgEntry; keys: ProviderKe
 }
 /** What one ask proves to the node that decides it: the organisation it is made in, and its person, where it carries a proof that verifies (the model's `validSignIns` as one ask shows it). */
 export interface Proven {
+  /** Distinct from a provider proof. Only a personal web operation may use this evidence. */
+  webOwner?: import('./owner.js').Owner;
   /** The organisation's name on this node: what its rules call it. */
   org: string;
   /** The ask's person and their groups: for the ask that carried the proof, and no longer. Absent: the ask proves nobody. */

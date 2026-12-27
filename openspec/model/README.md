@@ -13,6 +13,7 @@ contradiction shows up here, in minutes, instead of in the code.
 |---|---|
 | `aven.qnt` | The machine: the kernel, what can happen, what must always hold. |
 | `stories.qnt` | 92 stories: the scenarios of the vision and the attacks on them, step by step. |
+| `personalNodes.qnt` | Seven checks of device identity, local confirmation and holder grants for web conversations. |
 | `check-guards.mjs` | Takes one guard out of the machine at a time and checks that a story fails. |
 | `check-tasks.mjs` | Reads the seven changes' task lists and checks what each task waits for in another block. |
 
@@ -117,6 +118,7 @@ Node.js is enough; `npx` fetches Quint (Apache-2.0). The version is pinned becau
 ```sh
 cd openspec/model
 npx -y @informalsystems/quint@0.35.0 test stories.qnt                 # the stories, about 2 min
+npx -y @informalsystems/quint@0.35.0 test personalNodes.qnt           # the web device checks
 npx -y @informalsystems/quint@0.35.0 run aven.qnt --max-samples=300000 --max-steps=40   # random runs, about 4 min
 node check-guards.mjs                                                  # every guard is needed, 6 to 15 min
 ```

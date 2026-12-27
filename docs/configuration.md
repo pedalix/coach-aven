@@ -125,6 +125,7 @@ optionally more beside it. [Chat surfaces](runtime-config.md#chat-surfaces-chat_
 | `TEAMS_OPERATORS` | — | Comma-separated Teams user ids or Entra object ids: operator verbs and access admins. |
 | `TEAMS_TARGETED` | off | `1`: private replies as targeted messages in the thread (1:1 chat as fallback). |
 | `TEAMS_TRACE` | off | `1`: one journal line per inbound activity's shape; `full`: whole bodies and API calls, scrubbed (staging only). |
+| `NODE_FILES` | empty | Comma-separated `node/project` pairs allowed to exchange files in ordinary node rooms on this holder. Requires the existing project open permission. See [web chat](web.md#private-access-between-two-machines). |
 | `WEB_AUTH` | `oidc` | The web chat's login: `oidc`, `link` (a per-boot sign-in link, localhost base URL) or `none` (loopback only). Any `WEB_*` set turns the web surface's config on. [Web chat](web.md#running-a-web-installation). |
 | `WEB_OIDC_ISSUER` | required with `oidc` | The issuer (https). |
 | `WEB_OIDC_CLIENT_ID` | required with `oidc` | The OIDC client id. |

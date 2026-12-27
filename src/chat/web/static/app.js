@@ -125,12 +125,24 @@
     var shown = document.querySelector('nav.side .org-lists:not([hidden])');
     if (shown && sections.length) { try { localStorage.setItem(LAST_KEY + shown.getAttribute('data-group'), location.pathname); } catch (e) {} }
   }
+  // A project may have moved to another organisation or a personal grant may have
+  // expired since the last visit. Only restore pages still linked in this group.
+  function listedPage(group, last) {
+    if (!last) return false;
+    var section = Array.prototype.find.call(document.querySelectorAll('nav.side .org-lists'), function (s) {
+      return s.getAttribute('data-group') === group;
+    });
+    return !!section && Array.prototype.some.call(section.querySelectorAll('a[data-conv]'), function (a) {
+      var path = a.getAttribute('href');
+      return path === last || (a.hasAttribute('data-threads') && last.indexOf(path + '/t/') === 0);
+    });
+  }
   document.querySelectorAll('.rail .org-pick[data-org-id]').forEach(function (pick) {
     pick.addEventListener('click', function (e) {
       if (pick.classList.contains('active')) { e.preventDefault(); return; }
       var last = null;
       try { last = localStorage.getItem(LAST_KEY + pick.getAttribute('data-org-id')); } catch (err) {}
-      if (last && last.charAt(0) === '/' && last.charAt(1) !== '/') { e.preventDefault(); location.href = last; }
+      if (listedPage(pick.getAttribute('data-org-id'), last)) { e.preventDefault(); location.href = last; }
     });
   });
 
@@ -397,6 +409,20 @@
     if (es) { es.close(); es = null; }
     if (!streamUrl || !window.EventSource) return;
     es = new EventSource(streamUrl);
+    var state = document.getElementById('personal-state');
+    if (state) {
+      function unavailable() {
+        var list = document.getElementById('messages');
+        if (list) list.textContent = '';
+        state.hidden = false;
+        var threads = document.getElementById('threads');
+        if (threads) threads.textContent = '';
+        state.textContent = 'Conversation unavailable. Check access and connection.';
+      }
+      es.addEventListener('personal', function () { state.hidden = true; });
+      es.addEventListener('unavailable', unavailable);
+      es.addEventListener('error', unavailable);
+    }
     es.addEventListener('msg', function (e) {
       var d = JSON.parse(e.data);
       replaceOrAppend('messages', 'msg-' + d.id, d.html);
@@ -545,8 +571,15 @@
       return fetch('/upload?conv=' + encodeURIComponent(formConv) + '&name=' + encodeURIComponent(f.name), { method: 'PUT', headers: { 'content-type': f.type || 'application/octet-stream', 'x-csrf': csrf || '' }, body: f, credentials: 'same-origin' })
         .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j && j.error ? j.error : ('HTTP ' + r.status)); return j.id; }); });
     }
+    var attempt, prior;
     function send() {
+      if (ta.disabled) return;
       var text = ta.value.trim();
+      if (formConv && formConv.indexOf('personal:') === 0) {
+        var draft = JSON.stringify([text,pending.map(function(f){return [f.name,f.size,f.lastModified];})]);
+        if (prior !== draft) attempt = crypto.randomUUID();
+        prior = draft;
+      }
       if ((!text && !pending.length) || !formConv) return;
       ta.disabled = true;
       var far = formConv.indexOf('far:') === 0; // another node's project: its node answers, which may take a moment
@@ -558,8 +591,9 @@
         chain = chain.then(function () { toast('Uploading ' + (i + 1) + '/' + files.length + ': ' + f.name, 60000); return upload(f).then(function (id) { ids.push(id); }); });
       });
       chain
-        .then(function () { return post('/post', { conv: formConv, thread: formThread, text: text, files: ids }); })
+        .then(function () { return post('/post', { conv: formConv, thread: formThread, text: text, files: ids, requestId: attempt }); })
         .then(function (r) {
+          prior = null;
           ta.value = '';
           ta.disabled = false;
           grow();
@@ -732,4 +766,26 @@
   });
   if (history.replaceState) history.replaceState({ swap: true }, '');
   bindMain();
+  // Other pages need just the time of the last answer. An open private page gets
+  // the conversation from its own stream, and a background tab need not poll.
+  var personalLink = document.querySelector('nav.side a[data-personal]');
+  if (personalLink && personalLink.getAttribute('data-conv') !== conv) {
+    var checking = false;
+    function checkPersonal() {
+      if (document.hidden || checking || !personalLink.isConnected) return;
+      checking = true;
+      fetch('/api/personal/activity?conv=' + encodeURIComponent(personalLink.getAttribute('data-conv')), { credentials: 'same-origin' })
+        .then(function (r) {
+          if (r.status === 404 || r.status === 401 || r.status === 403) personalLink.remove();
+          if (r.ok) return r.json();
+        })
+        .then(function (d) {
+          if (d) personalLink.setAttribute('data-last', d.at);
+          paintUnread();
+        }).catch(function () {}).finally(function () { checking = false; });
+    }
+    checkPersonal();
+    document.addEventListener('visibilitychange', checkPersonal);
+    setInterval(checkPersonal, 30000);
+  }
 })();

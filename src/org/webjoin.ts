@@ -15,6 +15,9 @@ import { codeOf, type NodeCode } from './admission.js';
 import { outcomeText, standsAgainst, whoText, type OrgChat } from './chat.js';
 import { hasProvider } from './entry.js';
 import type { Outcome } from './node.js';
+import { ownerOf } from './owner.js';
+import { localOwner } from './ownerlogin.js';
+import type { WebConfig } from '../config.js';
 import { admit, create, entryRows, join, offered, orgKeyPath, orgsPath, orgStatus, remove, type NodeDeps } from './orgs.js';
 
 /** What the person sees next. `why`: what stood against the step just taken, or what came of it, over the same form. */
@@ -24,7 +27,7 @@ export type OrgDialog =
   /** An admission's entry and the organisation's id, to compare and confirm. */
   | { kind: 'confirm'; node: string; org: string; admission: string; rows: [label: string, value: string][] }
   /** Where the organisation's key is kept: its nodes, to admit and remove. */
-  | { kind: 'nodes'; node: string; org: string; id: string; nodes: { name: string; key: string; own: boolean }[]; why?: string }
+  | { kind: 'nodes'; node: string; org: string; id: string; nodes: { name: string; key: string; own: boolean; owner?: string }[]; localOnly?: true; binding?: {person:string;key:string;stamp:string;confirmed:boolean;entry:number}; why?: string }
   /** The admission to copy. */
   | { kind: 'admitted'; org: string; id: string; node: NodeCode; token: string; again: boolean }
   /** The provider's address, for this person alone; the chat looks again when they come back to its page. */
@@ -32,9 +35,9 @@ export type OrgDialog =
   /** The last word of it, in the chat's markup. `changed`: the page is drawn again once they read it. */
   | { kind: 'said'; title: string; text: string; changed?: true };
 
-export const ORG_STEPS = ['add', 'join', 'confirm', 'create', 'nodes', 'admit', 'remove', 'signin', 'signedin'] as const;
+export const ORG_STEPS = ['add', 'join', 'confirm', 'create', 'nodes', 'connect-owner', 'disconnect-owner', 'admit', 'remove', 'signin', 'signedin'] as const;
 export type OrgStep = (typeof ORG_STEPS)[number];
-const OPERATORS: readonly OrgStep[] = ['add', 'join', 'confirm', 'create', 'nodes', 'admit', 'remove'];
+const OPERATORS: readonly OrgStep[] = ['add', 'join', 'confirm', 'create', 'nodes', 'connect-owner', 'disconnect-owner', 'admit', 'remove'];
 
 /** What the navigation draws of the organisations for one viewer. */
 export interface OrgNav {
@@ -54,6 +57,7 @@ export interface OrgWeb {
 }
 
 export interface OrgWebDeps {
+  web?: WebConfig;
   chat: OrgChat;
   /** The installation directory. */
   dir: string;
@@ -93,11 +97,14 @@ export function createOrgWeb(d: OrgWebDeps): OrgWeb {
 
   const addDialog = (me: NodeCode, why?: string): OrgDialog => ({ kind: 'add', node: me.name, code: codeOf(me), ...(why ? { why } : {}) });
 
-  function nodesDialog(org: string, why?: string): OrgDialog {
+  function nodesDialog(org: string, why?: string, user?:string): OrgDialog {
     const s = orgStatus(files).find((x) => x.name === org);
+    const login = s && d.web && user && d.me()?.key===s.admission.key ? localOwner(d.dir,s,d.web,user,d.isOperator) : undefined;
+    const binding = login && s ? {person:login.row.person,key:login.row.key,stamp:login.stamp,confirmed:login.confirmed,entry:s.entry.number} : undefined;
+    if (s && !s.nodes && binding) return {kind:'nodes', node:d.chat.node, org, id:s.id, nodes:[], localOnly:true,binding};
     if (!s?.nodes) return said(`Nodes of ${org}`, `This node does not keep the key of \`${org}\`: its nodes are admitted and removed on the node where it was created.`);
-    const nodes = s.nodes.filter((n) => !n.removed).map((n) => ({ name: n.name, key: n.key, own: n.key === d.me()?.key }));
-    return { kind: 'nodes', node: d.chat.node, org, id: s.id, nodes, ...(why ? { why } : {}) };
+    const nodes = s.nodes.filter((n) => !n.removed).map((n) => ({ name: n.name, key: n.key, ...(ownerOf(s,n) && {owner:ownerOf(s,n)!.person}), own: n.key === d.me()?.key }));
+    return { kind: 'nodes', node: d.chat.node, org, id: s.id, nodes, ...(binding && {binding}), ...(why ? { why } : {}) };
   }
 
   const meets = (): string => (d.chat.hub ? '' : ' It is on no hub, so it meets the other nodes once it is on one (`aven org join --hub <url>` at its command line).');
@@ -193,7 +200,7 @@ export function createOrgWeb(d: OrgWebDeps): OrgWeb {
         node: d.chat.node,
         held: [...d.chat.contexts()]
           .sort((a, b) => a.name.localeCompare(b.name))
-          .map((c) => ({ name: c.name, signIn: hasProvider(c.entry) && d.chat.signedIn(c, forWho).length === 0, nodes: op && c.keeps === true, ...(c.own ? { own: true as const } : {}) })),
+          .map((c) => ({ name: c.name, signIn: hasProvider(c.entry) && d.chat.signedIn(c, forWho).length === 0, nodes: op && (c.keeps === true || !!(d.web && ownerOf(c,c.admission))), ...(c.own ? { own: true as const } : {}) })),
         add: op,
       };
     },
@@ -205,6 +212,16 @@ export function createOrgWeb(d: OrgWebDeps): OrgWeb {
       if (s === 'signedin') return signedInStep(str(values.org), person);
       if (OPERATORS.includes(s) && !d.isOperator(user)) return { refused: ONLY_OPERATORS };
       const me = d.me();
+      if (me && s==='nodes') return nodesDialog(str(values.org),undefined,user);
+      if (s==='connect-owner' || s==='disconnect-owner') {
+        const c=orgStatus(files).find(x => x.name===str(values.org));
+        const login=c && me && me.key===c.admission.key && d.web && localOwner(d.dir,c,d.web,user,d.isOperator);
+        if (!login || !c || login.stamp!==values.stamp) return {refused:'The assignment or web account changed. Open Nodes again.'};
+        const connect=s==='connect-owner';
+        login.save(connect);
+        log.info(`organisation ${c.name} entry ${c.entry.number} owner ${login.row.person} on ${login.row.name} web account ${connect?'confirmed':'disconnected'}`);
+        return said('Personal node',connect?'Confirmed for this web account.':'Disconnected from this web account.',true);
+      }
       return me ? operatorStep(s, values, me, person) : said('Add organisation', NO_CODE);
     },
   };

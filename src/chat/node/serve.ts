@@ -11,6 +11,8 @@
 // The asking node names the thread, the message and the line; whatever it names is looked up in ITS journal of THAT
 // project (keys.ts), so it reaches no conversation but its own people's.
 
+import type { FileAsk, NodeFiles } from './files.js';
+import { toRef } from '../web/files.js';
 import type { AskHandler } from '../../messaging/nodelink.js';
 import { Refused } from '../../messaging/nodelink.js';
 import { MAX_CONTENT } from '../../messaging/link.js';
@@ -35,7 +37,8 @@ export interface Speaker {
 }
 /** What an ask carries: exactly one of the three. */
 export type NodeChatInput =
-  | { say: Speaker & { text: string; thread?: string } }
+  | { file: FileAsk }
+  | { say: Speaker & { files?:string[]; text: string; thread?: string } }
   | { press: Speaker & { msg: string; action: string; value: string } }
   | { read: { after: number } };
 export interface Said {
@@ -64,6 +67,8 @@ export const STATUS_HOLD_MS = 10_000;
 const MAX_LINES = MAX_CONTENT - 4096;
 
 export interface ServeDeps {
+  files?: NodeFiles;
+  fileAccess?:(from:string,slug:string)=>boolean;
   journals: Journals;
   driver: ChatDriver;
   engine: Pick<TurnEngine, 'liveTurn'>;
@@ -135,18 +140,21 @@ export function serveNodeChat(d: ServeDeps): AskHandler<'open project'> {
   function say(c: Conversation, project: ProjectConfig, from: string, s: Record<string, unknown>): Said {
     const text = str(s.text).trim();
     const thread = str(s.thread) || undefined;
-    if (!str(s.as) || !text) throw malformed('a message came without its text or its author');
+    if (s.files !== undefined && (!d.files || !d.fileAccess?.(from,project.slug))) throw new Refused('not allowed');
+    if (!str(s.as) || (!text && !(Array.isArray(s.files) && s.files.length))) throw malformed('a message came without its text or its author');
     if (text.length > MAX_TEXT) throw new Refused('too large', `a message has at most ${MAX_TEXT} characters`);
     const root = thread === undefined ? undefined : c.message(thread);
     if (thread !== undefined && (!root || root.thread)) throw new Refused('not allowed', 'there is no such thread');
     const id = ids();
     const user = farUser(str(s.as), from);
     const name = shown(s.name) || user;
-    c.append({ t: 'post', id, ...(thread ? { thread } : {}), by: { id: user, name }, text });
+    const files = d.files?.take(c.conv,str(s.as),s.files ?? []) ?? [];
+    const meta = files.map(({id,name,size}) => ({id,name,size}));
+    c.append({ t: 'post', id, ...(meta.length ? {files:meta} : {}), ...(thread ? { thread } : {}), by: { id: user, name }, text });
     const where = { conv: c.conv, thread: thread ?? id };
     // The agent reads who writes and from where, as that node says it: below the text, which the engine reads first.
     void d.engine
-      .liveTurn(d.driver, c.conv, id, where.thread, keyFor(NODE_CHAT, undefined, undefined, `thread:${where.thread}`), project, `${text}\n\n(Written by ${name}, on the node ${from}.)`, undefined, { asker: user })
+      .liveTurn(d.driver, c.conv, id, where.thread, keyFor(NODE_CHAT, undefined, undefined, `thread:${where.thread}`), project, `${text}\n\n(Written by ${name}, on the node ${from}.)`, files.length ? {refs:files.map(toRef),bearer:''} : undefined, { asker: user })
       .catch((e: unknown) => void d.driver.post(where, { kind: 'text', text: errText(e instanceof Error ? e : new Error(String(e))) }).catch(() => {}));
     return { id, thread: where.thread };
   }
@@ -183,6 +191,16 @@ export function serveNodeChat(d: ServeDeps): AskHandler<'open project'> {
     if (!key || !project) throw new Refused('not allowed');
     const i = obj(input) ? input : {};
     const c = d.journals.conversation(servedConv(ask.from, key, project.slug));
+    if (obj(i.file) && d.files && d.fileAccess?.(ask.from,project.slug)) {
+      const v = i.file as unknown as FileAsk;
+      if (v.op === 'info') return 'files-v1';
+      if (v.op === 'put') return d.files.put(c.conv,v);
+      if (v.op === 'get') {
+        const m = c.message(str(v.msg));
+        if (!m?.files?.some(f => f.id === v.id) || m.visibleTo) throw new Refused('not allowed');
+        return d.files.read(c.conv,v.id,v.offset);
+      }
+    }
     if (obj(i.say) || obj(i.press)) count(ask.from);
     if (obj(i.say)) return say(c, project, ask.from, i.say);
     if (obj(i.press)) {

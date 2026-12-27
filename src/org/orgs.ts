@@ -25,10 +25,12 @@ import { join as joinPath } from 'node:path';
 import { log as defaultLog } from '../log.js';
 import { installDir } from '../paths.js';
 import { admission, admissionHolds, entryHolds, newOrgKey, parseAdmission, parseCode, parseToken, signEntry, takes, tokenOf, type Admission, type NodeCode, type OrgKey } from './admission.js';
+import { issueOwners, ownerName, ownerOf, readOwners, type Owner, type Owners } from './owner.js';
 import { orgNameError, parseOrgEntry, providerOf, REMOVED_MAX, type OrgEntry, type OrgProvider } from './entry.js';
 
 /** An organisation this node holds. */
 export interface Pin {
+  owners?: Owners;
   /** The organisation's key, pinned when this node created or joined it. */
   key: string;
   /** The newest entry this node holds. */
@@ -153,7 +155,9 @@ export function pinsIn(dir: string): Map<string, Pin> {
     const a = parseAdmission(v.admission);
     if (typeof v.at !== 'string' || Number.isNaN(Date.parse(v.at)) || !a || !admissionHolds(a, entry.key)) return bad(`\`${name}\` lacks its "at" or its "admission".`);
     if (v.own !== undefined && v.own !== true) return bad(`\`${name}\`: "own" is \`true\` or absent.`);
-    pins.set(name, { key: entry.key, entry, at: v.at, admission: a, ...(v.own === true ? { own: true as const } : {}) });
+    const owners = readOwners(entry, v.owners);
+    if (v.owners !== undefined && !owners) return bad(`Invalid owner signature or assignment in ${name}.`);
+    pins.set(name, { ...(owners && { owners }), key: entry.key, entry, at: v.at, admission: a, ...(v.own === true ? { own: true as const } : {}) });
   }
   const marked = [...pins].filter(([, p]) => p.own).map(([n]) => n);
   if (marked.length > 1) return bad(`${marked.join(' and ')} are both marked "own": a node has one own organisation.`);
@@ -270,11 +274,20 @@ export function create(org: string, deps: NodeDeps & { own?: true }): { ok: true
 const inForce = (f: KeyFile, entry: OrgEntry): Admission[] => f.admitted.filter((a) => !entry.removed.includes(a.key));
 
 /** The next entry: what changes, one number up, signed. The sign-ins made under another provider go with it. */
-function next(c: Required<OrgDeps>, k: { pins: Map<string, Pin>; pin: Pin; file: KeyFile }, change: { removed?: string[]; provider?: OrgProvider | null }): OrgEntry {
+function next(c: Required<OrgDeps>, k: { pins: Map<string, Pin>; pin: Pin; file: KeyFile }, change: { removed?: string[]; provider?: OrgProvider | null; owners?: Owner[]; admit?: Admission }): OrgEntry {
   const e = k.pin.entry;
   const provider = change.provider === undefined ? providerOf(e) : (change.provider ?? undefined);
   const entry = signEntry({ name: e.name, key: e.key, number: e.number + 1, at: new Date(c.now()).toISOString(), ...provider, removed: change.removed ?? e.removed }, k.file.key);
-  hold(c, k.pins, { ...k.pin, entry });
+  const rows = (change.owners ?? k.pin.owners?.rows ?? []).filter(r => !entry.removed.includes(r.key));
+  const owners = issueOwners(entry, rows, k.file.key);
+  // Finish all validation before touching either file. No admission token is issued until both writes succeed.
+  if (change.admit) writeKey(c.dir, e.name, { ...k.file, admitted: [...k.file.admitted, change.admit] });
+  try {
+    hold(c, k.pins, { ...k.pin, entry, owners });
+  } catch (error) {
+    if (change.admit) writeKey(c.dir, e.name, k.file);
+    throw error;
+  }
   return entry;
 }
 
@@ -309,7 +322,7 @@ export interface Admitted {
  * has that name now. The admission is written before the entry: a stop between the two leaves a node admitted and still
  * removed, and admitting it again completes.
  */
-export function admit(org: string, code: string, deps: OrgDeps = {}): Admitted | Refused {
+export function admit(org: string, code: string, deps: OrgDeps = {}, owner?: string): Admitted | Refused {
   const c = resolved(deps);
   const k = keeping(c.dir, org, 'admits a node');
   if ('why' in k) return k;
@@ -324,11 +337,42 @@ export function admit(org: string, code: string, deps: OrgDeps = {}): Admitted |
     return refused(`${org} admitted this key as ${before.name}, on ${before.at}, and a key keeps the name it was admitted under. A machine that takes another name takes a new key with it: \`orch hub keygen --rotate\` there, then admit the code it shows.`);
   }
   const a = before ?? admission(node, new Date(c.now()).toISOString(), k.file.key);
-  if (!before) writeKey(c.dir, org, { ...k.file, admitted: [...k.file.admitted, a] });
   const wasRemoved = k.pin.entry.removed.includes(node.key);
-  const entry = wasRemoved ? next(c, k, { removed: k.pin.entry.removed.filter((x) => x !== node.key) }) : k.pin.entry;
+  const person = ownerName(owner);
+  if (owner !== undefined && (!person || k.pin.entry.issuer)) return refused('An owner needs a valid address and an organisation without a provider.');
+  const assign = person && person !== ownerOf(k.pin, node)?.person;
+  let entry = k.pin.entry;
+  if (wasRemoved || assign) {
+    try {
+      entry = next(c,k,{ removed: entry.removed.filter(x => x !== node.key), admit: before ? undefined : a,
+        owners: assign ? changedRows(k.pin, node, person) : undefined });
+    } catch (error) { return refused((error as Error).message); }
+  } else if (!before) writeKey(c.dir, org, { ...k.file, admitted: [...k.file.admitted, a] });
   c.log.info(`organisation ${org}: ${node.name} (${node.key}) admitted${wasRemoved ? `, after its removal: entry ${entry.number}` : before ? ' already: its admission is given again' : ''}`);
-  return { ok: true, token: tokenOf(entry, a), node, again: !!before && !wasRemoved, changed: wasRemoved };
+  return { ok: true, token: tokenOf(entry, a), node, again: !!before && !wasRemoved, changed: entry !== k.pin.entry };
+}
+
+function changedRows(pin: Pin, node: NodeCode, person?: string): Owner[] {
+  const rows = (pin.owners?.rows ?? []).filter(r => r.key !== node.key);
+  if (person) rows.push({ name: node.name, key: node.key, person, generation: pin.entry.number + 1 });
+  return rows;
+}
+
+/** A confirmation is for one specific node and entry, even if a key was rotated while the prompt was open. */
+export function setOwner(org: string, node: NodeCode, value: string | null, expected: string, deps: OrgDeps = {}):
+  { ok: true; entry: OrgEntry; changed: boolean } | Refused {
+  const c = resolved(deps), k = keeping(c.dir, org, 'assigns an owner');
+  if ('why' in k) return k;
+  if (k.pin.entry.issuer) return refused('This organisation already names a provider.');
+  if (k.pin.entry.sig !== expected || !inForce(k.file, k.pin.entry).some(a => same(a,node)))
+    return refused('The entry or admission changed. Inspect it again before assigning an owner.');
+  const person = ownerName(value);
+  if (value !== null && !person) return refused('Give the owner’s email address.');
+  const old = ownerOf(k.pin,node)?.person;
+  if (person === old) return { ok:true, entry:k.pin.entry, changed:false };
+  const entry = next(c,k,{owners:changedRows(k.pin,node,person)});
+  c.log.info(`organisation ${org} entry ${entry.number} owner ${node.name} (${node.key}): ${old ?? 'shared'} -> ${person ?? 'shared'}`);
+  return {ok:true, entry, changed:true};
 }
 
 /** What an admission would do on this node, before anything is written: shown to the operator, who confirms. */
@@ -373,6 +417,7 @@ export function join(token: string, deps: NodeDeps): { ok: true; context: Contex
   if (held) {
     const pin: Pin = o.does === 'nothing' ? held : { ...held, entry: takes(held.entry, o.entry) ? o.entry : held.entry, admission: same(held.admission, o.admission) ? held.admission : o.admission };
     if (o.does === 'update') {
+      if (pin.entry.sig !== held.entry.sig) delete pin.owners;
       hold(c, pins, pin);
       c.log.info(`organisation ${name} (${o.id}): this node's admission of ${pin.admission.at} and entry ${pin.entry.number} held, from a token`);
     }
@@ -410,6 +455,7 @@ export function setProvider(org: string, provider: OrgProvider | undefined, deps
   const c = resolved(deps);
   const k = keeping(c.dir, org, 'names its provider');
   if ('why' in k) return k;
+  if (provider && k.pin.owners) return refused('Clear personal node assignments and review person rules before enabling a provider.');
   if (JSON.stringify(providerOf(k.pin.entry)) === JSON.stringify(provider && providerOf({ ...k.pin.entry, ...provider }))) return { ok: true, entry: k.pin.entry, changed: false };
   let entry: OrgEntry;
   try {
@@ -480,14 +526,19 @@ export function markOwn(org: string, deps: OrgDeps = {}): { ok: true; context: C
  * it is now, or undefined when nothing changed. Called for every entry that arrives, so a stranger's costs a read of
  * one small file and a signature check at most.
  */
-export function takeEntry(entry: OrgEntry, deps: OrgDeps = {}): Context | undefined {
+export function takeEntry(entry: OrgEntry, deps: OrgDeps = {}, extension?: unknown): Context | undefined {
   const c = resolved(deps);
   const pins = pinsIn(c.dir);
   const pin = pins.get(entry.name);
-  if (!pin || !takes(pin.entry, entry)) return undefined;
-  hold(c, pins, { ...pin, entry });
+  if (!pin) return;
+  const owners = readOwners(entry, extension);
+  // An old peer may have relayed this base first. A valid extension can only fill in its exact base.
+  if (!takes(pin.entry, entry) && !(owners && !pin.owners && entry.sig === pin.entry.sig && entryHolds(entry))) return;
+  const updated = { ...pin, entry, owners };
+  if (!owners) delete updated.owners;
+  hold(c, pins, updated);
   c.log.info(`organisation ${entry.name} (${pin.key}): entry ${entry.number} taken, after ${pin.entry.number}`);
-  return contextOf(c.dir, entry.name, { ...pin, entry });
+  return contextOf(c.dir, entry.name, updated);
 }
 
 /**

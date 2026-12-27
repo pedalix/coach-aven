@@ -37,10 +37,12 @@ import type { SocketFactory } from './messaging/hubclient.js';
 import { prepareNode, type Prepared } from './messaging/join.js';
 import type { NodeTable } from './messaging/nodes.js';
 import { hubPart, organisationsPart } from './picture.js';
-import { codeOf } from './org/admission.js';
+import { blockOwner, ownerBlocked } from './org/ownerlogin.js';
+import { ownerName, ownerOf } from './org/owner.js';
+import { codeOf, parseCode } from './org/admission.js';
 import { hasProvider, providerFields, providerProblems, type OrgProvider } from './org/entry.js';
 import { loopback, MACHINE, signIn, signOut, SIGNIN_PORT, type Redirect } from './org/node.js';
-import { admit, admittedAsAnother, create, entryRows, join, leave, offered, orgKeyPath, orgsPath, orgStatus, remove, RULES_OFF, setProvider, uncreatable, type NodeDeps, type OrgDeps } from './org/orgs.js';
+import { admit, admittedAsAnother, create, entryRows, join, leave, offered, orgKeyPath, orgsPath, orgStatus, remove, RULES_OFF, setOwner, setProvider, uncreatable, type NodeDeps, type OrgDeps } from './org/orgs.js';
 import { installDir, statePath } from './paths.js';
 import type { Plane } from './plane.js';
 
@@ -214,8 +216,52 @@ async function orgJoin(token: string | undefined, o: HubFlags, d: AvenDeps): Pro
   return 0;
 }
 
-async function orgAdmit(org: string, code: string, d: AvenDeps): Promise<number> {
-  const r = admit(org, code, orgDeps(d));
+async function localDeny(org:string, node:string, block:boolean, d:AvenDeps):Promise<number> {
+  const dir=installDir(d.env), c=orgStatus({dir}).find(x=>x.name===org);
+  const target=c?.owners?.rows.find(x=>x.name===node);
+  if(!c || !target) return fail(d,'No personal assignment on this holder.');
+  if(ownerBlocked(dir,c,target.key)===block) return 0;
+  if(!await d.confirm(`${block?'Block':'Unblock'} personal requests from ${org}/${node} (${target.key}) on this holder?`)) return fail(d,'Cancelled.');
+  blockOwner(dir,c,target.key,block);
+  d.out(`${org}/${node} personal requests ${block?'blocked':'unblocked'} on this holder.\n`);
+  return 0;
+}
+
+async function orgOwner(org: string, node: string, value: string | undefined, clear: boolean, d: AvenDeps): Promise<number> {
+  const deps = orgDeps(d);
+  const c = orgStatus(deps).find(c => c.name === org);
+  if (!c?.nodes) return fail(d, 'Use the node keeping the organisation key.');
+  const device = c.nodes.find(a => a.name === node && !a.removed);
+  if (!device) return fail(d, 'No current admission for this node.');
+  const old = ownerOf(c,device)?.person;
+  d.out(`${org}/${node}  ${device.key}  owner ${old ?? 'shared'}  entry ${c.entry.number}\n`);
+  if (!clear && value === undefined) return 0;
+  if (clear && value !== undefined) return fail(d,'Use either an address or --clear.');
+  const person = ownerName(value);
+  if (!clear && !person) return fail(d, 'Give a valid owner email.');
+  if (old === person) return 0;
+  if (c.entry.issuer) return fail(d, 'This organisation uses a provider.');
+  if (!await d.confirm(person ?
+    `Assign ${person}? Members can see the address. This device can act as that person in web chat under matching rules here and on other holders. Remote grants are unknown.` :
+    'Clear the owner and retain membership?')) return fail(d,'Cancelled.');
+  const result = setOwner(org, device, person ?? null, c.entry.sig, deps);
+  if (!result.ok) return fail(d, result.why);
+  d.out(`${org}/${node}  owner ${person ?? 'shared'}  entry ${result.entry.number}\n`);
+  await tellBot(d);
+  return 0;
+}
+
+async function orgAdmit(org: string, code: string, d: AvenDeps, owner?: string): Promise<number> {
+  if (owner !== undefined) {
+    const n = parseCode(code), person = ownerName(owner);
+    if ('why' in n || !person) return fail(d,'Give a valid code and owner email.');
+    const c = orgStatus(orgDeps(d)).find(c => c.name === org);
+    if (!c?.nodes || c.entry.issuer) return fail(d,'Use the keeper of an organisation without a provider.');
+    const old = ownerOf(c,n)?.person;
+    if (person !== old && !await d.confirm(`${org}/${n.name} ${n.key}: change ${old ?? 'shared'} to ${person}? Members can see the address. This device can act as that person in web chat under matching rules. Remote grants are unknown.`)) return fail(d,'Cancelled.');
+    if (orgStatus(orgDeps(d)).find(x => x.name === org)?.entry.sig !== c.entry.sig) return fail(d,'The entry changed. Inspect it again.');
+  }
+  const r = admit(org, code, orgDeps(d), owner);
   if (!r.ok) return fail(d, r.why);
   const id = orgStatus(orgDeps(d)).find((x) => x.name === org)!.id;
   d.err(`${r.again ? 'Admitted before' : r.changed ? 'Admitted again, after its removal' : 'Admitted'}: the node ${r.node.name} with the key ${r.node.key}. Compare that key with the code the node itself prints (\`aven org join\` there).\nThe id of ${org}, to compare on that node: ${id}\nIts admission, for \`aven org join <admission>\` there. It is good for that node alone:\n`);
@@ -386,7 +432,18 @@ export function registerAvenCommands(program: Command, given: Pick<AvenDeps, 'st
   org
     .command('admit <organisation> <code>')
     .description("On the node that keeps the organisation's key: admit the node of that code, and print its admission")
-    .action((name: string, code: string) => run(orgAdmit(name, code, d)));
+    .option('--owner <person>', 'Assign a web owner on admission')
+    .action((name: string, code: string, o: {owner?:string}) => run(orgAdmit(name, code, d, o.owner)));
+  org.command('owner <organisation> <node> [person]')
+    .description('Inspect or assign a personal web node on the keeper')
+    .option('--clear', 'Remove the owner and retain membership')
+    .option('--block', 'Block this key on this holder immediately')
+    .option('--unblock', 'Lift a local block on this key')
+    .action((name:string, node:string, person:string|undefined, o:{clear?:boolean;block?:boolean;unblock?:boolean}) => {
+      if(o.block||o.unblock) return run(o.clear||person!==undefined||o.block&&o.unblock ?
+        Promise.resolve(fail(d,'Use --block or --unblock on its own.')):localDeny(name,node,!!o.block,d));
+      return run(orgOwner(name,node,person,!!o.clear,d));
+    });
   org
     .command('remove <organisation> <node>')
     .description("On the node that keeps the organisation's key: remove a node, so that the others refuse it")

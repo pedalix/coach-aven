@@ -1149,9 +1149,16 @@ signature, of the length of real ones):
 | `removed` | the keys of the nodes it removed, at most 256 |
 | `sig` | the signature over all of it |
 
-Nobody writes one by hand: `create`, `remove` and `provider` sign the next. The five fields from `issuer` to
-`signInHours` come together or not at all. An entry without them is an organisation with nodes and no people, and
-naming a provider later changes nothing for the nodes.
+The keeper signs each entry. The five fields from `issuer` to `signInHours` come together or are all absent.
+In the latter case the keeper can optionally assign [personal nodes](web.md#personal-nodes).
+The pin's `owners` field has its own signature bound to the exact entry. Each assignment names a device key,
+node name, person and generation. Changing the list advances the entry number. Old readers still see membership
+and removal. A newer entry without its matching list confers no personal rights.
+Clear assignments before adding a provider.
+
+The local files `owner-login-<orgKey>.json` and `owner-deny-<digest>.json` hold account confirmations
+and local blocks. Keep these and the optional `personal-access.json` in the installation directory on the
+device where they were made. One grant pairs one viewer with one holder project and expires at an absolute time.
 
 **The node's own state.** `orgs.json` in the installation directory holds the organisations the node is in: the key
 pinned, the newest entry seen and this node's admission. `org-keys/<organisation>.json` (directory 0700, file 0600) is

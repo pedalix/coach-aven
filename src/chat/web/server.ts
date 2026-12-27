@@ -30,6 +30,7 @@ import { log } from '../../log.js';
 import { History, visibleFor, type Conversation, type FileMeta, type Message, type Stored } from './history.js';
 import { lastNews, roomNews, sideNews, sidebarThreads } from './unread.js';
 import { newId, parseConv, privateConv, roomConv, userIdOf } from './keys.js';
+import { CHUNK, upload } from '../node/files.js';
 import { attachmentDisposition, findUpload, mimeOf, storeUpload, toRef } from './files.js';
 import { MAX_FILES, isSupported } from '../../attachments.js';
 import { renderHomeView, renderMessageView, renderOrgDialog } from './webviews.js';
@@ -40,8 +41,8 @@ import type { NodePicture } from '../../picture.js';
 import type { ActivityBus } from '../../activity.js';
 import { activityMarks, type MarkOn, type TopologyMap } from '../../topologymap.js';
 import { mapPage } from './mappage.js';
-import { bodyAt, deniedPage, farPlace, homePage, layout, linkLoginPage, loginPage, messageHtml, ownPrivate, ownRoom, privatePage, roomPage, signedOutPage, signingOutPage, feedItemHtml, homeManual, homeProjectsHtml, type HomeRow, type Place, type Shell, type Viewer } from './pages.js';
-import { chosen, orgId, orgList, orgOf } from './switcher.js';
+import { personalPage, bodyAt, deniedPage, farPlace, homePage, layout, linkLoginPage, loginPage, messageHtml, ownPrivate, ownRoom, privatePage, roomPage, signedOutPage, signingOutPage, feedItemHtml, homeManual, homeProjectsHtml, type HomeRow, type Place, type Shell, type Viewer } from './pages.js';
+import { chosen, orgId, orgList, orgOf, personalLink } from './switcher.js';
 import { roomDigest, threadState } from './look.js';
 import { LOGIN_COOKIE, LOGIN_MAX_AGE_MS, SESSION_COOKIE, SESSION_MAX_AGE_MS, checkCsrf, cookieHeader, csrfToken, isAllowed, open, openSession, parseCookies, seal, sealSession, type Oidc, type Session } from './auth.js';
 import { pkce } from '../../oidc.js';
@@ -52,6 +53,7 @@ import { PRESSES } from '../node/keys.js';
 import type { WebChatDriver, WebCtx } from './driver.js';
 
 export interface WebServerDeps {
+  personal?: (s:Session,room?:boolean)=>ReturnType<typeof import('../node/personal.js').viewer>;
   cfg: WebConfig;
   store: Store;
   reg: RegistryRef;
@@ -337,7 +339,7 @@ export function createWebServer(deps: WebServerDeps): WebServer {
 
   // What other nodes open is asked when a page opens (node-chat D7), and the page waits for it, two seconds at most.
   if (far) app.use(async (req, _res, next) => {
-    if (req.method === 'GET' && !isApi(req) && !req.path.startsWith('/files/')) await far.refresh();
+    if (req.method === 'GET' && !isApi(req) && !req.path.startsWith('/files/') && !req.path.startsWith('/node-files/')) await far.refresh();
     next();
   });
   /** A person in another node's project: what the conversations call them, and what an ask of theirs says of them. */
@@ -378,14 +380,16 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     const farNav = far ? Object.fromEntries(far.orgs().map((o) => [o, far.in(o)])) : undefined;
     const projects = rooms();
     const kept = parseCookies(req.headers.cookie)[ORG_COOKIE];
-    return { orgs, farNav, projects, kept, cur: chosen(orgList(projects, orgs, farNav), want, kept) };
+    const access = deps.personal?.(req.session!);
+    const personal = access && personalLink(access);
+    return { orgs, farNav, projects, personal, kept, cur: chosen(orgList(projects, orgs, farNav, personal), want, kept) };
   };
   const page = (req: Req, res: Response, shell: Omit<Shell, 'viewer' | 'projects'>, content: ReturnType<typeof homePage>, status = 200) => {
-    const { orgs, farNav, projects, kept, cur } = orgCtx(req, shell.org);
+    const { orgs, farNav, projects, personal, kept, cur } = orgCtx(req, shell.org);
     const org = cur.id;
     if (org !== kept) res.append('Set-Cookie', cookieHeader(ORG_COOKIE, org, { secure, maxAgeMs: ORG_MAX_AGE_MS }));
     // A page of another node's conversation has that conversation's buttons and no other, so it is signed for it (buttons.ts).
-    res.status(status).type('html').send(signButtons(cfg.sessionSecret, layout({ viewer: viewerOf(req.session!), projects, ...(orgs ? { orgs } : {}), ...(farNav ? { far: farNav } : {}), ...sidebarFor(req.session!.user), now: new Date(now()).toISOString(), verbs: VERBS, maxFileMb: cfg.maxFileMb, ...shell, org }, content), farOf(shell.stream?.conv)));
+    res.status(status).type('html').send(signButtons(cfg.sessionSecret, layout({ personal, viewer: viewerOf(req.session!), projects, ...(orgs ? { orgs } : {}), ...(farNav ? { far: farNav } : {}), ...sidebarFor(req.session!.user), now: new Date(now()).toISOString(), verbs: VERBS, maxFileMb: cfg.maxFileMb, ...shell, org }, content), farOf(shell.stream?.conv)));
   };
   /** The organisation of one of this node's projects, for this viewer. */
   const orgOfProject = (req: Req, p: ProjectConfig): string => orgOf(p, deps.orgs?.nav(req.session!.user));
@@ -481,13 +485,18 @@ export function createWebServer(deps: WebServerDeps): WebServer {
 
   // Another node's project (OpenSpec node-chat): the same two pages over the copy kept here. Its commands are typed on
   // its own node, so the composer suggests none.
-  app.get(['/n/:org/:node/:slug', '/n/:org/:node/:slug/t/:tid'], (req: Req, res) => {
+  app.get(['/n/:org/:node/:slug', '/n/:org/:node/:slug/t/:tid'], async (req: Req, res) => {
     const { org, node, slug, tid } = req.params as Record<string, string | undefined>;
     const room = far?.in(org!).rooms.find((r) => r.node === node && r.slug === slug);
     if (!room) return notFound(req, res, 'room');
     const conv = far!.copies.conversation(room.conv);
     const viewer = farViewer(req.session!.user);
     const at = farPlace(room, far!.copies.why(room.conv));
+    if (at.far) at.far.files = false;
+    if (at.far && !room.state) at.far.files = await Promise.race([
+      far!.copies.file(room.conv,far!.person(req.session!.user),{op:'info'}).catch(() => undefined),
+      new Promise(resolve=>setTimeout(resolve,3000).unref()),
+    ]) === 'files-v1';
     const title = `#${room.slug} · ${room.node}`;
     /** The newest that fit on one page; the page says when they are not all. */
     const fit = <T>(newest: T[]): T[] => {
@@ -500,6 +509,37 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     const root = conv.message(tid);
     if (!root || root.thread) return notFound(req, res, 'thread');
     page(req, res, { title: `${title} · thread`, stream: { conv: room.conv, panel: root.id }, verbs: [], org: orgId(room.org) }, roomPage(at, threads(), nameOf, { rootId: root.id, messages: fit(conv.thread(root.id).filter((m) => visibleFor(viewer, m.visibleTo)).reverse()).reverse() }));
+  });
+
+  app.get(['/r/:peer/:slug', '/r/:peer/:slug/t/:tid'], async (req: Req,res)=>{
+    const access=deps.personal?.(req.session!,true);
+    if (!access?.g.owner || access.g.peer!==req.params.peer || access.g.project!==req.params.slug)
+      return notFound(req,res,'room');
+    const p=personalLink(access);
+    const panel=typeof req.params.tid==='string'?req.params.tid:undefined;
+    if (!p.roomPath || await access.call({op:'info',thread:panel}).catch(()=>undefined)!=='personal-v1') return notFound(req,res,'room');
+    const at:Place={conv:access.conv,slug:p.project,path:p.roomPath,about:'On '+p.peer,far:{node:p.peer,files:true}};
+    return page(req,res,{title:`#${p.project} · ${p.peer}`,stream:{conv:access.conv,panel},org:p.group,verbs:[]},
+      roomPage(at,[],nameOf,panel?{rootId:panel,messages:[]}:undefined));
+  });
+
+  // Never reinterpret a saved link to a different project after a grant changes.
+  app.get(['/personal', '/p/:peer/:slug'], (req: Req, res) => {
+    const access = deps.personal?.(req.session!);
+    if (!access) return notFound(req, res, 'conversation');
+    const p = personalLink(access);
+    if (!req.params.peer) return void res.redirect(303, p.path);
+    if (p.peer !== req.params.peer || p.project !== req.params.slug) return notFound(req, res, 'conversation');
+    page(req, res, { title: `${p.project} · ${p.peer}`, stream: { conv: p.conv }, org: p.group, verbs: [] },
+      personalPage({ conv: p.conv, slug: p.project, path: p.path, about: access.g.driver, far: { node: p.peer, files: true } }));
+  });
+
+  app.get('/api/personal/activity', async (req: Req, res) => {
+    const access = deps.personal?.(req.session!);
+    if (!access || access.conv !== req.query.conv) return void res.sendStatus(404);
+    const result = await access.call({ op: 'activity' }).catch(() => undefined) as { at?: unknown } | undefined;
+    if (typeof result?.at !== 'string') return void res.sendStatus(503);
+    res.json({ at: result.at });
   });
 
   app.get('/p/:slug', (req: Req, res) => {
@@ -522,6 +562,52 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     const thread = typeof req.query.thread === 'string' ? req.query.thread : undefined;
     const panel = typeof req.query.panel === 'string' ? req.query.panel : undefined;
     const person = req.session!.user;
+    const personal=deps.personal?.(req.session!,conv.endsWith(':room'));
+    if (personal && personal.conv===conv) {
+      if ((streams.get(person)??0)>=STREAMS_PER_PERSON) return void res.sendStatus(429);
+      streams.set(person,(streams.get(person)??0)+1);
+      const at: Place = { conv, slug: personal.g.project, path: personal.room ? personalLink(personal).roomPath! : personalLink(personal).path, about: '', far: { node: personal.g.peer, files: true } };
+      let after=0, closed=false;
+      // The room snapshot is private to this stream. No cross-login copy on disk.
+      const roots=new Map<string,Map<string,import('../journal.js').Message>>();
+      res.setHeader('Content-Type','text/event-stream');
+      res.setHeader('X-Accel-Buffering','no');
+      res.flushHeaders();
+      res.on('close',()=>{closed=true;streams.set(person,Math.max(0,(streams.get(person)??1)-1));});
+      const poll=async()=>{
+        if (closed) return;
+        try {
+          if (revoked(req.session!) || now()-req.session!.iat>SESSION_MAX_AGE_MS) throw Error();
+          const result=await personal.call({op:'read',after}) as {cursor:number;more:boolean;messages:import('../journal.js').Message[]};
+          if (!result || !Array.isArray(result.messages) || !Number.isSafeInteger(result.cursor)) throw Error();
+          if (closed) return;
+          if (revoked(req.session!) || now()-req.session!.iat>SESSION_MAX_AGE_MS) throw Error();
+          res.write('event: personal\ndata: ready\n\n');
+          for (const m of result.messages) {
+            if (personal.room) {
+              const rootId=m.thread??m.id;
+              const group=roots.get(rootId)??new Map<string,import('../journal.js').Message>();
+              group.set(m.id,m);
+              roots.set(rootId,group);
+              const root=group.get(rootId);
+              if(!root) continue;
+              const msgs=[...group.values()];
+              const summary={root,replies:group.size-1,lastAt:msgs.at(-1)!.updatedAt};
+              const card=feedItemHtml(at,summary,msgs.at(-1),nameOf,roomNews(msgs,person).get(rootId),panel,threadState(msgs));
+              const html=signButtons(cfg.sessionSecret,card.html,conv);
+              res.write('event: thread\ndata: '+JSON.stringify({id:rootId,html})+'\n\n');
+              if(panel!==rootId) continue;
+            }
+            const html=signButtons(cfg.sessionSecret,messageHtml(m,nameOf,at).html,conv);
+            res.write('event: msg\ndata: '+JSON.stringify({id:m.id,at:m.updatedAt,html,own:true})+'\n\n');
+          }
+          after=result.cursor;
+          setTimeout(poll,result.more?50:2000).unref();
+        } catch { res.end('event: unavailable\ndata: closed\n\n'); }
+      };
+      void poll();
+      return;
+    }
     const room = far?.find(conv);
     const parsed = parseConv(conv);
     const project = parsed && roomOf(parsed.slug);
@@ -529,6 +615,7 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     if ((streams.get(person) ?? 0) >= STREAMS_PER_PERSON) return void res.status(429).json({ error: 'too many open pages' });
     streams.set(person, (streams.get(person) ?? 0) + 1);
     const at: Place = room ? farPlace(room) : parsed!.kind === 'room' ? ownRoom(project!) : ownPrivate(project!, person);
+    if (room && at.far) at.far.files=true;
     const viewer = room ? farViewer(person) : person; // as the conversation names them
     // From here on: whatever fails below, a page that went away gives its place back and nothing goes on for it.
     const offs: (() => void)[] = [];
@@ -665,13 +752,14 @@ export function createWebServer(deps: WebServerDeps): WebServer {
   async function postFar(room: FarEntry, s: Session, text: string, thread: string | undefined, files: unknown, res: Response, next: NextFunction): Promise<void> {
     const no = (status: number, error: string): void => void res.status(status).json({ error });
     if (rateLimited(s.user)) return no(429, 'too many messages — wait a minute');
-    if (Array.isArray(files) && files.length) return no(400, 'Files cannot be sent to a project of another node. Nothing was sent.');
-    if (!text) return no(400, 'empty message');
+    const ids = Array.isArray(files) ? files : [];
+    if (ids.length > MAX_FILES || ids.some(id => typeof id !== 'string' || !/^[0-9a-f-]{36}$/.test(id))) return no(400, 'Files cannot be sent to a project of another node. Nothing was sent.');
+    if (!text && !ids.length) return no(400, 'empty message');
     if (text.startsWith('/')) return no(409, `Commands for ${room.slug} are typed on ${room.node}, in a chat of its own. Nothing was sent.`);
     const root = thread === undefined ? undefined : far!.copies.conversation(room.conv).message(thread);
     if (thread !== undefined && (!root || root.thread)) return no(404, 'no such thread');
     try {
-      const r = await far!.copies.say(room.conv, speaker(s), text, thread);
+      const r = await far!.copies.say(room.conv, speaker(s), text, thread, ids);
       if ('why' in r) return no(409, r.why);
       res.json(r);
     } catch (e) {
@@ -686,6 +774,12 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     const thread = typeof body.thread === 'string' && body.thread ? body.thread : undefined;
     const text = typeof body.text === 'string' ? body.text.trim().slice(0, MAX_TEXT) : '';
     const room = far?.find(conv);
+    const privateNode=deps.personal?.(s,conv.endsWith(':room'));
+    if (privateNode && privateNode.conv===conv) {
+      if (rateLimited(s.user)) return void res.status(429).json({error:'Too many messages'});
+      const id=req.body?.requestId;
+      return void privateNode.call({op:'post',text,id,thread,files:body.files as string[]}).then(result=>result?res.json(result):res.status(409).json({error:'Could not confirm delivery. Check the conversation before retrying.'}),next);
+    }
     if (room) return postFar(room, s, text, thread, body.files, res, next);
     const parsed = parseConv(conv);
     if (!parsed || !roomOf(parsed.slug)) return void res.status(404).json({ error: 'no such conversation' });
@@ -754,17 +848,29 @@ export function createWebServer(deps: WebServerDeps): WebServer {
   // here already so a refused file is named before the message is sent, not skipped after.
   // An upload is the file's bytes as the body (one request per file, app.js), capped at the configured size — read
   // only here, after the session gate and the CSRF check, so a stranger's body is never buffered.
-  app.put('/upload', express.raw({ type: () => true, limit: `${cfg.maxFileMb}mb` }), (req: Req, res) => {
+  app.put('/upload', express.raw({ type: () => true, limit: `${cfg.maxFileMb}mb` }), async (req: Req, res) => {
     const s = req.session!;
     const conv = typeof req.query.conv === 'string' ? req.query.conv : '';
     const name = typeof req.query.name === 'string' ? req.query.name.slice(0, 200) : '';
     const parsed = parseConv(conv);
-    if (!parsed || !roomOf(parsed.slug) || (parsed.kind === 'private' && parsed.user !== s.user)) return void res.status(404).json({ error: 'no such conversation' });
+    const remote = far?.find(conv);
+    const owner=deps.personal?.(s,conv.endsWith(':room'));
+    if (owner?.conv!==conv && !remote && (!parsed || !roomOf(parsed.slug) || (parsed.kind === 'private' && parsed.user !== s.user))) return void res.status(404).json({ error: 'no such conversation' });
     if (!name) return void res.status(400).json({ error: 'the upload needs a file name' });
     const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
     if (!data.byteLength) return void res.status(400).json({ error: `${name} is empty` });
     if (!isSupported(mimeOf(name), name)) return void res.status(415).json({ error: `${name}: not a file type the agent can read (images, PDF, text, office documents)` });
     if (rateLimited(s.user)) return void res.status(429).json({ error: 'too many uploads — wait a minute' });
+    if (owner && owner.conv===conv) {
+      try { return void res.json(await upload(file=>owner.call({op:'file',file}),s.user,name,data)); }
+      catch {return void res.status(409).json({error:'Remote upload incomplete.'});}
+    }
+    if (remote) {
+      const person = far!.person(s.user);
+      try {
+        return void res.json(await upload(v => far!.copies.file(conv,person,v),person,name,data));
+      } catch { return void res.status(409).json({error:'Upload incomplete. Retry when the other node is online.'}); }
+    }
     const f = storeUpload(deps.filesRoot, conv, name, data);
     log.info(`web: ${s.user} uploaded ${f.name} (${f.size} bytes) to ${conv}`);
     res.json({ id: f.id, name: f.name, size: f.size });
@@ -772,6 +878,28 @@ export function createWebServer(deps: WebServerDeps): WebServer {
 
   // A download: the session, then the room's files or the viewer's own private ones (files.ts); served as an
   // attachment with the type its name says and no sniffing, never rendered in the page's origin.
+  app.get('/node-files/:conv/:msg/:id', async (req:Req,res) => {
+    const {conv,msg,id} = req.params as Record<string,string>;
+    const room = far?.find(conv);
+    const personal=deps.personal?.(req.session!,conv.endsWith(':room'));
+    const own=personal && personal.conv===conv;
+    const part=(offset:number)=>own ? personal.call({op:'file',file:{op:'get',msg,id,offset}}) :
+      far!.copies.file(conv,far!.person(req.session!.user),{op:'get',msg,id,offset});
+    const m = room && far!.copies.conversation(conv).message(msg);
+    const f = own ? await part(-1) as {name:string;size:number}|undefined : m?.files?.find(x => x.id === id);
+    if (!f || (!own && !visibleFor(farViewer(req.session!.user),m?.visibleTo))) return void res.sendStatus(404);
+    res.setHeader('Content-Disposition',attachmentDisposition(f.name));
+    res.setHeader('Cache-Control','private, no-store');
+    res.type(mimeOf(f.name));
+    for (let offset=0;offset<f.size;offset+=CHUNK) {
+      const data = await part(offset).catch(() => undefined);
+      const b = typeof data === 'string' ? Buffer.from(data,'base64') : undefined;
+      if (!b || b.length !== Math.min(f.size-offset,CHUNK)) return void (res.headersSent ? res.destroy() : res.sendStatus(404));
+      if (res.destroyed) return;
+      res.write(b);
+    }
+    res.end();
+  });
   app.get('/files/:slug/:id', (req: Req, res) => {
     const slug = String(req.params.slug);
     if (!roomOf(slug)) return void res.status(404).json({ error: 'no such room' });
@@ -801,6 +929,11 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     const value = typeof b.value === 'string' ? b.value : '';
     const conv = typeof b.conv === 'string' ? b.conv : '';
     const room = far?.find(conv);
+    const personal=deps.personal?.(s,conv.endsWith(':room'));
+    if (personal && personal.conv===conv) {
+      if (typeof b.msg!=='string' || !verifyButton(cfg.sessionSecret,action,value,b.sig,conv)) return void res.sendStatus(403);
+      return void personal.call({op:'press',id:b.msg,action,value}).then(ok=>ok?res.json({ok:true}):res.status(409).json({error:'Action unavailable'}),next);
+    }
     // Only a button this server rendered (buttons.ts): the core's handlers trust the value as Slack's would.
     if (!verifyButton(cfg.sessionSecret, action, value, b.sig, room && conv)) {
       log.warn(`web: rejected an unsigned ${action} from ${s.user}`);

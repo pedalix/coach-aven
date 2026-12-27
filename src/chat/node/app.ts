@@ -3,6 +3,9 @@
 // the pollers and the recovery after a restart know them as any other. It opens no connection and serves no page: it
 // acts on the link's asks to open a project (serve.ts). The root adds it where the node's rules are on.
 
+import { grant, permits, reject, type PersonalRequest } from './personal.js';
+import { NodeFiles } from './files.js';
+import { allowLocalFiles } from '../../attachments.js';
 import { join } from 'node:path';
 import { dataRoot } from '../../sources/paths.js';
 import type { AskHandler, NodeLink } from '../../messaging/nodelink.js';
@@ -17,9 +20,11 @@ import { serveNodeChat } from './serve.js';
 /** Where the conversations served to other nodes are kept. */
 export const servedDir = (root: string = dataRoot()): string => join(root, 'node-chat', 'served');
 
-export function nodeChatSurface(link: Pick<NodeLink, 'onAsk' | 'known'>, dir: string = servedDir()): PreparedSurface {
+export function nodeChatSurface(link: Pick<NodeLink, 'onAsk' | 'known' | 'onOwnerGrant'>, dir: string = servedDir()): PreparedSurface {
   const journals = servedJournals(dir);
-  const driver = nodeChatDriver(journals);
+  const files = process.env.NODE_FILES ? new NodeFiles(join(dir,'files')) : undefined;
+  if (files) allowLocalFiles(files.root);
+  const driver = nodeChatDriver(journals, undefined, files);
   // The hub connects before the surfaces start, and an ask that came in between would find nothing to act on it and
   // read as refused; a message would overtake the turns a restart recovers. So an ask waits for the start.
   let open: (h: AskHandler<'open project'>) => void = () => {};
@@ -31,12 +36,33 @@ export function nodeChatSurface(link: Pick<NodeLink, 'onAsk' | 'known'>, dir: st
     driverFor: () => driver,
     channelsOptions: { projectOf: (conv) => parseServed(conv)?.slug, conversationFor: () => undefined, boundOnly: () => true },
     hasHome: true,
-    async wire({ cfg, store, reg, engine, changes, plane }) {
+    async wire({ personal, cfg, store, reg, engine, changes, plane }) {
       // The rule was asked already, at the ask: nobody here is asked again whether they may drive.
       const core = createInteractions({ cfg, store, reg, engine, surface: NODE_CHAT, servedTenant: (t) => t === undefined, actor: () => ({ ok: true, denial: '' }), prefixFor: () => '', ...(changes ? { changes } : {}) });
-      const serve = serveNodeChat({ journals, driver, engine, reg, keyOf: (node) => link.known().nodes[node]?.sign, actions: core.actions, provider: (org) => !plane || !plane.contexts().some((c) => c.name === org && !hasProvider(c.entry)) });
+      // A host has no generic organisation open rule. Only a scoped holder grant can match it.
+      link.onOwnerGrant?.((a,row)=>{
+        const g=grant(link);
+        return !!g?.owner && g.driver==='host' && g.role==='holder' && g.peer===a.from && g.org===a.org &&
+          g.project===a.on.name && g.key===row.key && g.owner.person===row.person && g.owner.viewer===row.generation;
+      });
+      const serve = serveNodeChat({ files, fileAccess: (from,slug) => process.env.NODE_FILES?.split(',').includes(from+'/'+slug)===true, journals, driver, engine, reg, keyOf: (node) => link.known().nodes[node]?.sign, actions: core.actions, provider: (org) => !plane || !plane.contexts().some((c) => c.name === org && !hasProvider(c.entry)) });
       return {
-        start: async () => open(serve),
+        start: async () => open((ask, authority, proven, input, deadline) => {
+          const request=(input as {personal?:PersonalRequest}|undefined)?.personal;
+          if(proven.webOwner) {
+            const row=proven.webOwner;
+            const g=grant(link);
+            if(!g?.owner || !personal?.serve || !request || g.role!=='holder' || g.peer!==ask.from || g.org!==ask.org ||
+              g.project!==ask.on.name || g.key!==row.key || !plane) return reject();
+            const valid=()=>JSON.stringify(grant(link))===JSON.stringify(g) &&
+              (g.driver==='host' || authority.check(ask,'link').ok);
+            return personal.serve(g,request,valid,row);
+          }
+          if (!request) return serve(ask,authority,proven,input,deadline);
+          const g=grant(link);
+          if (!g || !personal?.serve || !permits(g,ask.from,ask.org,ask.on.name,request)) return reject();
+          return personal.serve(g,request,()=>JSON.stringify(grant(link))===JSON.stringify(g) && authority.check(ask,'link').ok);
+        }),
         stop: async () => {},
         closing: "other nodes' conversations",
       };

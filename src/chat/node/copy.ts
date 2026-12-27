@@ -7,6 +7,7 @@
 // button there (its turn may take a moment to show), or while a message here is unfinished (a turn runs, a question is
 // open). Otherwise nothing is asked of anybody.
 
+import type { FileAsk } from './files.js';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { log } from '../../log.js';
@@ -96,6 +97,7 @@ function readable(x: unknown, now: number): Stored | undefined {
   const fine =
     typeof x.t === 'string' && typeof x.id === 'string' && PLAIN_ID.test(x.id) && typeof x.at === 'string' && !Number.isNaN(Date.parse(x.at)) &&
     (x.thread === undefined || (typeof x.thread === 'string' && PLAIN_ID.test(x.thread))) && optional(x.text, 'string') && optional(x.visibleTo, 'string') &&
+    (x.files === undefined || (Array.isArray(x.files) && x.files.every(f => obj(f) && typeof f.id === 'string' && typeof f.name === 'string' && Number.isSafeInteger(f.size)))) &&
     (x.by === undefined || (obj(x.by) && typeof x.by.id === 'string' && optional(x.by.name, 'string'))) && optional(x.view, 'object') && optional(x.priv, 'object') &&
     (x.t !== 'mark' || (MARKS.has(x.mark) && (x.op === 'add' || x.op === 'remove'))) && (x.t !== 'tally' || (Number.isSafeInteger(x.good) && Number.isSafeInteger(x.bad)));
   return (fine ? x : { t: 'unknown', id: '', at: new Date(now).toISOString(), seq: x.seq }) as unknown as Stored;
@@ -127,7 +129,8 @@ export interface Copies {
   /** Somebody opened the room: it is read until they leave. */
   watch(conv: string, person: string): () => void;
   /** Taken by the other node (and, normally, in the copy by now), or why not. */
-  say(conv: string, who: FarSpeaker, text: string, thread?: string): Promise<Said | { why: string }>;
+  file(conv:string, person:string, file:FileAsk):Promise<unknown>;
+  say(conv: string, who: FarSpeaker, text: string, thread?: string, files?:string[]): Promise<Said | { why: string }>;
   press(conv: string, who: FarSpeaker, b: { msg: string; action: string; value: string }): Promise<{ ok: true } | { why: string }>;
   /** At start: go on reading what was unfinished when this node stopped. */
   resume(): void;
@@ -284,9 +287,13 @@ export function createCopies(d: CopyDeps): Copies {
       again(r, person);
       return () => void r.watchers--;
     },
-    async say(conv, who, text, thread) {
+    async file(conv,person,file) {
+      const s = await ask(reader(conv),person,{file},SAY_MS);
+      return 'ok' in s ? s.result : undefined;
+    },
+    async say(conv, who, text, thread, files) {
       const r = reader(conv);
-      const s = await ask(r, who.person, { say: { ...speaker(who), text, ...(thread ? { thread } : {}) } }, SAY_MS);
+      const s = await ask(r, who.person, { say: { ...speaker(who), text, ...(files?.length ? {files} : {}), ...(thread ? { thread } : {}) } }, SAY_MS);
       if (!('ok' in s)) {
         if ('ended' in s && s.ended === 'no answer') return { why: `${r.room.node} did not answer in time. Your message may have arrived: look into the room before you send it again.` };
         const { why } = whyNot(s, r.room, r.c.seq > 0);
