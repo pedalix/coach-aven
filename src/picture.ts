@@ -10,6 +10,8 @@
 import type { Authority, Asker } from './authority.js';
 import { slackPrefix } from './channels.js';
 import type { ChatDriverName } from './chat/drivers.js';
+import { hookSecret, hookSecretEnv } from './hooks.js';
+import { ownOf, projectOrganisation } from './org/own.js';
 import type { InventoryDocument } from './inventory.js';
 import { messagingEnv } from './messaging/config.js';
 import { isMember, letGo, type NodeTable } from './messaging/nodes.js';
@@ -127,6 +129,20 @@ export function doorsPart(reg: ProjectsRegistry, surfaces: readonly ChatDriverNa
   };
 }
 
+/** Loaded project settings missing from the inventory (which only needs an organisation for tool lookups).
+ * A hook declaration is not evidence that the listener started. Never copy prompts, destinations or secrets. */
+export function executionPart(reg: ProjectsRegistry, env: Env, own?: string) {
+  return reg.projects.map((p) => ({
+    slug: p.slug,
+    agent: p.agent ?? ('claude' as const),
+    driver: p.driver ?? ('ssh-docker' as const),
+    organisation: projectOrganisation(p, own),
+    hooks: (p.hooks ?? []).map(({ name }) => ({
+      name, variable: hookSecretEnv(p.slug, name), ready: !!hookSecret(env, p.slug, name),
+    })),
+  }));
+}
+
 /** A rule in force, as a row: who and the thing in the words `allow` takes. */
 export interface RuleRow {
   who: string;
@@ -155,6 +171,7 @@ export interface NodePicture {
   revoked: (Pick<RuleRow, 'who' | 'may' | 'on' | 'direct'> & { source: string; by: string; at: string })[];
   /** The doors (added within schema 1, OpenSpec topology-map): where the node's composition gives them. */
   doors?: DoorsPart;
+  execution?: ReturnType<typeof executionPart>;
   /** The installations pinned in `hub.peers.json`, by name, no key: agent tasks only, by the accept list (added within schema 1). */
   pins?: string[];
 }
@@ -190,6 +207,7 @@ export interface PictureDeps {
   inventory(now: Date): InventoryDocument;
   /** The doors and the pinned peers' names (topology-map); absent: the picture has neither field. */
   doors?(): DoorsPart;
+  registry?(): ProjectsRegistry;
   pins?(): string[];
   clock?: () => number;
 }
@@ -205,6 +223,7 @@ export function nodePicture(asker: Asker, via: Via, d: PictureDeps): { ok: true;
   const seen = d.authority.rules(THE_NODE, asker, via);
   if (!seen.ok) return { ok: false, why: `${seen.why}. The node's operators see it, and whoever a rule lets: \`allow <who> see node\`.` };
   const now = (d.clock ?? Date.now)();
+  const organisations = organisationsPart({ dir: d.dir, nodes: d.nodes(), at: now });
   return {
     ok: true,
     picture: {
@@ -212,7 +231,8 @@ export function nodePicture(asker: Asker, via: Via, d: PictureDeps): { ok: true;
       at: iso(now),
       node: d.node,
       hub: hubPart(d.env),
-      organisations: organisationsPart({ dir: d.dir, nodes: d.nodes(), at: now }),
+      organisations,
+      ...(d.registry ? { execution: executionPart(d.registry(), d.env, ownOf(organisations)) } : {}),
       inventory: d.inventory(new Date(now)),
       ...ruleRows(seen.listing),
       ...(d.doors ? { doors: d.doors() } : {}),

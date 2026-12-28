@@ -167,32 +167,37 @@ lets them, and then they open `/node` by its address: the link is drawn for the 
 
 ### The page *Map*
 
-The same picture as a live map, at `/map`, linked from the top of the page *Node* (OpenSpec `topology-map`). It draws
-the kinds of [`src/topology.ts`](../src/topology.ts) (`docs/architecture.md` → *The topology*):
+Open **Map** at the top of *Node* or go to `/map`. The page combines a timestamped snapshot of this
+installation with live activity. **Refresh snapshot** reads the configuration and the latest available remote
+listings again. A configuration change on disk can still be pending a bot reload.
 
-- **This installation**, as a frame around its doors (Slack, Teams, WhatsApp, the web), its projects, its tools (the
-  node's own, and each project's MCP entries) and one rule set per project that rules reach.
-- **Other installations.** Each member node of an organisation this node holds is a frame of its own, with what it
-  opens to this node: the tools its kept answer lists, and the projects the web chat lists for it. The node and the
-  member node are joined by a link, and the organisation that makes the link is drawn too. A pinned peer of
-  `hub.peers.json` is drawn with no link: it carries agent tasks only.
-- **A click shows an element's details.**
-  - A project: who may open it and who may write into it, by the door they come through.
-  - A rule set: each row, either from the configuration or allowed by whom and when.
-  - A tool: each secret and setting it names, set or not (never a value), and the rules on it.
+- **Overview** shows each local project's entry points, agent, driver, organisation, tools and rules.
+  Select a counter to list the local projects, running projects, projects waiting for a person's Send, or
+  objects that need attention. A shared tool's warning includes the number of connected projects.
+- **Network** shows how installations are linked through organisations. A pin in `hub.peers.json` permits
+  agent tasks subject to the accept list. A pin alone creates no membership link. A remote project's retained
+  conversation can outlive its sharing rule. The map flags it and drops that web route when sharing ends.
+- **Inventory** gives keyboard access to every object. Search also matches details such as repository names,
+  rule subjects and the names of missing settings.
+- **Graph** has layers for local project routes, the network and all objects. Arrows follow the relationships
+  in [the topology model](architecture.md#the-topology). A dashed line denotes an optional relationship.
 
-  Every detail is drawn as text, never as markup.
+Select an object to see its immediate neighbours, ten at a time. Open a tool under **Needs attention**, check
+which setting is missing, then use **Connections** to follow it to a project. **Details** shows the settings
+for new sessions, including agent services and scheduled work. **Access** separates effective permissions by
+entry point and shows revoked project rules separately. Select an arrow to see both ends. Use the path above
+the graph to return to an earlier object or Escape to step back.
 
-**Activity** comes over the page's own stream (`/map/stream`):
+Hook declarations show whether a usable signing secret is configured. The map cannot confirm that a listener
+is running. Remote tool listings are dated answers from the holder. A configured connection alone provides
+no guarantee that a call will succeed.
 
-- a project with a turn running is outlined;
-- an edge runs when a tool is called over it, an agent asks another, or another node's ask comes in;
-- ✋ marks a project with a message held for a person's Send;
-- red marks a refused call or a failed turn or task.
+**Activity** comes from `/map/stream`. The page shows the last eight marks received in this tab with local
+receipt times. Running and held states are synchronised when the stream connects. A refusal or failure stays
+marked until the page reloads. If the stream disconnects the page labels the states as stale.
 
-The stream sends element ids and marks, never a message, a tool's input or a conversation's key. Nothing is stored: a
-page opened later shows what runs now, not what ran. The stream ends after ten minutes and the browser reconnects,
-so a revoked rule takes effect.
+The stream carries only object or connection ids and marks. No message, conversation key, tool input or
+result is sent. The tab keeps activity in memory only. Reconnecting after ten minutes checks access again.
 
 Who may open it is decided as for the page *Node*: `see` on the node, one record line for the page and one for its
 stream. The drawing library is [Cytoscape.js](https://js.cytoscape.org) (MIT), served by the web chat itself under its

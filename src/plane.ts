@@ -553,6 +553,7 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
       return nodePicture({ id: randomUUID(), from: node, person, speaker: person }, via, {
         node, authority: decided, env, dir, clock,
         nodes: () => store.linkNodes(),
+        registry: () => reg.current,
         doors: () => doorsPart(reg.current, deps.surfaces.map((s) => s.name), { home: deps.surfaces.find((s) => s.name === 'slack')?.home(), env }),
         pins: () => {
           // The pins as the messaging runtime reads them (beside the registry); a file that does not read names none here.

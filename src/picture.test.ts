@@ -2,7 +2,7 @@
 // a WhatsApp chat counted, never named.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { doorsPart } from './picture.js';
+import { doorsPart, executionPart } from './picture.js';
 import type { ProjectsRegistry } from './projects.js';
 
 const reg: ProjectsRegistry = {
@@ -50,4 +50,23 @@ test('the picture carries the doors and the pinned peers where the composition g
   const without = nodePicture(ask as never, 'chat', base);
   assert.ok(without.ok);
   assert.ok(!('pins' in without.picture) && !('doors' in without.picture));
+});
+
+test('execution comes from the loaded registry and exposes only hook names and readiness', () => {
+  const credential = 'secret-value-'.repeat(4);
+  const registry: ProjectsRegistry = { projects: [
+    { slug: 'shop', repos: ['acme/shop'], agent: 'codex', hooks: [
+      { name: 'deploy', prompt: 'private instructions', channel: 'private-channel' },
+      { name: 'alert', prompt: 'other instructions' },
+    ] },
+    { slug: 'desk', repos: [], driver: 'host' },
+  ] };
+  const result = executionPart(registry, { HOOK_SHOP_DEPLOY_SECRET: credential, HOOK_SHOP_ALERT_SECRET: 'short' }, 'bluefin');
+  assert.deepEqual(result, [
+    { slug: 'shop', agent: 'codex', driver: 'ssh-docker', organisation: 'bluefin', hooks: [
+      { name: 'deploy', variable: 'HOOK_SHOP_DEPLOY_SECRET', ready: true },
+      { name: 'alert', variable: 'HOOK_SHOP_ALERT_SECRET', ready: false },
+    ] },
+    { slug: 'desk', agent: 'claude', driver: 'host', organisation: '', hooks: [] },
+  ]);
 });

@@ -122,8 +122,10 @@ export const webSurface: SurfacePlugin = {
             read: (user) => {
               const r = p.picture(person(user), 'chat');
               if (!r.ok) return r;
-              const others = far ? far.orgs().flatMap((o) => far.in(o).rooms.map((x) => ({ org: x.org, node: x.node, slug: x.slug, ...(x.state ? { state: x.state } : {}) }))) : [];
-              return { ok: true, map: topologyMap(r.picture, others) };
+              const lists = far?.orgs().map(org => ({ org, nav: far.in(org) })) ?? [];
+              const rooms = lists.flatMap(({ nav }) => nav.rooms.map(({ org, node, slug, state }) => ({ org, node, slug, state })));
+              const missing = lists.flatMap(({ org, nav }) => nav.missing.map(({ node, why }) => ({ org, node, why })));
+              return { ok: true, map: topologyMap(r.picture, rooms, missing) };
             },
             activity: p.activity,
             busy: () => engine.busyProjects(),

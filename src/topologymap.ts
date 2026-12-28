@@ -17,6 +17,7 @@
 
 import type { Activity } from './activity.js';
 import type { McpEntry, NodeToolEntry } from './inventory.js';
+import { MEMORY_PREFIX } from './nodetools.js';
 import type { NodePicture, RuleRow } from './picture.js';
 import { EDGES, ENTITIES } from './topology.js';
 
@@ -29,6 +30,11 @@ export interface MapNode {
   parent?: string;
   /** Something is not set or no longer opened: drawn with a warning. */
   warn?: true;
+  /** Short facts for the overview, from the same snapshot as the inspector. */
+  summary?: string;
+  issue?: string;
+  /** A pin permits agent tasks under the accept list. It implies no membership link. */
+  pinned?: true;
 }
 
 export interface MapEdge {
@@ -45,7 +51,7 @@ export interface MapEdge {
 export interface Details {
   title: string;
   kind: string;
-  sections: { heading: string; lines: string[] }[];
+  sections: { heading: string; lines: string[]; access?: boolean }[];
 }
 
 export interface TopologyMap {
@@ -61,7 +67,14 @@ export interface FarProject {
   org: string;
   node: string;
   slug: string;
-  state?: string;
+  state?: 'offline' | 'no longer opened';
+}
+
+/** Why the web chat has no project listing for this member. Silence is distinct from an empty answer. */
+export interface FarMissing {
+  org: string;
+  node?: string;
+  why: 'alone' | 'offline' | 'silent' | 'opens nothing';
 }
 
 /** What the page draws for an event: an element and how it looks now. */
@@ -123,23 +136,23 @@ export function doorOfWho(who: string, orgs: readonly string[]): string {
 /** The names an entry references and whether each is set: `NAME set` or `NAME not set`. Never a value. */
 function refLines(e: Pick<McpEntry, 'headers' | 'env' | 'token'>): { lines: string[]; unset: number } {
   const lines: string[] = [];
-  let unset = 0;
+  const unset = new Set<string>();
   for (const k of [...(e.headers ?? []), ...(e.env ?? [])]) {
     if (k.literal) lines.push(`${k.key}: a value written in the configuration`);
     for (const r of k.refs) {
       lines.push(`${k.key}: ${r.secret ? 'secret ' : ''}${r.name} ${r.set ? 'set' : 'not set'}`);
-      if (!r.set) unset++;
+      if (!r.set) unset.add((r.secret ? 'secret:' : 'env:') + r.name);
     }
   }
   if (e.token) {
     lines.push(`token from ${e.token.url}: client pair ${e.token.client.set ? `set (${e.token.client.pair ?? 'installation'})` : 'not set'}`);
-    if (!e.token.client.set) unset++;
+    if (!e.token.client.set) unset.add('client');
   }
-  return { lines, unset };
+  return { lines, unset: unset.size };
 }
 
 /** The map of a node from its picture and the other nodes' projects the web chat lists. */
-export function topologyMap(pic: NodePicture, far: readonly FarProject[] = []): TopologyMap {
+export function topologyMap(pic: NodePicture, far: readonly FarProject[] = [], missing: readonly FarMissing[] = []): TopologyMap {
   const nodes = new Map<string, MapNode>();
   const edges = new Map<string, MapEdge>();
   const details: Record<string, Details> = {};
@@ -151,22 +164,34 @@ export function topologyMap(pic: NodePicture, far: readonly FarProject[] = []): 
     const id = edgeId(source, target);
     if (!edges.has(id)) edges.set(id, { id, source, target, from: k.from, to: k.to, label: k.label, ...(k.optional ? { optional: true as const } : {}) });
   };
+  const warn = (id: string, issue: string): void => {
+    const n = nodes.get(id)!;
+    n.warn = true;
+    n.issue = n.issue ? n.issue + ' · ' + issue : issue;
+  };
   const me = `node:${pic.node}`;
   const inv = pic.inventory;
   const orgNames = pic.organisations.map((o) => o.name);
   const rows = pic.rules;
   const rowsOn = (on: string) => rows.filter((r) => r.on === on);
   const pins = pic.pins ?? [];
+  const revoked = (on: string) => pic.revoked.filter(r => r.on === on)
+    .map(r => `${r.who} ${r.may} ${r.on} · ${r.source} · revoked by ${r.by} at ${when(r.at)}`);
 
   // ── this installation ──
-  add({ id: me, kind: 'installation', label: pic.node }, {
+  add({ id: me, kind: 'installation', label: pic.node, summary: inv.config ? 'Registry · ' + inv.config.status : 'Local installation' }, {
     title: `${pic.node} (this installation)`, kind: 'installation',
     sections: [
       { heading: 'Hub', lines: [pic.hub.url ? `listed as ${pic.hub.name} at ${pic.hub.url}` : pic.hub.problem ? `not on a hub: ${pic.hub.problem}` : 'on no hub'] },
-      { heading: 'Rules on the whole node', lines: rowsOn('node').map(rowLine) },
+      { heading: 'Registry and prompts', lines: [inv.config?.status ?? 'No disk comparison available'] },
+      { heading: 'Rules on the whole node', lines: rowsOn('node').map(rowLine), access: true },
+      { heading: 'Revoked node rules', lines: revoked('node'), access: true },
       ...(pins.length ? [{ heading: 'Pinned peers (agent tasks only, by the accept list)', lines: pins }] : []),
     ],
   });
+
+  if (pic.hub.problem) warn(me, pic.hub.problem);
+  if (inv.config?.status === 'pending') warn(me, 'Files changed since the last load');
 
   // ── doors ──
   const doors = pic.doors;
@@ -180,13 +205,34 @@ export function topologyMap(pic: NodePicture, far: readonly FarProject[] = []): 
       return [];
     });
     const door = `${DOOR_NAMES[s] ?? s} door`;
-    add({ id, kind: 'door', label: DOOR_NAMES[s] ?? s, parent: me }, {
+    add({ id, kind: 'door', label: s === 'web' ? 'Web' : DOOR_NAMES[s] ?? s, parent: me }, {
       title: door, kind: 'door',
       sections: [
         { heading: 'Projects it reaches', lines: bound },
         { heading: 'Who comes in through it', lines: rows.filter((r) => doorOfWho(r.who, orgNames) === door).map(rowLine) },
       ],
     });
+  }
+
+  // A person's MCP endpoint and a project's MCP tools are opposite sides of the installation.
+  // Show explicit open routes only, without deriving a second access policy here.
+  const endpoint = inv.projects.some(p => p.reach.endpoint);
+  const mcpRows = rows.filter(r => r.who.startsWith('mcp:') && r.may === 'open');
+  if (endpoint) add({ id: 'door:mcp', kind: 'door', label: 'MCP endpoint', parent: me }, {
+    title: 'MCP endpoint for people', kind: 'door',
+    sections: [{ heading: 'Open rules', lines: mcpRows.map(rowLine) }],
+  });
+
+  const execution = new Map(pic.execution?.map((p) => [p.slug, p]));
+  const hooks = pic.execution?.flatMap((p) => p.hooks.map((hook) => ({ ...hook, slug: p.slug }))) ?? [];
+  if (hooks.length) {
+    add({ id: 'door:hooks', kind: 'door', label: 'Hooks', parent: me, summary: 'Configured triggers' }, {
+      title: 'Signed hooks', kind: 'door', sections: [
+        { heading: 'Configured triggers · listener availability unknown', lines: hooks.map((h) =>
+          `${h.slug}/${h.name} · ${h.variable} ${h.ready ? 'set' : 'missing or too short'}`) },
+      ],
+    });
+    if (hooks.some((h) => !h.ready)) warn('door:hooks', 'Missing or short signing secret');
   }
 
   // ── projects, their own MCP entries, their rule sets ──
@@ -204,22 +250,46 @@ export function topologyMap(pic: NodePicture, far: readonly FarProject[] = []): 
       groups.set(h, [...(groups.get(h) ?? []), rowLine(r)]);
     }
     const d = doors?.projects.find((x) => x.slug === p.slug);
-    add({ id, kind: 'project', label: p.slug, parent: me }, {
+    const run = execution.get(p.slug);
+    const org = run?.organisation ?? p.organisation;
+    const host = run?.driver === 'host';
+    const runtime = run ? `${run.agent === 'codex' ? 'Codex' : 'Claude'} · ${run.driver}` : '';
+    const summary = [runtime, org].filter(Boolean).join(' · ');
+    const setting = (x: typeof p.settings.model) => x.value ? `${x.value} (${x.source})` : 'CLI default';
+    const services = p.served.map((s) => s.declared ? `${s.server} · project override` : [
+      s.server, s.brain && 'brain history', s.proposes && 'change proposals', s.messaging && 'messaging: ' + s.messaging,
+      s.kinds?.join(', '), s.daemon && 'daemon',
+    ].filter(Boolean).join(' · '));
+    add({ id, kind: 'project', label: p.slug, parent: me, summary }, {
       title: `Project ${p.slug}`, kind: 'project',
       sections: [
-        ...[...groups].sort(([a], [b]) => a.localeCompare(b)).map(([heading, lines]) => ({ heading, lines })),
-        ...(others.length ? [{ heading: 'Other rules that reach it', lines: others }] : []),
-        {
-          heading: 'The project',
-          lines: [
-            `repositories: ${p.repos.join(', ') || 'none'}`,
-            ...(p.organisation ? [`organisation: ${p.organisation}`] : []),
-            ...(p.served.length ? [`the bot serves it: ${p.served.map((s) => s.server).join(', ')}`] : []),
-            ...(d ? [`doors: ${[d.slack ? `Slack ${d.slack.channel}` : '', d.teams ? 'Teams' : '', d.web ? 'a web room' : '', d.whatsapp ? `${d.whatsapp} WhatsApp chat(s)` : ''].filter(Boolean).join(', ') || 'none'}`] : []),
-          ],
-        },
+        { heading: 'New sessions', lines: [
+          ...(runtime ? [runtime] : []),
+          ...(org ? ['Organisation: ' + org] : []),
+          ...(host ? ['Direct host access · operators only · no sandbox'] : [
+            'Model: ' + setting(p.settings.model), 'Effort: ' + setting(p.settings.effort),
+            [p.sandbox.image ?? 'Default image', p.sandbox.privileged && 'privileged', p.sandbox.dind && 'Docker in Docker',
+              p.sandbox.mounts.length && p.sandbox.mounts.length + ' mounts'].filter(Boolean).join(' · '),
+            ...(p.repos.length ? [`Git (${p.gitFlow}): ${p.repos.join(', ')}`] : []),
+            ...(p.githubReadOrg ? ['Read all repositories in ' + p.githubReadOrg] : []),
+          ]),
+        ] },
+        { heading: 'Agent services', lines: host ? [] : services },
+        { heading: 'Entry points', lines: [
+          ...(d?.slack ? ['Slack: ' + d.slack.channel] : []), ...(d?.teams ? ['Teams: ' + d.teams] : []),
+          ...(d?.web ? ['Web room'] : []), ...(d?.whatsapp ? [d.whatsapp + ' WhatsApp chat(s)'] : []),
+          ...(run?.hooks.map((h) => 'Hook: ' + h.name + (h.ready ? '' : ' · check signing secret')) ?? []),
+        ] },
+        { heading: 'Schedules', lines: p.routines.map((r) => `${r.kind} · ${r.schedule} ${r.tz} · ${r.on ? 'enabled' : 'paused'}`) },
+        { heading: 'Active grants', access: true, lines: p.grants.map((g) => `${g.capability} · ${g.by} · until ${when(g.until)}`) },
+        ...[...groups].sort(([a], [b]) => a.localeCompare(b)).map(([heading, lines]) => ({ heading, lines, access: true })),
+        { heading: 'Other applicable rules', lines: others, access: true },
+        { heading: 'Revoked project rules', lines: revoked(id), access: true },
       ].filter((s) => s.lines.length),
     });
+    if (p.reach.endpoint && mcpRows.some(r => r.on === id || r.on === 'node')) join('door:mcp', id, REACHES);
+    if (run?.hooks.length) join('door:hooks', id, REACHES);
+    if (org && !pic.organisations.some((o) => o.name === org && o.key !== 'removed')) warn(id, 'Not a member of ' + org);
     if (d) {
       if (d.slack && doors!.surfaces.includes('slack')) join('door:slack', id, REACHES);
       if (d.teams) join('door:teams', id, REACHES);
@@ -229,7 +299,7 @@ export function topologyMap(pic: NodePicture, far: readonly FarProject[] = []): 
     for (const e of p.mcp) {
       const tid = `${id}/mcp:${e.name}`;
       const refs = refLines(e);
-      add({ id: tid, kind: 'tool', label: e.name, parent: me, ...(refs.unset ? { warn: true as const } : {}) }, {
+      add({ id: tid, kind: 'tool', label: e.name, parent: me, summary: p.slug + ' · MCP · ' + e.kind }, {
         title: `${e.name} (an MCP entry of ${p.slug})`, kind: 'tool',
         sections: [
           { heading: 'What it is', lines: [`${e.kind}${e.url ? ` · ${e.url}` : ''}${e.command ? ` · ${e.command}` : ''}`] },
@@ -237,12 +307,13 @@ export function topologyMap(pic: NodePicture, far: readonly FarProject[] = []): 
           { heading: 'Rules on it', lines: rowsOn(`tool:${e.name}`).map(rowLine) },
         ],
       });
+      if (refs.unset) warn(tid, 'Missing settings: ' + refs.unset);
       join(tid, id, PLUGGED);
     }
     const own = rowsOn(id);
     if (own.length) {
       const rid = `rules:${p.slug}`;
-      add({ id: rid, kind: 'rule', label: `rules (${own.length})`, parent: me }, {
+      add({ id: rid, kind: 'rule', label: p.slug, summary: own.length + (own.length === 1 ? ' rule' : ' rules'), parent: me }, {
         title: `Rules on ${p.slug}`, kind: 'rule',
         sections: [{ heading: `On ${p.slug}`, lines: own.map(rowLine) }, { heading: 'On the whole node', lines: rowsOn('node').map(rowLine) }],
       });
@@ -255,16 +326,27 @@ export function topologyMap(pic: NodePicture, far: readonly FarProject[] = []): 
     const id = `tool:${t.name}`;
     const refs = refLines(t as NodeToolEntry);
     const into = inv.projects.filter((p) => p.tools?.some((x) => x.name === t.name && !x.holder)).map((p) => p.slug);
-    add({ id, kind: 'tool', label: t.name, parent: me, ...(refs.unset ? { warn: true as const } : {}) }, {
+    add({ id, kind: 'tool', label: t.name, parent: me, summary: t.risky ? 'Approval required' : 'Shared · ' + t.kind }, {
       title: `${t.name} (this node's tool)`, kind: 'tool',
       sections: [
         { heading: 'What it is', lines: [`${t.kind} · ${t.url}${t.risky ? ' · risky: every call waits for an approval' : ''}`] },
         { heading: 'Secrets and settings it names', lines: refs.lines },
-        { heading: 'Plugged into', lines: into },
         { heading: 'Rules on it', lines: rowsOn(id).map(rowLine) },
       ],
     });
+    if (refs.unset) warn(id, 'Missing settings: ' + refs.unset);
     for (const slug of into) join(id, `project:${slug}`, PLUGGED);
+  }
+
+  // The shared-tool catalogue synthesises memory tools. They are absent from the registry's tool definitions.
+  for (const p of inv.projects) for (const t of p.tools ?? []) {
+    if (t.holder || !t.name.startsWith(MEMORY_PREFIX)) continue;
+    const id = 'tool:' + t.name;
+    add({ id, kind: 'tool', label: t.name, parent: me, summary: 'Project memory' }, {
+      title: 'Memory of ' + t.name.slice(MEMORY_PREFIX.length), kind: 'tool',
+      sections: [{ heading: 'Rules on it', lines: rowsOn(id).map(rowLine) }],
+    });
+    join(id, 'project:' + p.slug, PLUGGED);
   }
 
   // ── other installations, links, organisations ──
@@ -277,30 +359,47 @@ export function topologyMap(pic: NodePicture, far: readonly FarProject[] = []): 
   for (const o of pic.organisations) {
     const oid = `org:${o.name}`;
     const members = o.nodes ? o.nodes.filter((n) => !n.removed).map((n) => n.name) : o.met;
-    const others = members.filter((n) => n !== pic.node);
-    add({ id: oid, kind: 'organisation', label: o.name }, {
+    const others = o.key === 'removed' ? [] : members.filter((n) => n !== pic.node);
+    add({ id: oid, kind: 'organisation', label: o.name, summary: o.own ? 'Own organisation' : o.key === 'here' ? 'Key held here' : 'Member organisation' }, {
       title: `Organisation ${o.name}${o.own ? ' (this node\'s own)' : ''}`, kind: 'organisation',
       sections: [
         { heading: 'Its key', lines: [o.key === 'here' ? 'kept on this node' : o.key === 'elsewhere' ? 'kept on another node' : 'this node was removed'] },
-        { heading: 'Its other members', lines: others.length ? others : ['none: nobody joined it yet'] },
+        { heading: 'Its other members', lines: o.key === 'removed' ? ['Membership ended'] : others.length ? others : ['No other known members'] },
         ...(o.provider ? [{ heading: 'Identity provider', lines: [`${o.provider} · ${o.signIns.length} sign-in(s) kept here`] }] : []),
       ],
     });
+    if (o.key === 'removed') warn(oid, 'Membership ended');
     for (const n of others) {
       const nid = other(n, { heading: `In ${o.name}`, lines: [o.nodes ? 'admitted with the key kept here' : 'a member node this node met'] });
       const lid = `link:${o.name}/${n}`;
-      add({ id: lid, kind: 'link', label: '' }, { title: `Link ${pic.node} ↔ ${n}`, kind: 'link', sections: [{ heading: 'Made by', lines: [`${o.name}: both are its members`] }] });
+      add({ id: lid, kind: 'link', label: pic.node + ' ↔ ' + n, summary: o.name }, { title: `Link ${pic.node} ↔ ${n}`, kind: 'link', sections: [{ heading: 'Made by', lines: [`${o.name}: both are its members`] }] });
       join(lid, me, JOINS);
       join(lid, nid, JOINS);
       join(oid, lid, MAKES);
     }
   }
-  for (const pin of pins) other(pin, { heading: 'Pinned in hub.peers.json', lines: ['agent tasks only, decided by the accept list'] });
+  for (const pin of pins) {
+    const id = other(pin, { heading: 'Pinned in hub.peers.json', lines: ['agent tasks only, decided by the accept list'] });
+    nodes.get(id)!.pinned = true;
+  }
+
+  // A cached answer may outlive membership. Even a link to the same holder in a different
+  // organisation says nothing about reachability in the one that answered.
+  const checkLink = (id: string, org: string, holder: string) => {
+    if (!nodes.has(`link:${org}/${holder}`)) warn(id, 'No current membership link in ' + org);
+  };
 
   // What other installations open: tools from the kept answers, projects from the web chat's list.
   for (const k of inv.kept ?? []) {
-    const nid = other(k.holder, { heading: `Opens in ${k.organisation} (answered ${when(k.at)})`, lines: k.tools.map((t) => `tool ${t.name}${t.risky ? ' (risky)' : ''}`) });
-    for (const t of k.tools) add({ id: `${nid}/tool:${t.name}`, kind: 'tool', label: t.name, parent: nid }, { title: `${t.name} (${k.holder}'s tool)`, kind: 'tool', sections: [{ heading: 'Opened', lines: [`in ${k.organisation}, answered ${when(k.at)}${t.risky ? ' · risky' : ''}`] }] });
+    const nid = other(k.holder, { heading: `Cached tools in ${k.organisation} (answered ${when(k.at)})`, lines: k.tools.map((t) => `tool ${t.name}${t.risky ? ' (risky)' : ''}`) });
+    for (const t of k.tools) {
+      const id = `${nid}/tool:${t.name}`;
+      add({ id, kind: 'tool', label: t.name, parent: nid, summary: 'Last advertised · ' + k.holder }, {
+        title: `${t.name} (${k.holder}'s tool)`, kind: 'tool', sections: [],
+      });
+      checkLink(id, k.organisation, k.holder);
+      details[id]!.sections.push({ heading: k.organisation, lines: [`Listed ${when(k.at)}${t.risky ? ' · approval required' : ''}`] });
+    }
   }
   for (const p of inv.projects) {
     for (const t of p.tools ?? []) {
@@ -308,20 +407,35 @@ export function topologyMap(pic: NodePicture, far: readonly FarProject[] = []): 
       const nid = other(t.holder, { heading: `Plugged into ${p.slug}`, lines: [`tool ${t.name}`] });
       const tid = `${nid}/tool:${t.name}`;
       const lost = !t.kept?.lists;
-      add({ id: tid, kind: 'tool', label: t.name, parent: nid, ...(lost ? { warn: true as const } : {}) }, { title: `${t.name} (${t.holder}'s tool)`, kind: 'tool', sections: [] });
+      add({ id: tid, kind: 'tool', label: t.name, parent: nid }, { title: `${t.name} (${t.holder}'s tool)`, kind: 'tool', sections: [] });
       if (lost) {
-        nodes.set(tid, { ...nodes.get(tid)!, warn: true });
-        details[tid]!.sections.push({ heading: 'Not opened', lines: [t.kept ? `${t.holder}'s answer of ${when(t.kept.at)} no longer lists it: its calls are refused there` : `no answer of ${t.holder} kept`] });
+        warn(tid, p.slug + (t.kept ? ' · no longer listed' : ' · no answer cached'));
+        details[tid]!.sections.push({ heading: 'For ' + p.slug, lines: [t.kept ? `${t.holder}'s answer of ${when(t.kept.at)} no longer lists it: its calls are refused there` : `no answer of ${t.holder} kept`] });
       }
       join(`project:${p.slug}`, tid, CALLS_OVER);
     }
   }
   if (doors?.surfaces.includes('web')) {
+    // FarNav supplies "opens nothing" even for a member that listed projects. A retained
+    // conversation can also appear while the peer has yet to answer after a restart.
+    for (const m of missing) {
+      if (!m.node || m.why === 'alone') continue;
+      if (m.why === 'opens nothing' && far.some(f => f.org === m.org && f.node === m.node && !f.state)) continue;
+      const reason = m.why === 'silent' ? 'No answer yet' : m.why === 'offline' ? 'Offline' : 'No projects shared';
+      const id = other(m.node, { heading: 'Web rooms in ' + m.org, lines: [reason] });
+      if (m.why !== 'opens nothing') warn(id, m.org + ' · ' + reason);
+    }
     for (const f of far) {
-      const nid = other(f.node, { heading: `Opens in ${f.org}`, lines: [`project ${f.slug}${f.state ? ` (${f.state})` : ''}`] });
+      const nid = other(f.node, { heading: `Web rooms in ${f.org}`, lines: [`${f.slug}${f.state ? ` (${f.state})` : ''}`] });
       const pid = `${nid}/project:${f.slug}`;
-      add({ id: pid, kind: 'project', label: f.slug, parent: nid }, { title: `${f.slug} on ${f.node}`, kind: 'project', sections: [{ heading: 'Opened', lines: [`in ${f.org} to this node's web chat${f.state ? ` · ${f.state}` : ''}`] }] });
-      join('door:web', pid, REACHES_OVER);
+      add({ id: pid, kind: 'project', label: f.slug, parent: nid, summary: 'Web room · ' + f.node }, {
+        title: `${f.slug} on ${f.node}`, kind: 'project', sections: [],
+      });
+      details[pid]!.sections.push({ heading: f.org, lines: [f.state ?? 'Listed in web chat'] });
+      checkLink(pid, f.org, f.node);
+      if (f.state) warn(pid, f.org + ' · ' + f.state);
+      // A retained conversation remains in navigation even when the project is no longer shared.
+      if (f.state !== 'no longer opened' && nodes.has(`link:${f.org}/${f.node}`)) join('door:web', pid, REACHES_OVER);
     }
   }
 
