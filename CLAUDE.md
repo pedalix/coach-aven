@@ -9,6 +9,8 @@ process. This is the control plane; the heavy work runs in the sandboxes. See `R
 
 - `npm run typecheck` — `tsc --noEmit`. Must pass before every commit.
 - `npm test` — Node's built-in runner over `src/**/*.test.ts`. Must pass before every commit.
+- The skill `verify` (`.claude/skills/verify/`) — before a code change is called done: what must pass, snapshots,
+  running it and trying to break it, what only the canary shows.
 - `npm run orch -- slack` — run the bot locally (needs a dev Slack app + `.env`; see `README.md`).
 - `npm run orch -- routines list [slug]` / `npm run orch -- routines run <id>` — the scheduled routines in
   `state.json`, or ask the running bot to fire one now (a request in the control channel it watches:
