@@ -12,6 +12,7 @@ import { findUpload, toRef } from './files.js';
 import { visibleFor } from '../journal.js';
 import { lastNews } from './unread.js';
 import { log } from '../../log.js';
+import { ownsPrivateHistory } from '../../org/ownerlogin.js';
 
 export function servePersonal(
   d: Pick<WebServerDeps, 'cfg' | 'driver' | 'history' | 'filesRoot' | 'core' | 'reg'> &
@@ -36,6 +37,10 @@ export function servePersonal(
     if (!project || !allowed()) return reject();
 
     const conv = room ? roomConv(project.slug) : privateConv(user, project.slug);
+    if (!room && g.owner) {
+      const holder = d.ctx?.me();
+      if (!d.ctx || !holder || !ownsPrivateHistory(d.ctx.dir, conv, g.owner.orgKey, holder.key, g.owner.person)) return reject();
+    }
     const c = d.history.conversation(conv);
     const scope = JSON.stringify([g.key, g.issuer, g.subject, g.until, conv, ...(g.owner?[g.owner]:[])]);
     if(g.owner && verified) log.info(`web owner ${verified.person} via ${verified.name} (${verified.key}) in ${g.org} (${g.owner.orgKey}) entry ${d.ctx?.contexts().find(x=>x.name===g.org)?.entry.number} generation ${verified.generation} ${r.op} ${room?'room':'private'} ${project.slug}`);
@@ -87,6 +92,12 @@ export function servePersonal(
         !shows(m.view, r.action, r.value)
       )
         return reject();
+      // Approval cards look like questions too. Only the live agent question registry
+      // excludes them, and a card in a different conversation cannot stand in for one.
+      if (r.action !== 'cancel_turn') {
+        const q = m.view?.kind === 'question' && d.engine.questions.get(m.view.qid);
+        if (!q || q.done || q.approval || q.channel !== conv || q.ts !== m.id) return reject();
+      }
       const action = d.core.actions[r.action];
       if (!action) return reject();
       return action(

@@ -380,6 +380,9 @@ For a sandbox an explicit person rule to open the project must match too.
 Ordinary node conversations keep their own histories. Keep both grant files mode 0600.
 Use **Disconnect account** to stop using this login. To isolate a device immediately
 on the holder run `aven org owner bluefin mini --block` and use `--unblock` to restore it.
+Disconnecting keeps the private history bound to its original owner. Keep the local
+`owner-history-*.json` files with the installation when restoring a backup. Use a
+separate account with its own history for a different person.
 On the keeper, `aven org owner bluefin mini --clear` retains membership, while
 `aven org remove bluefin mini` also revokes membership. Offline members apply revocations
 when they learn the newer entry. A new assignment needs a fresh confirmation and grant.

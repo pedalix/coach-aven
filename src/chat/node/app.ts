@@ -13,7 +13,7 @@ import { createInteractions } from '../core/interactions.js';
 import { NODE_CHAT } from '../drivers.js';
 import type { PreparedSurface } from '../root.js';
 import { nodeChatDriver, servedJournals } from './driver.js';
-import { parseServed } from './keys.js';
+import { parseServed, servedConv } from './keys.js';
 import { hasProvider } from '../../org/entry.js';
 import { serveNodeChat } from './serve.js';
 
@@ -24,7 +24,15 @@ export function nodeChatSurface(link: Pick<NodeLink, 'onAsk' | 'known' | 'onOwne
   const journals = servedJournals(dir);
   const files = process.env.NODE_FILES ? new NodeFiles(join(dir,'files')) : undefined;
   if (files) allowLocalFiles(files.root);
-  const driver = nodeChatDriver(journals, undefined, files);
+  const fileAccess = (from: string, slug: string) => process.env.NODE_FILES?.split(',').includes(from + '/' + slug) === true;
+  // Include the current key. Recovered turns may still name the previous machine's journal.
+  const driver = nodeChatDriver(journals, undefined, files, conv => {
+    const p = parseServed(conv);
+    if (!p) return false;
+    const from = p.from.slice(0, p.from.lastIndexOf('.'));
+    const key = link.known().nodes[from]?.sign;
+    return !!key && fileAccess(from, p.slug) && servedConv(from, key, p.slug) === conv;
+  });
   // The hub connects before the surfaces start, and an ask that came in between would find nothing to act on it and
   // read as refused; a message would overtake the turns a restart recovers. So an ask waits for the start.
   let open: (h: AskHandler<'open project'>) => void = () => {};
@@ -45,7 +53,7 @@ export function nodeChatSurface(link: Pick<NodeLink, 'onAsk' | 'known' | 'onOwne
         return !!g?.owner && g.driver==='host' && g.role==='holder' && g.peer===a.from && g.org===a.org &&
           g.project===a.on.name && g.key===row.key && g.owner.person===row.person && g.owner.viewer===row.generation;
       });
-      const serve = serveNodeChat({ files, fileAccess: (from,slug) => process.env.NODE_FILES?.split(',').includes(from+'/'+slug)===true, journals, driver, engine, reg, keyOf: (node) => link.known().nodes[node]?.sign, actions: core.actions, provider: (org) => !plane || !plane.contexts().some((c) => c.name === org && !hasProvider(c.entry)) });
+      const serve = serveNodeChat({ files, fileAccess, journals, driver, engine, reg, keyOf: (node) => link.known().nodes[node]?.sign, actions: core.actions, provider: (org) => !plane || !plane.contexts().some((c) => c.name === org && !hasProvider(c.entry)) });
       return {
         start: async () => open((ask, authority, proven, input, deadline) => {
           const request=(input as {personal?:PersonalRequest}|undefined)?.personal;

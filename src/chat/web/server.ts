@@ -312,6 +312,14 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     const out = store.getWebUser(s.user)?.loggedOutAt;
     return !!out && s.iat < Date.parse(out);
   };
+  const expired = (s: Session) => revoked(s) || now() - s.iat > SESSION_MAX_AGE_MS;
+  // The HTTP request can outlive its login. Check both sides of each transfer,
+  // including metadata, so a response already in flight cannot resume a signed-out session.
+  const transfer = async (s: Session, res: Response, next: () => Promise<unknown>) => {
+    if (res.destroyed || expired(s)) return;
+    const result = await next();
+    if (!res.destroyed && !expired(s)) return result;
+  };
   app.use((req: Req, res, next) => {
     const s = openSession(cfg.sessionSecret, parseCookies(req.headers.cookie)[SESSION_COOKIE], now());
     if (!s || revoked(s)) {
@@ -577,11 +585,11 @@ export function createWebServer(deps: WebServerDeps): WebServer {
       const poll=async()=>{
         if (closed) return;
         try {
-          if (revoked(req.session!) || now()-req.session!.iat>SESSION_MAX_AGE_MS) throw Error();
+          if (expired(req.session!)) throw Error();
           const result=await personal.call({op:'read',after}) as {cursor:number;more:boolean;messages:import('../journal.js').Message[]};
           if (!result || !Array.isArray(result.messages) || !Number.isSafeInteger(result.cursor)) throw Error();
           if (closed) return;
-          if (revoked(req.session!) || now()-req.session!.iat>SESSION_MAX_AGE_MS) throw Error();
+          if (expired(req.session!)) throw Error();
           res.write('event: personal\ndata: ready\n\n');
           for (const m of result.messages) {
             if (personal.room) {
@@ -862,13 +870,13 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     if (!isSupported(mimeOf(name), name)) return void res.status(415).json({ error: `${name}: not a file type the agent can read (images, PDF, text, office documents)` });
     if (rateLimited(s.user)) return void res.status(429).json({ error: 'too many uploads — wait a minute' });
     if (owner && owner.conv===conv) {
-      try { return void res.json(await upload(file=>owner.call({op:'file',file}),s.user,name,data)); }
+      try { return void res.json(await upload(file=>transfer(s,res,()=>owner.call({op:'file',file})),s.user,name,data)); }
       catch {return void res.status(409).json({error:'Remote upload incomplete.'});}
     }
     if (remote) {
       const person = far!.person(s.user);
       try {
-        return void res.json(await upload(v => far!.copies.file(conv,person,v),person,name,data));
+        return void res.json(await upload(v => transfer(s,res,()=>far!.copies.file(conv,person,v)),person,name,data));
       } catch { return void res.status(409).json({error:'Upload incomplete. Retry when the other node is online.'}); }
     }
     const f = storeUpload(deps.filesRoot, conv, name, data);
@@ -883,8 +891,8 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     const room = far?.find(conv);
     const personal=deps.personal?.(req.session!,conv.endsWith(':room'));
     const own=personal && personal.conv===conv;
-    const part=(offset:number)=>own ? personal.call({op:'file',file:{op:'get',msg,id,offset}}) :
-      far!.copies.file(conv,far!.person(req.session!.user),{op:'get',msg,id,offset});
+    const part=(offset:number)=>transfer(req.session!,res,()=>own ? personal.call({op:'file',file:{op:'get',msg,id,offset}}) :
+      far!.copies.file(conv,far!.person(req.session!.user),{op:'get',msg,id,offset})).catch(() => undefined);
     const m = room && far!.copies.conversation(conv).message(msg);
     const f = own ? await part(-1) as {name:string;size:number}|undefined : m?.files?.find(x => x.id === id);
     if (!f || (!own && !visibleFor(farViewer(req.session!.user),m?.visibleTo))) return void res.sendStatus(404);
@@ -892,7 +900,7 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     res.setHeader('Cache-Control','private, no-store');
     res.type(mimeOf(f.name));
     for (let offset=0;offset<f.size;offset+=CHUNK) {
-      const data = await part(offset).catch(() => undefined);
+      const data = await part(offset);
       const b = typeof data === 'string' ? Buffer.from(data,'base64') : undefined;
       if (!b || b.length !== Math.min(f.size-offset,CHUNK)) return void (res.headersSent ? res.destroy() : res.sendStatus(404));
       if (res.destroyed) return;

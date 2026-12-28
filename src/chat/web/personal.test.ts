@@ -51,13 +51,17 @@ test('private web posts from either end share the binding and file store, revoke
   c.append({ t: 'post', id: 'm1', text: 'prior', by: { id: 'local' } });
   c.append({ t: 'post', id: 'm2', text: 'elsewhere', visibleTo: 'stranger' });
   const calls: unknown[][] = [];
+  let pending: { channel: string; ts: string; done?: boolean } | undefined;
+  const presses: unknown[] = [];
   const serve = servePersonal({
     cfg: { auth: 'none', org: 'local', maxFileMb: 1 },
     operator: () => true,
     history,
     filesRoot: dir,
+    core: { actions: { answer_q: async (a: unknown) => { presses.push(a); } } },
     reg: { current: { projects: [{ slug: 'desk', driver: 'host' }] } },
     engine: {
+      questions: { get: (qid: string) => qid === 'q1' ? pending : undefined },
       liveTurn: async (...a: unknown[]) => {
         calls.push(a);
       },
@@ -80,6 +84,19 @@ test('private web posts from either end share the binding and file store, revoke
   assert.deepEqual(ask({ op: 'activity' }), { at: '' }, 'no unread for own posts or a message for someone else');
   c.append({ t: 'post', id: 'm3', view: { kind: 'answer', markdown: 'reply' } });
   assert.deepEqual(ask({ op: 'activity' }), { at: c.message('m3')!.updatedAt });
+  c.append({ t: 'post', id: 'm4', view: { kind: 'question', qid: 'q1', questions: [], picks: [], multi: false, done: false } });
+  const press = () => ask({ op:'press', id:'m4', action:'answer_q', value:JSON.stringify({ qid:'q1', qi:0, oi:0 }) });
+  assert.throws(press, 'the registry hides local approvals');
+  pending = { channel: 'room:desk', ts: 'm4' };
+  assert.throws(press);
+  pending = { channel: c.conv, ts: 'm5' };
+  assert.throws(press);
+  pending = { channel: c.conv, ts: 'm4', done: true };
+  assert.throws(press);
+  assert.equal(presses.length, 0);
+  pending.done = false;
+  assert.equal(await press(), true);
+  assert.equal(presses.length, 1);
   valid = false;
   assert.throws(() => ask({ op: 'activity' }));
   assert.throws(() => ask({}));

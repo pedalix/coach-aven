@@ -220,6 +220,12 @@ export function serveNodeChat(d: ServeDeps): AskHandler<'open project'> {
     if (waiting.get(c.conv) === mine) waiting.delete(c.conv);
     // The rule may have been taken back while this one waited: nothing written since is given.
     if (!authority.check(ask, 'link').ok) throw new Refused('not allowed');
-    return { lines: cut(lines) } satisfies ReadAnswer;
+    // Keep sequence numbers intact without sending attachment names after access is removed.
+    const permitted = !!d.files && d.fileAccess?.(ask.from, project.slug);
+    return { lines: cut(lines).map(line => {
+      if (permitted || line.t !== 'post' || !line.files) return line;
+      const { files: _, ...rest } = line;
+      return rest;
+    }) } satisfies ReadAnswer;
   };
 }

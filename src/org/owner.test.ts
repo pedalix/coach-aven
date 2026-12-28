@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as path } from 'node:path';
 import { codeOf, entryHolds, newOrgKey } from './admission.js';
 import { admit, create, join, orgStatus, remove, setOwner, setProvider, takeEntry } from './orgs.js';
 import { issueOwners, ownerOf, readOwners } from './owner.js';
-import { blockOwner, localOwner } from './ownerlogin.js';
+import { blockOwner, localOwner, ownsPrivateHistory } from './ownerlogin.js';
 import { providerAt, testOrg } from '../fixtures/org/orgs.js';
 const email='owen@example.org';
 function setup(t:{after:(f:()=>void)=>void}) {
@@ -96,4 +96,33 @@ test('only the confirmed account, issuer, stay and generation are usable and loc
   login()!.save(true);
   login()!.save(false);
   assert.equal(login()?.confirmed,false);
+  assert.ok(assign(keeper,'sam@example.org').ok);
+  assert.equal(login(),undefined, 'disconnect cannot transfer the private journal');
+  assert.ok(assign(keeper,email).ok);
+  assert.equal(login()?.confirmed,false, 'same account can confirm a new generation');
+});
+
+test('a pilot login cannot be rebound to a replacement owner, even before its first new confirmation', t => {
+  const {keeper,c,assign}=setup(t);
+  const cfg = { auth:'none', operators:['local'], bind:'127.0.0.1', baseUrl:'http://127.0.0.1' } as const;
+  const login=()=>localOwner(keeper.dir,c(),{...cfg, operators:['local']},'local',()=>true);
+  assert.ok(assign(keeper,email).ok);
+  login()!.save(true);
+  const pin = readdirSync(keeper.dir).find(file => file.startsWith('owner-history-'))!;
+  rmSync(path(keeper.dir, pin));
+  assert.ok(login()?.confirmed);
+  assert.ok(assign(keeper,'sam@example.org').ok);
+  assert.equal(login(),undefined);
+  assert.ok(assign(keeper,email).ok);
+  assert.equal(login()?.confirmed,false);
+  login()!.save(true);
+  login()!.save(false);
+  assert.ok(assign(keeper,'sam@example.org').ok);
+  assert.equal(login(),undefined);
+  const owns = (org: string, holder: string, person: string) => ownsPrivateHistory(keeper.dir, 'pc:local:desk', org, holder, person);
+  assert.ok(owns('bluefin', 'holder', email));
+  assert.ok(owns('bluefin', 'holder', email));
+  assert.ok(!owns('other', 'holder', email));
+  assert.ok(!owns('bluefin', 'replacement', email));
+  assert.ok(!owns('bluefin', 'holder', 'sam@example.org'));
 });

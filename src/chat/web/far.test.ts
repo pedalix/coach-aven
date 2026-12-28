@@ -77,6 +77,7 @@ async function laptop(t: TestContext, personal?: Parameters<typeof createWebServ
       return { status: r.status, body: (await r.json()) as Record<string, string> };
     };
     return {
+      put: (path: string, data: Buffer) => fetch(at + path, { method: 'PUT', headers: { ...headers, 'content-type':'application/octet-stream' }, body: new Uint8Array(data) }),
       page: async (path: string) => {
         const r = await fetch(`${at}${path}`, { headers });
         return { status: r.status, html: await r.text() };
@@ -103,7 +104,7 @@ async function laptop(t: TestContext, personal?: Parameters<typeof createWebServ
       },
     };
   };
-  return { w, journal, asked, core, far, as };
+  return { w, journal, asked, core, far, as, store };
 }
 async function until<T>(f: () => T | undefined | false, what: string): Promise<T> {
   for (let i = 0; i < 300; i++) {
@@ -308,6 +309,30 @@ test('a shared host is listed once under Private in its organisation with a stab
   assert.doesNotMatch(nav((await guest.page('/')).html), /data-personal|\/p\/server\/desk/);
   assert.equal((await guest.page(path)).status, 404);
   assert.equal((await guest.page(activity)).status, 404);
+});
+
+test('sign-out during a file transfer discards the in-flight chunk and prevents the next ask', async t => {
+  const { CHUNK } = await import('../node/files.js');
+  const conv = 'personal:server:desk';
+  const offsets: number[] = [];
+  const l = await laptop(t, s => ({
+    conv, room:false, g: { role:'viewer', peer:'server', key:'key', project:'desk', org:'bluefin', via:'shop', driver:'host', until:Date.now()+60000 },
+    call: async r => {
+      const f = r.file;
+      if (!f || f.op === 'info') return;
+      offsets.push(f.offset);
+      if (f.offset === -1) return { name:'report.txt', size:CHUNK+1 };
+      l.store.putWebUser({ id:s.user, seenAt:new Date(s.iat).toISOString(), loggedOutAt:new Date(s.iat+1).toISOString() });
+      return f.op === 'put' ? f.id : Buffer.alloc(CHUNK, 120).toString('base64');
+    },
+  }));
+  const reply = await l.as('owen').page('/node-files/' + conv + '/m1/f1');
+  assert.equal(reply.status,404);
+  assert.deepEqual(offsets,[-1,0]);
+  offsets.length=0;
+  const upload = await l.as('sam').put('/upload?conv=' + conv + '&name=report.txt', Buffer.alloc(CHUNK+1, 120));
+  assert.equal(upload.status,409);
+  assert.deepEqual(offsets,[0]);
 });
 
 test('a confirmed device lists both holder views and sends room replies to their thread only',async t=>{

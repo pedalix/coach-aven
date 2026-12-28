@@ -142,6 +142,8 @@ export interface ChatDriver {
   mark(msg: MsgRef, mark: Mark, op: 'add' | 'remove'): Promise<void>;
   // A shareable link to a message (the thread root), when the platform has one. Never throws.
   permalink(msg: MsgRef): Promise<string | undefined>;
+  // Surfaces serving several nodes can restrict their outbox to specific conversations.
+  allowsFiles?(conv: string): boolean;
   // Post files into a conversation (and thread), in the order given — the agent's outbox after its answer
   // (OpenSpec outbound-files). Called only on a driver whose capabilities say `outboundFiles`. Throws on platform
   // failure: the core names the files in a notice, the driver posts nothing of its own.

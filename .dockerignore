@@ -20,6 +20,10 @@ projects.config.json
 /record
 /control
 /orgs.json
+/owner-login-*.json
+/owner-deny-*.json
+/owner-history-*.json
+/personal-access.json
 /org-keys
 /signins
 /hub-key.json
