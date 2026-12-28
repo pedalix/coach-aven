@@ -90,6 +90,11 @@ same pollers. Mechanism only — your hostname, issuer and client ids live in yo
 5. **Projects**: nothing to bind — every project has a room. `webRoom: false` hides one. `deliverTo: ["web"]` on a
    project sends its auto-reviews and ticket investigations to its room too when the web is an additional surface.
 
+**Caching.** Keep the server's `Cache-Control` headers at the proxy or CDN. HTML and the old unversioned
+asset paths use `no-store`. Each stylesheet and script has its SHA-256 in the filename, so a new page
+fetches just the changed files after an upgrade. These paths and the versioned Cytoscape library can be
+cached for a year.
+
 **Local run, no login.** `WEB_AUTH=none` is accepted only when the listener is loopback (`WEB_BIND=127.0.0.1`) and the
 base URL is a localhost one: a fixed local user, no identity provider — for development and the end-to-end harness.
 Without `WEB_SESSION_SECRET` the secret is generated per boot, so a restart signs everyone out (one redirect to sign in

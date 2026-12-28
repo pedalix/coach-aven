@@ -453,8 +453,8 @@ section.page:has(.map-page) .nav-toggle:hover { background: #334865; }
 }
 @media (max-width: 960px) {
   .map-bar { flex-wrap: wrap; gap: 6px 12px; padding: 8px 12px; }
-  .map-switch { order: 2; width: 100%; justify-content: space-between; }
-  .map-page .map-switch button { padding: 7px 6px; font-size: 13px; }
+  .map-switch { order: 2; width: 100%; justify-content: space-between; flex-wrap: wrap; }
+  .map-page .map-switch button { padding: 7px 4px; font-size: 13px; overflow-wrap: normal; }
   #map-query { margin: 0; flex: 1; font-size: 16px; }
   .map-key { top: 4px; bottom: auto; }
 }

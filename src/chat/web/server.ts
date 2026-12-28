@@ -41,7 +41,8 @@ import type { NodePicture } from '../../picture.js';
 import type { ActivityBus } from '../../activity.js';
 import { activityMarks, type MarkOn, type TopologyMap } from '../../topologymap.js';
 import { mapPage } from './mappage.js';
-import { personalPage, bodyAt, deniedPage, farPlace, homePage, layout, linkLoginPage, loginPage, messageHtml, ownPrivate, ownRoom, privatePage, roomPage, signedOutPage, signingOutPage, feedItemHtml, homeManual, homeProjectsHtml, type HomeRow, type Place, type Shell, type Viewer } from './pages.js';
+import { webAssets } from './assets.js';
+import { personalPage, bodyAt, deniedPage, farPlace, homePage, layout as renderLayout, linkLoginPage, loginPage, messageHtml, ownPrivate, ownRoom, privatePage, roomPage, signedOutPage, signingOutPage, feedItemHtml, homeManual, homeProjectsHtml, type HomeRow, type Place, type Shell, type Viewer } from './pages.js';
 import { chosen, orgId, orgList, orgOf, personalLink } from './switcher.js';
 import { roomDigest, threadState } from './look.js';
 import { LOGIN_COOKIE, LOGIN_MAX_AGE_MS, SESSION_COOKIE, SESSION_MAX_AGE_MS, checkCsrf, cookieHeader, csrfToken, isAllowed, open, openSession, parseCookies, seal, sealSession, type Oidc, type Session } from './auth.js';
@@ -123,7 +124,8 @@ const MAX_TEXT = 20_000;
 // cheat-sheet as a dialog (the router has no help verb — Slack has the App Home tab, Teams the Home card).
 const VERBS = ['help', 'home', 'status', 'access', 'memory', 'prompt', 'schedule', 'routines', 'review', 'autofix', 'housekeeping', 'users', 'usage', 'asks', 'reload', 'grant'];
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
-const STATIC = new URL('./static/', import.meta.url).pathname;
+const STATIC = new URL('./static/', import.meta.url);
+const IMMUTABLE = 'public, max-age=31536000, immutable';
 // The Slack spelling of a command (`/aven status`) is accepted too, so a hint copied from an answer works.
 const CMD_WORD = new RegExp(`^${CMD.slice(1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+`, 'i');
 /**
@@ -155,15 +157,8 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     const p = resolveBySlug(reg.current, slug);
     return p && p.webRoom !== false ? p : undefined;
   };
-  const assets = new Map<string, { body: Buffer; type: string }>();
-  for (const [name, type] of [
-    ['app.js', 'text/javascript; charset=utf-8'],
-    ['app.css', 'text/css; charset=utf-8'],
-    ['head.js', 'text/javascript; charset=utf-8'],
-    ['map.js', 'text/javascript; charset=utf-8'],
-  ] as const) {
-    assets.set(name, { body: readFileSync(`${STATIC}${name}`), type });
-  }
+  const assets = webAssets((name) => readFileSync(new URL(name, STATIC)));
+  const layout = (shell: Shell, content: Html) => renderLayout(shell, content, assets.urls);
 
   const app = express();
   app.disable('x-powered-by');
@@ -199,9 +194,9 @@ export function createWebServer(deps: WebServerDeps): WebServer {
 
   // ── assets (no session: the login page needs its stylesheet) ──────────────────────────────────
   app.get('/assets/:name', (req, res) => {
-    const a = assets.get(String(req.params.name));
+    const a = assets.files.get(String(req.params.name));
     if (!a) return void res.status(404).type('text/plain').send('not found');
-    res.setHeader('Cache-Control', 'public, max-age=300');
+    if (a.versioned) res.setHeader('Cache-Control', IMMUTABLE);
     res.type(a.type).send(a.body);
   });
 
@@ -210,7 +205,7 @@ export function createWebServer(deps: WebServerDeps): WebServer {
   const library = deps.node?.map ? cytoscapeAsset() : undefined;
   if (library) {
     app.get(library.path, (_req, res) => {
-      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('Cache-Control', IMMUTABLE);
       res.type('text/javascript; charset=utf-8').send(library.body);
     });
   }
