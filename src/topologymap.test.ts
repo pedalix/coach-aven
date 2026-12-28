@@ -179,3 +179,75 @@ test('activity: a session key never leaves; an unknown project lights nothing', 
   assert.ok(!JSON.stringify(out).includes('C0123'));
   assert.deepEqual(activityMarks({ kind: 'turn', project: 'nowhere', state: 'started' }, m), []);
 });
+
+test('the project drill-down separates runtime, hooks, service overrides and revoked access', () => {
+  const p = picture({ execution: [
+    { slug: 'shop', agent: 'codex', driver: 'ssh-docker', organisation: 'bluefin', hooks: [{ name: 'deploy', variable: 'HOOK_SHOP_DEPLOY_SECRET', ready: false }] },
+    { slug: 'ops', agent: 'claude', driver: 'host', organisation: '', hooks: [] },
+  ] });
+  p.inventory.projects[0]!.served = [{ server: 'host', declared: true }, { server: 'sources', kinds: ['jira'], daemon: true }];
+  p.inventory.projects[0]!.tools!.push({ name: 'memory-ops' });
+  p.revoked.push({ who: 'web:tom', may: 'write', on: 'project:shop', direct: false, by: 'web:mira', at: p.at, source: 'old' });
+  const m = topologyMap(p);
+  assert.deepEqual(foreignKinds(m), []);
+  assert.ok(m.edges.some(e => e.id === 'door:hooks->project:shop'));
+  assert.ok(m.nodes.find(n => n.id === 'door:hooks')?.warn);
+  assert.ok(m.edges.some(e => e.id === 'tool:memory-ops->project:shop'));
+  assert.equal(m.nodes.find(n => n.id === 'project:shop')?.summary, 'Codex · ssh-docker · bluefin');
+  const sections = m.details['project:shop']!.sections;
+  assert.deepEqual(sections.find(s => s.heading === 'Agent services')!.lines, ['host · project override', 'sources · jira · daemon']);
+  assert.ok(sections.some(s => s.access && s.heading === 'Revoked project rules' && s.lines[0]!.includes('web:tom')));
+  assert.ok(!sections.some(s => s.heading.startsWith('May') && s.lines.join().includes('web:tom')));
+  const host = JSON.stringify(m.details['project:ops']);
+  assert.match(host, /operators only/);
+  assert.doesNotMatch(host, /Default image|Agent services/);
+});
+
+test('removed membership and retained rooms are not active routes, and cached answers keep their organisation', () => {
+  const p = picture();
+  p.organisations[0]!.key = 'removed';
+  p.inventory.kept!.push({ ...p.inventory.kept![0]!, organisation: 'other' });
+  const m = topologyMap(p, far);
+  assert.ok(!ids(m).has('link:bluefin/box'));
+  assert.ok(!m.edges.some(e => e.id === 'door:web->node:box/project:clinic'));
+  assert.deepEqual(m.details['node:box/tool:monitoring']!.sections.map(s => s.heading), ['bluefin', 'other']);
+  assert.match(m.nodes.find(n => n.id === 'node:box/tool:monitoring')!.issue!, /bluefin/);
+  const kept = topologyMap(picture(), [{ ...far[0]!, state: 'no longer opened' }]);
+  assert.ok(kept.nodes.find(n => n.id === 'node:box/project:clinic')?.warn);
+  assert.ok(!kept.edges.some(e => e.id === 'door:web->node:box/project:clinic'));
+  assert.equal(kept.nodes.find(n => n.id === 'node:vm')?.pinned, true);
+});
+
+test('the MCP endpoint uses explicit open rules and differs from a project MCP server', () => {
+  const p = picture();
+  p.rules.push(row('mcp:group:staff', 'open', 'project:shop'));
+  assert.ok(!ids(topologyMap(p)).has('door:mcp'));
+  for (const project of p.inventory.projects) project.reach.endpoint = true;
+  const m = topologyMap(p);
+  assert.deepEqual(m.edges.filter(e => e.source === 'door:mcp').map(e => e.target), ['project:shop']);
+  assert.ok(ids(m).has('project:shop/mcp:github'));
+});
+
+test('a remote node with no rooms distinguishes no answer from an empty listing', () => {
+  const reason = (why: 'silent' | 'offline' | 'opens nothing') => topologyMap(picture(), [], [{ org: 'bluefin', node: 'box', why }]).nodes.find(n => n.id === 'node:box');
+  assert.match(reason('silent')!.issue!, /No answer yet/);
+  assert.match(reason('offline')!.issue!, /Offline/);
+  assert.equal(reason('opens nothing')?.warn, undefined);
+  const retained = topologyMap(picture(), far, [{ org: 'bluefin', node: 'box', why: 'silent' }]);
+  assert.match(retained.nodes.find(n => n.id === 'node:box')!.issue!, /No answer yet/);
+  const listed = topologyMap(picture(), far, [{ org: 'bluefin', node: 'box', why: 'opens nothing' }]);
+  assert.ok(!JSON.stringify(listed.details['node:box']).includes('No projects shared'));
+  assert.equal(listed.nodes.find(n => n.id === 'node:box')?.warn, undefined);
+});
+
+test('missing settings count distinct references and preserve each header in the inspector', () => {
+  const p = picture();
+  p.inventory.tools![0]!.headers = [
+    { key: 'Authorization', refs: [{ name: 'API_KEY', set: false }] },
+    { key: 'X-Token', refs: [{ name: 'API_KEY', set: false }] },
+    { key: 'X-Secret', refs: [{ name: 'API_KEY', set: false, secret: true }] },
+  ];
+  const m = topologyMap(p);
+  assert.equal(m.nodes.find(n => n.id === 'tool:tracker')!.issue, 'Missing settings: 2');
+  assert.equal(m.details['tool:tracker']!.sections.find(s => s.heading === 'Secrets and settings it names')!.lines.length, 3);
+});
