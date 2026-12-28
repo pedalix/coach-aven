@@ -7,6 +7,7 @@ import type { NodePicture } from '../../picture.js';
 import { createActivity } from '../../activity.js';
 import { topologyMap } from '../../topologymap.js';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -125,6 +126,45 @@ test('without a session: pages redirect to the login, endpoints answer 401, asse
   assert.equal(css.status, 200);
   assert.match(css.headers.get('content-type') ?? '', /text\/css/);
   assert.equal((await get('/assets/nope.js')).status, 404);
+});
+
+function assetPath(name: string) {
+  const hash = createHash('sha256').update(readFileSync(new URL(`./static/${name}`, import.meta.url))).digest('hex');
+  const dot = name.lastIndexOf('.');
+  return `/assets/${name.slice(0, dot)}.${hash}${name.slice(dot)}`;
+}
+
+async function pageHtml(page: Response, map = false) {
+  assert.equal(page.headers.get('cache-control'), 'no-store');
+  assert.match(page.headers.get('content-security-policy') ?? '', /script-src 'self'; style-src 'self';/);
+  const html = await page.text();
+  const paths = [...html.matchAll(/(?:src|href)="(\/assets\/[^"/]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(paths, ['app.css', 'head.js', ...(map ? ['map.js'] : []), 'app.js'].map(assetPath));
+  assert.ok(html.includes(`<script src="${assetPath('head.js')}"></script>`), 'apply preferences before first paint');
+  assert.ok(html.includes(`<script src="${assetPath('app.js')}" defer></script>`));
+  return html;
+}
+
+test('public, error and signed-in pages always reference the current bytes; only exact versioned paths are cacheable', async () => {
+  await pageHtml(await get('/signed-out'));
+  await pageHtml(await get('/auth/callback'));
+  await pageHtml(await get('/', { cookie: sessionCookie('owen') }));
+  for (const name of readdirSync(new URL('./static/', import.meta.url)).filter((n) => /\.(css|js)$/.test(n))) {
+    const path = assetPath(name);
+    const asset = await get(path);
+    const legacy = await get(`/assets/${name}`);
+    assert.equal(asset.status, 200);
+    assert.equal(legacy.status, 200);
+    assert.equal(asset.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    assert.equal(legacy.headers.get('cache-control'), 'no-store');
+    assert.match(asset.headers.get('content-type')!, name.endsWith('.css') ? /text\/css/ : /text\/javascript/);
+    const bytes = readFileSync(new URL(`./static/${name}`, import.meta.url));
+    assert.deepEqual(Buffer.from(await asset.arrayBuffer()), bytes);
+    assert.deepEqual(Buffer.from(await legacy.arrayBuffer()), bytes);
+    const wrong = await get(path.replace(/[a-f0-9]{64}/, '0'.repeat(64)));
+    assert.equal(wrong.status, 404);
+    assert.equal(wrong.headers.get('cache-control'), 'no-store');
+  }
 });
 
 test('the OIDC round trip: login redirects to the issuer with PKCE and state; the callback sets the session; a stale or forged state fails; a stranger is denied', async () => {
@@ -959,9 +999,9 @@ test('Scenarios: An operator opens the map; Somebody the check refuses; The draw
   try {
     const page = await get('owen', '/map');
     assert.equal(page.status, 200);
-    const html = await page.text();
-    assert.match(html, /<link rel="stylesheet" href="\/assets\/app.css" id="__________cytoscape_stylesheet">/, 'the library finds its stylesheet and inserts no <style> the CSP would refuse');
-    const lib = /<script src="(\/assets\/vendor\/cytoscape-[\d.]+\.min\.js)" defer><\/script><script src="\/assets\/map.js" defer><\/script>/.exec(html)?.[1];
+    const html = await pageHtml(page, true);
+    assert.ok(html.includes(`<link rel="stylesheet" href="${assetPath('app.css')}" id="__________cytoscape_stylesheet">`), 'the library finds its stylesheet and inserts no <style> the CSP would refuse');
+    const lib = /<script src="(\/assets\/vendor\/cytoscape-[\d.]+\.min\.js)" defer><\/script><script src="\/assets\/map\.[a-f0-9]{64}\.js" defer><\/script>/.exec(html)?.[1];
     assert.equal(lib, '/assets/vendor/cytoscape-3.35.1.min.js');
     const data = JSON.parse(/<script type="application\/json" id="map-data">(.*?)<\/script>/s.exec(html)![1]!) as { nodes: { id: string }[] };
     assert.ok(data.nodes.some((n) => n.id === 'project:shop'));
@@ -975,7 +1015,7 @@ test('Scenarios: An operator opens the map; Somebody the check refuses; The draw
 
     const refused = await get('sam', '/map');
     assert.equal(refused.status, 403);
-    assert.doesNotMatch(await refused.text(), /map-data/);
+    assert.doesNotMatch(await pageHtml(refused), /map-data/);
     const stream = await get('sam', '/map/stream');
     assert.deepEqual([stream.status, ((await stream.json()) as { error: string }).error.includes('allow <who> see node')], [403, true]);
     assert.equal((await fetch(`${at}/map/stream`)).status, 401, 'not signed in: JSON, no redirect');

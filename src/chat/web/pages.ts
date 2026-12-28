@@ -6,6 +6,7 @@
 // agent and core text through webformat.ts.
 
 import type { ProjectConfig } from '../../projects.js';
+import type { AssetUrls } from './assets.js';
 import { Html, h, markdownToHtml, plainText, raw } from './webformat.js';
 import { fromStored, type Message, type ThreadSummary } from './history.js';
 import { renderMessageView, renderPrivateView, type NameOf, type Rendered } from './webviews.js';
@@ -364,7 +365,7 @@ const orgTools = (o: Org, shown: boolean): Html =>
 const mark = (title: string) => avatar(title, title);
 
 /** The page shell: the rail, the navigation with the organisation menu, the content, the dialog host. */
-export function layout(shell: Shell, content: Html): string {
+export function layout(shell: Shell, content: Html, assets: AssetUrls): string {
   const v = shell.viewer;
   const list = orgList(shell.projects, shell.orgs, shell.far, shell.personal);
   const cur = chosen(list, shell.org, undefined);
@@ -399,16 +400,16 @@ ${shell.verbs?.length ? h`<meta name="verbs" content="${shell.verbs.join(' ')}">
 ${shell.maxFileMb ? h`<meta name="max-file-mb" content="${shell.maxFileMb}">`.html : ''}
 ${shell.now ? h`<meta name="now" content="${shell.now}">`.html : ''}
 ${shell.refresh ? h`<meta http-equiv="refresh" content="0;url=${shell.refresh}">`.html : ''}
-<link rel="stylesheet" href="/assets/app.css" id="__________cytoscape_stylesheet">
-<script src="/assets/head.js"></script>
-${shell.map ? h`<script src="${shell.map.library}" defer></script><script src="/assets/map.js" defer></script>`.html : ''}
+<link rel="stylesheet" href="${assets.css}" id="__________cytoscape_stylesheet">
+<script src="${assets.head}"></script>
+${shell.map ? h`<script src="${shell.map.library}" defer></script><script src="${assets.map}" defer></script>`.html : ''}
 </head>
 <body class="${cls}">
 ${rail.html}${nav.html}
 ${body.html}
 <dialog id="dlg"><div class="dlg-head"><h2 id="dlg-title"></h2><button type="button" class="btn small" id="dlg-close">Close</button></div><div id="dlg-body"></div></dialog>
 <div id="toast" hidden></div>
-<script src="/assets/app.js" defer></script>
+<script src="${assets.app}" defer></script>
 </body>
 </html>
 `;
