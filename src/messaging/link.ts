@@ -29,6 +29,7 @@
 // answer only from a member node.
 import { parseRule, parseThing, type Ask, type Edit, type Verdict } from '../rules.js';
 import { entryFrom, isMember as admitted, parseAdmission, type Admission } from '../org/admission.js';
+import { ownerOf } from '../org/owner.js';
 import { hasProvider, type OrgEntry } from '../org/entry.js';
 import { noProvider, type Proven, type SignIn } from '../org/proof.js';
 import { TASK_EXPIRY_MS } from './expiry.js';
@@ -80,6 +81,7 @@ function said(a: Answer): Answer {
 
 /** An organisation this node holds, as the link reads it: its id, the newest entry held, and this node's own admission. */
 export interface Held extends HeldOrg {
+  owners?: import('../org/owner.js').Owners;
   entry: OrgEntry;
   admission: Admission;
 }
@@ -329,6 +331,19 @@ export async function decide(o: Opened, node: LinkNode, seams: Seams, now: numbe
     return reply({ ok: false, refused: 'not allowed' });
   };
   if (!k.ours) return refuse({ ok: false });
+  // An owner claim is consumed only here, after signature, membership, replay and deadline checks.
+  // Never let an unrecognised claim fall back to a node rule or an arbitrary ask kind.
+  const input = w.input as {webOwner?: unknown; personal?: {op?:unknown;project?:unknown;issuer?:unknown;subject?:unknown}} | undefined;
+  if (input?.webOwner !== undefined) {
+    const row = held && ownerOf(held, {name:o.from,key:o.signer.sign});
+    const r = input.personal;
+    if (!row || row.generation !== input.webOwner || w.act!=='open' || k.ask.on.kind!=='project' ||
+        w.session || w.edit || w.person!==undefined || w.speaker!==undefined || w.approver!==undefined || o.sealed.payload.proof ||
+        !r || r.project!==k.ask.on.name || r.issuer!==undefined || r.subject!==undefined ||
+        typeof r.op!=='string' || !['info','activity','read','post','file','press'].includes(r.op)) return refuse({ok:false});
+    k.ask.person = k.ask.speaker = row.person;
+    p.webOwner = row;
+  }
   const v = seams.check(k.ask, p);
   if (!v.ok) return refuse(v);
   let done: Answer;
@@ -346,7 +361,8 @@ export async function decide(o: Opened, node: LinkNode, seams: Seams, now: numbe
 // ── the sender ─────────────────────────────────────────────────────────────────────────────────────
 
 /** What an introduction and the answer to one carry (D16): this node's admission, and the newest entry it holds. */
-const shown = (org: Held): Pick<Payload, 'admission' | 'entry'> => ({ admission: { ...org.admission }, entry: { ...org.entry } });
+const shown = (org: Held, member = true): Pick<Payload, 'admission' | 'entry' | 'owners'> => ({
+  ...(member && org.owners ? {owners:org.owners} : {}), admission: { ...org.admission }, entry: { ...org.entry } });
 
 /** The seal of a `do` or a `done`. */
 export const linkSealed = (method: 'do' | 'done', task: string, payload: Payload): Sealed => ({ from: LINK_AGENT, to: LINK_AGENT, method, task, payload });
@@ -422,7 +438,7 @@ export function introduction(to: string, name: string, node: LinkNode, now: numb
   const org = Object.hasOwn(node.orgs, name) ? node.orgs[name]! : undefined;
   const box = sealBox(to, known(node), new Date(now));
   if (!org || !box) return undefined;
-  return { to, box, payload: { domain: node.name, marks: {}, depth: 0, org: org.id, box: node.keys.encryption.public, ...shown(org), message: { deadline: now + INTRODUCTION_MS } } };
+  return { to, box, payload: { domain: node.name, marks: {}, depth: 0, org: org.id, box: node.keys.encryption.public, ...shown(org, isMember(node.nodes,to,org)), message: { deadline: now + INTRODUCTION_MS } } };
 }
 
 /** What every envelope to a member node carries besides its own content. */

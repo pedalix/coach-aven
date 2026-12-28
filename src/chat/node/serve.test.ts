@@ -345,3 +345,45 @@ test("A proposed change's buttons act across nodes (node-word-changes): a press 
     await assert.rejects(press({}), refused(/button/));
   }
 });
+
+test('file support is scoped to the enabled node and project, including downloads after a post', async t => {
+  const prior = process.env.NODE_FILES;
+  process.env.NODE_FILES = 'laptop/shop';
+  t.after(() => {
+    if (prior === undefined) delete process.env.NODE_FILES;
+    else process.env.NODE_FILES = prior;
+  });
+  const s = await server();
+  const { upload, CHUNK } = await import('./files.js');
+  const bytes = Buffer.alloc(CHUNK + 1, 120);
+  assert.equal(await s.ask('laptop', { file: { op: 'info' } }), 'files-v1');
+  await assert.rejects(s.ask('vm', { file: { op: 'info' } }));
+  await assert.rejects(s.ask('laptop', { file: { op: 'info' } }, { slug: 'clientsite' }));
+  const file = await upload(file => s.ask('laptop', { file }), s.owen.as, 'example.txt', bytes);
+  const say = { ...s.owen, text: '', files: [file.id] };
+  await assert.rejects(s.ask('laptop', { say: { ...say, as: 'web:sam' } }));
+  const { id } = await s.ask<Said>('laptop', { say });
+  await until(() => s.journal().conversation(conv()).all().some(m => m.view?.kind === 'answer'), 'answer');
+  const posted = s.journal().conversation(conv()).message(id)!.files![0];
+  const get = { op: 'get', msg: id, id: posted.id, offset: CHUNK };
+  assert.equal(await s.ask('laptop', { file: get }), bytes.subarray(CHUNK).toString('base64'));
+  await assert.rejects(s.ask('laptop', { file: { ...get, msg: 'unknown' } }));
+  await assert.rejects(s.ask('vm', { file: get }));
+  await assert.rejects(s.ask('laptop', { say }));
+  const driver = s.surface.driverFor(undefined as never);
+  const send = (target: string) => driver.postFiles({ conv: target }, [{ name: 'answer.txt', mime: 'text/plain', data: bytes }]);
+  await assert.rejects(send(conv('shop', 'vm')));
+  await assert.rejects(send(conv('clientsite')));
+  await assert.rejects(send(servedConv('laptop', 'old-key', 'shop')));
+  assert.ok(driver.allowsFiles?.(conv()));
+  await send(conv());
+  const before = await s.read();
+  assert.ok(JSON.stringify(before).includes('answer.txt'));
+  delete process.env.NODE_FILES;
+  assert.equal(driver.allowsFiles?.(conv()), false);
+  await assert.rejects(send(conv()));
+  await assert.rejects(s.ask('laptop', { file: get }));
+  const after = await s.read();
+  assert.deepEqual(after.map(l => l.seq), before.map(l => l.seq));
+  assert.doesNotMatch(JSON.stringify(after), /answer\.txt|example\.txt/);
+});

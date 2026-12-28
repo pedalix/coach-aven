@@ -152,6 +152,8 @@ export interface TurnEngine {
 export type TurnOutcome = 'ok' | 'error' | 'canceled';
 
 export interface TurnOpts {
+  // A queued remote turn must still have its holder-side grant when its slot opens.
+  personalAccess?: () => boolean;
   // The person whose message started the turn (the platform's user id) — company-brain's answer log names who
   // asked. It is also the turn's speaker (turnSpeaker, OpenSpec session-authority D5): kept with the turn while it
   // waits in the queue and while it runs, and given back to a turn replayed after a restart.
@@ -1179,7 +1181,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       msgTs,
       question,
       // onAnswer alone keeps a turn replayable (a replay just skips the parent's headline update).
-      plain: !attachments?.refs.length,
+      plain: !attachments?.refs.length && !opts?.personalAccess,
       ...(opts?.origin ? { origin: opts.origin } : {}),
       ...(speaker ? { speaker } : {}),
     });
@@ -1227,7 +1229,8 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
 
   // The outbox (outbox.ts, OpenSpec outbound-files): on, and on a surface that can deliver files — the agent is
   // never told about an outbox it could not use.
-  const outboxOn = (chat: ChatDriver): boolean => cfg.outboundFiles === true && chat.capabilities.outboundFiles;
+  const outboxOn = (chat: ChatDriver, conv: string): boolean =>
+    cfg.outboundFiles === true && chat.capabilities.outboundFiles && (chat.allowsFiles?.(conv) ?? true);
   // After the answer: read what the agent saved for the person, post it into the thread, name what was refused.
   // Best-effort end to end — the answer is already delivered and the person's message already marked ✅, so a
   // failed upload is a notice, never an errored turn.
@@ -1325,7 +1328,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
       await settleCanceled(); // canceled while waiting for a slot — never acquired one, nothing to release
       return;
     }
-    if (ac.signal.aborted) {
+    if (ac.signal.aborted || (opts?.personalAccess && !opts.personalAccess())) {
       // Rare race: canceled the instant the slot was granted — release it immediately
       // rather than let a dead turn hold a slot another turn is waiting on.
       releaseSlot();
@@ -1388,7 +1391,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     let failure: string | undefined; // the error's message, for onSettle
     try {
       if (place) askHere.set(key, place);
-      const live = await sessionFor(key, project, slackUrl, { outbox: outboxOn(chat) }); // prepare (warm sandbox + clone) here
+      const live = await sessionFor(key, project, slackUrl, { outbox: outboxOn(chat, where.conv) }); // prepare (warm sandbox + clone) here
       session = live; // `live` keeps the non-undefined narrowing inside the closures below
       // With the message ledger the turn's message carries a uuid, kept beside the inflight marker,
       // so a restart's recovery settles this turn only on its own result (agent-messaging D13). A Codex session
@@ -1434,7 +1437,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
         }
       }
       // The one line the session prompt cannot carry: this turn's outbox directory (outbox.ts).
-      if (outboxOn(chat)) prompt = `${outboxPreamble(turnId, live.filesRoot?.())}\n\n${prompt}`;
+      if (outboxOn(chat, where.conv)) prompt = `${outboxPreamble(turnId, live.filesRoot?.())}\n\n${prompt}`;
       await working.phase('🔎 Working…');
       // Wrap the agent turn in a Sentry span so turn latency shows up in performance (no-op
       // tracing when Sentry is off — startSpan still runs the callback).
@@ -1481,7 +1484,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
         },
       };
       await working.deliver(view, '✅ Done — answer posted below');
-      if (outboxOn(chat)) await postOutbox(chat, mark(where), live, turnId);
+      if (outboxOn(chat, where.conv)) await postOutbox(chat, mark(where), live, turnId);
       if (opts?.onAnswer) await opts.onAnswer(capped, session?.lastUsage()).catch(() => {});
       // Latch the flag the first turn whose answer carries a PR URL — the session panel
       // shows whether this thread has produced a PR.
@@ -1665,7 +1668,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
         const working = workingMessage(driver, status, where, turnId, trail.steps, '🔄 Reconnected after a restart — recovering this turn…', start);
         try {
           await working.phase('🔄 Reconnected after a restart — recovering this turn…');
-          const cs = await sessionFor(chat.threadTs, project, undefined, { outbox: outboxOn(driver) });
+          const cs = await sessionFor(chat.threadTs, project, undefined, { outbox: outboxOn(driver, where.conv) });
           const r = await cs.adoptInflight(
             (step) => {
               trail.steps.push(step);
@@ -1691,7 +1694,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
             );
             // What the agent saved in the turn's outbox follows the recovered answer as it would the live one
             // (a record from before this field has no turn id: nothing to look for).
-            if (inf.turnId && outboxOn(driver)) {
+            if (inf.turnId && outboxOn(driver, where.conv)) {
               const marked = Object.keys(store.getMarks(chat.threadTs)).length > 0;
               await postOutbox(driver, { ...where, ...(marked ? { marked: true as const } : {}) }, cs, inf.turnId);
             }

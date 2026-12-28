@@ -1,8 +1,9 @@
 // The driver `node-chat` (OpenSpec node-chat, design D1): what this node's agents say to people of other nodes goes
 // into a journal (../journal.ts), and the asking node reads it from there (serve.ts). Nothing is sent: every method is
 // an append, as in the web chat, whose journal it is. What needs a person on this node's side does not exist here: no
-// files, no dialogs, no Home.
+// dialogs, no Home.
 
+import type { NodeFiles } from './files.js';
 import type { ChatDriver, ConvTarget, DriverCapabilities, Mark, MsgRef } from '../driver.js';
 import type { MessageView, PrivateView } from '../views.js';
 import { Journals, toStored } from '../journal.js';
@@ -24,11 +25,12 @@ export interface NodeCtx extends ConvTarget {
 
 export const NODE_CHAT_CAPABILITIES: DriverCapabilities = { reactions: true, privateReplies: 'native', threadRepliesNeedMention: false, outboundFiles: false };
 
-export function nodeChatDriver(journals: Journals, ids: () => string = () => newId('m')): ChatDriver {
+export function nodeChatDriver(journals: Journals, ids: () => string = () => newId('m'), storage?: NodeFiles, allowsFiles: (conv: string) => boolean = () => false): ChatDriver {
   const privately = (to: ConvTarget, user: string, view: PrivateView): void =>
     void journals.conversation(to.conv).append({ t: 'post', id: ids(), ...(to.thread ? { thread: to.thread } : {}), priv: view, visibleTo: user });
   return {
-    capabilities: NODE_CHAT_CAPABILITIES,
+    capabilities: storage ? { ...NODE_CHAT_CAPABILITIES, outboundFiles:true } : NODE_CHAT_CAPABILITIES,
+    allowsFiles,
 
     async post(to: ConvTarget, view: MessageView): Promise<MsgRef> {
       const id = ids();
@@ -60,8 +62,16 @@ export function nodeChatDriver(journals: Journals, ids: () => string = () => new
     updateDialog: async () => {},
     refreshRating: async () => {},
     publishHome: async () => {},
-    async postFiles(): Promise<void> {
-      throw new Error('files are not sent to another node (capabilities.outboundFiles is false: the core never asks)');
+    async postFiles(to,files): Promise<void> {
+      if (storage && allowsFiles(to.conv)) {
+        const meta = files.map(f => {
+          const { id,name,size } = storage.save(to.conv,f.name,f.data);
+          return { id,name,size };
+        });
+        journals.conversation(to.conv).append({ t:'post',id:ids(), ...(to.thread ? { thread:to.thread } : {}), files:meta });
+        return;
+      }
+      throw new Error('files are not sent to this conversation');
     },
   };
 }

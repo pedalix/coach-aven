@@ -28,8 +28,9 @@ than any use in sight needs. What CoachAven is, in three words:
 **An installation has an organisation of its own** (with the rules on: the one `DEFAULT_ORG` names, or one it makes at
 its first start when it holds none), and **a link is membership**: two installations are linked when one is admitted into the other's
 organisation, or both into a third. So an organisation is no extra layer to set up: by default it is the installation
-itself, and it grows by admitting others. **An identity provider** is needed only where a person must prove themselves
-on another installation; it is a layer on top, never a requirement.
+itself, and it grows by admitting others. **An identity provider** can establish people and groups across installations.
+In an organisation without one, the keeper can assign a person to a device for [web conversations](web.md#personal-nodes).
+The device binds its assignment to a confirmed local account. The holder still checks access to the project.
 
 What this changes against the target below: today messaging pairs installations one by one (`hub.peers.json`) while
 node-chat and shared tools need an organisation (its key and admissions). With an organisation of its own on every

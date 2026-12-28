@@ -226,6 +226,7 @@ export interface Payload {
   admission?: Record<string, unknown>;
   /** On an introduction, its answer, and a refusal `not a member`: the organisation's newest entry the sender holds; opaque here. */
   entry?: Record<string, unknown>;
+  owners?: unknown;
   /** The kernel's ask (`src/rules.ts` `Ask`); its id is the envelope's, which the signature covers. */
   ask?: WireAsk;
 }
@@ -425,6 +426,7 @@ export function parsePayload(x: unknown): Payload | undefined {
     ...(a.proof !== undefined ? { proof: a.proof } : {}),
     ...(a.admission !== undefined ? { admission: a.admission } : {}),
     ...(a.entry !== undefined ? { entry: a.entry } : {}),
+    ...(a.owners !== undefined ? { owners: a.owners } : {}),
     ...(ask ? { ask } : {}),
   };
 }

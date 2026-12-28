@@ -32,6 +32,7 @@ function pair(o: { dir?: string; retryMs?: number; key?: string; maxCopy?: numbe
       journal.append({ t: 'post', id, ...(input.say.thread ? { thread: input.say.thread } : {}), by: { id: 'web.owen@laptop', name: 'Owen' }, text: input.say.text });
       return { ok: true, result: { id, thread: input.say.thread ?? id } };
     }
+    if ('file' in input) return { ok:true,result:undefined };
     if ('press' in input) return { ok: true, result: undefined };
     if (input.read.after > journal.seq) return { ok: true, result: { lines: [], again: true } };
     return { ok: true, result: { lines: await linesAfter(journal, input.read.after, Date.now() + 300, Date.now) } };

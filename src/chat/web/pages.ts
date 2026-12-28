@@ -19,7 +19,7 @@ import type { FarEntry, FarNav, Missing } from '../node/far.js';
 import { PRESSES } from '../node/keys.js';
 import { onlyButtons } from './buttons.js';
 import { authorKey, avatar, continues, type ThreadState } from './look.js';
-import { chosen, orgList, type Org } from './switcher.js';
+import { chosen, orgList, type Org, type PersonalLink } from './switcher.js';
 
 export interface Viewer {
   user: string;
@@ -28,6 +28,7 @@ export interface Viewer {
 }
 
 export interface Shell {
+  personal?: PersonalLink;
   title: string;
   viewer?: Viewer;
   projects: ProjectConfig[]; // the rooms to list (webRoom !== false)
@@ -67,7 +68,7 @@ export interface Place {
   /** The line under the heading. */
   about: Html | string;
   /** Another node's project: the node, why nothing comes from there now, and whether the page shows only the newest (`cut`). */
-  far?: { node: string; why?: string; cut?: boolean };
+  far?: { files?:boolean; node: string; why?: string; cut?: boolean };
 }
 export const ownRoom = (p: ProjectConfig): Place => ({ conv: roomConv(p.slug), slug: p.slug, path: `/r/${encodeURIComponent(p.slug)}`, about: p.repos.join(', ') });
 export const ownPrivate = (p: ProjectConfig, user: string): Place => ({ conv: privateConv(user, p.slug), slug: p.slug, path: `/p/${encodeURIComponent(p.slug)}`, about: p.repos.join(', ') });
@@ -107,7 +108,7 @@ function personText(m: Message): Html {
  *  shown inline from the same URL (the agent's files, outbound-files — a person's uploads stay links, as before). */
 function filesHtml(slug: string, m: Message, images = false): Html {
   if (!m.files?.length) return raw('');
-  const url = (id: string) => `/files/${encodeURIComponent(slug)}/${encodeURIComponent(id)}`;
+  const url = (id: string) => (slug.startsWith('personal:') || slug.startsWith('far:')) ? `/node-files/${encodeURIComponent(slug)}/${encodeURIComponent(m.id)}/${encodeURIComponent(id)}` : `/files/${encodeURIComponent(slug)}/${encodeURIComponent(id)}`;
   return h`<ul class="files">${m.files.map((f) =>
     images && isImage(mimeOf(f.name), f.name)
       ? h`<li class="file-image"><a href="${url(f.id)}"><img src="${url(f.id)}" alt="${f.name}" loading="lazy"></a> <span class="meta">${f.name} · ${fmtSize(f.size)}</span></li>`
@@ -125,13 +126,13 @@ export function messageBody(m: Message, nameOf: NameOf, slug = ''): Rendered {
 }
 
 /**
- * A message another node wrote (node-chat D8): only the buttons that act there, no files, and one this release cannot
+ * A message another node wrote (node-chat D8): only the buttons that act there, and one this release cannot
  * draw by its text, or by a line that says why. That node may run a newer release, and nothing it sends breaks a page.
  */
-function farBody({ files: _files, ...m }: Message, nameOf: NameOf, node: string): Rendered {
+function farBody({ files: _files, ...m }: Message, nameOf: NameOf, node: string, conv?:string): Rendered {
   const drawn = (x: Message): Rendered | undefined => {
     try {
-      const r = messageBody(x, nameOf) as Rendered | undefined; // none for a kind the switch does not know
+      const r = messageBody(conv ? {...x,files:_files} : x, nameOf, conv) as Rendered | undefined; // none for a kind the switch does not know
       return r && { html: raw(onlyButtons(r.html.html, PRESSES)), text: r.text };
     } catch {
       return undefined;
@@ -144,7 +145,7 @@ function farBody({ files: _files, ...m }: Message, nameOf: NameOf, node: string)
   const { priv: _priv, ...rest } = m;
   return (text !== undefined && drawn({ ...rest, view: { kind: 'answer', markdown: text } })) || { html: h`<p class="meta">A message this release cannot show: <code>${node}</code> runs another one.</p>`, text: 'A message this release cannot show' };
 }
-export const bodyAt = (at: Place, m: Message, nameOf: NameOf): Rendered => (at.far ? farBody(m, nameOf, at.far.node) : messageBody(m, nameOf, at.slug));
+export const bodyAt = (at: Place, m: Message, nameOf: NameOf): Rendered => (at.far ? farBody(m, nameOf, at.far.node, at.far.files ? at.conv : undefined) : messageBody(m, nameOf, at.slug));
 
 /** The author's avatar: initials on a tone (look.ts), the bot's own mark. */
 const avatarHtml = (m: Message, who: string): Html => {
@@ -198,12 +199,12 @@ export function feedItemHtml(at: Place, t: ThreadSummary, last: Message | undefi
 // The composer: the text, the files picked (or dropped / pasted — app.js), the send button; `/` opens the verb
 // suggestions. `required` is off because a file alone is a message (the core's FILES_ONLY). A page with a thread panel
 // has two, so nothing in it is found by id: `data-thread` says where it posts.
-// Another node's project takes no files (node-chat), and a message it did not take stays, with the reason above it.
-const composer = (placeholder: string, hint: Html, far = false, thread?: string): Html =>
-  h`<form class="composer" autocomplete="off"${thread ? h` data-thread="${thread}"` : ''}>${far ? h`<p class="notice not-sent" role="alert" hidden></p>` : ''}<ul class="suggest" hidden></ul><ul class="pending-files" hidden></ul><div class="box"><textarea name="text" rows="1" maxlength="20000" placeholder="${placeholder}" aria-label="${placeholder}"></textarea>${far ? '' : h`<label class="icon attach" title="Attach files">${ICON.attach}<input type="file" class="file-input" multiple hidden></label>`}<button type="submit" class="icon send" title="Send" aria-label="Send">${ICON.send}</button></div><p class="hint">${hint}</p></form>`;
+// Another node must support files (node-chat), and a message it did not take stays, with the reason above it.
+const composer = (placeholder: string, hint: Html, far = false, thread?: string, files = !far): Html =>
+  h`<form class="composer" autocomplete="off"${thread ? h` data-thread="${thread}"` : ''}>${far ? h`<p class="notice not-sent" role="alert" hidden></p>` : ''}<ul class="suggest" hidden></ul><ul class="pending-files" hidden></ul><div class="box"><textarea name="text" rows="1" maxlength="20000" placeholder="${placeholder}" aria-label="${placeholder}"></textarea>${!files ? '' : h`<label class="icon attach" title="Attach files">${ICON.attach}<input type="file" class="file-input" multiple hidden></label>`}<button type="submit" class="icon send" title="Send" aria-label="Send">${ICON.send}</button></div><p class="hint">${hint}</p></form>`;
 
 /** Why nothing comes from the other node now; the page's stream keeps it (`state`). */
-const farState = (at: Place): Html => (at.far ? h`<p class="notice" id="far-state"${at.far.why ? '' : raw(' hidden')}>${at.far.why ?? ''}</p>${at.far.cut ? h`<p class="notice">Only the newest are shown: the whole conversation is too long for one page.</p>` : ''}` : raw(''));
+const farState = (at: Place): Html => (at.conv.startsWith('personal:') ? h`<p class="notice" id="personal-state" hidden></p>` : at.far ? h`<p class="notice" id="far-state"${at.far.why ? '' : raw(' hidden')}>${at.far.why ?? ''}</p>${at.far.cut ? h`<p class="notice">Only the newest are shown: the whole conversation is too long for one page.</p>` : ''}` : raw(''));
 
 // The conversation's header: the way to the navigation (a narrow screen's only one, app.css), the title, the line
 // under it; a thread adds the way back to its room (narrow) or the panel's close (wide).
@@ -228,7 +229,7 @@ export function roomPage(at: Place, threads: { summary: ThreadSummary; last?: Me
   const hint = at.far ? h`A post starts a thread; <code>!</code> for a note. Commands are typed on <code>${at.far.node}</code>.` : h`A post starts a thread; <code>!</code> for a note; <code>/help</code> for commands.`;
   const farTag = at.far ? h` <span class="tag">${at.far.node}</span>` : '';
   const items = threads.length ? threads.map((t) => feedItemHtml(at, t.summary, t.last, nameOf, t.news, panel?.rootId, t.state)) : h`<p class="meta empty">No threads yet. The first post here starts one.</p>`;
-  const room = h`<section class="room" data-conv="${at.conv}">${convHead(h`#${at.slug}${farTag}`, at.about)}${panel ? '' : farState(at)}${feed(h`<div class="threads" id="threads">${items}</div>`)}${composer(`Message #${at.slug}`, hint, !!at.far)}</section>`;
+  const room = h`<section class="room" data-conv="${at.conv}">${convHead(h`#${at.slug}${farTag}`, at.about)}${panel ? '' : farState(at)}${feed(h`<div class="threads" id="threads">${items}</div>`)}${composer(`Message #${at.slug}`, hint, !!at.far, undefined, at.far?.files)}</section>`;
   if (!panel) return room;
   const threadHint = at.far ? h`Replies continue the agent's session on <code>${at.far.node}</code>.` : h`Replies continue the agent's session. <code>/help</code> for commands.`;
   const back = h`<a class="icon back" href="${at.path}" aria-label="Back to #${at.slug}" title="Back to #${at.slug}">${ICON.back}</a>`;
@@ -242,8 +243,12 @@ export function roomPage(at: Place, threads: { summary: ThreadSummary; last?: Me
   // The border between the room and its thread: dragged (or arrowed) to share the width, double-clicked for the whole
   // width (app.js; web-chat-driver "The thread panel's width is the viewer's").
   const divider = raw('<div class="divider" role="separator" aria-orientation="vertical" aria-label="Resize the thread (double-click: whole width)" title="Drag to resize · double-click: whole width" tabindex="0"></div>');
-  const thread = h`<section class="thread" data-conv="${at.conv}" data-thread="${panel.rootId}">${convHead(title, where, back, close, false)}${farState(at)}${feed(h`<div class="messages" id="messages">${messagesHtml(panel.messages, nameOf, at)}</div>`)}${composer('Reply…', threadHint, !!at.far, panel.rootId)}</section>`;
+  const thread = h`<section class="thread" data-conv="${at.conv}" data-thread="${panel.rootId}">${convHead(title, where, back, close, false)}${farState(at)}${feed(h`<div class="messages" id="messages">${messagesHtml(panel.messages, nameOf, at)}</div>`)}${composer('Reply…', threadHint, !!at.far, panel.rootId, at.far?.files)}</section>`;
   return h`<div class="split">${room}${divider}${thread}</div>`;
+}
+
+export function personalPage(at: Place): Html {
+  return h`<section class="private" data-conv="${at.conv}">${convHead(h`${ICON.lock} ${at.slug}`, h`Private on ${at.far?.node} · ${at.about}`)}<p class="notice" id="personal-state" hidden></p>${feed(h`<div class="messages" id="messages"></div>`)}${composer('Message privately…',h`Commands are available on the owning node.`,true,undefined,true)}</section>`;
 }
 
 export function privatePage(project: ProjectConfig, viewer: Viewer, messages: Message[], nameOf: NameOf): Html {
@@ -338,9 +343,14 @@ const missingLine = (m: Missing, org: OrgNav['held'][number]): Html => {
 /** An organisation's lists: its rooms (and other nodes' it opens here), its private conversations, or why it has none. */
 function orgLists(o: Org, shown: boolean, shell: Shell, user: string): Html {
   const far = o.far?.rooms ?? [];
-  const lists = o.projects.length || far.length
-    ? h`<h2>Rooms</h2><ul>${o.projects.map((p) => roomLink(p, shell))}${far.map((r) => farLink(r, shell))}</ul>${o.projects.length ? h`<h2>Private</h2><ul>${o.projects.map((p) => privateLink(p, user, shell))}</ul>` : ''}`
-    : o.held ? h`${(o.far?.missing ?? []).map((m) => missingLine(m, o.held!))}` : raw('');
+  const p = o.personal;
+  const rooms = o.projects.length || far.length || p?.roomPath
+    ? h`<h2>Rooms</h2><ul>${o.projects.map((p) => roomLink(p, shell))}${far.map((r) => farLink(r, shell))}${p?.roomPath ? h`<li><a href="${p.roomPath}" data-conv="${p.conv}:room" data-threads=""${shell.stream?.conv === p.conv+':room' ? ACTIVE : ''}># ${p.project} <span class="far">${p.peer}</span></a></li>` : ''}</ul>` : '';
+  const shared = p ? h`<li><a href="${p.path}" data-personal data-conv="${p.conv}" data-last=""${shell.stream?.conv === p.conv ? ACTIVE : ''}>${ICON.lock} <span class="private-name">${p.project}</span> <span class="far">${p.peer}</span></a></li>` : '';
+  const privates = o.projects.length || p
+    ? h`<h2>Private</h2><ul>${o.projects.map((project) => privateLink(project, user, shell))}${shared}</ul>` : '';
+  const lists = !rooms && !privates && o.held
+    ? h`${(o.far?.missing ?? []).map((m) => missingLine(m, o.held!))}` : h`${rooms}${privates}`;
   return h`<section class="org-lists" data-group="${o.id}"${shown ? '' : raw(' hidden')}>${lists}</section>`;
 }
 
@@ -356,7 +366,7 @@ const mark = (title: string) => avatar(title, title);
 /** The page shell: the rail, the navigation with the organisation menu, the content, the dialog host. */
 export function layout(shell: Shell, content: Html): string {
   const v = shell.viewer;
-  const list = orgList(shell.projects, shell.orgs, shell.far);
+  const list = orgList(shell.projects, shell.orgs, shell.far, shell.personal);
   const cur = chosen(list, shell.org, undefined);
   const rail = v && list.length > 1
     ? h`<aside class="rail" aria-label="Organisations">${list.map((o) => h`<a class="org-pick t${String(mark(o.title).tone)}${o.id === cur.id ? ' active' : ''}${o.held?.signIn ? ' sign-in' : ''}" href="/?org=${encodeURIComponent(o.id)}" data-org-id="${o.id}" title="${o.title}${o.held?.signIn ? ' — not signed in' : ''}"><span class="org-mark">${mark(o.title).initials}</span></a>`)}</aside>`

@@ -91,6 +91,7 @@ nav.side .home-link { margin-top: 0.25rem; }
 nav.side li a:hover, nav.side .home-link:hover { background: var(--hover); }
 nav.side li a.active, nav.side .home-link.active { background: var(--side-active); font-weight: 600; }
 nav.side li a .far { color: var(--muted); font-size: 0.85em; }
+nav.side li a .private-name { overflow: hidden; text-overflow: ellipsis; }
 nav.side li a .badge { margin-left: auto; }
 nav.side li a.unread { font-weight: 700; }
 nav.side li a.unread::after { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-left: auto; }

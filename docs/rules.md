@@ -44,12 +44,16 @@ without an end lasts 30 minutes. A routine's session, which nobody owns, may hav
 | `slack:*` | everyone of the home workspace |
 | `slack:T0HARB/*` | everyone of that workspace |
 | `mcp:nora@bluefin.example` | a person at the agents' MCP endpoint, as `messaging.accept` names them |
-| `bluefin:nora@bluefin.example` | a person signed in through Bluefin's provider on the asking node |
+| `bluefin:nora@bluefin.example` | a person signed in through Bluefin's provider, or a verified personal device for an authorised web conversation |
 | `bluefin:group:staff` | anyone so signed in whom Bluefin's provider puts in the group |
 | `nodes:bluefin` | whatever another node of Bluefin asks |
 | `project:shop` | the sessions of a project |
 | `session:thread:1733832000.1234` | one session |
 | `context:bluefin`, `node` | the sessions of Bluefin's projects; every session of the node |
+
+For [personal nodes](web.md#personal-nodes), only a named person's rule to open a project can match
+device evidence. Group rules, tool calls, approvals and configuration changes gain no authority from it.
+Host access needs a separate expiring grant on the holder.
 
 The parser also takes `<surface>:group:<name>`, and `messaging.accept`'s `group:` entries show as `mcp:group:<name>`.
 The check knows no such person's groups yet, so a written one covers nobody. `node:vm` names every session of the

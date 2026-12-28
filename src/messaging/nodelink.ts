@@ -142,6 +142,8 @@ export interface LinkPort {
 }
 
 export interface NodeLink extends Link, LinkPort {
+  /** Only the web route may match a verified device to an explicit holder grant. */
+  onOwnerGrant?(check: (a:Ask, p:NonNullable<Proven['webOwner']>)=>boolean):void;
   /** Register what acts on accepted asks of one kind; a later registration replaces an earlier one. */
   onAsk<K extends AskKind>(kind: K, handler: AskHandler<K>): void;
   /**
@@ -169,7 +171,7 @@ export interface NodeLinkDeps {
   /** The organisations the node holds, as last read (the plane's `contexts()`). */
   contexts: () => readonly Context[];
   /** Keep an entry another node handed over, where it is the organisation's own and newer: the context as it is now, which `contexts()` then answers too. */
-  takeEntry: (entry: OrgEntry) => Context | undefined;
+  takeEntry: (entry: OrgEntry, owners?: unknown) => Context | undefined;
   /** Block 3's authority, once built: it is built with this link as its provider, so it is read late. */
   authority: () => Authority | undefined;
   /** The installation directory, where the node's sign-ins are (AVEN_DIR's by default). */
@@ -276,7 +278,7 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
         return c ? [{ org: ctx.id, person: c.person, proof: c.proof as unknown as Record<string, unknown> }] : [];
       });
     return {
-      name: deps.node, keys: att!.keys, orgs: Object.fromEntries(ctxs.map((c) => [c.name, { id: c.id, entry: c.entry, admission: c.admission }])),
+      name: deps.node, keys: att!.keys, orgs: Object.fromEntries(ctxs.map((c) => [c.name, { id: c.id, entry: c.entry, admission: c.admission, owners: c.owners }])),
       get signIns() {
         return (signIns ??= read());
       },
@@ -284,9 +286,9 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
     };
   }
   /** An organisation's entry, from whichever node handed it over: kept where it is newer (D16), and then whether this node is still in it. */
-  function heard(entry: OrgEntry | undefined): void {
+  function heard(entry: OrgEntry | undefined, owners?: unknown): void {
     const before = entry && deps.contexts().find((c) => c.id === entry.key);
-    const ctx = before && entry.number > before.entry.number ? deps.takeEntry(entry) : undefined;
+    const ctx = before && (entry.number > before.entry.number || (owners && !before.owners && entry.sig === before.entry.sig)) ? deps.takeEntry(entry, owners) : undefined;
     if (!ctx || !att) return;
     const own = { keys: att.keys };
     if (removedHere(own, ctx) && !removedHere(own, before!)) {
@@ -359,12 +361,19 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
   }
 
   /** The seams of steps 5 and 7: block 2's verification, block 3's check and record as an ask from that node sees them, and the registered act. */
+  let ownerGrant: ((a:Ask,p:NonNullable<Proven['webOwner']>)=>boolean)|undefined;
   function seams(): Seams {
     const authority = deps.authority();
     return {
       verify,
       now: clock,
-      check: (a, p) => (authority ? authority.proving(p, a.from).check(a, 'link') : { ok: false }),
+      check: (a,p) => {
+        if (!authority) return {ok:false};
+        if (p.webOwner && a.org && ownerGrant?.(a,p.webOwner)) {
+          return {ok:true,by:{who:{member:[a.org,p.webOwner.person]},may:'open',on:a.on,by:'web-owner-grant',since:0}};
+        }
+        return authority.proving(p,a.from).check(a,'link');
+      },
       act: async (a, p, input, deadline): Promise<Answer> => {
         const h = handlers.get(`${a.act} ${a.on.kind}`) as AskHandler<`${Verb} ${Kind}`> | undefined;
         if (!h || !authority) {
@@ -405,7 +414,7 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
     const o = opening(wire, linkNode(now), now);
     if (!o.ok) return;
     const w = waiting.get(o.sealed.task);
-    if (w && w.pending.to === o.from) heard(entryIn(o));
+    if (w && w.pending.to === o.from) heard(entryIn(o), o.sealed.payload.owners);
     const node = linkNode(now);
     const r = w && answered(wire, w.pending, node, now);
     if (w && r) {
@@ -439,6 +448,7 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
     nodes: () => [...new Set([...Object.keys(table()), ...Object.keys(peers())])],
     peer: (n) => isPinned(peers(), n),
 
+    onOwnerGrant(check) { ownerGrant = check; },
     onAsk(kind, handler) {
       handlers.set(kind, handler as AskHandler);
     },
@@ -466,7 +476,7 @@ export function createNodeLink(deps: NodeLinkDeps): NodeLink {
         return { handled: true };
       }
       // An introduction may bring a newer entry: kept before anything is decided by it (D9, step 5).
-      heard(entryIn(a));
+      heard(entryIn(a), a.sealed.payload.owners);
       const node = linkNode(now);
       // A `do`'s or a question's id (steps 2 and 3): held at once, and in `deciding` until its decision ended, so a
       // second delivery while this one is decided is dropped as seen; written to state.json once its sender is found a

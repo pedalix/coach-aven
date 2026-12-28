@@ -275,9 +275,9 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
   const proofOf = asTheMachinesUser(proofOnFiles(dir), ownChat, (ctx, at) => commandLineSigner(ctx, { dir, now: () => at }));
   const alert = deps.alert ?? ((text: string): void => log.warn(text));
   /** An entry another node handed over: kept in `orgs.json` where it is newer, and in force at once. */
-  const take = (entry: OrgEntry): Context | undefined => {
+  const take = (entry: OrgEntry, owners?: unknown): Context | undefined => {
     try {
-      const ctx = takeEntry(entry, { dir, now: clock });
+      const ctx = takeEntry(entry, { dir, now: clock }, owners);
       if (ctx) contexts = contexts.map((c) => (c.id === ctx.id ? ctx : c));
       return ctx;
     } catch (e) {

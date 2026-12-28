@@ -217,3 +217,17 @@ describe('sessionAsk: what the session\'s node checks before a session asks anot
     assert.equal('approver' in asked.ask, false);
   });
 });
+
+test('a verified personal device matches only a named project rule for a web conversation',()=>{
+  const server=nodeOf('server',SERVER);
+  server.allow('nodes:bluefin open project:shop');
+  const ask:Ask={id:'web',act:'open',from:'laptop',person:OWEN,org:'bluefin',on:{kind:'project',name:'shop',node:'server'}};
+  const guard=server.authority.proving({org:'bluefin',webOwner:{person:OWEN,key:'key',name:'laptop',generation:2}},'laptop');
+  assert.equal(guard.check(ask,'link').ok,false);
+  server.allow('bluefin:'+OWEN+' open project:shop');
+  assert.equal(guard.check(ask,'link').ok,true);
+  assert.equal(guard.check({...ask,person:MIRA},'link').ok,false);
+  assert.equal(guard.check({...ask,session:{id:'s',project:'shop'}},'link').ok,false);
+  assert.equal(guard.check({...ask,act:'change'},'link').ok,false);
+  assert.equal(guard.check({...ask,act:'call',on:{kind:'tool',name:'monitoring'}},'link').ok,false);
+});

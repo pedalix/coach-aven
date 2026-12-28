@@ -118,8 +118,16 @@ copy. A memory of an organisation's project is never opened in another organisat
 ## Conversations between nodes
 
 A rule `nodes:bluefin open …` lets people of Bluefin's other nodes talk to this node's agents from their own web chat
-([`web.md`](web.md#projects-of-other-nodes)). Nothing is opened without one.
+([`web.md`](web.md#projects-of-other-nodes)).
 
+- **Personal devices.** In an organisation without a provider, the keeper can sign an assignment of a device key
+  to a person for [web chat](web.md#personal-nodes). Members can see that name. A compromised device can act as
+  that person within the grants the holder accepts. Keep shared servers unassigned. Direct access binds both
+  device keys, the organisation and both assignment generations to a project and expiry. A host grant allows
+  commands as the holder's machine user. It covers the project's room and that account's private conversation.
+  To contain a lost device, block its key locally on the holder and remove the grant. Clear the assignment or
+  remove the device at the keeper. Verify every holder has received the new entry before downgrading any of them.
+  A running command can finish and downloaded files remain with the recipient.
 - **Whom the rule trusts.** The asking node's word for who is asking, and so everybody its operator lets into its
   chat. Such a person gets what the project's agent can do with the project's credentials, as a person in this node's
   own chat does, less approvals and changes of the configuration. Name a project instead of the whole organisation to

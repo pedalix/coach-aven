@@ -21,6 +21,10 @@ projects.config.json
 /record/
 /control/
 /orgs.json
+/owner-login-*.json
+/owner-deny-*.json
+/owner-history-*.json
+/personal-access.json
 /org-keys/
 /signins/
 # the node's key, written by `aven org join` when HUB_KEY_PATH names no other file

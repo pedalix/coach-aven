@@ -111,13 +111,15 @@ another local dev server on the same machine receives the session cookie too.
 With `RULES=1` the navigation shows the organisations the node is in (what an organisation is, and the same at the
 command line: [`runtime-config.md`](runtime-config.md#organisations-orgsjson-signins)).
 
-- **One at a time.** The rail lists each organisation, with the sum of its unread, then the node's other projects
-  under the node's own name; the navigation shows the rooms and private conversations of the one chosen — of the
-  projects whose registry entry names it, then the projects other nodes open to it (below). A room's page shows its
-  own organisation; any other page the one this browser chose last (a cookie, `?org=` switches), and a switch goes back
-  to the last page this browser opened there. An organisation with nothing to list says why, one line per reason. A
-  node in no organisation has one list and no rail. ("Workspace" stays a Slack workspace, the door of
-  `organisation-doors`; the web says organisation.)
+- **One at a time.** The rail lists each organisation with its unread count. Local projects without
+  an explicit organisation, including host projects, appear under the node's own organisation.
+  When the node has no own organisation these projects stay together under its name. A device
+  with a personal grant lists the remote conversation once under **Private** in the grant's
+  organisation. The node badge identifies where the agent runs. This grouping leaves the host
+  operator checks and personal grant in force.
+- **Switching organisations.** Opening a room or private conversation selects its organisation.
+  A switch returns to the last conversation still listed there. Other pages use the browser's
+  most recent choice. An empty organisation shows why it has no rooms.
 - **The organisation's menu** — its name at the top of the navigation — holds your name, 🔔 Notify, *Sign out* and the
   buttons below, each for whom it is offered.
 - **Add organisation**, in the menu, for the node's operators (`WEB_OPERATORS`; under `link` the one local user). It
@@ -215,7 +217,7 @@ aven allow nodes:bluefin open context:bluefin
 The room works as any room: threads, live status, ✖ Cancel, the agent's questions, unread counts. The agent runs on
 the project's node, with its sandbox, credentials and tools, and is told who wrote and from which node. What differs:
 
-- **No files, and no commands.** A `/` message is answered with the node where commands are typed. Steps, 👍 / 👎 and
+- **Files require support on the project node.** Set `NODE_FILES=desk/shop` there to accept attachments from the node `desk` in the room of `shop`. Anyone with access to that room can read its files. A `/` message is answered with the node where commands are typed. Steps, 👍 / 👎 and
   ⚙️ Session are not offered.
 - **No approvals.** A risky call is refused there: only people of the project's node may allow one.
 - **A proposed change has its buttons.** The agent's *🛠 Proposed change* card carries Apply and Dismiss here too. A
@@ -293,3 +295,100 @@ OpenSpec change's design.
   dropped on load. Remove a file to forget a conversation; the session state in `state.json` is separate. Uploads live
   beside it in `files/room/` and `files/pc-<user>/` as `<id>__<name>`; nothing deletes them yet — part of the backup.
 - **nginx and uploads.** `client_max_body_size` must allow `WEB_MAX_FILE_MB` (the staging template sets 25m).
+
+
+## Private access between two machines
+
+The web-only pilot connects one OIDC operator on a trusted node to the private web conversation of
+a local operator on a second machine. The holder runs with loopback web auth `none` and explicitly
+names `local` as a web operator. The viewer must use OIDC and name the operator. Both nodes must
+already communicate over an organisation link with an open project. No extra SSH access is needed.
+
+**Trust boundary.** The holder trusts the pinned viewer node to authenticate the exact issuer and subject.
+A compromised viewer node can assert that identity. Host access permits running commands with the
+machine user's credentials and reading prior personal history. Restrict it to machines under your control.
+
+On each machine put a private `personal-access.json` in the installation directory. The holder uses
+the following shape. On the viewing machine change `role` to `viewer`, `peer` to the holder name and
+`key` to the holder's public signing key. Verify both keys directly. Replace the illustrative expiry
+with an absolute Unix time in milliseconds. Use the same value at both ends.
+
+```json
+{
+  "role": "holder", "peer": "desk", "key": "<public signing key>",
+  "issuer": "https://id.example.org", "subject": "<web user id>",
+  "org": "bluefin", "via": "shop", "project": "desk-host",
+  "driver": "host", "until": 0
+}
+```
+
+The existing open rule for `via` authorizes delivery of link requests. The private grant separately
+authorizes the target project. The holder checks the configured driver, operator and pinned peer on
+each request. For a sandbox use `sandbox` and set `via` equal to `project`. The sidebar link opens
+`/p/<peer>/<project>`. The original `/personal` address redirects to the current grant. A page
+with the link in its sidebar can check for new replies without copying the conversation. The
+holder returns only the latest activity time. Each browser tracks its own read position. The holder uses its existing private conversation per project. Public threads and
+command replies stay separate. File transfer is included in the private grant. The link carries
+144 KiB chunks. Incomplete uploads expire after ten minutes or on restart.
+
+Delete the holder's grant to revoke access. Reload the page after changing the viewer configuration.
+Queued remote work is checked before starting and discarded on restart. A started turn can finish
+locally. Previously downloaded files remain with the recipient. The host can still be controlled
+locally at `/p/<project>`. Routine and approval permissions do not follow the grant.
+
+## Personal nodes
+
+An operator on the machine with the organisation key can assign a person to more than
+one device. This is available in organisations without a provider. Upgrade that machine
+and the participating devices. Other members can continue using node chat on older releases.
+
+```sh
+aven org owner bluefin desk owen@bluefin.example
+aven org owner bluefin mini owen@bluefin.example
+aven org owner bluefin mini
+```
+
+For a new device use `aven org admit bluefin <code> --owner owen@bluefin.example`.
+The operator checks the key and confirms. Repeating an assignment leaves the entry number
+and existing confirmations alone. The address identifies the person within the organisation.
+Members can read it. A compromised device can act as the assigned person within the
+holder's permissions. Leave shared devices unassigned.
+
+On each device open the organisation menu, select **Nodes**, check the key and person,
+then **Confirm this account**. Only the designated web operator can use the confirmation.
+The web login must be the same issuer and subject, or the single local account.
+For loopback `none`, set `WEB_OPERATORS=local`. Other chat surfaces and background
+work never use the web binding.
+
+A holder must still authorise the actual project and device. An existing pilot grant
+keeps its previous scope and expiry until deliberately replaced. A direct grant in
+`personal-access.json` on each end uses the existing role, peer, key, org, project,
+driver and absolute expiry. Set `via` equal to the real project. Replace the pilot's
+issuer and subject with the following object using that end's confirmed web user id,
+the organisation key and the two assignment generations from the signed roster.
+
+```json
+{
+  "owner": {
+    "orgKey": "<organisation public key>",
+    "person": "owen@bluefin.example",
+    "viewer": 3,
+    "holder": 2,
+    "user": "local"
+  }
+}
+```
+
+That grant exposes the holder's project room and the operator's private history and
+files to the same person. On a host it also permits running as the machine user.
+For a sandbox an explicit person rule to open the project must match too.
+Ordinary node conversations keep their own histories. Keep both grant files mode 0600.
+Use **Disconnect account** to stop using this login. To isolate a device immediately
+on the holder run `aven org owner bluefin mini --block` and use `--unblock` to restore it.
+Disconnecting keeps the private history bound to its original owner. Keep the local
+`owner-history-*.json` files with the installation when restoring a backup. Use a
+separate account with its own history for a different person.
+On the keeper, `aven org owner bluefin mini --clear` retains membership, while
+`aven org remove bluefin mini` also revokes membership. Offline members apply revocations
+when they learn the newer entry. A new assignment needs a fresh confirmation and grant.
+Clear assignments and review person rules before configuring an organisation provider.

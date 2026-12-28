@@ -44,6 +44,7 @@ import { startHooks } from '../hookserve.js';
 
 /** What the root hands every surface once the shared pieces exist. */
 export interface SharedDeps {
+  personal?: import('./node/personal.js').PersonalRoute;
   cfg: Config;
   store: Store;
   reg: RegistryRef;
@@ -307,9 +308,10 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
   const sinks = [...surfaces.values()].map((s) => s.alerts).filter((f): f is NonNullable<typeof f> => !!f);
   if (sinks.length) setAlertSink((text, level) => sinks.forEach((f) => f(text, level)));
 
+  const personal: import('./node/personal.js').PersonalRoute = {};
   const wired = new Map<ChatDriverName, WiredSurface>();
   for (const [name, s] of surfaces) {
-    wired.set(name, await s.wire({ cfg, store, reg, engine, channels: channelsOf.get(name)!, pollers, messaging, driverFor, ...(name === defaultName ? {} : { surface: name }), ...(plane ? { plane, nodes, orgsRead } : {}), ...(changesFor(name) ? { changes: changesFor(name)! } : {}) }));
+    wired.set(name, await s.wire({ personal, cfg, store, reg, engine, channels: channelsOf.get(name)!, pollers, messaging, driverFor, ...(name === defaultName ? {} : { surface: name }), ...(plane ? { plane, nodes, orgsRead } : {}), ...(changesFor(name) ? { changes: changesFor(name)! } : {}) }));
   }
 
   // Recovery order matters: reattach the turns that were RUNNING first, then replay the journaled

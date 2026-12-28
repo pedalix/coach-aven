@@ -466,7 +466,7 @@ export function createAuthority(deps: AuthorityDeps): Authority {
       const base = deps.organisations;
       const holds = (o: string): boolean => base?.holds(o) ?? false;
       const asked = (b: string, o: string, n: string): boolean => b === node && n === from && o === p.org && holds(o);
-      return createAuthority({
+      const scoped = createAuthority({
         ...deps,
         organisations: {
           holds,
@@ -476,6 +476,20 @@ export function createAuthority(deps: AuthorityDeps): Authority {
           own: () => base?.own?.() ?? '',
         },
       });
+      const owner=p.webOwner;
+      if (!owner) return scoped;
+      // Use this evidence for a named person rule on this conversation only. No synthetic sign-in
+      // reaches tool calls, config writes, group membership, approvals, or future asks.
+      return {...scoped, check(ask,via) {
+        if(via!=='link' || ask.from!==from || ask.person!==owner.person || ask.org!==p.org || ask.act!=='open' ||
+          ask.on.kind!=='project' || ask.session || ask.edit || ask.approver) return NO;
+        const {f, rules}=snapshot(clock());
+        return allowed(ask,rules.filter(r=>'member' in r.who),{
+          ...f,
+          member:(b,o,n)=>asked(b,o,n),
+          validSignIns:(b,o,n)=>asked(b,o,n)?[{person:owner.person,groups:[]}]:[],
+        });
+      }};
     },
 
     sessionAsk(c) {

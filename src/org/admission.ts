@@ -154,3 +154,7 @@ export function parseToken(text: string): { entry: OrgEntry; admission: Admissio
   if (!admissionHolds(a, entry.key)) return no(`The admission is refused: it is not signed with the key of ${entry.name}.`);
   return { entry, admission: a };
 }
+
+// A separate signature domain keeps the original entry and admission readable by older members.
+export const signOwners = (body: string, key: OrgKey): string => signed('coach-aven-owners/1\n' + body, key);
+export const verifyOwners = (body: string, sig: string, key: string): boolean => holds('coach-aven-owners/1\n' + body, sig, key);
