@@ -49,10 +49,59 @@ async function git(repoDir: string, args: string[]): Promise<string> {
 // One writer at a time per journal: turns of one project end concurrently (a tidy among them), and
 // two gits in one repo collide.
 const queues = new Map<string, Promise<unknown>>();
-function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
+export function journalSerial<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const next = (queues.get(key) ?? Promise.resolve()).then(fn, fn);
-  queues.set(key, next.catch(() => {}));
+  // Never retain an entire copy of a project's records in the idle queue.
+  queues.set(key, next.then(() => {}, () => {}));
   return next;
+}
+
+async function tree(repoDir: string): Promise<Map<string, Buffer>> {
+  const files = new Map<string, Buffer>();
+  if (existsSync(repoDir)) {
+    for (const entry of await readdir(repoDir, { withFileTypes: true })) {
+      if (entry.isFile() && safeName(entry.name)) files.set(entry.name, await readFile(join(repoDir, entry.name)));
+    }
+  }
+  return files;
+}
+
+function textFiles(files: Map<string, Buffer>): Record<string, string> {
+  return Object.fromEntries([...files].sort(([a], [b]) => (a < b ? -1 : 1)).map(([n, b]) => [n, b.toString('utf8')]));
+}
+
+async function commit(repoDir: string, message: string, host: Map<string, Buffer>, changed: string[], removed: string[]) {
+  await mkdir(repoDir, { recursive: true, mode: 0o700 });
+  if (!existsSync(join(repoDir, '.git'))) await git(repoDir, ['init', '-q']);
+  for (const name of changed) await writeFile(join(repoDir, name), host.get(name)!, { mode: 0o600 });
+  for (const name of removed) await rm(join(repoDir, name), { force: true });
+  await git(repoDir, ['add', '-A']);
+  if ((await git(repoDir, ['status', '--porcelain'])).trim()) {
+    await git(repoDir, [...BOT, 'commit', '-q', '-m', message.trim() || 'memory mirror']);
+  }
+}
+
+export function memorySnapshot(repoDir: string): Promise<Record<string, string>> {
+  return journalSerial(repoDir, async () => textFiles(await tree(repoDir)));
+}
+
+// A member has a private working copy. A whole-directory mirror from it would
+// erase topics another member wrote since dispatch. Apply just the merged edits
+// under the same writer lock, in the same Git journal, as ordinary chat turns.
+export function updateTopics(repoDir: string, message: string, edits: (current: Record<string, string>) => Record<string, string>): Promise<MirrorResult> {
+  return journalSerial(repoDir, async () => {
+    const host = await tree(repoDir);
+    const changed: string[] = [];
+    for (const [name, text] of Object.entries(edits(textFiles(host)))) {
+      if (!safeName(name) || name.startsWith('.') || !name.endsWith('.md')) throw Error('Invalid memory topic');
+      const data = Buffer.from(text);
+      if (host.get(name)?.equals(data)) continue;
+      changed.push(name);
+      host.set(name, data);
+    }
+    if (changed.length) await commit(repoDir, message, host, changed, []);
+    return { files: textFiles(host), changed: changed.sort(), removed: [] };
+  });
 }
 
 // Read one file from the journal's current tree (offline — no sandbox). null if absent/unsafe.
@@ -96,10 +145,11 @@ const sha256 = (b: Buffer): string => createHash('sha256').update(b).digest('hex
 // checkout) prints nothing — "unknown", which must not be mistaken for "the file is gone".
 export function hashListScript(dir: string, instructions: readonly string[] = []): string {
   // sha256sum, else a Mac's `shasum -a 256` (a host project, OpenSpec host-driver): the same "<hash>  <name>" line.
-  const list = `for f in *; do [ -f "$f" ] || continue; { sha256sum -- "$f" 2>/dev/null || shasum -a 256 -- "$f"; } || exit 1; done`;
-  if (!instructions.length) return `[ -d ${sq(dir)} ] || exit 0; cd ${sq(dir)} || exit 1; ${list}`;
+  const list = `for f in *; do [ -f "$f" ] && [ ! -L "$f" ] || continue; { sha256sum -- "$f" 2>/dev/null || shasum -a 256 -- "$f"; } || exit 1; done`;
+  const guard = `[ ! -L ${sq(dir)} ] || exit 1; `;
+  if (!instructions.length) return guard + `[ -d ${sq(dir)} ] || exit 0; cd ${sq(dir)} || exit 1; ${list}`;
   return (
-    `if [ -d ${sq(dir)} ]; then cd ${sq(dir)} || exit 1; ${list}; fi; ` +
+    guard + `if [ -d ${sq(dir)} ]; then cd ${sq(dir)} || exit 1; ${list}; fi; ` +
     `for d in ${instructions.map(sq).join(' ')}; do git -C "$d" rev-parse --git-dir >/dev/null 2>&1 || continue; h=; ` +
     `for r in origin/HEAD origin/main origin/master; do h=$(git -C "$d" rev-parse -q --verify "$r:CLAUDE.md" 2>/dev/null) && break; h=; done; ` +
     `printf 'instructions %s  %s\\n' "\${h:-none}" "$d"; done; true`
@@ -129,7 +179,7 @@ export function parseHashListing(stdout: string): Record<string, string> {
 // records must not be a hundred execs). A file that vanished since the listing is skipped — the next mirror
 // sees it gone.
 export function readBackScript(dir: string, names: readonly string[]): string {
-  return `cd ${sq(dir)} || exit 1; for f in ${names.map(sq).join(' ')}; do [ -f "$f" ] || continue; b=$(base64 < "$f") || exit 1; printf '%s %s\\n' "$f" "$(printf '%s' "$b" | tr -d '\\n')"; done`;
+  return `[ ! -L ${sq(dir)} ] && cd ${sq(dir)} || exit 1; for f in ${names.map(sq).join(' ')}; do [ -f "$f" ] && [ ! -L "$f" ] || continue; b=$(base64 < "$f") || exit 1; printf '%s %s\\n' "$f" "$(printf '%s' "$b" | tr -d '\\n')"; done`;
 }
 
 export function parseReadBack(stdout: string): Record<string, Buffer> {
@@ -161,7 +211,7 @@ export function mirrorMemory(
   message: string,
   instructionFiles?: Readonly<Record<string, string>>, // label → the repository's checkout in the sandbox
 ): Promise<MirrorResult> {
-  return serial(repoDir, async () => {
+  return journalSerial(repoDir, async () => {
     const ls = await exec(hashListScript(dir, Object.values(instructionFiles ?? {})));
     if (ls.exitCode !== 0) throw new Error(`memory listing failed (exit ${ls.exitCode})`);
     const listed = parseHashListing(ls.result ?? '');
@@ -169,11 +219,8 @@ export function mirrorMemory(
     const instructions = instructionFiles
       ? { instructions: Object.fromEntries(Object.entries(instructionFiles).flatMap(([label, path]) => (path in digests ? [[label, digests[path]]] : []))) }
       : {};
-    const host = new Map<string, Buffer>();
-    if (existsSync(repoDir)) {
-      for (const name of await readdir(repoDir)) if (name !== '.git' && safeName(name)) host.set(name, await readFile(join(repoDir, name)));
-    }
-    const text = (): Record<string, string> => Object.fromEntries([...host].sort(([a], [b]) => (a < b ? -1 : 1)).map(([n, b]) => [n, b.toString('utf8')]));
+    const host = await tree(repoDir);
+    const text = () => textFiles(host);
     if (!Object.keys(listed).length) return { files: text(), changed: [], removed: [], ...instructions };
 
     const differ = Object.entries(listed).filter(([name, hash]) => {
@@ -198,14 +245,7 @@ export function mirrorMemory(
     for (const name of removed) host.delete(name);
     if (!changed.length && !removed.length) return { files: text(), changed, removed, ...instructions };
 
-    await mkdir(repoDir, { recursive: true });
-    if (!existsSync(join(repoDir, '.git'))) await git(repoDir, ['init', '-q']);
-    for (const name of changed) await writeFile(join(repoDir, name), host.get(name)!);
-    for (const name of removed) await rm(join(repoDir, name), { force: true });
-    await git(repoDir, ['add', '-A']);
-    if ((await git(repoDir, ['status', '--porcelain'])).trim()) {
-      await git(repoDir, [...BOT, 'commit', '-q', '-m', message.trim() || 'memory mirror']);
-    }
+    await commit(repoDir, message, host, changed, removed);
     return { files: text(), changed: changed.sort(), removed: removed.sort(), ...instructions };
   });
 }
@@ -215,15 +255,15 @@ export function mirrorMemory(
 export async function restoreMemoryIfEmpty(sandbox: SandboxHandle, cfg: Config, slug: string, repos: string[]): Promise<boolean> {
   try {
     // Cheap local check first: no journal → nothing to restore, skip the sandbox round-trip.
-    // (Journaling is off by default, so this short-circuits on every prepare for most projects.)
     const repoDir = memoryRepoDir(slug);
     if (!existsSync(join(repoDir, '.git'))) return false;
     const dir = memoryDir(projectCwd(cfg, slug, repos));
-    const ls = await sandbox.exec(`ls -1 ${dir} 2>/dev/null | head -1 || true`);
-    if ((ls.result ?? '').trim()) return false; // sandbox already has memory
-    const names = (await readdir(repoDir)).filter((n) => n !== '.git');
+    const ls = await sandbox.exec(`[ ! -L ${sq(dir)} ] || exit 1; ls -1A ${sq(dir)} 2>/dev/null | head -1 || true`);
+    if (ls.exitCode !== 0 || (ls.result ?? '').trim()) return false; // sandbox already has memory
+    const names = (await readdir(repoDir, { withFileTypes: true })).filter((e) => e.isFile() && safeName(e.name)).map((e) => e.name);
     if (!names.length) return false;
-    await sandbox.exec(`mkdir -p ${dir}`);
+    const made = await sandbox.exec(`[ ! -L ${sq(dir)} ] && mkdir -p ${sq(dir)}`);
+    if (made.exitCode !== 0) return false;
     for (const name of names) {
       await sandbox.uploadFile(Buffer.from(await readFile(join(repoDir, name))), `${dir}/${name}`);
     }

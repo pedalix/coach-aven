@@ -1724,6 +1724,13 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
             if (!chat.prCreated && prUrls(capped).length)
               store.patchChat(chat.threadTs, project.slug, { prCreated: true });
             await settleMark(driver, inf, 'done');
+            // A recovered answer may be the last one before a rebuild. The marker
+            // omits the original question and its privacy context, so log uses only.
+            await brainAfterTurn(cs, project.slug, {
+              turnId: inf.turnId ?? turnId, key: chat.threadTs, by: inf.speaker ? 'person' : 'agent',
+              question: '', answer: '', logAnswer: false,
+            });
+            await cs.mirrorTranscript?.();
           } else {
             // A Codex turn's error is worded for the person (a usage limit, a refused login, a message that never
             // reached the agent: codex.ts codexFailureText, codexSession.ts NEVER_REACHED): say it, not only the status.

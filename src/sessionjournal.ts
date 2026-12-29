@@ -1,4 +1,4 @@
-// Session journal (OpenSpec session-journal): a conversation's Claude Code transcript, kept on the host as well.
+// Session journal (OpenSpec session-journal): a conversation's native transcript, kept on the host as well.
 // The transcript is what `--resume` needs, and it lives only in the sandbox's own file system: a container that
 // is created anew — an image change, a move to another machine, a repair — starts every conversation of the
 // project from nothing (tasks.ts `droppedResume`). After a turn the bot copies what the transcript gained to
@@ -6,8 +6,8 @@
 // sandbox that no longer holds its transcript, it puts the file back first. Beside memjournal.ts (the memory
 // records' journal) and with its means: exec and uploadFile, no mounts.
 //
-// What it does not cover, on purpose: work that was never pushed (worktrees and branches are not copied), a
-// Codex thread (its files are Codex's own), and a host project (its files are the machine user's, on a machine
+// Codex keeps its dated rollout basename in the same journal (codexjournal.ts). This does not cover
+// worktrees or branches, or a host project (its files are the machine user's, on a machine
 // that is not recreated).
 
 import { existsSync } from 'node:fs';
@@ -15,6 +15,7 @@ import { appendFile, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { log } from './log.js';
+import { hostClaudeProjectDir } from './hostproject.js';
 import { safeSlug } from './memjournal.js';
 import { sessionsDir } from './paths.js';
 import { sq } from './sshdocker.js';
@@ -25,8 +26,8 @@ export const isSessionId = (id: string): boolean => /^[0-9a-f]{8}-[0-9a-f]{4}-[0
 /** The host's copy: `sessions/<slug>/<id>.jsonl`. */
 export const hostTranscriptPath = (slug: string, id: string): string => join(sessionsDir(), safeSlug(slug), `${id}.jsonl`);
 
-/** Where Claude Code keeps a container session's transcript: `~/.claude/projects/<cwd with '/'→'-'>/<id>.jsonl`. */
-export const sandboxTranscriptPath = (cwd: string, id: string): string => `/root/.claude/projects/${cwd.replace(/\//g, '-')}/${id}.jsonl`;
+/** The same checkout naming rule as the agent's auto memory. */
+export const sandboxTranscriptPath = (cwd: string, id: string, home = '/root'): string => `${hostClaudeProjectDir(home, cwd)}/${id}.jsonl`;
 
 // More than this in one turn is not copied (a transcript grows by kilobytes to a few megabytes a turn): the
 // host keeps what it has, and the next turn is asked again from the same place.
@@ -42,7 +43,7 @@ const sha256 = (b: Buffer): string => createHash('sha256').update(b).digest('hex
 export function tailScript(path: string, have: number, max = MAX_TAIL_BYTES): string {
   const f = sq(path);
   return (
-    `[ -f ${f} ] || { echo absent; exit 0; }; s=$(stat -c %s ${f}) || exit 1; ` +
+    `[ -f ${f} ] && [ ! -L ${f} ] || { echo absent; exit 0; }; s=$(stat -c %s ${f}) || exit 1; ` +
     `h=$(head -c ${have} ${f} | sha256sum | cut -d' ' -f1); printf 'size=%s head=%s\\n' "$s" "$h"; ` +
     // Bounded by the size just read: lines the CLI appends while this runs wait for the next turn.
     `[ $((s - ${have})) -gt ${max} ] && exit 0; tail -c +${have + 1} ${f} | head -c $((s - ${have})) | base64 | tr -d '\\n'`
@@ -71,12 +72,12 @@ export type MirrorOutcome = 'absent' | 'unchanged' | 'appended' | 'rewritten' | 
  * file; copies the whole file when it is not (the CLI rewrote it, or the host's copy is from another sandbox's
  * life). Throws on a failed exec or an answer it cannot read — the caller logs it and the turn stands.
  */
-export async function mirrorTranscript(exec: JournalExec, hostPath: string, sandboxPath: string): Promise<MirrorOutcome> {
+export async function mirrorTranscript(exec: JournalExec, hostPath: string, sandboxPath: string, verify?: (file: Buffer) => void): Promise<MirrorOutcome> {
   const held = existsSync(hostPath) ? await readFile(hostPath) : Buffer.alloc(0);
   const ask = async (have: number): Promise<Tail> => {
     const r = await exec(tailScript(sandboxPath, have));
     const tail = r.exitCode === 0 ? parseTail(r.result) : undefined;
-    if (!tail) throw new Error(`transcript read failed (exit ${r.exitCode}): ${r.result.slice(0, 200)}`);
+    if (!tail) throw new Error(`transcript read failed (exit ${r.exitCode})`);
     return tail;
   };
   let tail = await ask(held.length);
@@ -86,6 +87,7 @@ export async function mirrorTranscript(exec: JournalExec, hostPath: string, sand
     tail = await ask(0);
     if (tail.absent) return 'absent';
     if (tail.data.length !== tail.size) return 'too-big';
+    verify?.(wholeLines(tail.data));
     await mkdir(dirname(hostPath), { recursive: true, mode: 0o700 });
     await writeFile(hostPath, wholeLines(tail.data), { mode: 0o600 });
     return 'rewritten';
@@ -94,6 +96,7 @@ export async function mirrorTranscript(exec: JournalExec, hostPath: string, sand
   if (tail.data.length !== tail.size - held.length) return 'too-big';
   const gained = wholeLines(tail.data);
   if (!gained.length) return 'unchanged';
+  if (!held.length) verify?.(gained);
   await mkdir(dirname(hostPath), { recursive: true, mode: 0o700 });
   await appendFile(hostPath, gained, { mode: 0o600 });
   return 'appended';
@@ -104,10 +107,12 @@ export async function restoreTranscript(
   sandbox: { exec: JournalExec; uploadFile: (data: Buffer, path: string) => Promise<void> },
   hostPath: string,
   sandboxPath: string,
+  verify?: (file: Buffer) => void,
 ): Promise<boolean> {
   if (!existsSync(hostPath)) return false;
   const data = await readFile(hostPath);
   if (!data.length) return false;
+  verify?.(data);
   const made = await sandbox.exec(`mkdir -p ${sq(dirname(sandboxPath))}`);
   if (made.exitCode !== 0) throw new Error(`transcript restore: mkdir failed (exit ${made.exitCode})`);
   await sandbox.uploadFile(data, sandboxPath);

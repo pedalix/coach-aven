@@ -305,3 +305,56 @@ test('restart adopts the isolated review coordinates once and does not expose th
   assert.equal(db.active(p.slug)!.members[0].session, 'primary-thread');
   assert.equal(db.read(p, { op: 'read' }).run!.controls.review, true);
 });
+test('a recovered turn keeps its original baseline and a journal failure cannot replay the work', async (t) => {
+  const db = new Ledger(':memory:');
+  const p = sample();
+  const { run } = db.command(p, { op: 'start', id: '1', text: 'Read.', to: 'one' });
+  db.update(run, (c) => {
+    reserve(c, 'one', 'original');
+    const who = c.run.members[0];
+    dispatch(c, who);
+    who.flight!.memoryBase = { 'private.md': 'original-hash' };
+  });
+  const calls: string[] = [];
+  let before;
+  const provider: Provider = {
+    acquire,
+    check: async () => 0,
+    open: async (_p, _r, _m, route) => ({
+      ...fake(
+        async () => {
+          calls.push('resent');
+          return ok;
+        },
+        async () => {
+          calls.push('adopt');
+          await call(route, 'submit', { text: 'Finished', evidence: 'Observed' });
+          return ok;
+        },
+      ),
+      journal: {
+        prepare: async () => {
+          calls.push('seed');
+          return {};
+        },
+        finish: async (_s, id, _success, base) => {
+          before = base;
+          calls.push(id);
+          throw Error('private');
+        },
+      },
+    }),
+  };
+  const engine = new Ensemble(db, provider, () => [p]);
+  t.after(() => engine.stop());
+  engine.tick();
+  await setImmediate();
+  engine.tick();
+  await setImmediate();
+  assert.deepEqual(calls, ['adopt', 'original']);
+  assert.deepEqual(before, { 'private.md': 'original-hash' });
+  const view = db.read(p, { op: 'read', run });
+  assert.doesNotMatch(JSON.stringify(view), /private|original-hash/);
+  assert.ok(view.events.some((e) => e.kind === 'brain'));
+  assert.ok(view.run?.complete);
+});

@@ -53,8 +53,7 @@ export function hostCwd(hostDir: string | undefined, home: string): string {
 
 /**
  * Where Claude Code keeps a session's transcript and auto memory for `cwd`: `<home>/.claude/projects/<cwd>` with
- * every character but a letter or a digit as `-` — the CLI's own rule (a sandbox's cwd under /root/work only ever
- * needed the `/`).
+ * every character but a letter or a digit as `-` — including punctuation in checkout names.
  */
 export const hostClaudeProjectDir = (home: string, cwd: string): string => `${home}/.claude/projects/${cwd.replace(/[^A-Za-z0-9]/g, '-')}`;
 

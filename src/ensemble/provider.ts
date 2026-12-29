@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import type { AgentSession } from '../agent.js';
+import { BRAIN_CONTRACT, projectNotes } from '../prompt.js';
 import { ClaudeSession, type TurnResult } from '../claudeSession.js';
 import { CodexSession } from '../codexSession.js';
 import { codexAuthFile, codexLoginHint, resolveCodexCredit } from '../codex.js';
@@ -18,10 +18,11 @@ import type { Member, Run } from './model.js';
 import { historicalSpend, type Spend } from './spend.js';
 import { instructions } from './tools.js';
 import { account, checkCommand, exchange, home, prepare } from './workspace.js';
+import { openJournal, type MemberSession } from './journal.js';
 
 export interface Provider {
   acquire: NonNullable<TurnEngine['background']>;
-  open(p: ProjectConfig, r: Run, m: Member, tools: HostServerRoute, adopt: boolean): Promise<AgentSession>;
+  open(p: ProjectConfig, r: Run, m: Member, tools: HostServerRoute, adopt: boolean): Promise<MemberSession>;
   check(p: ProjectConfig, name: string, admit: () => boolean): Promise<number | undefined>;
   record?(r: Run, m: Member, id: string, since: number, result: TurnResult): void;
   historySpend?(r: Run): Spend;
@@ -60,12 +61,21 @@ export function providers(cfg: Config, store: Store, engine: TurnEngine): Provid
         return h;
       });
       const auth = codexAuthFile(process.env, process.env.HOME);
-      const make = (attach?: Member['attach']): AgentSession => {
+      const { journal, resumePath, dir, learns } = await openJournal(box, memberUser, r, m, adopt);
+      const make = (attach?: Member['attach']): MemberSession => {
         const common = {
           cwd: home(memberUser) + '/work',
           memberUser,
           memberGroup,
-          systemPrompt: instructions(p, m),
+          systemPrompt:
+            instructions(p, m) +
+            (learns
+              ? '\n\n' +
+                projectNotes(dir) +
+                '\n' +
+                BRAIN_CONTRACT +
+                ' The notes directory is allowed for project learning. Finish any notes before the terminal ensemble tool. Operator decisions remain separate.'
+              : ''),
           hostServers: [tools],
           identity: gitIdentityOf(cfg),
           resumeSessionId: m.session,
@@ -75,6 +85,7 @@ export function providers(cfg: Config, store: Store, engine: TurnEngine): Provid
           ? new ClaudeSession(box, { ...common, ...sessionModel(cfg, store, p.slug), credit: cfg.credit.kind, ledger: true })
           : new CodexSession(box, {
               ...common,
+              resumePath,
               ...codexSessionModel(cfg, store, p.slug),
               credit: () => resolveCodexCredit(process.env, process.env.HOME, (file) => readFileSync(file, 'utf8')),
               renew: () => renewCodexLogin(auth),
@@ -86,6 +97,7 @@ export function providers(cfg: Config, store: Store, engine: TurnEngine): Provid
         const s = make(m.attach);
         try {
           await s.open();
+          s.journal = journal;
           return s;
         } catch {
           // A lost connection to a possibly live task is never permission to start it again.
@@ -96,6 +108,7 @@ export function providers(cfg: Config, store: Store, engine: TurnEngine): Provid
       const s = make();
       try {
         await s.open();
+        s.journal = journal;
         return s;
       } catch (e) {
         await s.close().catch(() => {});

@@ -52,7 +52,7 @@ interface FakeSession {
 
 // `surface`: the installation's default chat surface (session-authority D5: it names the owners); `emitOpen`: the session
 // reports its process as the real one does (tasks.ts onOpen).
-function harness(o: { ask?: (s: FakeSession, ctx: { onQuestion?: (q: never[]) => Promise<unknown>; prompt: string }) => Promise<string>; adopt?: (signal?: AbortSignal) => Promise<{ ok: boolean; status: string; text: string }>; seed?: (store: Store) => void; clock?: () => number; open?: typeof openChat; surface?: ChatDriverName; emitOpen?: boolean } = {}) {
+function harness(o: { journals?: Pick<ChatSession, 'mirrorMemory' | 'mirrorTranscript'>; ask?: (s: FakeSession, ctx: { onQuestion?: (q: never[]) => Promise<unknown>; prompt: string }) => Promise<string>; adopt?: (signal?: AbortSignal) => Promise<{ ok: boolean; status: string; text: string }>; seed?: (store: Store) => void; clock?: () => number; open?: typeof openChat; surface?: ChatDriverName; emitOpen?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'aven-idle-'));
   const store = new Store(join(dir, 'state.json'));
   o.seed?.(store);
@@ -62,6 +62,7 @@ function harness(o: { ask?: (s: FakeSession, ctx: { onQuestion?: (q: never[]) =>
     sessions.push(s);
     if (o.emitOpen) opts.onOpen?.({ sessionKey: 'claude-sess-1-1', cmdId: '41', ledger: false });
     const chat: ChatSession = {
+      ...o.journals,
       ask: async (p, _step, _signal, onQuestion) => {
         s.asks++;
         return o.ask ? o.ask(s, { onQuestion: onQuestion as never, prompt: p }) : 'Done.';
@@ -758,4 +759,26 @@ test('a recovered Codex turn that failed says why; a Claude turn\'s recovery tex
   } finally {
     projects.pop();
   }
+});
+test('a successfully recovered container turn updates Brain and its private transcript before releasing the sandbox', async () => {
+  const calls: string[] = [];
+  const key = 'thread:1700000000.000099';
+  const hold = gate();
+  const h = harness({
+    seed: (store) => store.patchChat(key, 'alpha', {
+      sessionId: 'native', sessionKey: 'codex-sess-2-1-2', cmdId: '41',
+      inflight: { channel: 'C1', statusTs: '1700000000.000100', startedAt: new Date().toISOString(), turnId: 'original' },
+    }),
+    journals: {
+      mirrorMemory: async (message) => { calls.push(message); return { files: {}, changed: [], removed: [] }; },
+      mirrorTranscript: async () => { calls.push('transcript'); await hold.wait; return 'appended'; },
+    },
+  });
+  const result = h.engine.resumeInflightTurns(() => chatDriver()).get(key);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, ['turn original', 'transcript']);
+  assert.deepEqual(h.engine.sandboxUse('alpha'), { held: true });
+  hold.open();
+  await result;
+  assert.deepEqual(h.engine.sandboxUse('alpha'), { held: false });
 });

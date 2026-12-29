@@ -47,6 +47,7 @@ test('names — a session id is a UUID; the two paths', () => {
   assert.equal(isSessionId('../../etc/passwd'), false);
   assert.equal(isSessionId(`${ID}.jsonl`), false);
   assert.equal(sandboxTranscriptPath('/work/shop/shop', ID), `/root/.claude/projects/-work-shop-shop/${ID}.jsonl`);
+  assert.equal(sandboxTranscriptPath('/work/shop/one_v.2', ID), `/root/.claude/projects/-work-shop-one-v-2/${ID}.jsonl`);
   assert.equal(hostTranscriptPath('shop', ID), join(DIR, 'install', 'sessions', 'shop', `${ID}.jsonl`));
 });
 
@@ -145,4 +146,69 @@ test('pruneTranscripts — copies untouched for 90 days go, once a day per proje
   utimesSync(join(dir, 'aged.jsonl'), days(91), days(91));
   assert.equal(await pruneTranscripts('old', now), 0, 'the same day: not looked at again');
   assert.equal(await pruneTranscripts('never-copied', now), 0);
+});
+import { mirrorCodexTranscript, restoreCodexTranscript, rolloutPath } from './codexjournal.js';
+import { symlinkSync } from 'node:fs';
+
+const ROLLOUT = 'rollout-2026-03-19T13-14-15-' + ID + '.jsonl';
+const META = JSON.stringify({ type: 'session_meta', payload: { id: ID } }) + '\n';
+const uploader = (b: ReturnType<typeof box>) => ({
+  exec: b.exec,
+  uploadFile: async (bytes: Buffer, path: string) => writeFileSync(path, bytes),
+});
+
+test('Codex uses the native rollout, checks the header, appends deltas, restores in a new home and prunes', async () => {
+  const b = box('codex');
+  const slug = 'codex';
+  const file = rolloutPath(b.root, ROLLOUT, ID)!;
+  assert.equal(file, join(b.root, '.codex/sessions/2026/03/19', ROLLOUT));
+  const held = join(dirname(hostTranscriptPath(slug, ID)), ROLLOUT);
+  assert.equal(await mirrorCodexTranscript(b.exec, slug, ID, b.root), 'absent');
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, META + line(1));
+  assert.equal(await mirrorCodexTranscript(b.exec, slug, ID, b.root), 'appended');
+  assert.equal(statSync(held).mode & 0o777, 0o600);
+  appendFileSync(file, line(2) + '{"partial"');
+  assert.equal(await mirrorCodexTranscript(b.exec, slug, ID, b.root), 'appended');
+  assert.equal(readFileSync(held, 'utf8'), META + line(1) + line(2));
+  assert.equal(existsSync(hostTranscriptPath(slug, ID)), false);
+  assert.equal(await restoreCodexTranscript(uploader(b), slug, ID, b.root), undefined);
+  assert.ok(readFileSync(file, 'utf8').endsWith('{"partial"'));
+  const fresh = box('new-codex');
+  const restored = await restoreCodexTranscript(uploader(fresh), slug, ID, fresh.root);
+  assert.equal(restored, rolloutPath(fresh.root, ROLLOUT, ID));
+  assert.equal(readFileSync(restored!, 'utf8'), readFileSync(held, 'utf8'));
+  assert.equal(await restoreCodexTranscript(uploader(fresh), 'other', ID, fresh.root), undefined);
+  assert.equal(await pruneTranscripts(slug, new Date(Date.now() + 95 * 86400_000)), 1);
+});
+
+test('Codex cannot consume another provider, malformed names, symlinks, mismatched headers or ambiguous files', async () => {
+  const b = box('invalid-codex');
+  const slug = 'invalid-codex';
+  const dir = dirname(hostTranscriptPath(slug, ID));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(hostTranscriptPath(slug, ID), line(1));
+  assert.equal(await restoreCodexTranscript(uploader(b), slug, ID, b.root), undefined);
+  assert.equal(await mirrorCodexTranscript(b.exec, slug, '../bad', b.root), 'absent');
+  assert.equal(rolloutPath(b.root, '../' + ROLLOUT, ID), undefined);
+  assert.equal(rolloutPath(b.root, ROLLOUT, '123'), undefined);
+  assert.equal(b.asked.length, 0);
+  const file = rolloutPath(b.root, ROLLOUT, ID)!;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, META.replace(ID, 'somebody-else'));
+  await assert.rejects(mirrorCodexTranscript(b.exec, slug, ID, b.root), /header/);
+  assert.equal(existsSync(join(dir, ROLLOUT)), false);
+  writeFileSync(file, META);
+  await mirrorCodexTranscript(b.exec, slug, ID, b.root);
+  writeFileSync(file, line(0));
+  await assert.rejects(mirrorCodexTranscript(b.exec, slug, ID, b.root), /header/);
+  assert.equal(readFileSync(join(dir, ROLLOUT), 'utf8'), META);
+  const other = file.replace('13-14-15', '13-14-16');
+  writeFileSync(other, META);
+  await assert.rejects(mirrorCodexTranscript(b.exec, slug, ID, b.root), /ambiguous/);
+  rmSync(file);
+  rmSync(other);
+  symlinkSync(b.file, file);
+  await assert.rejects(restoreCodexTranscript(uploader(b), slug, ID, b.root), /occupied/);
+  assert.equal(existsSync(b.file), false);
 });

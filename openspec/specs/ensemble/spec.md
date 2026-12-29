@@ -101,11 +101,23 @@ The holder SHALL show the budget boundary, last progress, remaining work and act
 - **THEN** new work is blocked, the operator can inspect the handover, and a past authorisation cannot be used after extension
 
 ### Requirement: Shared retained decisions
-Primary members of either family SHALL see the same owner-scoped project memory. Only explicit operator choices SHALL persist a note across runs. Memory SHALL carry provenance and SHALL NOT convey authority. Independent readers SHALL receive no shared notes before their independent result.
+Primary members of both providers SHALL see the same owner-scoped project memory. Only the operator SHALL pin decisions. Learned records SHALL use the project Brain and SHALL NOT grant authority. Independent readers and the final evidence reviewer SHALL receive neither shared notes nor Brain records.
 
 #### Scenario: A later assignment
 - **WHEN** a member begins work on a later assignment
 - **THEN** it sees retained decisions in this project with their source revision, excluding revoked notes and notes owned by others
+
+#### Scenario: A private team turn
+- **WHEN** a team member finishes a turn
+- **THEN** its native session is journalled privately, and only primary members contribute learned records, without publishing private questions or answers
+
+#### Scenario: Members write concurrently
+- **WHEN** two members update a record from the same starting version
+- **THEN** the second writer cannot overwrite the first writer's revision silently and each writer's new topics remain available
+
+#### Scenario: A different operator
+- **WHEN** the operator of a project changes
+- **THEN** the new operator's team cannot read private records or transcripts of the previous operator
 
 ### Requirement: Work and cost telemetry
 The holder SHALL distinguish recorded price, estimated price and missing price. A configured spend limit SHALL prevent new work when cost reaches it or an executed turn cannot be priced. Mechanical loop monitoring SHALL be bounded and independent of a verifier's opinion.
