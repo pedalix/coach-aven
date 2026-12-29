@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { account, asUser, checkCommand, home, prepare } from './workspace.js';
+import { account, asUser, checkCommand, exchange, home, prepare } from './workspace.js';
 import { codexCommand } from '../codex.js';
 import { claudeLaunch } from '../claudeSession.js';
 import { DEFAULT_GIT_IDENTITY } from '../gitidentity.js';
@@ -34,4 +34,25 @@ test('a provider resume id is validated and quoted before dropping the administr
   const launch = (resumeSessionId: string) => claudeLaunch({ memberUser, resumeSessionId }).command(home(memberUser) + '/work');
   assert.match(launch('a123-456'), /--resume 'a123-456'/);
   for (const invalid of ['a b', "a'b", 'a;b', '-x', 'a\nb']) assert.throws(() => launch(invalid), /Invalid ensemble/);
+});
+test('the run and version select the only supplementary group and a per-user drop, default launches remain blind', () => {
+  const memberUser = account('r', 1, 'primary'),
+    memberGroup = exchange('r', 1);
+  assert.notEqual(memberGroup, exchange('r', 2));
+  assert.notEqual(memberGroup, exchange('other', 1));
+  assert.throws(() => asUser(memberUser, 'docker'));
+  assert.throws(() => prepare(memberUser, 'a'.repeat(40), 'ax0;id'));
+  const setup = prepare(memberUser, 'a'.repeat(40), memberGroup);
+  assert.ok(setup.includes('-m 2750 -o ' + memberUser + ' -g ' + memberGroup));
+  assert.ok(setup.includes('/var/lib/aven-exchange/' + memberGroup + '/' + memberUser));
+  const cwd = home(memberUser) + '/work';
+  for (const cmd of [
+    claudeLaunch({ memberUser, memberGroup }).command(cwd),
+    codexCommand(cwd, { memberUser, memberGroup, identity: DEFAULT_GIT_IDENTITY }),
+  ]) {
+    assert.ok(cmd.includes(asUser(memberUser, memberGroup)));
+    assert.ok(cmd.includes('AVEN_EXCHANGE=/var/lib/aven-exchange/' + memberGroup));
+    assert.ok(!cmd.includes('--init-groups'));
+  }
+  assert.doesNotMatch(prepare(memberUser, 'a'.repeat(40)), /AVEN_EXCHANGE|groupadd/);
 });

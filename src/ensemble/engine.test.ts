@@ -4,7 +4,8 @@ import { setImmediate } from 'node:timers/promises';
 import { Ledger } from './store.js';
 import { Ensemble } from './engine.js';
 import { sample } from './fixture.js';
-import { dispatch, reserve } from './lifecycle.js';
+import { dispatch, finish, reserve, reserveReview } from './lifecycle.js';
+import { dynamicToolSpecs } from '../codex.js';
 import type { Provider } from './provider.js';
 import type { AgentSession } from '../agent.js';
 import type { HostServerRoute } from '../hosttools.js';
@@ -176,4 +177,131 @@ test('no contact with a provider after the input revision changes', async (t) =>
   await setImmediate();
   assert.ok(!ran);
   assert.ok(db.read(p, { op: 'read' }).run!.changed);
+});
+
+test('one additional review runs in a fresh session with one tool. Rework reuses the primary context and replaces the old assessment', async (t) => {
+  const db = new Ledger(':memory:');
+  const p = sample();
+  p.ensemble!.members[1].independentOf = 'one';
+  const { run } = db.command(p, { id: 'begin', op: 'start', starters: ['one', 'two'], text: 'Goal' });
+  const openings: string[] = [],
+    toolsSeen: string[][] = [],
+    prompts: string[] = [];
+  const provider: Provider = {
+    acquire,
+    check: async () => 0,
+    open: async (_p, r, m, tools) => {
+      const name = m.flight?.review ? 'review' : m.name;
+      openings.push(name + ':' + (m.session ?? '-'));
+      const { specs } = await dynamicToolSpecs([tools]);
+      const offered = specs[0].tools;
+      if (!Array.isArray(offered)) throw Error('Missing tools');
+      toolsSeen.push(offered.map((t) => t.name));
+      const s = fake(async (text) => {
+        prompts.push(text);
+        if (m.flight?.review) {
+          const draft = {
+            summary: 'One conclusion',
+            gaps: 'Gap',
+            dissent: 'None',
+            next: 'Next',
+            verdict: 'supported',
+            refs: r.members.map((m) => m.result!.n),
+          };
+          await tools.handle(
+            { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'report', arguments: { draft } } },
+            { requestId: 'report' },
+          );
+        } else await call(tools, 'submit', { text: 'Evidence from ' + m.name, evidence: 'Source 2' });
+        return ok;
+      });
+      s.sessionId = () => name + '-private';
+      return s;
+    },
+  };
+  const engine = new Ensemble(db, provider, () => [p]);
+  t.after(() => engine.stop());
+  engine.tick();
+  await setImmediate();
+  engine.tick();
+  await setImmediate();
+  const r = db.active(p.slug)!;
+  assert.deepEqual(openings, ['one:-', 'two:-', 'review:-']);
+  assert.deepEqual(toolsSeen[2], ['report']);
+  assert.ok(!toolsSeen[1].includes('board'));
+  assert.equal(r.draft?.source, 'reviewer');
+  assert.equal(r.turns, 3);
+  assert.equal(r.members[1].session, 'two-private');
+  assert.match(prompts[2], /Evidence from one/);
+  assert.match(prompts[2], /Evidence from two/);
+  assert.doesNotMatch(prompts[1], /Evidence from one/);
+  assert.doesNotMatch(JSON.stringify(db.read(p, { op: 'read' })), /-private/);
+  db.command(p, { run, id: 'back', op: 'return', version: r.version, seq: r.seq, text: 'Recheck source 2.' });
+  engine.tick();
+  await setImmediate();
+  const next = db.active(p.slug)!;
+  assert.deepEqual(openings, ['one:-', 'two:-', 'review:-', 'review:-']);
+  assert.equal(next.turns, 5);
+  assert.match(prompts[3], /Recheck source 2/);
+  assert.match(prompts[4], /Recheck source 2/);
+  assert.notEqual(next.draft!.n, r.draft!.n);
+  assert.notEqual(next.draft!.basis, r.draft!.basis);
+  assert.equal(next.members[1].result!.n, r.members[1].result!.n);
+});
+
+test('restart adopts the isolated review coordinates once and does not expose them or resend the task', async (t) => {
+  const db = new Ledger(':memory:');
+  const p = sample();
+  const { run } = db.command(p, { id: 'begin', op: 'start', starters: ['one', 'two'], text: 'Goal' });
+  const names = ['one', 'two'];
+  for (const [i, name] of names.entries()) {
+    db.update(run, (c) => {
+      reserve(c, name, name);
+      dispatch(c, c.run.members[i]);
+    });
+    db.tool(run, name, name, 'result', { op: 'submit', text: 'Proof', evidence: 'Line 5' });
+    db.update(run, (c) => {
+      finish(c, c.run.members[i], ok);
+      c.run.members[i].session = 'primary-thread';
+    });
+  }
+  db.update(run, (c) => {
+    reserveReview(c, 'one', 'pending-report');
+    const m = c.run.members[0];
+    dispatch(c, m);
+    m.flight!.attach = { sessionKey: 'special-key', cmdId: 'special-inflight' };
+    m.flight!.session = 'special-session';
+  });
+  assert.doesNotMatch(JSON.stringify(db.read(p, { op: 'read' })), /special-|primary-thread|pending-report/);
+  let seen = '',
+    adoptions = 0,
+    sends = 0;
+  const provider: Provider = {
+    acquire,
+    check: async () => 0,
+    open: async (_p, _r, m, _tools, adopt) => {
+      seen = [m.session, m.attach?.cmdId, adopt].join('/');
+      return fake(
+        async () => {
+          sends++;
+          return ok;
+        },
+        async () => {
+          adoptions++;
+          return ok;
+        },
+      );
+    },
+  };
+  const engine = new Ensemble(db, provider, () => [p]);
+  t.after(() => engine.stop());
+  engine.tick();
+  engine.tick();
+  await setImmediate();
+  engine.tick();
+  assert.equal(seen, 'special-session/special-inflight/true');
+  assert.equal(adoptions, 1);
+  assert.equal(sends, 0);
+  assert.equal(db.active(p.slug)!.members[0].session, 'primary-thread');
+  assert.equal(db.read(p, { op: 'read' }).run!.controls.review, true);
 });

@@ -31,6 +31,7 @@ import type { HostServerRoute, JsonRpc } from './hosttools.js';
 // (claudeSession.test.ts pins it).
 export interface ClaudeLaunchOpts {
   memberUser?: string;
+  memberGroup?: string;
   model?: string;
   // `--effort <level>` right after the model; absent → no flag, the command as it always was.
   effort?: string;
@@ -110,7 +111,7 @@ export function claudeLaunch(o: ClaudeLaunchOpts): ClaudeLaunch {
       // credit CoachAven, whatever identity the agent tries to pass (gitidentity.ts).
       `cd ${sq(cwd)} && ${CLI_PATH_ENV} ${ccCreditEnv(o.credit ?? 'subscription')} ${gitIdentityEnv(identity)} IS_SANDBOX=1 DISABLE_AUTOUPDATER=1 ` +
       (o.avenSession ? `AVEN_SESSION=${sq(o.avenSession)} ` : '') +
-      asUser(o.memberUser) + `claude --output-format stream-json --input-format stream-json --verbose ` +
+      asUser(o.memberUser, o.memberGroup) + `claude --output-format stream-json --input-format stream-json --verbose ` +
       `--dangerously-skip-permissions --permission-prompt-tool stdio --strict-mcp-config ` +
       `--settings ${sq(JSON.stringify(settings))} ${model}${mcp}${resume}${sys}` +
       extra.map((a) => `${sq(a)} `).join('')
@@ -225,6 +226,11 @@ export interface TurnResult {
 
 // Shape shared with metering.ts (declared here to keep this file's imports one-way).
 export interface TurnUsage {
+  // Model and a dated list-price estimate for transports without a native cost.
+  // Keep this separate from CLI dollars, including at the metering boundary.
+  model?: string;
+  estimate?: import('./pricing.js').Estimate;
+  incompleteTokens?: boolean;
   inputTokens?: number;
   outputTokens?: number;
   cacheCreationTokens?: number;
@@ -523,6 +529,7 @@ export class ClaudeSession implements AgentSession {
     private readonly opts: {
       cwd: string;
       memberUser?: string;
+      memberGroup?: string;
       resumeSessionId?: string;
       systemPrompt?: string;
       mcpConfigPath?: string;
@@ -682,7 +689,7 @@ export class ClaudeSession implements AgentSession {
       ...(this.opts.memberUser ? ['--disallowedTools', 'Agent,Task,TeamCreate,SendMessage,ScheduleWakeup,CronCreate,AskUserQuestion'] : []),
       ...addDirArgs(this.opts.addDirs)];
     const { credit, identity } = this.opts;
-    const command = claudeLaunch({ model, memberUser: this.opts.memberUser, ...(effort ? { effort } : {}), mcpConfigPath, resumeSessionId, systemPrompt, avenSession, ...(extraArgs.length ? { extraArgs } : {}), ...(credit ? { credit } : {}), ...(identity ? { identity } : {}), ...(this.opts.host ? { host: true } : {}) }).command(this.opts.cwd);
+    const command = claudeLaunch({ model, memberUser: this.opts.memberUser, memberGroup: this.opts.memberGroup, ...(effort ? { effort } : {}), mcpConfigPath, resumeSessionId, systemPrompt, avenSession, ...(extraArgs.length ? { extraArgs } : {}), ...(credit ? { credit } : {}), ...(identity ? { identity } : {}), ...(this.opts.host ? { host: true } : {}) }).command(this.opts.cwd);
     const started = await this.sandbox.startSessionCommand(this.sessionKey, command);
     this.cmdId = started.cmdId;
     // Stream stdout until the process exits; resolution/rejection both mean "process gone".

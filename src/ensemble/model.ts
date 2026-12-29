@@ -3,6 +3,7 @@
 import { scrubText } from '../scrub.js';
 import type { ProjectConfig } from '../projects.js';
 import { digest, fingerprint, line, requireThat, type Limits, type Seat } from './profile.js';
+import { emptySpend, type Spend } from './spend.js';
 
 export interface Entry {
   n: number;
@@ -21,6 +22,10 @@ export interface Flight {
   sent?: boolean;
   settled?: boolean;
   steps: number;
+  // A separate evidence review must never resume or replace the original blind session.
+  review?: string;
+  attach?: Member['attach'];
+  session?: string;
 }
 export interface Member extends Seat {
   state: 'ready' | 'waiting' | 'done' | 'failed' | 'uncertain' | 'quota';
@@ -29,6 +34,10 @@ export interface Member extends Seat {
   idle: number;
   activeMs: number;
   checkpoint?: { text: string; evidence: string; n: number };
+  observations?: string[];
+  nudged?: boolean;
+  spend?: Spend;
+  waitingFor?: string;
   inbox: number[];
   unverified?: number[];
   wake?: number;
@@ -41,10 +50,12 @@ export interface Member extends Seat {
 export interface Ticket {
   id: number;
   asker: string;
-  kind: 'question' | 'objection' | 'check' | 'commitment';
+  kind: 'question' | 'objection' | 'check' | 'commitment' | 'time';
+  minutes?: number;
   text: string;
   target?: string;
   check?: string;
+  advance?: boolean;
   state: 'open' | 'taken' | 'approved' | 'running' | 'uncertain';
   until?: number;
 }
@@ -55,6 +66,28 @@ export interface Claim {
   queue: string[];
 }
 export const LEASE_MS = 10 * 60_000;
+export interface Conclusion {
+  summary: string;
+  dissent: string;
+  gaps: string;
+  next: string;
+  verdict: 'supported' | 'concerns' | 'unverified';
+  refs: number[];
+}
+export interface Draft extends Conclusion {
+  author: string;
+  source: 'reviewer' | 'team' | 'editor' | 'single';
+  basis: string;
+  n: number;
+}
+export interface Note {
+  id: number;
+  run: string;
+  version: number;
+  revision: string;
+  n: number;
+  text: string;
+}
 export interface Run {
   id: string;
   slug: string;
@@ -65,6 +98,7 @@ export interface Run {
   revision: string;
   limits: Limits;
   checks: string[];
+  permits?: string[];
   status: 'active' | 'paused' | 'stopped' | 'accepted' | 'closed';
   created: number;
   until: number;
@@ -76,6 +110,16 @@ export interface Run {
   tokens: number;
   cost: number;
   priced?: number;
+  spend?: Spend;
+  budgetUsd?: number;
+  autoReview?: boolean;
+  attempt?: string;
+  draft?: Draft;
+  proofs?: Entry[];
+  earlierProofs?: boolean;
+  readyAt?: number;
+  expiredAt?: number;
+  warnedUntil?: number;
   ended?: number;
   // Shared discussion on the next prompt. Addressed mail still has its own delivery receipt.
   recent: Entry[];
@@ -98,6 +142,13 @@ export interface Input {
   minutes?: number;
   seq?: number;
   redeliver?: boolean;
+  starters?: string[];
+  permits?: string[];
+  revision?: string;
+  budgetUsd?: number;
+  draft?: Conclusion;
+  remember?: boolean;
+  note?: string;
 }
 export const terminal = (r: Run) => r.status === 'accepted' || r.status === 'closed';
 export const operatorKey = (p: ProjectConfig) => digest(JSON.stringify([p.ensemble!.operator, p.organisation]));
@@ -114,6 +165,15 @@ export function emit(c: Change, actor: string, kind: string, text: string, to?: 
   const n = ++c.run.seq;
   const e = { n, actor, kind, text, to, ref, at: c.now, version: c.run.version };
   c.events.push(e);
+  if (kind === 'checked' || (actor === 'human' && ['answer', 'return', 'reconcile', 'deny'].includes(kind))) {
+    // The operator may finish a commitment after the last peer has submitted.
+    // Preserve the question too, so the fresh reviewer can interpret a short reply.
+    const request = kind === 'answer' && c.run.tickets.find((t) => t.id === ref);
+    const proof = request ? { ...e, text: request.text + '\n' + e.text } : e;
+    const proofs = [...(c.run.proofs ?? []), proof];
+    if (proofs.length > 20) c.run.earlierProofs = true;
+    c.run.proofs = proofs.slice(-20);
+  }
   if (
     ['message', 'answer', 'commitment', 'objection', 'checkpoint', 'checked', 'reconcile', 'deny'].includes(kind) &&
     !c.run.members.some((m) => m.independentOf && (actor === m.name || to === m.name))
@@ -136,13 +196,50 @@ export function newMember(s: Seat): Member {
     tokens: 0,
     activeMs: 0,
     idle: 0,
+    spend: emptySpend(),
     inbox: [],
   };
 }
-export function begin(p: ProjectConfig, id: string, goal: unknown, now: number, solo?: string): Change {
+export function begin(
+  p: ProjectConfig,
+  id: string,
+  goal: unknown,
+  now: number,
+  solo?: string,
+  options: Pick<Input, 'starters' | 'budgetUsd' | 'permits' | 'revision'> = {},
+): Change {
   const profile = p.ensemble!;
-  const members = profile.members.filter((m) => !solo || m.name === solo).map(newMember);
-  requireThat(members.length && !members[0].independentOf, 'Select one primary member or the team.');
+  const { starters, budgetUsd } = options;
+  const permits = options.permits ?? [];
+  requireThat(
+    Array.isArray(permits) &&
+      new Set(permits).size === permits.length &&
+      (!permits.length ||
+        (starters &&
+          options.revision === profile.revision &&
+          permits.every((n) => profile.localChecks?.includes(n) && profile.checks.includes(n)))),
+    'Only listed local checks on the selected revision may be authorised once.',
+  );
+  if (starters !== undefined) {
+    requireThat(
+      !solo &&
+        Array.isArray(starters) &&
+        starters.length > 0 &&
+        starters.length <= profile.members.length &&
+        new Set(starters).size === starters.length &&
+        starters.every((name) => profile.members.some((m) => m.name === name)),
+      'Choose distinct starting members.',
+    );
+  }
+  const members = profile.members.filter((m) => (starters ? starters.includes(m.name) : !solo || m.name === solo)).map(newMember);
+  requireThat(
+    members.length && members.every((m) => !m.independentOf || members.some((other) => other.name === m.independentOf)),
+    'Select a primary member for each independent reader.',
+  );
+  requireThat(
+    budgetUsd === undefined || (Number.isFinite(budgetUsd) && budgetUsd >= 0.01 && budgetUsd <= 1_000_000),
+    'Choose a positive USD budget or leave it blank.',
+  );
   const limits = { ...profile.limits, ...(solo ? { members: 1, parallel: 1 } : {}) };
   const run: Run = {
     id,
@@ -165,17 +262,36 @@ export function begin(p: ProjectConfig, id: string, goal: unknown, now: number, 
     tokens: 0,
     cost: 0,
     priced: 0,
+    spend: emptySpend(),
+    budgetUsd,
+    autoReview: !!starters,
+    proofs: [],
+    permits: [...permits],
     recent: [],
   };
   const c: Change = { run, now, events: [] };
   emit(c, 'human', 'start', run.goal);
+  for (const name of permits) emit(c, 'human', 'permit', name + ' · once if requested on ' + run.revision);
   for (const m of members) emit(c, 'system', 'join', m.agent + ' · ' + m.role + ' — ' + m.task, m.name);
   return c;
 }
 export function limit(r: Run, now: number) {
+  const hard = workLimit(r);
+  if (hard) return hard;
   if (now >= r.until) return 'Time limit reached';
+}
+export function costLimit(r: Run) {
+  if (r.budgetUsd !== undefined) {
+    if (!r.spend || r.spend.missing) return 'Unknown cost under USD budget';
+    // Compare integer nanodollars. Repeated decimal additions may otherwise
+    // leave the sum a fraction below the operator's threshold.
+    if (Math.round((r.spend.reported + r.spend.upper) * 1e9) >= Math.round(r.budgetUsd * 1e9)) return 'USD budget reached';
+  }
+}
+export function workLimit(r: Run) {
   if (r.tokens >= r.limits.tokens) return 'Token limit reached';
   if (r.turns >= r.limits.turns) return 'Turn limit reached';
+  return costLimit(r);
 }
 export const unsettled = (r: Run) =>
   r.members.some((m) => m.flight || m.state === 'uncertain') || r.tickets.some((t) => ['running', 'uncertain', 'approved'].includes(t.state));
@@ -203,9 +319,10 @@ export function deliver(m: Member, n: number, opts: { reopen?: boolean; ordinary
   if (['done', 'waiting'].includes(m.state)) {
     m.state = 'ready';
     delete m.wake;
+    delete m.waitingFor;
   }
 }
-export function ticket(c: Change, asker: string, input: Pick<Ticket, 'text' | 'kind' | 'target' | 'check'>) {
+export function ticket(c: Change, asker: string, input: Pick<Ticket, 'text' | 'kind' | 'target' | 'check' | 'minutes'>) {
   const r = c.run;
   requireThat(r.tickets.length < 24, 'Resolve an existing request first.');
   const id = emit(c, asker, input.kind, input.text, input.target ?? 'human');

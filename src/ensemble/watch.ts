@@ -1,4 +1,5 @@
 import { blocked, complete, LEASE_MS, limit, seatOf, terminal, type Run } from './model.js';
+import { closing } from './decision.js';
 
 // A deterministic observer, outside the sandbox. Never infer success or authorisation from free text.
 // The operator sees the same findings even while both model providers are down.
@@ -26,7 +27,8 @@ export function observe(r: Run, now: number) {
   }
   return {
     attention,
-    elapsed: Math.max(0, (r.ended ?? now) - r.created),
+    closing: !terminal(r) && !complete(r) && !limit(r, now) && closing(r, now),
+    elapsed: Math.max(0, (r.readyAt ?? r.ended ?? r.expiredAt ?? now) - r.created),
     busy: r.members.filter((m) => m.flight).length,
     open: r.members.filter((m) => !m.result).map((m) => m.name),
     waiting: r.claims.map((q) => ({ resource: q.name, holder: seatOf(r, q.owner).name, age: Math.max(0, now - q.since) })),

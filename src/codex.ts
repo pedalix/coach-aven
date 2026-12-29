@@ -7,6 +7,7 @@
 // from the CLI's own `codex app-server generate-ts` at CODEX_CLI_VERSION and exercised against a scripted model server
 // (design D3). Shapes not listed there are not relied on.
 import type { AskQuestion, QuestionAnswers, TurnResult, TurnUsage } from './claudeSession.js';
+import { estimate } from './pricing.js';
 import { CLI_PATH_ENV, CLI_PREFIX } from './cliversion.js';
 import { asUser, home } from './ensemble/workspace.js';
 import type { CreditKind } from './credit.js';
@@ -59,12 +60,12 @@ const sq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
  * it), Codex's home, the conversation id for the gateway's audit, `codex app-server` on stdio. No credential: the
  * session logs in over the protocol (codexSession.ts), so no secret is ever on a command line.
  */
-export function codexCommand(cwd: string, o: { identity: GitIdentity; avenSession?: string; memberUser?: string }): string {
+export function codexCommand(cwd: string, o: { identity: GitIdentity; avenSession?: string; memberUser?: string; memberGroup?: string }): string {
   const dir = o.memberUser ? home(o.memberUser) + '/.codex' : CODEX_HOME;
   return (
     `cd ${sq(cwd)} && ${CLI_PATH_ENV} ${gitIdentityEnv(o.identity)} IS_SANDBOX=1 CODEX_HOME=${dir} ` +
     (o.avenSession ? `AVEN_SESSION=${sq(o.avenSession)} ` : '') +
-    asUser(o.memberUser) + `codex app-server`
+    asUser(o.memberUser, o.memberGroup) + `codex app-server`
   );
 }
 
@@ -411,28 +412,45 @@ export interface CodexTokens {
   inputTokens: number;
   cachedInputTokens: number;
   outputTokens: number;
+  partial?: boolean;
 }
 export const ZERO_TOKENS: CodexTokens = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
 
-export function tokensOf(total: unknown): CodexTokens | undefined {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const t = total as any;
-  const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
-  if (!t || typeof t !== 'object') return undefined;
-  return { inputTokens: n(t.inputTokens), cachedInputTokens: n(t.cachedInputTokens), outputTokens: n(t.outputTokens) };
+export function tokensOf(total: unknown, previous: CodexTokens = ZERO_TOKENS): CodexTokens {
+  const t = objectOf(total);
+  // Keep the last known counters for display. A missing counter cannot mean a
+  // free bucket or reset the baseline for the next turn. Reattach uses this too.
+  let partial = false;
+  const n = (v: unknown, last: number): number => {
+    if (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0) return v;
+    partial = true;
+    return last;
+  };
+  const inputTokens = n(t.inputTokens, previous.inputTokens);
+  const cachedInputTokens = n(t.cachedInputTokens, previous.cachedInputTokens);
+  const outputTokens = n(t.outputTokens, previous.outputTokens);
+  return { inputTokens, cachedInputTokens, outputTokens, ...(partial || cachedInputTokens > inputTokens ? { partial: true } : {}) };
 }
 
 /**
  * One turn's usage (design D9): the thread's total at its end minus the total at its start. Codex counts cached input
- * inside input; the usage record keeps them apart, as Claude's does. No dollars. Undefined when nothing was used.
+ * inside input; the usage record keeps them apart, as Claude's does. No native dollars. Undefined when nothing was used.
  */
-export function turnUsage(start: CodexTokens, end: CodexTokens, credit?: CreditKind): TurnUsage | undefined {
+export function turnUsage(start: CodexTokens, end: CodexTokens, credit?: CreditKind, model?: string): TurnUsage | undefined {
   const d = (a: number, b: number): number => Math.max(0, a - b);
   const input = d(end.inputTokens, start.inputTokens);
   const cached = Math.min(input, d(end.cachedInputTokens, start.cachedInputTokens));
   const output = d(end.outputTokens, start.outputTokens);
   if (!input && !output) return undefined;
-  return { inputTokens: input - cached, cacheReadTokens: cached, outputTokens: output, ...(credit ? { credit } : {}) };
+  const u: TurnUsage = { inputTokens: input - cached, cacheReadTokens: cached, outputTokens: output, ...(credit ? { credit } : {}) };
+  if (start.partial || end.partial || end.inputTokens < start.inputTokens || end.outputTokens < start.outputTokens ||
+      end.cachedInputTokens < start.cachedInputTokens || end.cachedInputTokens - start.cachedInputTokens > input) u.incompleteTokens = true;
+  if (model) {
+    u.model = model;
+    const price = estimate(u);
+    if (price) u.estimate = price;
+  }
+  return u;
 }
 
 // ── model and effort from chat (OpenSpec codex-agent-hardening D7) ──────────────────────────────────────────────────
@@ -543,6 +561,7 @@ export interface CodexOpenRequest {
 
 /** What a process's whole output says about its conversation, for a bot that did not write to it. */
 export interface CodexSnapshot {
+  model?: string;
   /** The thread the process opened (the answer to its `thread/start` or `thread/resume`). */
   threadId?: string;
   /** The thread's running token total at the snapshot's end. */
@@ -588,7 +607,10 @@ export function readCodexSnapshot(stdout: string): CodexSnapshot {
     if (typeof m.method !== 'string') {
       if (typeof m.id === 'number' && m.id > snap.maxId) snap.maxId = m.id;
       const id = m.result?.thread?.id;
-      if (!snap.threadId && typeof id === 'string' && id) snap.threadId = id;
+      if (!snap.threadId && typeof id === 'string' && id) {
+        snap.threadId = id;
+        if (typeof m.result.model === 'string') snap.model = m.result.model;
+      }
       if (m.result?.type === 'chatgptAuthTokens') snap.login = 'subscription';
       else if (m.result?.type === 'apiKey') snap.login = 'api-key';
       continue;
@@ -622,8 +644,7 @@ export function readCodexSnapshot(stdout: string): CodexSnapshot {
         break;
       }
       case 'thread/tokenUsage/updated': {
-        const t = tokensOf(params.tokenUsage?.total);
-        if (t) snap.tokens = t;
+        snap.tokens = tokensOf(params.tokenUsage?.total, snap.tokens);
         snap.refresh = undefined; // a model call was answered: the login works
         break;
       }

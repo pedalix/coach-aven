@@ -10,10 +10,18 @@ export function home(user: string) {
   return '/var/lib/aven-members/' + user;
 }
 
-export function asUser(user?: string) {
+export function exchange(run: string, version: number) {
+  return 'ax' + digest(JSON.stringify([run, version])).slice(0, 20);
+}
+function shared(group: string) {
+  requireThat(/^ax[0-9a-f]{20}$/.test(group), 'Invalid exchange group.');
+  return '/var/lib/aven-exchange/' + group;
+}
+export function asUser(user?: string, group?: string) {
   if (!user) return '';
   const dir = home(user);
   return (
+    (group ? 'AVEN_EXCHANGE=' + shared(group) + ' ' : '') +
     'HOME=' +
     dir +
     ' USER=' +
@@ -27,7 +35,8 @@ export function asUser(user?: string) {
     user +
     ' --regid=' +
     user +
-    ' --clear-groups --no-new-privs --inh-caps=-all --ambient-caps=-all --bounding-set=-all '
+    (group ? ' --groups="$(getent group ' + group + ' | cut -d: -f3)"' : ' --clear-groups') +
+    ' --no-new-privs --inh-caps=-all --ambient-caps=-all --bounding-set=-all '
   );
 }
 
@@ -46,7 +55,7 @@ export function guard(revision: string) {
     'test "$(git -c safe.directory=' + INPUT + '/repo -C ' + INPUT + '/repo rev-parse HEAD)" = ' + revision,
   ].join('\n');
 }
-export function prepare(user: string, revision: string) {
+export function prepare(user: string, revision: string, group?: string) {
   const dir = home(user);
   const base = '/var/lib/aven-members';
   return [
@@ -60,7 +69,17 @@ export function prepare(user: string, revision: string) {
     '  chown -R --no-dereference ' + user + ':' + user + ' "$tmp"',
     '  mv -T "$tmp" ' + dir,
     'fi',
-    asUser(user) +
+    // The parent and group are holder-owned. Each primary can publish only in
+    // its own drop. Never traverse the contents as root or trust a peer's .git.
+    ...(group
+      ? [
+          'getent group ' + group + ' >/dev/null || groupadd -r ' + group,
+          'install -d -m 711 /var/lib/aven-exchange',
+          'install -d -m 750 -g ' + group + ' ' + shared(group),
+          'install -d -m 2750 -o ' + user + ' -g ' + group + ' ' + shared(group) + '/' + user,
+        ]
+      : []),
+    asUser(user, group) +
       'sh -ec \'test ! -r /root/.cc-token; test ! -w /var/run/docker.sock; test ! -r /tmp/aven-sess; cd "$HOME/work"; test -d .git\'',
   ].join('\n');
 }

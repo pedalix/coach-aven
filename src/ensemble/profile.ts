@@ -24,6 +24,8 @@ export interface Profile {
   members: Seat[];
   limits: Limits;
   checks: string[];
+  // Subset the operator may authorise once, in advance, for a specific run.
+  localChecks?: string[];
 }
 
 export class Refusal extends Error {}
@@ -99,6 +101,11 @@ export function checkProfile(p: ProjectConfig) {
   requireThat(
     Array.isArray(x.checks) && x.checks.length <= 20 && x.checks.every(key) && new Set(x.checks).size === x.checks.length,
     'Use distinct check names, never commands.',
+  );
+  requireThat(
+    x.localChecks === undefined ||
+      (Array.isArray(x.localChecks) && new Set(x.localChecks).size === x.localChecks.length && x.localChecks.every((n) => x.checks.includes(n))),
+    'Advance permissions must be a distinct subset of configured checks.',
   );
 }
 

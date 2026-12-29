@@ -15,9 +15,12 @@ import {
   type Change,
   type Input,
   type Member,
+  type Note,
   type Run,
 } from './model.js';
-import { checkSeat, key, Refusal, requireThat } from './profile.js';
+import { checkSeat, digest, key, Refusal, requireThat } from './profile.js';
+import { basis, controls, decision, extend, requestChanges, validMinutes, writeDraft } from './decision.js';
+import { withdraw } from './permissions.js';
 
 function post(c: Change, actor: string, a: Input) {
   const r = c.run;
@@ -78,7 +81,40 @@ export function human(c: Change, a: Input): string {
   requireThat(!terminal(r), 'This run is archived.');
   const current = () => requireThat(a.seq === r.seq, 'The board changed. Review it again before confirming.');
   const quiet = () => requireThat(!unsettled(r), 'Pause, finish or reconcile outstanding work first.');
+  const allowed = controls(r, c.now);
+  if (['post', 'invite', 'object', 'check', 'commit', 'retry'].includes(a.op))
+    requireThat(
+      allowed.work || (!r.autoReview && complete(r) && r.status === 'active' && !limit(r, c.now)),
+      'Work is on hold or ready for review.',
+    );
   switch (a.op) {
+    case 'withdraw':
+      current();
+      requireThat(r.permits?.length || r.tickets.some((t) => t.advance && t.state === 'approved'), 'No unused permission.');
+      emit(c, 'human', 'withdraw', 'Revoked unused local check permissions.');
+      withdraw(c);
+      break;
+    case 'extend':
+      current();
+      withdraw(c);
+      extend(c, a.minutes);
+      break;
+    case 'return':
+      current();
+      requestChanges(c, a);
+      break;
+    case 'draft':
+      current();
+      requireThat(complete(r) && !decision(r), 'A draft needs completed submissions and no current conclusion.');
+      writeDraft(c, a);
+      break;
+    case 'review':
+      current();
+      requireThat(allowed.review, 'A review needs evidence and remaining allowance.');
+      r.autoReview = true;
+      delete r.attempt;
+      emit(c, 'human', 'review', 'Requested one evidence review.');
+      break;
     case 'post':
       return post(c, 'human', a);
     case 'invite':
@@ -117,6 +153,8 @@ export function human(c: Change, a: Input): string {
           'Check unavailable, blocked or already authorised.',
         );
         t.state = 'approved';
+        r.permits = r.permits?.filter((name) => name !== t.check);
+        delete t.advance;
         t.until = Math.min(r.until, c.now + 60_000);
         emit(c, 'human', 'approve', t.check, t.asker, t.id);
         break;
@@ -126,6 +164,9 @@ export function human(c: Change, a: Input): string {
         'Resolve the current type of request explicitly.',
       );
       const n = emit(c, 'human', a.op, clean(a.text), t.asker, t.id);
+      // Another check can occupy the interlock before this request binds its
+      // advance permission. Declining must revoke that still-queued grant.
+      if (a.op === 'deny') r.permits = r.permits?.filter((name) => name !== t.check);
       if (m) deliver(m, n, { reopen: true });
       if (t.kind === 'commitment') for (const other of r.members) if (!other.independentOf) deliver(other, n);
       if (t.kind === 'objection' && t.target) deliver(seatOf(r, t.target), n);
@@ -136,6 +177,8 @@ export function human(c: Change, a: Input): string {
     case 'stop':
     case 'resume': {
       const m = a.to && a.to !== 'all' ? seatOf(r, a.to) : undefined;
+      if (!m) requireThat(allowed[a.op], 'Control unavailable in this state.');
+      else requireThat(a.op === 'resume' || (allowed.work && m.state !== 'done'), 'This member is not working.');
       if (a.op === 'resume') {
         current();
         if (m) {
@@ -146,6 +189,7 @@ export function human(c: Change, a: Input): string {
           r.status = 'active';
         }
       } else {
+        withdraw(c);
         if (m) {
           requireThat(a.op === 'stop' && !m.stop, 'Choose an active member to stop.');
           m.stop = r.seq + 1;
@@ -189,6 +233,9 @@ export function human(c: Change, a: Input): string {
         delete m.session;
       }
       delete m.wake;
+      delete m.waitingFor;
+      delete m.nudged;
+      delete m.observations;
       m.state = 'ready';
       m.idle = 0;
       deliver(m, n);
@@ -210,10 +257,14 @@ export function human(c: Change, a: Input): string {
         'Pause and clear holds before replacing the assignment.',
       );
       r.goal = clean(a.text, 6000);
+      withdraw(c);
       r.version++;
       // New session and checkout for every commitment. Never restore spent budget.
-      r.members = r.members.map((m) => ({ ...newMember(m), turns: m.turns, tokens: m.tokens, activeMs: m.activeMs }));
+      r.members = r.members.map((m) => ({ ...newMember(m), turns: m.turns, tokens: m.tokens, activeMs: m.activeMs, spend: m.spend }));
       r.recent = [];
+      r.proofs = [];
+      delete r.earlierProofs;
+      delete r.attempt;
       r.tickets = [];
       r.claims = [];
       emit(c, 'human', 'revise', r.goal, 'all');
@@ -223,8 +274,13 @@ export function human(c: Change, a: Input): string {
     case 'close':
       current();
       quiet();
-      if (a.op === 'accept') requireThat(complete(r) && r.status !== 'stopped', 'Evidence, holds or unresolved requests remain.');
+      if (a.op === 'accept')
+        requireThat(
+          complete(r) && r.status !== 'stopped' && (!r.autoReview || decision(r)),
+          'Evidence, a conclusion, holds or unresolved requests remain.',
+        );
       r.report = clean(a.text, 4000);
+      withdraw(c);
       r.ended = c.now;
       r.status = a.op === 'accept' ? 'accepted' : 'closed';
       emit(c, 'human', a.op, r.report);
@@ -240,11 +296,17 @@ export function peer(c: Change, m: Member, turn: string, a: Input): string {
   const r = c.run;
   const f = m.flight;
   requireThat(
-    f?.id === turn && f.sent && !f.settled && !m.stop && ['active', 'paused'].includes(r.status),
+    f?.id === turn && f.sent && !f.settled && !m.stop && c.now < r.until && ['active', 'paused'].includes(r.status),
     'This turn is no longer accepting actions. End your response.',
   );
+  if (f.review) {
+    requireThat(a.op === 'report' && f.review === basis(r), 'Only the current evidence review may be submitted.');
+    writeDraft(c, a, m.name);
+    f.settled = true;
+    return 'Conclusion recorded. End the review.';
+  }
   if (m.independentOf)
-    requireThat(['ask', 'submit', 'wait', 'checkpoint'].includes(a.op), 'Independent reader: ask the operator or submit evidence.');
+    requireThat(['ask', 'submit', 'wait', 'checkpoint', 'more'].includes(a.op), 'Independent reader: ask the operator or submit evidence.');
   const settle = (result: string) => {
     f.settled = true;
     if (m.state !== 'done') m.state = 'waiting';
@@ -260,6 +322,12 @@ export function peer(c: Change, m: Member, turn: string, a: Input): string {
     case 'ask':
       releaseAll(c, m);
       return settle('Question #' + ticket(c, m.name, { kind: 'question', text: clean(a.text, 1200) }));
+    case 'more': {
+      validMinutes(a.minutes);
+      const text = clean(a.text, 1200);
+      releaseAll(c, m);
+      return settle('Time request #' + ticket(c, m.name, { kind: 'time', minutes: a.minutes, text: '+' + a.minutes + ' min · ' + text }));
+    }
     case 'check':
       releaseAll(c, m);
       return settle(requestCheck(c, m.name, a));
@@ -290,13 +358,28 @@ export function peer(c: Change, m: Member, turn: string, a: Input): string {
         requireThat(Number.isSafeInteger(a.minutes) && a.minutes >= 1 && a.minutes <= 120, 'Wake in 1–120 minutes.');
         m.wake = c.now + a.minutes * 60_000;
       }
-      emit(c, m.name, 'wait', clean(a.text, 500));
+      m.waitingFor = clean(a.text, 500);
+      emit(c, m.name, 'wait', m.waitingFor);
       releaseAll(c, m);
       return settle('Waiting.');
     case 'checkpoint': {
       const text = clean(a.text, 1200);
       const evidence = clean(a.evidence, 800);
+      const observation = digest(evidence.toLowerCase().replace(/\s+/g, ' '));
+      if (r.autoReview && m.observations?.includes(observation)) {
+        releaseAll(c, m);
+        f.settled = true;
+        const hold = !!m.nudged;
+        m.nudged = true;
+        m.state = hold ? 'failed' : 'ready';
+        const reason = hold
+          ? 'Repeated evidence after a nudge. Stopped for inspection.'
+          : 'Repeated evidence. Change approach, submit findings or ask for help.';
+        emit(c, 'system', hold ? 'hold' : 'nudge', reason, m.name);
+        return reason + ' End this turn now.';
+      }
       requireThat(m.checkpoint?.evidence !== evidence, 'Provide a new observation, ask or wait.');
+      m.observations = [...(m.observations ?? []), observation].slice(-6);
       const n = emit(c, m.name, 'checkpoint', text + '\n' + evidence);
       m.checkpoint = { text, evidence, n };
       f.settled = true;
@@ -318,9 +401,11 @@ export function peer(c: Change, m: Member, turn: string, a: Input): string {
   }
 }
 
-export function publicBoard(r: Run, m: Member) {
+export function publicBoard(r: Run, m: Member, notes: Note[] = []) {
   if (m.independentOf) return { goal: r.goal, revision: r.revision, role: m.role, task: m.task };
   return {
+    retainedDecisions: notes,
+    seatsLeft: Math.max(0, r.limits.members - r.members.length),
     team: r.members.map(({ name, agent, role, task, state, flight, stop, result, independentOf, checkpoint }) => ({
       name,
       agent,
@@ -335,6 +420,7 @@ export function publicBoard(r: Run, m: Member) {
     claims: r.claims,
     requests: r.tickets.filter((t) => !seatOfIndependent(r, t.asker)),
     checks: r.checks,
+    approvedOnceIfRequested: r.permits ?? [],
     turnsLeft: Math.max(0, r.limits.turns - r.turns),
   };
 }

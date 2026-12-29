@@ -1,6 +1,23 @@
 import type { TurnResult } from '../claudeSession.js';
 import type { RateLimitInfo } from '../ratelimit.js';
-import { blocked, clean, deliver, eligible, emit, LEASE_MS, limit, release, seatOf, type Change, type Member, type Run } from './model.js';
+import {
+  blocked,
+  clean,
+  complete,
+  costLimit,
+  deliver,
+  eligible,
+  emit,
+  LEASE_MS,
+  limit,
+  release,
+  seatOf,
+  type Change,
+  type Member,
+  type Run,
+} from './model.js';
+import { basis, evidenceReady, handover, reviewer } from './decision.js';
+import { charge, emptySpend, tokens } from './spend.js';
 import { requireThat } from './profile.js';
 
 export function available(r: Run) {
@@ -21,9 +38,20 @@ export function reserve(c: Change, who: string, id: string) {
   m.flight = { id, since: c.now, delivered: [], steps: 0 };
   m.state = 'ready';
   delete m.wake;
+  delete m.waitingFor;
   m.turns++;
   r.turns++;
   emit(c, m.name, 'turn', m.agent + ' · turn ' + m.turns);
+}
+export function reserveReview(c: Change, who: string, id: string) {
+  const r = c.run;
+  const m = reviewer(r, c.now);
+  requireThat(m?.name === who, 'No review due.');
+  r.attempt = basis(r);
+  m.flight = { id, since: c.now, steps: 0, delivered: [], review: r.attempt };
+  r.turns++;
+  m.turns++;
+  emit(c, 'system', 'review', 'Separate evidence review · 1 turn', m.name);
 }
 
 // Last gate after capacity, sandbox and provider startup. Messages that arrived during prep travel too.
@@ -31,7 +59,14 @@ export function dispatch(c: Change, m: Member) {
   const r = c.run;
   const f = m.flight;
   requireThat(f && !f.sent, 'Turn already dispatched.');
-  if (r.status !== 'active' || blocked(r, m) || c.now >= r.until || r.tokens >= r.limits.tokens) {
+  if (
+    r.status !== 'active' ||
+    blocked(r, m) ||
+    c.now >= r.until ||
+    r.tokens >= r.limits.tokens ||
+    costLimit(r) ||
+    (f.review && (!evidenceReady(r) || f.review !== basis(r)))
+  ) {
     delete m.flight;
     m.turns--;
     r.turns--;
@@ -39,17 +74,26 @@ export function dispatch(c: Change, m: Member) {
     return false;
   }
   f.sent = true;
-  f.delivered = m.inbox.splice(0, 12);
+  if (!f.review) f.delivered = m.inbox.splice(0, 12);
   if (f.delivered.length) emit(c, 'system', 'dispatch', f.delivered.map((n) => '#' + n).join(', '), m.name);
   return true;
 }
 
 export function lost(c: Change, m: Member) {
   const sent = m.flight?.sent;
+  const review = m.flight?.review;
+  if (sent && c.run.spend) {
+    charge(c.run.spend);
+    charge((m.spend ??= emptySpend()));
+  }
   if (sent && m.flight?.delivered.length && !m.flight.settled) m.unverified = m.flight.delivered;
   m.activeMs = (m.activeMs || 0) + Math.max(0, c.now - (m.flight?.since ?? c.now));
-  m.state = sent ? 'uncertain' : 'failed';
   delete m.flight;
+  if (review) {
+    emit(c, 'system', 'review-ended', 'Review interrupted. Submitted evidence retained. No automatic retry.', m.name);
+    return;
+  }
+  m.state = sent ? 'uncertain' : 'failed';
   emit(c, 'system', m.state, sent ? 'Turn outcome unknown. Inspect before resuming.' : 'Session did not reach dispatch.', m.name);
 }
 
@@ -57,13 +101,14 @@ export function finish(c: Change, m: Member, response: TurnResult, quota?: RateL
   const f = m.flight;
   requireThat(f?.sent, 'No live turn.');
   const u = response.usage;
-  const amount = (n?: number) => (Number.isFinite(n) && n! > 0 ? n! : 0);
-  const tokens = amount(u?.inputTokens) + amount(u?.outputTokens) + amount(u?.cacheCreationTokens) + amount(u?.cacheReadTokens);
-  const cost = amount(u?.costUsd);
-  const priced = Number.isFinite(u?.costUsd);
+  const used = tokens(u);
+  const cost = Number.isFinite(u?.costUsd) && u!.costUsd! >= 0 ? u!.costUsd! : 0;
+  const priced = Number.isFinite(u?.costUsd) && u!.costUsd! >= 0;
+  const label = charge(c.run.spend ?? emptySpend(), u);
+  if (c.run.spend) charge((m.spend ??= emptySpend()), u);
   if (priced) c.run.priced = (c.run.priced || 0) + 1;
-  m.tokens += tokens;
-  c.run.tokens += tokens;
+  m.tokens += used;
+  c.run.tokens += used;
   c.run.cost += cost;
   m.activeMs = (m.activeMs || 0) + Math.max(0, c.now - f.since);
   delete m.flight;
@@ -73,13 +118,17 @@ export function finish(c: Change, m: Member, response: TurnResult, quota?: RateL
     'usage',
     response.status +
       ' · ' +
-      (u ? tokens + ' tokens · ' + (priced ? '$' + cost.toFixed(4) : 'price unavailable') : 'usage unavailable') +
+      (u ? used + ' tokens · ' + label : 'usage unavailable') +
       ' · ' +
       f.steps +
       ' steps · ' +
       Math.ceil((c.now - f.since) / 1000) +
       's',
   );
+  if (f.review) {
+    if (!f.settled) emit(c, 'system', 'review-ended', 'No conclusion submitted. Evidence retained. No automatic retry.', m.name);
+    return;
+  }
   if (response.status === 'ok' && !response.isError) {
     if (f.delivered.length) emit(c, m.name, 'received', f.delivered.map((n) => '#' + n).join(', '));
     if (response.resultText.trim()) emit(c, m.name, 'reply', clean(response.resultText.trim().slice(0, 3000)));
@@ -126,6 +175,35 @@ export function expire(c: Change) {
     emit(c, 'system', 'expired', q.name, q.owner);
     release(c, q);
   }
+}
+
+export function dueHandover(r: Run, now: number) {
+  return now >= r.until && !r.expiredAt && !complete(r);
+}
+export function recordHandover(c: Change) {
+  const r = c.run;
+  if (!dueHandover(r, c.now)) return;
+  r.expiredAt = c.now;
+  for (const t of r.tickets)
+    if (t.state === 'approved') {
+      t.state = 'open';
+      delete t.until;
+      emit(c, 'system', 'expired', t.check!, t.asker, t.id);
+    }
+  const h = handover(r, c.now);
+  emit(
+    c,
+    'system',
+    'handover',
+    h.done +
+      '/' +
+      h.total +
+      ' submitted. ' +
+      (h.latest ? 'Last evidence #' + h.latest.n + '. ' : '') +
+      (h.remaining.length ? 'Outstanding: ' + h.remaining.map((m) => m.name).join(', ') + '. ' : '') +
+      h.next,
+    'human',
+  );
 }
 
 export function admitCheck(c: Change, id: number) {

@@ -23,6 +23,11 @@ test('Codex can start both an ordinary member and an independent reader with one
     assert.equal(description.split('Use these tools').length, 2);
     assert.ok(Array.isArray(tools));
     assert.ok(tools.some((tool) => tool.name === 'submit'));
-    assert.equal(tools.some((tool) => tool.name === 'invite'), !independentOf);
+    assert.ok(tools.some((tool) => tool.name === 'more'));
+    assert.ok(!tools.some((tool) => tool.name === 'report' || tool.name === 'extend' || tool.name === 'remember'));
+    assert.equal(
+      tools.some((tool) => tool.name === 'invite'),
+      !independentOf,
+    );
   }
 });
