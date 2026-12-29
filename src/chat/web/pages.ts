@@ -29,6 +29,8 @@ export interface Viewer {
 }
 
 export interface Shell {
+  ensembles?: { slug:string; peer?:string; path:string }[];
+  ensemble?: string;
   personal?: PersonalLink;
   title: string;
   viewer?: Viewer;
@@ -375,8 +377,9 @@ export function layout(shell: Shell, content: Html, assets: AssetUrls): string {
   const menu = v
     ? h`<details class="org-menu"><summary><span class="name">${cur.title}</span><span class="caret" aria-hidden="true">▾</span></summary><div class="menu"><p class="viewer-line"><span class="viewer">${v.name ?? v.user}</span></p>${list.map((o) => orgTools(o, o.id === cur.id))}<button type="button" class="btn small" id="notify" title="Browser notifications for answers while this tab is in the background">Desktop notifications</button>${shell.orgs?.add ? h`<a class="btn small node-link" href="/node">Node</a><button type="button" class="btn small add-org" data-org="add">Add organisation</button>` : ''}<form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="${v.csrf}"><button type="submit" class="btn small">Sign out</button></form></div></details>`
     : raw('');
+  const ensembles = shell.ensembles?.map(e => h`<a class="home-link${shell.ensemble === e.path ? ' active' : ''}" href="${e.path}" title="Ensemble · ${e.slug}">${ICON.lock} <span class="private-name">${e.slug}</span>${e.peer ? h`<span class="far">${e.peer}</span>` : ''}</a>`) ?? [];
   const nav = v
-    ? h`<nav class="side"><div class="side-head">${menu}<button type="button" class="icon nav-close" data-nav aria-label="Close" title="Close">✕</button></div><a class="home-link${shell.home ? ' active' : ''}" href="/">${ICON.home} Home</a>${list.map((o) => orgLists(o, o.id === cur.id, shell, v.user))}</nav>`
+    ? h`<nav class="side"><div class="side-head">${menu}<button type="button" class="icon nav-close" data-nav aria-label="Close" title="Close">✕</button></div><a class="home-link${shell.home ? ' active' : ''}" href="/">${ICON.home} Home</a>${ensembles}${list.map((o) => orgLists(o, o.id === cur.id, shell, v.user))}</nav>`
     : raw('');
   // A page that is not a conversation (Home, the page Node, a refusal) gets the same frame: a header, its body scrolling.
   const body = !v
@@ -403,6 +406,7 @@ ${shell.refresh ? h`<meta http-equiv="refresh" content="0;url=${shell.refresh}">
 <link rel="stylesheet" href="${assets.css}" id="__________cytoscape_stylesheet">
 <script src="${assets.head}"></script>
 ${shell.map ? h`<script src="${shell.map.library}" defer></script><script src="${assets.map}" defer></script>`.html : ''}
+${shell.ensemble ? h`<link rel="stylesheet" href="${assets.ensembleCss}"><script src="${assets.ensemble}" defer></script>`.html : ''}
 </head>
 <body class="${cls}">
 ${rail.html}${nav.html}

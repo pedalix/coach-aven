@@ -245,7 +245,7 @@ export interface ChatSession {
 const REPO_PREP_CONCURRENCY = 4;
 
 const sandboxLocks = new Map<string, Promise<unknown>>();
-function withSandboxLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
+export function withSandboxLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
   const prev = sandboxLocks.get(name) ?? Promise.resolve();
   const run = prev.then(fn, fn); // run fn after prev settles, regardless of outcome
   sandboxLocks.set(name, run.catch(() => {}));

@@ -80,7 +80,7 @@ function recorder() {
   return { calls, core, messages: messages as never, commands: commands as never };
 }
 
-function harness(over: Partial<WebConfig> = {}, oidc: Oidc | undefined = fakeOidc(), more: { orgs?: OrgWeb; reg?: RegistryRef; node?: NonNullable<Parameters<typeof createWebServer>[0]['node']> } = {}) {
+function harness(over: Partial<WebConfig> = {}, oidc: Oidc | undefined = fakeOidc(), more: { orgs?: OrgWeb; reg?: RegistryRef; node?: NonNullable<Parameters<typeof createWebServer>[0]['node']>; ensembles?: Parameters<typeof createWebServer>[0]['ensembles'] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'aven-web-srv-'));
   const store = new Store(join(dir, 'state.json'));
   const history = new History(join(dir, 'web'));
@@ -89,7 +89,7 @@ function harness(over: Partial<WebConfig> = {}, oidc: Oidc | undefined = fakeOid
   const rec = recorder();
   const cfg: WebConfig = { port: 0, bind: '127.0.0.1', baseUrl: 'http://127.0.0.1:0', auth: oidc ? 'oidc' : 'none', org: 'corp.example', operators: [], allow: ['ann@corp.example', 'group:staff'], sessionSecret: SECRET, maxFileMb: 20, ...over };
   allowLocalFiles(join(dir, 'web'));
-  const server = createWebServer({ cfg, store, reg: more.reg ?? reg, ...(more.orgs ? { orgs: more.orgs } : {}), ...(more.node ? { node: more.node } : {}), history, driver, core: rec.core, messages: rec.messages, commands: rec.commands, filesRoot: join(dir, 'web'), ...(oidc ? { oidc } : {}), ids: () => `p${++seq}` });
+  const server = createWebServer({ cfg, store, ensembles:more.ensembles, reg: more.reg ?? reg, ...(more.orgs ? { orgs: more.orgs } : {}), ...(more.node ? { node: more.node } : {}), history, driver, core: rec.core, messages: rec.messages, commands: rec.commands, filesRoot: join(dir, 'web'), ...(oidc ? { oidc } : {}), ids: () => `p${++seq}` });
   return { server, store, history, driver, rec, cfg, oidc, dir };
 }
 
@@ -1108,4 +1108,32 @@ test('the map keeps a project working while another of its turns runs, and held 
   } finally {
     await w.server.close();
   }
+});
+
+test('ensemble navigation and every read or command are gated at request time, including over a node route', async t => {
+  const path = '/ensemble/desk/field';
+  const calls: unknown[] = [];
+  let allowed = true;
+  const { server } = harness({},fakeOidc(),{ensembles:s => allowed && s.user === 'operator' ? [{
+    path,peer:'desk',slug:'field',call:async a => { calls.push(a); return {run:null}; },
+  }] : []});
+  const address = 'http://127.0.0.1:' + (await server.listen()).port;
+  t.after(() => server.close());
+  const cookie = sessionCookie('operator');
+  const headers = {cookie};
+  const page = await fetch(address+path,{headers});
+  assert.match(await page.text(),/ensemble\.[a-f0-9]+\.js/);
+  const api = address+'/api'+path;
+  assert.equal((await fetch(api)).status,401);
+  assert.equal((await fetch(api,{headers:{cookie:sessionCookie('else')}})).status,404);
+  assert.equal((await fetch(api+'other',{headers})).status,404);
+  const send = (token:string) => fetch(api,{method:'POST',headers:{cookie,'content-type':'application/json','x-csrf':token},
+    body:JSON.stringify({op:'pause',id:'cmd'})});
+  assert.equal((await send('invalid')).status,403);
+  assert.equal(calls.length,0);
+  assert.equal((await fetch(api+'?after=4&op=approve',{headers})).status,200);
+  assert.equal((await send(csrf('operator',cookie))).status,200);
+  allowed = false;
+  assert.equal((await send(csrf('operator',cookie))).status,404);
+  assert.deepEqual(calls,[{op:'read',after:4,offset:0,run:undefined},{op:'pause',id:'cmd'}]);
 });

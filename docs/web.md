@@ -14,6 +14,9 @@ same pollers. Mechanism only — your hostname, issuer and client ids live in yo
 
 ## The model
 
+An operator can also have a dedicated [Ensemble workspace](ensemble.md) in the navigation. Its board, decisions,
+checks and history live on the executing node. It has no ordinary room or private conversation.
+
 - **The frame** is a team messenger's: the organisations on a rail at the left (when there is more than one), the
   navigation of the one chosen — its menu, Home, its rooms and private conversations — and the conversation. Only the
   messages scroll; the header and the composer stay. A conversation opens at its newest message and stays there as

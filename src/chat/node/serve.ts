@@ -188,7 +188,7 @@ export function serveNodeChat(d: ServeDeps): AskHandler<'open project'> {
     const key = d.keyOf(ask.from);
     const project = resolveBySlug(d.reg.current, ask.on.name);
     // A rule on the whole node opens every name, a project's or not: nothing is said of which exist.
-    if (!key || !project) throw new Refused('not allowed');
+    if (!key || !project || project.ensemble) throw new Refused('not allowed');
     const i = obj(input) ? input : {};
     const c = d.journals.conversation(servedConv(ask.from, key, project.slug));
     if (obj(i.file) && d.files && d.fileAccess?.(ask.from,project.slug)) {

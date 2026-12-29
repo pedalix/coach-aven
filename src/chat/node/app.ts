@@ -3,7 +3,7 @@
 // the pollers and the recovery after a restart know them as any other. It opens no connection and serves no page: it
 // acts on the link's asks to open a project (serve.ts). The root adds it where the node's rules are on.
 
-import { grant, permits, reject, type PersonalRequest } from './personal.js';
+import { ensemblePath, grant, permits, reject, type PersonalRequest } from './personal.js';
 import { NodeFiles } from './files.js';
 import { allowLocalFiles } from '../../attachments.js';
 import { join } from 'node:path';
@@ -59,12 +59,16 @@ export function nodeChatSurface(link: Pick<NodeLink, 'onAsk' | 'known' | 'onOwne
           const request=(input as {personal?:PersonalRequest}|undefined)?.personal;
           if(proven.webOwner) {
             const row=proven.webOwner;
-            const g=grant(link);
-            if(!g?.owner || !personal?.serve || !request || g.role!=='holder' || g.peer!==ask.from || g.org!==ask.org ||
-              g.project!==ask.on.name || g.key!==row.key || !plane) return reject();
-            const valid=()=>JSON.stringify(grant(link))===JSON.stringify(g) &&
+            const ensemble=request?.op==='ensemble';
+            const path=ensemble ? ensemblePath() : undefined;
+            const serveOwner=ensemble ? personal?.ensemble : personal?.serve;
+            const g=grant(link,path);
+            if(!g?.owner || !serveOwner || !request || g.role!=='holder' || g.peer!==ask.from || g.org!==ask.org ||
+              g.project!==ask.on.name || request.project!==g.project || g.key!==row.key || !plane ||
+              (ensemble && g.driver!=='sandbox')) return reject();
+            const valid=()=>JSON.stringify(grant(link,path))===JSON.stringify(g) &&
               (g.driver==='host' || authority.check(ask,'link').ok);
-            return personal.serve(g,request,valid,row);
+            return serveOwner(g,request,valid,row);
           }
           if (!request) return serve(ask,authority,proven,input,deadline);
           const g=grant(link);

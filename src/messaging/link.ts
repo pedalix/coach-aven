@@ -340,7 +340,7 @@ export async function decide(o: Opened, node: LinkNode, seams: Seams, now: numbe
     if (!row || row.generation !== input.webOwner || w.act!=='open' || k.ask.on.kind!=='project' ||
         w.session || w.edit || w.person!==undefined || w.speaker!==undefined || w.approver!==undefined || o.sealed.payload.proof ||
         !r || r.project!==k.ask.on.name || r.issuer!==undefined || r.subject!==undefined ||
-        typeof r.op!=='string' || !['info','activity','read','post','file','press'].includes(r.op)) return refuse({ok:false});
+        typeof r.op!=='string' || !['info','activity','read','post','file','press','ensemble'].includes(r.op)) return refuse({ok:false});
     k.ask.person = k.ask.speaker = row.person;
     p.webOwner = row;
   }

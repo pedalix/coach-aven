@@ -1,4 +1,5 @@
 import { AGENT_KINDS, type AgentKind } from './agent.js';
+import { checkProfile, type Profile } from './ensemble/profile.js';
 import { CHAT_DRIVERS, type ChatDriverName } from './chat/drivers.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -74,6 +75,8 @@ export interface ProjectConfig {
   // The web surface (OpenSpec web-chat-driver) gives every project a room; `false` hides this one from
   // the web (no room, no private conversations, no deliveries there). Absent or true: a room.
   webRoom?: boolean;
+  // Dedicated operator workspace in Web Chat. Never a conventional chat project.
+  ensemble?: Profile;
   // The WhatsApp chats this project serves (OpenSpec whatsapp-chat-driver): a person's number (digits, country code
   // first) is their 1:1 chat with the bot, a group id (`…@g.us`) a group. One project per chat; the numbers named here
   // (and WHATSAPP_OPERATORS) are the only people the WhatsApp surface reads.
@@ -306,6 +309,11 @@ export function parseRegistry(json: string, path: string, env: Record<string, st
     if (!p.slug || !Array.isArray(p.repos) || (p.repos.length === 0 && !isHostProject(p))) {
       throw new Error(`${path}: each project needs a "slug" and at least one repo in "repos"`);
     }
+    // Both paths derive their container name from the slug. A second entry could otherwise
+    // give a conventional root session the ensemble's command channel and private mounts.
+    if (p.ensemble && reg.projects.some(other => other !== p && other.slug === p.slug)) {
+      throw new Error(`${path}: ensemble project "${p.slug}" needs a unique slug`);
+    }
     const hostErrors = hostProjectProblems(p);
     if (hostErrors.length) {
       throw new Error(`${path}: project "${p.slug}" ${isHostProject(p) ? 'runs on the host driver and may not have ' : 'may not have '}${hostErrors.join('; ')}`);
@@ -373,6 +381,7 @@ export function parseRegistry(json: string, path: string, env: Record<string, st
     // here, not at the first turn of that project.
     try {
       resolveSandboxOptions(p.sandbox);
+      if (p.ensemble !== undefined) checkProfile(p);
     } catch (e) {
       throw new Error(`${path}: project "${p.slug}" ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -541,10 +550,10 @@ export function teamProjects(
 ): ProjectConfig[] {
   if (!reg.workspaces) {
     const isHome = !tenantId || !homeTenant || tenantId === homeTenant;
-    return isHome ? reg.projects : [];
+    return isHome ? reg.projects.filter(p => !p.ensemble) : [];
   }
   const slugs = new Set(entrySlugs(reg.workspaces[tenantId ?? homeTenant ?? '']) ?? []);
-  return reg.projects.filter((p) => slugs.has(p.slug));
+  return reg.projects.filter((p) => !p.ensemble && slugs.has(p.slug));
 }
 
 /**

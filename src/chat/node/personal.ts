@@ -29,7 +29,8 @@ export interface PersonalRequest {
   issuer?: string;
   subject?: string;
   project: string;
-  op: 'read' | 'post' | 'press' | 'file' | 'info' | 'activity';
+  op: 'read' | 'post' | 'press' | 'file' | 'info' | 'activity' | 'ensemble';
+  payload?: unknown;
   room?: true;
   thread?: string;
   after?: number;
@@ -43,7 +44,9 @@ export interface PersonalRequest {
 export type PersonalHandler = (g: Grant, request: PersonalRequest, valid: () => boolean, owner?:Owner) => unknown;
 export interface PersonalRoute {
   serve?: PersonalHandler;
+  ensemble?: PersonalHandler;
 }
+export const ensemblePath = () => installPath('ensemble-access.json');
 export const reject = (): never => {
   throw new Refused('not allowed');
 };
@@ -81,6 +84,19 @@ export async function probe(link: NodeLink, cfg: WebConfig, operator: (u: string
   );
   return 'ok' in out && out.result === 'personal-v1';
 }
+// A diagnostic only. Both nodes verify the confirmed device assignment. No signed-in browser
+// is synthesised and the holder cannot read the ledger or launch a turn for this operation.
+export async function probeEnsemble(link:NodeLink, cfg:WebConfig, operator:(u:string)=>boolean, ctx:OwnerContext) {
+  const g = grant(link,ensemblePath());
+  if (!g?.owner || g.role !== 'viewer' || g.driver !== 'sandbox') return;
+  if (!boundGrant(g,ctx,cfg,operator)) return false;
+  const personal: PersonalRequest = {op:'ensemble',project:g.project,payload:{op:'info'}};
+  const out = await link.send(g.peer,{
+    act:'open', on:formatNodeThing({kind:'project',name:g.project,node:g.peer}),
+    input:{personal,webOwner:g.owner.viewer},deadline:Date.now()+15000,
+  },{org:g.org});
+  return 'ok' in out && out.result === 'ensemble-v1';
+}
 export interface OwnerContext {
   dir:string;
   contexts(): readonly Context[];
@@ -101,13 +117,13 @@ export function boundGrant(g:Grant,ctx:OwnerContext|undefined,web:WebConfig,oper
     local.row.generation===b.viewer && remote.generation===b.holder;
 }
 
-export function viewer(link: NodeLink, cfg: WebConfig, operator: (u: string) => boolean, s: Session,ctx?:OwnerContext,room=false) {
-  const g = grant(link);
+export function viewer(link: NodeLink, cfg: WebConfig, operator: (u: string) => boolean, s: Session,ctx?:OwnerContext,room=false, path?:string) {
+  const g = grant(link,path);
   if (!g || g.role !== 'viewer' || (room && !g.owner)) return;
   const eligible=()=>g.owner ? s.user===g.owner.user && boundGrant(g,ctx,cfg,operator) :
     cfg.auth==='oidc' && cfg.oidc?.issuer===g.issuer && s.user===g.subject && operator(s.user);
   if(!eligible()) return;
-  const valid=()=>JSON.stringify(grant(link))===JSON.stringify(g) && eligible();
+  const valid=()=>JSON.stringify(grant(link,path))===JSON.stringify(g) && eligible();
   return {
     g, room,
     conv: reference(g)+(room?':room':''),
@@ -132,7 +148,7 @@ export function viewer(link: NodeLink, cfg: WebConfig, operator: (u: string) => 
 export function permits(g: Grant | undefined, from: string, org: string | undefined, via: string, r: PersonalRequest) {
   return (
     !!g &&
-    !g.owner && r.room===undefined && r.thread===undefined &&
+    !g.owner && r.op!=='ensemble' && r.room===undefined && r.thread===undefined &&
     g.role === 'holder' &&
     g.peer === from &&
     g.org === org &&

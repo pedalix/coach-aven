@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { asUser } from './ensemble/workspace.js';
 import type { AgentSession } from './agent.js';
 import { memoryNames } from './brain/uses.js';
 import type { SandboxHandle } from './driver.js';
@@ -29,6 +30,7 @@ import type { HostServerRoute, JsonRpc } from './hosttools.js';
 // --replay-user-messages, …); the bot passes neither, and its command stays byte-identical
 // (claudeSession.test.ts pins it).
 export interface ClaudeLaunchOpts {
+  memberUser?: string;
   model?: string;
   // `--effort <level>` right after the model; absent → no flag, the command as it always was.
   effort?: string;
@@ -94,7 +96,11 @@ export function claudeLaunch(o: ClaudeLaunchOpts): ClaudeLaunch {
     ...(o.avenSession ? { AVEN_SESSION: o.avenSession } : {}),
   };
   const command = (cwd: string): string => {
-    const resume = o.resumeSessionId ? `--resume ${o.resumeSessionId} ` : '';
+    // The id comes back from the CLI. In a shared sandbox the shell parsing this command
+    // still runs as root before setpriv, so even provider metadata must be treated as data.
+    if (o.memberUser && o.resumeSessionId && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(o.resumeSessionId))
+      throw new Error('Invalid ensemble session id.');
+    const resume = o.resumeSessionId ? `--resume ${o.memberUser ? sq(o.resumeSessionId) : o.resumeSessionId} ` : '';
     const sys = o.systemPrompt ? `--append-system-prompt ${sq(o.systemPrompt)} ` : '';
     const mcp = o.mcpConfigPath ? `--mcp-config ${sq(o.mcpConfigPath)} ` : '';
     const model = (o.model ? `--model ${sq(o.model)} ` : '') + (o.effort ? `--effort ${sq(o.effort)} ` : '');
@@ -104,7 +110,7 @@ export function claudeLaunch(o: ClaudeLaunchOpts): ClaudeLaunch {
       // credit CoachAven, whatever identity the agent tries to pass (gitidentity.ts).
       `cd ${sq(cwd)} && ${CLI_PATH_ENV} ${ccCreditEnv(o.credit ?? 'subscription')} ${gitIdentityEnv(identity)} IS_SANDBOX=1 DISABLE_AUTOUPDATER=1 ` +
       (o.avenSession ? `AVEN_SESSION=${sq(o.avenSession)} ` : '') +
-      `claude --output-format stream-json --input-format stream-json --verbose ` +
+      asUser(o.memberUser) + `claude --output-format stream-json --input-format stream-json --verbose ` +
       `--dangerously-skip-permissions --permission-prompt-tool stdio --strict-mcp-config ` +
       `--settings ${sq(JSON.stringify(settings))} ${model}${mcp}${resume}${sys}` +
       extra.map((a) => `${sq(a)} `).join('')
@@ -516,6 +522,7 @@ export class ClaudeSession implements AgentSession {
     private readonly sandbox: SandboxHandle,
     private readonly opts: {
       cwd: string;
+      memberUser?: string;
       resumeSessionId?: string;
       systemPrompt?: string;
       mcpConfigPath?: string;
@@ -671,9 +678,11 @@ export class ClaudeSession implements AgentSession {
     }
     await this.sandbox.createSession(this.sessionKey);
     const { model, effort, mcpConfigPath, resumeSessionId, systemPrompt, avenSession } = this.opts;
-    const extraArgs = [...(this.opts.ledger ? LEDGER_ARGS : []), ...addDirArgs(this.opts.addDirs)];
+    const extraArgs = [...(this.opts.ledger ? LEDGER_ARGS : []),
+      ...(this.opts.memberUser ? ['--disallowedTools', 'Agent,Task,TeamCreate,SendMessage,ScheduleWakeup,CronCreate,AskUserQuestion'] : []),
+      ...addDirArgs(this.opts.addDirs)];
     const { credit, identity } = this.opts;
-    const command = claudeLaunch({ model, ...(effort ? { effort } : {}), mcpConfigPath, resumeSessionId, systemPrompt, avenSession, ...(extraArgs.length ? { extraArgs } : {}), ...(credit ? { credit } : {}), ...(identity ? { identity } : {}), ...(this.opts.host ? { host: true } : {}) }).command(this.opts.cwd);
+    const command = claudeLaunch({ model, memberUser: this.opts.memberUser, ...(effort ? { effort } : {}), mcpConfigPath, resumeSessionId, systemPrompt, avenSession, ...(extraArgs.length ? { extraArgs } : {}), ...(credit ? { credit } : {}), ...(identity ? { identity } : {}), ...(this.opts.host ? { host: true } : {}) }).command(this.opts.cwd);
     const started = await this.sandbox.startSessionCommand(this.sessionKey, command);
     this.cmdId = started.cmdId;
     // Stream stdout until the process exits; resolution/rejection both mean "process gone".
