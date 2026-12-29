@@ -29,7 +29,7 @@ export function workspaces(
   let host: Ensemble | undefined;
   const start = () => {
     if (!host && local().length) {
-      host = new Ensemble(new Ledger(path), provider, local);
+      host = new Ensemble(new Ledger(path, Date.now, provider.historySpend), provider, local);
       host.start();
     }
   };

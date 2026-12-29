@@ -15,20 +15,23 @@ import type { Store } from '../state.js';
 import { codexSessionModel, sessionModel, withSandboxLock } from '../tasks.js';
 import type { TurnEngine } from '../turn.js';
 import type { Member, Run } from './model.js';
+import { historicalSpend, type Spend } from './spend.js';
 import { instructions } from './tools.js';
-import { account, checkCommand, home, prepare } from './workspace.js';
+import { account, checkCommand, exchange, home, prepare } from './workspace.js';
 
 export interface Provider {
   acquire: NonNullable<TurnEngine['background']>;
   open(p: ProjectConfig, r: Run, m: Member, tools: HostServerRoute, adopt: boolean): Promise<AgentSession>;
   check(p: ProjectConfig, name: string, admit: () => boolean): Promise<number | undefined>;
   record?(r: Run, m: Member, id: string, since: number, result: TurnResult): void;
+  historySpend?(r: Run): Spend;
 }
 
 // Reuse the native transports, credentials, usage accounting and capacity gates. The ordinary
 // project bootstrap would seed repository and gateway credentials. It must never run here.
 export function providers(cfg: Config, store: Store, engine: TurnEngine): Provider {
   const meter = new UsageLog();
+  const cached = new Map<string, { seq: number; spend: Spend }>();
   async function sandbox(p: ProjectConfig) {
     const driver = createDriver(cfg, 'ssh-docker');
     const project = store.upsertProject(p.slug, p.repos[0], cfg.sandbox.namePrefix);
@@ -37,11 +40,22 @@ export function providers(cfg: Config, store: Store, engine: TurnEngine): Provid
   }
   return {
     acquire: (slug, signal, work) => engine.background!(slug, signal, work),
+    historySpend(r) {
+      const previous = cached.get(r.id);
+      if (previous?.seq === r.seq) return previous.spend;
+      const until = r.ended ?? Date.now();
+      const spend = historicalSpend(r, meter.read(Math.max(0, until - r.created), until), codexSessionModel(cfg, store, r.slug).model);
+      if (cached.size >= 32) cached.clear();
+      cached.set(r.id, { seq: r.seq, spend });
+      return spend;
+    },
     async open(p, r, m, tools, adopt) {
-      const memberUser = account(r.id, r.version, m.name);
+      const review = m.flight?.review;
+      const memberUser = account(r.id, r.version, review ? 'review/' + m.flight!.id : m.name);
+      const memberGroup = !review && !m.independentOf && r.autoReview ? exchange(r.id, r.version) : undefined;
       const box = await withSandboxLock(p.slug, async () => {
         const h = await sandbox(p);
-        await h.exec(prepare(memberUser, r.revision), { timeout: 120, check: true });
+        await h.exec(prepare(memberUser, r.revision, memberGroup), { timeout: 120, check: true });
         if (m.agent === 'claude') await seedClaudeAuth(h, cfg.credit);
         return h;
       });
@@ -50,6 +64,7 @@ export function providers(cfg: Config, store: Store, engine: TurnEngine): Provid
         const common = {
           cwd: home(memberUser) + '/work',
           memberUser,
+          memberGroup,
           systemPrompt: instructions(p, m),
           hostServers: [tools],
           identity: gitIdentityOf(cfg),

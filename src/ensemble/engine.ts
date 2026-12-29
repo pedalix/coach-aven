@@ -3,7 +3,21 @@ import type { AgentSession } from '../agent.js';
 import { log } from '../log.js';
 import type { ProjectConfig } from '../projects.js';
 import type { RateLimitInfo } from '../ratelimit.js';
-import { admitCheck, checked, dispatch, expire, expired, finish, lost, ready, reserve } from './lifecycle.js';
+import {
+  admitCheck,
+  checked,
+  dispatch,
+  dueHandover,
+  expire,
+  expired,
+  finish,
+  lost,
+  ready,
+  recordHandover,
+  reserve,
+  reserveReview,
+} from './lifecycle.js';
+import { dueWarning, reviewer, warn } from './decision.js';
 import { emit, seatOf, type Member, type Run } from './model.js';
 import { fingerprint, requireThat } from './profile.js';
 import type { Provider } from './provider.js';
@@ -44,7 +58,7 @@ export class Ensemble {
     this.closed = true;
     clearInterval(this.timer);
     // Detached commands survive. An in-flight result can be adopted by the next holder process.
-    for (const [k, o] of this.sessions) if (!this.running.has(k)) this.drop(k);
+    for (const [k, o] of this.sessions) if (!this.running.has(key(o.run, o.who))) this.drop(k);
     if (!this.running.size && !this.checking.size) this.db.close();
   }
   private drop(k: string) {
@@ -65,9 +79,11 @@ export class Ensemble {
       for (const p of this.projects()) {
         let r = this.db.active(p.slug);
         if (!r || !this.current(p, r)) continue;
-        if (expired(r, this.now()).length)
+        if (expired(r, this.now()).length || dueHandover(r, this.now()) || dueWarning(r, this.now()))
           r = this.db.update(r.id, (c) => {
             expire(c);
+            warn(c);
+            recordHandover(c);
             return c.run;
           });
         active.set(r.id, r);
@@ -87,6 +103,8 @@ export class Ensemble {
         for (const m of ready(r, this.now()).slice(0, Math.max(0, r.limits.turns - r.turns))) {
           if (!this.running.has(key(r.id, m.name))) this.run(p, r, m, false);
         }
+        const reader = reviewer(r, this.now());
+        if (reader && !this.running.has(key(r.id, reader.name))) this.run(p, r, reader, false, true);
       }
       for (const [k, ac] of this.running) {
         const [id, who] = k.split('/');
@@ -97,7 +115,7 @@ export class Ensemble {
       for (const [k, o] of this.sessions) {
         const r = active.get(o.run);
         if (
-          !this.running.has(k) &&
+          !this.running.has(key(o.run, o.who)) &&
           (!r ||
             r.version !== o.version ||
             r.status === 'stopped' ||
@@ -143,21 +161,23 @@ export class Ensemble {
       });
   }
 
-  private run(p: ProjectConfig, snapshot: Run, m: Member, adopt: boolean) {
+  private run(p: ProjectConfig, snapshot: Run, m: Member, adopt: boolean, reviewing = !!m.flight?.review) {
     const id = snapshot.id;
     const k = key(id, m.name);
+    const processKey = reviewing ? k + '/review' : k;
     const turn = m.flight?.id ?? randomUUID();
     const ac = new AbortController();
-    if (!adopt) this.db.update(id, (c) => reserve(c, m.name, turn));
+    if (!adopt) this.db.update(id, (c) => (reviewing ? reserveReview : reserve)(c, m.name, turn));
     this.running.set(k, ac);
     void this.provider
       .acquire(p.slug, ac.signal, async () => {
         const r = this.db.active(p.slug);
         requireThat(r?.id === id && this.current(p, r), 'Project changed.');
-        const current = seatOf(r, m.name);
-        let o = this.sessions.get(k);
+        const original = seatOf(r, m.name);
+        const current = reviewing ? { ...original, session: original.flight?.session, attach: original.flight?.attach } : original;
+        let o = this.sessions.get(processKey);
         if (o && (o.version !== r.version || o.session.isDead() || adopt)) {
-          this.drop(k);
+          this.drop(processKey);
           o = undefined;
         }
         if (!o) {
@@ -177,7 +197,7 @@ export class Ensemble {
               binding.turn = t;
             },
           };
-          this.sessions.set(k, o);
+          this.sessions.set(processKey, o);
         }
         o.turn = turn;
         const s = o.session;
@@ -186,8 +206,9 @@ export class Ensemble {
           quota = q;
         };
         const remember = (who: Member) => {
-          who.attach = s.attachInfo();
-          who.session = s.sessionId() ?? who.session;
+          const target = reviewing ? who.flight! : who;
+          target.attach = s.attachInfo();
+          target.session = s.sessionId() ?? target.session;
         };
         requireThat(this.current(p, r), 'Profile changed during setup.');
         const call = this.db.update(id, (c) => {
@@ -201,7 +222,7 @@ export class Ensemble {
         if (!call) return;
         if (ac.signal.aborted) {
           // A cancelled recovery still owns the old process. End it before exposing uncertainty.
-          this.drop(k);
+          this.drop(processKey);
           throw Error('Cancelled');
         }
         const step = () => {
@@ -220,18 +241,25 @@ export class Ensemble {
         };
         const result = adopt
           ? await s.adoptInflight(step, ac.signal, long, turn)
-          : await s.send(prompt(call.r, call.m, this.db.mail(id, call.f.delivered)), step, ac.signal, undefined, long, turn);
+          : await s.send(
+              prompt(call.r, call.m, this.db.mail(id, call.f.delivered), this.db.notes(call.r), this.now()),
+              step,
+              ac.signal,
+              undefined,
+              long,
+              turn,
+            );
         this.db.update(id, (c) => {
           const who = seatOf(c.run, m.name);
           requireThat(who.flight?.id === turn, 'Superseded result.');
           remember(who);
           finish(c, who, result, quota);
         });
-        if (result.status !== 'ok' || result.isError) this.drop(k);
+        if (result.status !== 'ok' || result.isError || reviewing) this.drop(processKey);
         this.provider.record?.(r, m, turn, call.f.since, result);
       })
       .catch(() => {
-        this.drop(k);
+        this.drop(processKey);
         try {
           this.db.update(id, (c) => {
             const who = seatOf(c.run, m.name);
@@ -249,7 +277,8 @@ export class Ensemble {
       })
       .finally(() => {
         this.running.delete(k);
-        const o = this.sessions.get(k);
+        if (reviewing) this.drop(processKey);
+        const o = this.sessions.get(processKey);
         if (o) {
           o.turn = undefined;
           o.last = this.now();

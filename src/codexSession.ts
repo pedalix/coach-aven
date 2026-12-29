@@ -63,6 +63,7 @@ export const NEVER_REACHED = 'the message never reached the agent';
 
 export interface CodexSessionOpts {
   memberUser?: string;
+  memberGroup?: string;
   cwd: string;
   // The conversation's thread id from an earlier process: resumed, else a fresh thread (resumeDropped()).
   resumeSessionId?: string;
@@ -137,6 +138,7 @@ export class CodexSession implements AgentSession {
   private nextId = 0;
   private readonly waiters = new Map<number, Waiter>();
   private tokens: CodexTokens = ZERO_TOKENS;
+  private model?: string;
   private creditKind?: CodexCredit['kind'];
   // ask_user calls awaiting a person → their AbortControllers (the server clears a request on interrupt).
   private readonly asks = new Map<string, AbortController>();
@@ -238,7 +240,7 @@ export class CodexSession implements AgentSession {
     const credit = this.opts.credit(); // before any process: no credit → no process
     this.creditKind = credit.kind;
     await this.sandbox.createSession(this.sessionKey);
-    const started = await this.sandbox.startSessionCommand(this.sessionKey, codexCommand(this.opts.cwd, { identity: this.opts.identity, avenSession: this.opts.avenSession, memberUser: this.opts.memberUser }));
+    const started = await this.sandbox.startSessionCommand(this.sessionKey, codexCommand(this.opts.cwd, { identity: this.opts.identity, avenSession: this.opts.avenSession, memberUser: this.opts.memberUser, memberGroup: this.opts.memberGroup }));
     this.cmdId = started.cmdId;
     void this.sandbox
       .streamSessionCommandLogs(this.sessionKey, this.cmdId, (c) => this.onChunk(c))
@@ -278,6 +280,8 @@ export class CodexSession implements AgentSession {
       const id = (r as { thread?: { id?: unknown } })?.thread?.id;
       if (typeof id !== 'string' || !id) throw new Error('codex: the thread has no id');
       this.threadId = id;
+      const actual = (r as { model?: unknown }).model;
+      this.model = typeof actual === 'string' ? actual : this.opts.model;
     } catch (e) {
       await this.close();
       throw e instanceof Error ? e : new Error(String(e));
@@ -295,6 +299,8 @@ export class CodexSession implements AgentSession {
     this.cmdId = cmdId;
     this.attached = true;
     this.threadId = snap.threadId;
+    // The configuration may have changed since that process was started.
+    this.model = snap.model;
     this.tokens = snap.tokens;
     this.limits = snap.limits;
     this.nextId = snap.maxId + 1000; // above any request of the old bot still unanswered
@@ -313,7 +319,7 @@ export class CodexSession implements AgentSession {
       this.turnId = snap.turn.id;
     } else if (snap.last) {
       const { turn, start, end, ...seen } = snap.last;
-      this.orphanDone = { clientId: seen.clientId, result: codexTurnResult(turn, seen, turnUsage(start, end, this.creditKind), (message, info) => this.failureText(message, info)) };
+      this.orphanDone = { clientId: seen.clientId, result: codexTurnResult(turn, seen, turnUsage(start, end, this.creditKind, this.model), (message, info) => this.failureText(message, info)) };
     }
     let skip = stdout.lastIndexOf('\n') + 1;
     const onStdout = (c: string) => {
@@ -543,8 +549,7 @@ export class CodexSession implements AgentSession {
         return;
       }
       case 'thread/tokenUsage/updated': {
-        const t = tokensOf(params.tokenUsage?.total);
-        if (t) this.tokens = t;
+        this.tokens = tokensOf(params.tokenUsage?.total, this.tokens);
         return;
       }
       case 'account/rateLimits/updated':
@@ -573,10 +578,10 @@ export class CodexSession implements AgentSession {
     const o = this.orphan;
     if (!p && o && (!turn.id || turn.id === o.id)) {
       this.orphan = undefined;
-      this.orphanDone = { clientId: o.clientId, result: codexTurnResult(turn, o, turnUsage(o.start, this.tokens, this.creditKind), failure) };
+      this.orphanDone = { clientId: o.clientId, result: codexTurnResult(turn, o, turnUsage(o.start, this.tokens, this.creditKind, this.model), failure) };
       return;
     }
-    const usage = turnUsage(p?.start ?? this.tokens, this.tokens, this.creditKind);
+    const usage = turnUsage(p?.start ?? this.tokens, this.tokens, this.creditKind, this.model);
     if (!p || (this.turnId && turn.id && turn.id !== this.turnId)) {
       // A turn nobody here started: metered, never posted as an answer.
       this.onIdleUsage?.({ usage, isError: turn.status === 'failed', durationMs: typeof turn.durationMs === 'number' ? turn.durationMs : 0 });

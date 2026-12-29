@@ -140,7 +140,10 @@ test('a turn — steps, narration, the final message as the answer, and its own 
   assert.equal(r.resultText, 'Fixed: the date was off by one.');
   assert.equal(r.started, true);
   assert.deepEqual(steps, ['💬 _Looking at the failing test first._', '⚙️ npm test']);
-  assert.deepEqual(r.usage, { inputTokens: 240, cacheReadTokens: 60, outputTokens: 21, credit: 'subscription' });
+  assert.deepEqual(r.usage, {
+    inputTokens: 240, cacheReadTokens: 60, outputTokens: 21, credit: 'subscription', model: 'gpt-6.3-astra',
+    estimate: { date: '2026-12-29', usd: 0.002784, upper: 0.002784 },
+  });
 });
 
 test('a failed turn carries the reason; a second send while one runs is busy', async () => {
@@ -348,7 +351,7 @@ test('resume — the running total of the thread, sent in the same chunk as the 
   await tick();
   f.push({ method: 'thread/tokenUsage/updated', params: { threadId: 'th-old', turnId: TURN, tokenUsage: { total: { inputTokens: 1300, cachedInputTokens: 0, outputTokens: 60 } } } });
   f.push({ method: 'turn/completed', params: { threadId: 'th-old', turn: { id: TURN, status: 'completed', items: [{ type: 'agentMessage', text: 'ok' }] } } });
-  assert.deepEqual((await turn).usage, { inputTokens: 300, cacheReadTokens: 0, outputTokens: 10, credit: 'subscription' });
+  assert.deepEqual((await turn).usage, { inputTokens: 300, cacheReadTokens: 0, outputTokens: 10, credit: 'subscription', model: 'm' });
 });
 
 test('a turn the model refused ends without work on a live process (the chat session does not resend it)', async () => {
@@ -462,7 +465,10 @@ test('reattach — nothing is started or logged in; the unanswered tool calls ar
   const r = await turn;
   assert.deepEqual([r.status, r.resultText, r.started], ['ok', 'All 12 tests pass.', true]);
   // The turn's own usage: from the total at its start (in the snapshot) to the total at its end.
-  assert.deepEqual(r.usage, { inputTokens: 40000 - 22576 - (27000 - 11225), cacheReadTokens: 27000 - 11225, outputTokens: 200 - 73, credit: 'subscription' });
+  assert.deepEqual(r.usage, {
+    inputTokens: 40000 - 22576 - (27000 - 11225), cacheReadTokens: 27000 - 11225, outputTokens: 200 - 73, credit: 'subscription',
+    model: 'gpt-6.3-astra', estimate: { date: '2026-12-29', usd: 0.024582, upper: 0.024582 },
+  });
   assert.ok(steps.some((x) => /npm test/.test(x)));
   assert.ok(steps.some((x) => /Running the suite/.test(x))); // what it said before the restart narrates the next step
 });
@@ -471,7 +477,10 @@ test('reattach — the turn ended while no bot ran: its answer comes from the sn
   const { s, push, writes } = await reattach(firstLines(25));
   const r = await s.adoptInflight(undefined, undefined, undefined, 'u-1');
   assert.deepEqual([r.status, r.resultText, r.started], ['ok', 'pong-42', true]);
-  assert.deepEqual(r.usage, { inputTokens: 22576 - 11225, cacheReadTokens: 11225, outputTokens: 73, credit: 'subscription' });
+  assert.deepEqual(r.usage, {
+    inputTokens: 22576 - 11225, cacheReadTokens: 11225, outputTokens: 73, credit: 'subscription',
+    model: 'gpt-6.3-astra', estimate: { date: '2026-12-29', usd: 0.098218, upper: 0.098218 },
+  });
   assert.equal((await s.adoptInflight(undefined, undefined, undefined, 'u-1')).status, 'error'); // taken once
   const next = s.send('and now?');
   await tick();

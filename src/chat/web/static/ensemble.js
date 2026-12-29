@@ -40,6 +40,29 @@
     return i;
   };
   const count = (n) => Number(n).toLocaleString();
+  const amount = (n) => '$' + n.toFixed(n > 0 && n < 0.01 ? 4 : 2);
+  const numberField = (min, max, initial, optional = false) => {
+    const n = el('input');
+    n.type = 'number';
+    n.min = min;
+    n.max = max;
+    n.step = min;
+    n.required = !optional;
+    n.value = initial;
+    return n;
+  };
+  const checkBox = (checked = false) => {
+    const n = el('input');
+    n.type = 'checkbox';
+    n.checked = checked;
+    return n;
+  };
+  const details = (id, name, ...children) => {
+    const d = el('details', 'en-details', el('summary', '', name), box('en-detail-body', ...children));
+    d.dataset.section = id;
+    d.open = !!panel.querySelector('[data-section="' + id + '"][open]');
+    return d;
+  };
   const stamp = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const date = (t) => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const family = (m) => (m.agent === 'claude' ? 'Claude Code' : 'Codex');
@@ -113,10 +136,26 @@
       const res = await fetch(endpoint + '?' + q, { signal: AbortSignal.timeout(20000) });
       const value = await response(res);
       if (generation !== epoch) return;
+      if (value.protocol !== 2 || (value.run && !value.run.controls))
+        throw Error('This holder does not support team decisions and budgets. Update the holder before starting a run.');
       if (issue) {
         issue = false;
         if (!pending) warn('');
       }
+      const prev = data?.run,
+        next = value.run;
+      if (
+        next &&
+        tab !== 'new' &&
+        !dialog.open &&
+        !panel.querySelector('textarea:focus,input:focus') &&
+        ((!prev && (finished(next) || next.complete || next.limit || next.tickets.length)) ||
+          (!prev?.complete && next.complete) ||
+          (!prev?.limit && next.limit) ||
+          (!prev?.tickets.length && next.tickets.length) ||
+          (!prev?.report && next.report))
+      )
+        tab = 'review';
       current = value.run?.id;
       data = value;
       events.push(...data.events);
@@ -124,8 +163,11 @@
       const signature = JSON.stringify([
         current,
         events.length,
+        value.profile,
         value.run?.seq,
         value.run?.limit,
+        value.run?.controls,
+        value.notes?.map((n) => n.id),
         value.run?.changed,
         value.run?.members.map((m) => m.flight?.steps),
         value.history,
@@ -150,7 +192,7 @@
   const scope = () => ({ run: current, version: data?.run?.version, seq: data?.run?.seq });
   function send(a, captured = scope(), onSuccess) {
     const command = { ...captured, ...a, id: crypto.randomUUID() };
-    if (a.op === 'start') {
+    if (a.op === 'start-team') {
       delete command.run;
       delete command.version;
       delete command.seq;
@@ -274,7 +316,7 @@
   function requestCheck() {
     const s = select(
       'Check',
-      data.run.checks.map((n) => [n, n]),
+      data.run.checks.filter((name) => !data.run.tickets.some((t) => t.check === name)).map((n) => [n, n]),
     );
     const text = input(500, 'Reason for the check');
     modal(
@@ -311,27 +353,110 @@
     const goal = input(6000, 'Define a result, evidence and boundaries…', drafts.get('start') || '');
     goal.rows = 4;
     goal.oninput = () => drafts.set('start', goal.value);
-    const group = select(
-      'Participants',
-      [['', 'Whole team'], ...profile.members.filter((m) => !m.independentOf).map((m) => [m.name, 'Solo · ' + m.name])],
-      drafts.get('solo'),
-    );
-    group.onchange = () => drafts.set('solo', group.value);
+    const selected = new Set(drafts.get('starters') ?? [profile.members[0].name]);
+    const choices = box('en-choices');
+    const budget = numberField(0.01, 1000000, drafts.get('budget') || '', true);
+    budget.placeholder = 'No USD limit';
+    budget.oninput = () => drafts.set('budget', budget.value);
+    const start = el('button', 'btn primary', 'Start run');
+    const toggles = new Map();
+    const update = () => {
+      for (const m of profile.members) {
+        const toggle = toggles.get(m.name);
+        toggle.disabled = !!m.independentOf && !selected.has(m.independentOf);
+        if (toggle.disabled) selected.delete(m.name);
+        toggle.checked = selected.has(m.name);
+      }
+      drafts.set('starters', [...selected]);
+      start.disabled = !selected.size;
+    };
+    for (const m of profile.members) {
+      const toggle = checkBox();
+      toggle.setAttribute('aria-label', m.name);
+      toggles.set(m.name, toggle);
+      toggle.onchange = () => {
+        if (toggle.checked) selected.add(m.name);
+        else selected.delete(m.name);
+        update();
+      };
+      choices.append(
+        el(
+          'label',
+          'en-choice',
+          toggle,
+          box('', row(title(m.name), badge(family(m))), note(m.role + (m.independentOf ? ' · Independent of ' + m.independentOf : ''))),
+        ),
+      );
+    }
+    update();
+    const signature = JSON.stringify(profile);
+    if (drafts.get('permitProfile') !== signature) {
+      drafts.set('permitProfile', signature);
+      drafts.delete('permits');
+    }
+    const approved = new Set(drafts.get('permits') || []);
+    const permissions = (profile.localChecks || []).map((name) => {
+      const toggle = checkBox(approved.has(name));
+      toggle.onchange = () => {
+        if (toggle.checked) approved.add(name);
+        else approved.delete(name);
+        drafts.set('permits', [...approved]);
+      };
+      return { name, toggle };
+    });
+    const local = permissions.length
+      ? details(
+          'local',
+          'Optional local checks · one use each',
+          note(
+            'Pre-approve individual scripts on the prepared revision ' +
+              profile.revision.slice(0, 10) +
+              '. A member chooses when to request one. The permission expires on pause, stop, extension or completion.',
+          ),
+          ...permissions.map(({ name, toggle }) => el('label', 'en-choice', toggle, 'Allow once · ' + name)),
+        )
+      : null;
     const form = el(
       'form',
       'en-start',
       label('en-eyebrow', 'NEW RUN'),
       el('h2', '', 'What should the team deliver?'),
-      note('One shared sandbox. Separate checkouts. You decide when the evidence is sufficient.'),
       field('Goal', goal),
-      row(group, el('button', 'btn primary', 'Start run')),
+      title('Starting members'),
+      choices,
+      note(
+        'Choose one or more. Members can recruit up to ' +
+          profile.limits.members +
+          ' members in the shared sandbox. A joint conclusion uses one additional turn.',
+      ),
+      local,
+      field('Optional budget · USD equivalent', budget),
+      note(
+        'Stops new turns at the upper estimate or an unknown price. Work already running can go over. Subscription estimates are not charges.',
+      ),
+      row(start),
       limits(profile.limits),
     );
     form.onsubmit = (e) => {
       e.preventDefault();
-      send({ op: 'start', text: goal.value, to: group.value || undefined }, {}, () => drafts.delete('start'));
+      send(
+        {
+          op: 'start-team',
+          text: goal.value,
+          starters: [...selected],
+          revision: profile.revision,
+          permits: permissions.filter((x) => x.toggle.checked).map((x) => x.name),
+          budgetUsd: budget.value ? Number(budget.value) : undefined,
+        },
+        {},
+        () => {
+          drafts.delete('start');
+          drafts.delete('budget');
+          drafts.delete('permits');
+        },
+      );
     };
-    const people = box('en-start-team', title('Starting team'), ...profile.members.map((m) => member(m, false)));
+    const people = box('en-start-team', title('Commitments'), ...profile.members.map((m) => member(m, false)), memory(data.run));
     return box('en-start-grid', form, people);
   }
   function limits(l) {
@@ -342,7 +467,7 @@
   function member(m, active) {
     const stopped = !!m.stop;
     const clean = !!m.independentOf;
-    const state = stopped ? 'stopped' : m.flight ? (m.flight.sent ? 'working' : 'queued') : m.state;
+    const state = stopped ? 'stopped' : m.flight ? (m.flight.review ? 'reviewing' : m.flight.sent ? 'working' : 'queued') : m.state;
     const meta = row(
       who(m.name),
       box('en-identity', title(m.name), label('en-muted', family(m))),
@@ -356,6 +481,7 @@
           [
             m.turns + (m.turns === 1 ? ' turn' : ' turns'),
             count(m.tokens) + ' tokens',
+            m.spend && m.turns ? price(m) : '',
             m.activeMs ? Math.round(m.activeMs / 1000) + 's active' : '',
             m.inbox.length ? m.inbox.length + ' queued' : '',
             m.flight ? m.flight.steps + ' steps' : '',
@@ -366,20 +492,26 @@
         ),
       );
     if (active) {
-      const controls = row(
-        action(
-          'Message',
-          () => {
-            tab = 'board';
-            drafts.set('to', m.name);
-            render();
-            panel.querySelector('.en-compose textarea')?.focus();
-          },
-          'small',
-        ),
-        stopped ? action('Lift stop', () => send({ op: 'resume', to: m.name }), 'small') : action('Stop', () => hold(m.name), 'small danger'),
-      );
-      if (!stopped && !m.flight && ['failed', 'uncertain', 'quota', 'waiting'].includes(m.state))
+      const can = data.run.controls;
+      const controls = row();
+      if (can.work)
+        controls.append(
+          action(
+            'Message',
+            () => {
+              tab = 'board';
+              drafts.set('to', m.name);
+              render();
+              panel.querySelector('.en-compose textarea')?.focus();
+            },
+            'small',
+          ),
+        );
+      if (stopped && !data.run.changed) controls.append(action('Lift stop', () => send({ op: 'resume', to: m.name }), 'small'));
+      else if (can.work && m.state !== 'done') controls.append(action('Stop', () => hold(m.name), 'small danger'));
+      const blocked =
+        data.run.tickets.some((t) => t.asker === m.name && t.kind !== 'objection') || data.run.claims.some((q) => q.queue.includes(m.name));
+      if (can.work && !stopped && !blocked && !m.flight && ['failed', 'uncertain', 'quota', 'waiting'].includes(m.state))
         controls.append(
           action(
             'Resume member',
@@ -399,14 +531,14 @@
             'small',
           ),
         );
-      body.append(controls);
+      if (controls.childElementCount) body.append(controls);
     }
     return body;
   }
   function team(r) {
     const active = !finished(r);
     const list = box('en-roster', ...r.members.map((m) => member(m, active)));
-    if (active && r.status === 'active' && r.members.length < r.limits.members && !r.limit) list.append(action('Add member', invite));
+    if (active && r.controls.work && r.members.length < r.limits.members) list.append(action('Add member', invite));
     if (r.claims.length) list.append(title('Exclusive resources'));
     for (const q of r.claims)
       list.append(
@@ -415,7 +547,7 @@
           title(q.name),
           note(q.owner + ' since ' + stamp(q.since)),
           q.queue.length ? note('Queue · ' + q.queue.join(' → ')) : null,
-          active
+          active && !r.changed && !r.members.some((m) => m.name === q.owner && (m.flight || m.state === 'uncertain'))
             ? action(
                 'Release',
                 () => explain('release', 'Release resource', 'Verify the owner is no longer using ' + q.name + '.', { resource: q.name }, 500),
@@ -434,25 +566,29 @@
       row(badge(t.kind, 'warn'), title(person(t.asker)), label('en-muted', '#' + ref + ' · ' + t.state)),
       el('p', 'en-copy', t.text),
     );
-    if (!active) return card;
+    if (!active || (data.run.changed && t.state !== 'uncertain')) return card;
     if (t.check) {
       if (t.state === 'open')
         card.append(
           row(
-            action(
-              'Approve once',
-              () =>
-                modal(
-                  'Run ' + t.check + '?',
-                  'Privileged check on the prepared input at ' +
-                    data.run.revision.slice(0, 10) +
-                    '. Valid for 60 seconds. Once started, it will finish even if you stop the team.',
-                  [el('p', 'en-copy', t.text)],
+            data.run.controls.work &&
+              !data.run.members.some((m) => m.name === t.asker && m.stop) &&
+              !data.run.tickets.some((x) => x.check && x.state !== 'open')
+              ? action(
                   'Approve once',
-                  () => ({ op: 'approve', ref }),
-                ),
-              'primary',
-            ),
+                  () =>
+                    modal(
+                      'Run ' + t.check + '?',
+                      'Privileged check on the prepared input at ' +
+                        data.run.revision.slice(0, 10) +
+                        '. Valid for 60 seconds. Once started, it will finish even if you stop the team.',
+                      [el('p', 'en-copy', t.text)],
+                      'Approve once',
+                      () => ({ op: 'approve', ref }),
+                    ),
+                  'primary',
+                )
+              : null,
             action('Decline', () => explain('deny', 'Decline check', t.text, { ref })),
           ),
         );
@@ -468,7 +604,14 @@
           ),
         );
     } else {
-      const verb = t.kind === 'objection' ? 'Resolve' : t.kind === 'commitment' ? 'Record finding' : 'Answer';
+      const verb =
+        t.kind === 'time'
+          ? 'Reply without extending'
+          : t.kind === 'objection'
+            ? 'Resolve'
+            : t.kind === 'commitment'
+              ? 'Record finding'
+              : 'Answer';
       card.append(
         row(
           t.state === 'open' && t.asker !== 'human' ? action('Take', () => send({ op: 'take', ref })) : null,
@@ -478,19 +621,190 @@
     }
     return card;
   }
-  const price = (r) => (r.priced ? '$' + r.cost.toFixed(2) + (r.priced < r.turns ? ' partial' : ' reported') : 'No price reported');
+  function price(r) {
+    const s = r.spend;
+    if (!s) return r.priced ? amount(r.cost) + ' partial' : 'Price unknown';
+    if (!s.quoted && !s.priced) return s.missing ? 'Price unknown' : 'Awaiting usage';
+    const range = s.upper > s.estimate ? '–' + amount(s.reported + s.upper) : '';
+    return (
+      amount(s.reported + s.estimate) +
+      range +
+      (s.quoted ? ' est.' : ' reported') +
+      (s.missing ? ' · partial' : '') +
+      (r.budgetUsd ? ' / ' + amount(r.budgetUsd) : '')
+    );
+  }
+
+  function costNotes(r) {
+    const s = r.spend;
+    const lines = [
+      amount(s.reported) + ' reported by the provider · ' + s.priced + ' turns',
+      amount(s.estimate) + (s.upper > s.estimate ? '–' + amount(s.upper) : '') + ' estimated at standard text rates · ' + s.quoted + ' turns',
+      s.missing ? s.missing + ' turns without a price. The total is incomplete.' : '',
+      s.assumed ? 'Older run. Assumed the configured Codex model ' + s.assumed + ' for missing model IDs.' : '',
+      s.models.length ? s.models.join(', ') + (s.dates.length ? ' · rates ' + s.dates.join(', ') : '') : '',
+      s.upper > s.estimate ? 'One or more turns may include long-context requests. The budget uses the upper estimate.' : '',
+      s.input + s.cache + s.writes + s.output
+        ? count(s.input) +
+          ' uncached input · ' +
+          count(s.cache) +
+          ' cache reads · ' +
+          count(s.writes) +
+          ' cache writes · ' +
+          count(s.output) +
+          ' output'
+        : '',
+      s.subscription + ' subscription turns · ' + s.key + ' API key turns. API equivalents exclude subscription fees and infrastructure.',
+      r.budgetUsd ? 'New turns stop at ' + amount(r.budgetUsd) + ' or a missing price. Active work can go over.' : 'No USD limit set.',
+    ];
+    return lines.filter(Boolean);
+  }
+  function memory(r) {
+    const notes = data.notes || [];
+    const items = [
+      note(
+        'Both providers see these project notes on future primary turns. Independent readers start blind. Removing a note does not erase existing conversations.',
+      ),
+    ];
+    if (r) {
+      const editable = !finished(r) || (offset === 0 && !data.history.some((h) => h.active));
+      for (const n of notes)
+        items.push(
+          box(
+            'en-sources',
+            el('p', 'en-copy', n.text),
+            row(
+              note(n.run.slice(0, 8) + ' · v' + n.version + ' · #' + n.n + ' · ' + n.revision.slice(0, 10)),
+              editable
+                ? action(
+                    'Remove',
+                    () =>
+                      modal(
+                        'Remove from memory?',
+                        'Future turns will no longer receive this note.',
+                        [el('p', 'en-copy', n.text)],
+                        'Remove',
+                        () => ({ op: 'forget', ref: n.id }),
+                        true,
+                      ),
+                    'small',
+                  )
+                : null,
+            ),
+          ),
+        );
+      if (!finished(r) && !r.changed && notes.length < 12)
+        items.push(
+          row(
+            action(
+              'Pin note',
+              () => explain('remember', 'Pin note', 'Store one project decision. No credentials or personal data.', {}, 800),
+              'small',
+            ),
+          ),
+        );
+    }
+    return details('memory', 'Project memory · ' + notes.length + ' / 12', ...items);
+  }
+  function accept(r) {
+    const d = r.decision;
+    const text = input(4000, 'Your conclusion', d?.summary || '');
+    text.rows = 5;
+    const pin = checkBox();
+    const saved = input(800, 'One reusable decision', (d?.summary || '').slice(0, 800));
+    saved.disabled = true;
+    const fields = [field('Decision', text)];
+    if (data.notes.length < 12) {
+      const entry = field('Project note · shared with future primary members', saved);
+      entry.hidden = true;
+      pin.onchange = () => {
+        entry.hidden = saved.disabled = !pin.checked;
+      };
+      fields.push(el('label', 'en-choice', pin, 'Save a decision to project memory'), entry);
+    }
+    modal(
+      'Accept and finish',
+      'Accept the team result as a whole. Your decision and the original evidence will remain in history.',
+      fields,
+      'Accept and finish',
+      () => ({ op: 'accept', text: text.value, remember: pin.checked, note: pin.checked ? saved.value : undefined }),
+    );
+  }
+  function moreTime(r, feedback = false) {
+    const extra = numberField(1, 10080, r.handover.requested || 30);
+    const text = input(2000, 'Describe the missing evidence or correction');
+    const fields = feedback ? [field('One instruction for the team', text)] : [];
+    const add = !feedback || r.controls.timedOut;
+    if (add) fields.push(field('Extra minutes', extra));
+    const message = add
+      ? 'Time is added to the later of now and the current deadline. This covers all open time requests. Turn, token and USD limits remain. Stops and uncertain outcomes stay in place. Unused check approvals expire.'
+      : 'The first primary member gets your feedback and can coordinate with the others. The previous conclusion stays in the journal.';
+    modal(
+      feedback ? 'Request changes' : 'Extend time',
+      message,
+      fields,
+      feedback ? (add ? 'Extend and return' : 'Return to team') : 'Extend time',
+      () => ({ op: feedback ? 'return' : 'extend', minutes: add ? Number(extra.value) : undefined, text: feedback ? text.value : undefined }),
+    );
+  }
+  function editorial(r) {
+    const result = input(2400, 'What does the evidence show?');
+    const dissent = input(1000, 'What conflicts, if anything?');
+    const gaps = input(1000, 'What is unknown?');
+    const next = input(800, 'Next step');
+    modal(
+      'Write a summary',
+      'Optional fallback when the automatic review did not run. This does not accept or dispatch work.',
+      [field('Summary', result), field('Disagreement', dissent), field('Unverified', gaps), field('Next', next)],
+      'Save draft',
+      () => ({
+        op: 'draft',
+        draft: {
+          summary: result.value,
+          dissent: dissent.value,
+          gaps: gaps.value,
+          next: next.value,
+          refs: r.members.map((m) => m.result.n),
+          verdict: 'unverified',
+        },
+      }),
+    );
+  }
+  const sources = {
+    reviewer: 'Fresh review after an independent reading',
+    team: 'Team synthesis',
+    editor: 'Editorial draft',
+    single: 'Single submission',
+  };
+  const verdicts = { supported: 'Supported', concerns: 'Concerns', unverified: 'Unverified' };
   function saveReport(r) {
     const lines = [
       r.slug + ' · ' + r.id + ' · ' + r.status,
       'Goal v' + r.version + ' · ' + r.revision,
       r.goal,
       '',
+      ...(r.report ? ['Operator decision', r.report, ''] : []),
+      ...(r.decision
+        ? [
+            sources[r.decision.source] + ' · ' + verdicts[r.decision.verdict],
+            r.decision.summary,
+            'Disagreement · ' + r.decision.dissent,
+            'Gaps · ' + r.decision.gaps,
+            'Next · ' + r.decision.next,
+            'Submissions · ' + r.decision.refs.map((n) => '#' + n).join(', '),
+            '',
+          ]
+        : !r.report
+          ? ['Handover', r.handover.next, '']
+          : []),
+      ...costNotes(r),
+      '',
       r.turns + ' turns · ' + count(r.tokens) + ' tokens · ' + price(r),
       'Open commitments · ' + (r.watch.open.join(', ') || 'none'),
       ...r.watch.attention,
       ...r.members.flatMap((m) => [
         '',
-        m.name + ' · ' + family(m) + ' · ' + m.state,
+        m.name + ' · ' + family(m) + ' · ' + m.state + (m.result ? ' · #' + m.result.n : ''),
         m.task,
         m.result?.text || m.checkpoint?.text || 'No result',
         m.result?.evidence || m.checkpoint?.evidence || '',
@@ -513,63 +827,166 @@
   }
   function review(r) {
     const active = !finished(r);
+    const c = r.controls,
+      h = r.handover,
+      d = r.decision;
+    const pending = c.summarising || r.pendingReview;
+    const heading = d
+      ? 'Team conclusion'
+      : r.report
+        ? 'Operator decision'
+        : pending
+          ? 'Preparing one conclusion'
+          : r.complete
+            ? 'Evidence ready'
+            : r.limit
+              ? 'Work paused at the limit'
+              : r.tickets.length
+                ? 'Your input is needed'
+                : 'Progress';
     const result = box(
       'en-review',
-      row(title('Run summary'), !data.more ? action('Save report', () => saveReport(r), 'small') : null),
-      note(r.watch.busy + ' running · ' + r.watch.open.length + ' open · ' + Math.round(r.watch.elapsed / 60000) + ' min elapsed · ' + price(r)),
+      box('en-section-heading', el('h2', '', heading), !data.more ? action('Save report', () => saveReport(r), 'small') : null),
     );
-    if (r.watch.attention.length) result.append(box('en-alert', r.watch.attention.join(' ')));
-    if (r.tickets.length) result.append(title('Decisions and requests'), ...r.tickets.map((t) => ticket(t, active)));
-    if (active)
+    if (r.report) result.append(box('en-owner', d ? title('Operator decision') : null, el('p', 'en-copy', r.report)));
+    if (d) {
+      const decision = box(
+        'en-decision',
+        row(badge(verdicts[d.verdict], d.verdict === 'supported' ? 'ok' : 'warn'), note(sources[d.source] + ' · #' + d.n)),
+        el('p', 'en-copy en-lead', d.summary),
+      );
+      for (const [heading, value] of [
+        ['Disagreement', d.dissent],
+        ['Unverified', d.gaps],
+        ['Next step', d.next],
+      ])
+        if (value) decision.append(box('en-line', title(heading), el('p', 'en-copy', value)));
+      result.append(decision);
+    } else if (!r.report) {
+      result.append(note(h.done + ' of ' + h.total + ' commitments submitted · ' + r.watch.busy + ' running'));
+      if (pending) result.append(note('One bounded review of the submitted evidence is in progress. Acceptance stays with you.'));
+      else {
+        if (h.latest && !r.complete)
+          result.append(
+            box('en-sources', title('Last recorded progress · #' + h.latest.n), el('p', 'en-copy', h.latest.text), note(h.latest.evidence)),
+          );
+        if (h.remaining.length)
+          result.append(
+            details(
+              'remaining',
+              'Remaining work · ' + h.remaining.length,
+              ...h.remaining.map((m) => box('en-line', title(m.name), note(m.task))),
+            ),
+          );
+        result.append(note(h.next));
+      }
+    }
+    const checks = r.proofs || [];
+    if (checks.length)
+      result.append(
+        box(
+          'en-checks',
+          title('Checks and decisions'),
+          r.earlierProofs ? note('Most recent 20. See the board for earlier records.') : null,
+          ...checks.map((e) => row(badge('#' + e.n), label('en-copy', e.kind === 'checked' ? e.text : e.kind + ' · ' + e.text))),
+        ),
+      );
+    if (active && r.watch.attention.length) result.append(box('en-alert', r.watch.attention.join(' ')));
+    const permits = [...(r.permits || []), ...r.tickets.filter((t) => t.advance && t.state === 'approved').map((t) => t.check)];
+    if (active && !r.changed && permits.length)
       result.append(
         row(
+          note('Allowed once · ' + permits.join(', ')),
+          action('Withdraw unused permissions', () => send({ op: 'withdraw' }), 'small'),
+        ),
+      );
+    if (active && r.tickets.length) result.append(title('Open requests'), ...r.tickets.map((t) => ticket(t, active)));
+    if (active) {
+      const actions = row();
+      if (c.accept) actions.append(action('Accept and finish', () => accept(r), 'primary'));
+      if (c.review)
+        actions.append(
+          action(
+            'Review evidence',
+            () =>
+              modal(
+                'Review evidence?',
+                'A fresh session will use one turn and the remaining budget to write one assessment. The original submissions stay intact.',
+                [],
+                'Review evidence',
+                () => ({ op: 'review' }),
+              ),
+            'primary',
+          ),
+        );
+      if (c.return && !pending) actions.append(action('Request changes', () => moreTime(r, true)));
+      if (c.accept && c.close)
+        actions.append(
+          action(
+            'Decline and close',
+            () => explain('close', 'Decline and close', 'Record why you are declining the result. The evidence remains available.', {}, 4000),
+            'small',
+          ),
+        );
+      if (r.complete && !d && !pending && !r.changed) actions.append(action('Write a summary', () => editorial(r)));
+      if (c.work) {
+        actions.append(
           action('Take a task', () =>
             explain('commit', 'Take a task', 'Name an observation you will provide. The team can see this commitment.'),
           ),
-          r.checks.length ? action('Request check', requestCheck) : null,
-        ),
-      );
-    result.append(el('h3', '', 'Evidence · ' + r.members.filter((m) => m.result).length + ' of ' + r.members.length));
-    for (const m of r.members) {
-      const card = box('en-evidence', row(who(m.name), title(m.name), badge(family(m))));
+        );
+        if (r.checks.some((x) => !r.tickets.some((t) => t.check === x))) actions.append(action('Request check', requestCheck));
+      }
+      if (actions.childElementCount) result.append(actions);
+      if (c.accept) result.append(note('Accept one team result or send one correction. No individual ratings are required.'));
+    }
+    const evidence = r.members.map((m) => {
+      const card = box('en-evidence', row(who(m.name), title(m.name), badge(family(m)), m.result ? note('#' + m.result.n) : null));
       if (m.result) card.append(el('p', 'en-copy', m.result.text), box('en-sources', m.result.evidence));
       else
         card.append(
           note(m.task),
           ...(m.checkpoint ? [title('Last checkpoint'), note(m.checkpoint.text), box('en-sources', m.checkpoint.evidence)] : []),
         );
-      if (m.result && active)
-        card.append(
-          action(
-            'Return for review',
-            () => explain('object', 'Return for review', 'What is missing from this evidence?', { to: m.name }),
-            'small',
-          ),
-        );
-      result.append(card);
-    }
-    if (r.report) result.append(el('h3', '', 'Operator decision'), el('p', 'en-copy', r.report));
-    if (active && r.complete && r.status !== 'stopped')
-      result.append(
-        action(
-          'Accept and finish',
-          () =>
-            explain(
-              'accept',
-              'Accept and finish',
-              'Record the final finding after reviewing each submission. This run will become read-only.',
-              {},
-              4000,
-            ),
-          'primary',
+      return card;
+    });
+    result.append(
+      details('evidence', 'Original evidence · ' + h.done + ' of ' + h.total, ...evidence),
+      details(
+        'costs',
+        'Usage and limits · ' + price(r),
+        note(
+          r.turns +
+            '/' +
+            r.limits.turns +
+            ' turns · ' +
+            count(r.tokens) +
+            '/' +
+            count(r.limits.tokens) +
+            ' tokens · ' +
+            Math.round(r.watch.elapsed / 1000) +
+            's elapsed',
         ),
-      );
-    else if (active) result.append(note('Acceptance requires evidence from every member and no holds or outstanding requests.'));
+        ...costNotes(r).map(note),
+        note('Execution window · ' + date(r.created) + ' – ' + date(r.until)),
+      ),
+      memory(r),
+    );
     return result;
   }
 
   const groups = {
     discussion: [
+      'closing',
+      'conclusion',
+      'return',
+      'superseded',
+      'review-ended',
+      'handover',
+      'extend',
+      'time',
+      'hold',
+      'nudge',
       'start',
       'message',
       'reply',
@@ -593,6 +1010,21 @@
       'wait',
     ],
     decisions: [
+      'permit',
+      'allocate',
+      'withdraw',
+      'conclusion',
+      'review',
+      'return',
+      'superseded',
+      'review-ended',
+      'handover',
+      'extend',
+      'time',
+      'hold',
+      'nudge',
+      'remember',
+      'forget',
       'start',
       'take',
       'commitment',
@@ -671,7 +1103,7 @@
     };
     const b = box('en-board', box('en-filters', filter, people, find), feed);
     entries(feed, false);
-    if (!finished(r)) {
+    if (r.controls.work) {
       const to = select('Recipient', [['all', 'All primary members'], ...r.members.map((m) => [m.name, m.name])], drafts.get('to'));
       to.onchange = () => drafts.set('to', to.value);
       const text = input(
@@ -702,10 +1134,12 @@
     const active = !finished(r);
     const nav = row();
     if (active) {
-      if (r.status === 'active') nav.append(action('Pause', () => send({ op: 'pause' })));
-      else nav.append(action('Resume team', () => send({ op: 'resume' }), 'primary'));
-      if (r.status !== 'stopped') nav.append(action('Stop', () => hold(), 'danger'));
-      if (r.status === 'paused')
+      const c = r.controls;
+      if (c.pause) nav.append(action('Pause', () => send({ op: 'pause' })));
+      if (c.resume) nav.append(action('Resume team', () => send({ op: 'resume' }), 'primary'));
+      if (c.stop) nav.append(action('Stop', () => hold(), 'danger'));
+      if (c.extend) nav.append(action('Extend time', () => moreTime(r), c.timedOut || r.handover.requested ? 'primary' : ''));
+      if (r.status === 'paused' && !r.limit && c.close && !r.changed && !r.members.some((m) => m.stop))
         nav.append(
           action('Revise goal', () =>
             explain(
@@ -719,13 +1153,14 @@
             ),
           ),
         );
-      nav.append(
-        action(
-          'Close incomplete',
-          () => explain('close', 'Close incomplete', 'Record what remains and why. This ends the run without accepting it.', {}, 4000),
-          'small',
-        ),
-      );
+      if (c.close && !c.accept)
+        nav.append(
+          action(
+            'Close incomplete',
+            () => explain('close', 'Close incomplete', 'Record what remains and why. This ends the run without accepting it.', {}, 4000),
+            'small',
+          ),
+        );
     } else if (!data.history.some((h) => h.active) && offset === 0)
       nav.append(
         action(
@@ -753,21 +1188,23 @@
       'en-strip',
       row(
         badge(root.dataset.node || 'This node'),
-        el('code', '', (r?.revision || data.profile.revision).slice(0, 10)),
-        r
+        el('code', '', (tab === 'new' ? data.profile.revision : r?.revision || data.profile.revision).slice(0, 10)),
+        r && tab !== 'new'
           ? badge(
               finished(r)
                 ? r.status
                 : r.status !== 'active'
                   ? r.status
-                  : r.complete
-                    ? 'Ready for review'
-                    : r.tickets.length
-                      ? 'Needs attention'
+                  : r.controls.summarising || r.pendingReview
+                    ? 'Reviewing evidence'
+                    : r.complete && r.decision
+                      ? 'Ready for review'
                       : r.limit
                         ? 'At limit'
-                        : 'Active',
-              r.complete || r.status === 'accepted' ? 'ok' : r.tickets.length || r.limit ? 'warn' : '',
+                        : r.complete || r.tickets.length || r.watch.attention.length
+                          ? 'Needs attention'
+                          : 'Active',
+              (r.complete && r.decision && !finished(r)) || r.status === 'accepted' ? 'ok' : r.tickets.length || r.limit ? 'warn' : '',
             )
           : null,
       ),
@@ -798,11 +1235,19 @@
         r.turns + '/' + r.limits.turns + ' turns',
         count(r.tokens) + ' tokens',
         price(r),
-        finished(r) ? date(r.created) : Math.max(0, Math.ceil((r.until - data.now) / 60000)) + ' min left',
+        finished(r)
+          ? date(r.created)
+          : r.complete && r.decision
+            ? 'Ready · ' + Math.round(r.watch.elapsed / 1000) + 's elapsed'
+            : Math.max(0, Math.ceil((r.until - data.now) / 60000)) + ' min left',
       ];
       children.push(goal, box('en-control', note(used.join(' · ')), controls(r)));
       if (r.limit || r.changed)
         children.push(box('en-alert', r.changed ? 'Configuration changed. Execution suspended.' : r.limit + '. New turns are blocked.'));
+      if (r.watch.closing && !r.changed)
+        children.push(
+          box('en-alert', 'Time is nearly up. The team can submit findings or request more time. If time runs out, review the handover here.'),
+        );
       if (r.watch.attention.length && tab !== 'review') children.push(box('en-alert', r.watch.attention[0]));
       const tabs = box('en-tabs');
       for (const [k, v] of [
@@ -819,13 +1264,17 @@
       }
       children.push(tabs);
       if (tab === 'board') children.push(box('en-work', board(r), box('en-aside', title('Team'), team(r))));
-      else children.push(box('en-scroll', tab === 'team' ? team(r) : review(r)));
+      else {
+        const view = box('en-scroll', tab === 'team' ? team(r) : review(r));
+        view.dataset.tab = tab;
+        children.push(view);
+      }
     }
     panel.replaceChildren(...children);
     const feed = panel.querySelector('.en-events');
     if (feed) feed.scrollTop = follow ? feed.scrollHeight : scroll;
     const next = panel.querySelector('.en-scroll');
-    if (inner && next) next.scrollTop = inner.scrollTop;
+    if (inner && next && inner.dataset.tab === next.dataset.tab) next.scrollTop = inner.scrollTop;
     const focus = fields(panel)[idx];
     if (focus && focus.tagName === oldFocus.tagName && focus.getAttribute('aria-label') === oldFocus.getAttribute('aria-label')) {
       focus.focus({ preventScroll: true });

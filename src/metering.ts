@@ -102,6 +102,9 @@ export interface UsageRow {
   cacheReadTokens: number;
   cacheCreationTokens: number;
   costUsd: number; // per-turn metered records only
+  estimateUsd?: number; // standard text rate equivalent, kept out of CLI/key dollar totals
+  estimateUpperUsd?: number;
+  estimatedTurns?: number;
   // Records from before per-turn cost metering (costOf): their dollars, kept apart because
   // they overstate, and how many turns carry them.
   legacyCostUsd: number;
@@ -124,7 +127,7 @@ export function aggregateUsage(records: UsageRecord[], by: 'slug' | 'team' | 'ro
   for (const r of records) {
     const group = by === 'team' ? teamOf(r.key) : by === 'routine' ? routineOf(r) : r.slug;
     if (!group) continue;
-    const row =
+    const row: UsageRow =
       rows.get(group) ??
       { group, turns: 0, background: 0, errors: 0, wallMs: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0, legacyCostUsd: 0, legacyTurns: 0, keyCostUsd: 0, keyTurns: 0, subscriptionTurns: 0 };
     if (r.kind === 'background') row.background++;
@@ -137,6 +140,12 @@ export function aggregateUsage(records: UsageRecord[], by: 'slug' | 'team' | 'ro
     row.cacheCreationTokens += r.usage?.cacheCreationTokens ?? 0;
     const { usd, legacyUsd } = costOf(r);
     row.costUsd += usd;
+    const quote = r.usage?.estimate;
+    if (quote && !r.usage?.incompleteTokens && r.usage?.costUsd === undefined && Number.isFinite(quote.usd) && Number.isFinite(quote.upper)) {
+      row.estimateUsd = (row.estimateUsd ?? 0) + quote.usd;
+      row.estimateUpperUsd = (row.estimateUpperUsd ?? 0) + quote.upper;
+      row.estimatedTurns = (row.estimatedTurns ?? 0) + 1;
+    }
     const credit = creditOf(r);
     if (credit === 'api-key') {
       row.keyCostUsd += usd;
