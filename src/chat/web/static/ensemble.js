@@ -1,5 +1,6 @@
 // The browser never decides admission. Commands point to the exact run, goal and request the
-// operator saw. Keep drafts and scroll position across refreshes. Render every board value as text.
+// operator saw. Keep drafts and scroll position across refreshes. Only the local Web Chat
+// renderer supplies HTML. The board and the provider transcripts stay plain text.
 (() => {
   'use strict';
   const root = document.getElementById('ensemble');
@@ -17,6 +18,17 @@
   const row = (...xs) => box('en-row', ...xs);
   const title = (text) => el('strong', 'en-title', text);
   const note = (text) => el('p', 'en-muted', text);
+  const formatted = new Map(),
+    receipts = new Map();
+  function prose(text, cls = '') {
+    const body = box('en-copy ' + cls);
+    const html = formatted.get(text);
+    if (typeof html === 'string') {
+      body.classList.add('md');
+      body.innerHTML = html;
+    } else body.textContent = text;
+    return body;
+  }
   const action = (name, fn, cls = '') => {
     const b = el('button', 'btn ' + cls, name);
     b.type = 'button';
@@ -60,13 +72,19 @@
   const details = (id, name, ...children) => {
     const d = el('details', 'en-details', el('summary', '', name), box('en-detail-body', ...children));
     d.dataset.section = id;
-    d.open = !!panel.querySelector('[data-section="' + id + '"][open]');
+    d.open = Array.from(panel.querySelectorAll('details[open]')).some((item) => item.dataset.section === id);
     return d;
   };
   const stamp = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const date = (t) => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const family = (m) => (m.agent === 'claude' ? 'Claude Code' : 'Codex');
   const person = (n) => (n === 'human' ? 'You' : n === 'system' ? 'Aven' : n);
+  const author = (name) => {
+    const m = data.run?.members.find((member) => member.name === name);
+    return m ? m.name + ' · ' + family(m) : person(name);
+  };
+  const byline = (d) => (d.source === 'editor' ? 'You' : author(d.author));
+  const turns = (n) => n + (n === 1 ? ' turn' : ' turns');
   const finished = (r) => r && ['accepted', 'closed'].includes(r.status);
   const badge = (text, tone = '') => label('en-tag ' + tone, text);
   const aria = (n, k, v) => {
@@ -116,6 +134,8 @@
     current = id;
     epoch++;
     events = [];
+    formatted.clear();
+    receipts.clear();
     data = undefined;
     tab = 'board';
     actor = search = '';
@@ -158,12 +178,17 @@
         tab = 'review';
       current = value.run?.id;
       data = value;
+      // History is paged, so retain the local rendering of earlier entries until
+      // the run changes. Never take HTML from an event, a member or a peer.
+      for (const [text, html] of value.webMarkdown || []) formatted.set(text, html);
+      for (const [n, receipt] of Object.entries(value.webReceipts || {})) receipts.set(Number(n), receipt);
       events.push(...data.events);
       more = data.more;
       const signature = JSON.stringify([
         current,
         events.length,
         value.profile,
+        value.checkLabels,
         value.run?.seq,
         value.run?.limit,
         value.run?.controls,
@@ -186,7 +211,10 @@
       warn(e.message);
     } finally {
       loading = false;
-      timer = setTimeout(refresh, generation !== epoch || more ? 20 : document.hidden ? 15000 : data?.run && !finished(data.run) ? 2500 : 6000);
+      timer = setTimeout(
+        refresh,
+        generation !== epoch || more ? 20 : document.hidden ? 15000 : data?.run && !finished(data.run) ? 2500 : 6000,
+      );
     }
   }
   const scope = () => ({ run: current, version: data?.run?.version, seq: data?.run?.seq });
@@ -239,7 +267,7 @@
       'form',
       'en-dialog-form',
       el('h2', '', heading),
-      note(description),
+      typeof description === 'string' ? note(description) : description,
       ...fields,
       el('div', 'en-error'),
       row(
@@ -316,13 +344,16 @@
   function requestCheck() {
     const s = select(
       'Check',
-      data.run.checks.filter((name) => !data.run.tickets.some((t) => t.check === name)).map((n) => [n, n]),
+      data.run.checks.filter((name) => !data.run.tickets.some((t) => t.check === name)).map((n) => [n, checkLabel(n)?.title || n]),
     );
     const text = input(500, 'Reason for the check');
+    const purpose = box('en-purpose');
+    s.onchange = () => purpose.replaceChildren(checkInfo(s.value));
+    s.onchange();
     modal(
       'Request a check',
       'A separate approval is required for each invocation on the operator-prepared input.',
-      [field('Named script', s), field('Reason', text)],
+      [field('Named script', s), purpose, field('Reason', text)],
       'Request',
       () => ({ op: 'check', check: s.value, text: text.value }),
     );
@@ -413,7 +444,20 @@
               profile.revision.slice(0, 10) +
               '. A member chooses when to request one. The permission expires on pause, stop, extension or completion.',
           ),
-          ...permissions.map(({ name, toggle }) => el('label', 'en-choice', toggle, 'Allow once · ' + name)),
+          ...permissions.map(({ name, toggle }) => {
+            const info = checkLabel(name, profile.revision);
+            return el(
+              'label',
+              'en-choice',
+              toggle,
+              box(
+                '',
+                title('Allow once · ' + (info?.title || name)),
+                info ? note(info.action + ' ' + info.scope) : null,
+                info ? note('Script · ' + name) : null,
+              ),
+            );
+          }),
         )
       : null;
     const form = el(
@@ -473,13 +517,13 @@
       box('en-identity', title(m.name), label('en-muted', family(m))),
       state ? badge(state, ['failed', 'uncertain', 'quota', 'stopped'].includes(state) ? 'warn' : state === 'done' ? 'ok' : '') : null,
     );
-    const body = box('en-member', meta, el('p', 'en-role', m.role), note(m.task));
+    const body = box('en-member', meta, el('p', 'en-role', m.role), prose(m.task, 'en-muted'));
     if (clean) body.append(badge('Independent of ' + m.independentOf));
     if (m.state)
       body.append(
         note(
           [
-            m.turns + (m.turns === 1 ? ' turn' : ' turns'),
+            turns(m.turns),
             count(m.tokens) + ' tokens',
             m.spend && m.turns ? price(m) : '',
             m.activeMs ? Math.round(m.activeMs / 1000) + 's active' : '',
@@ -516,7 +560,9 @@
           action(
             'Resume member',
             () =>
-              explain('retry', 'Resume member', 'Verify the last operation first. Describe what happened and how to continue.', { to: m.name }),
+              explain('retry', 'Resume member', 'Verify the last operation first. Describe what happened and how to continue.', {
+                to: m.name,
+              }),
             'small',
           ),
         );
@@ -525,9 +571,14 @@
           action(
             'Confirm idle',
             () =>
-              explain('confirm-idle', 'Confirm idle', 'Verify the previous turn has ended. Record its outcome without starting another turn.', {
-                to: m.name,
-              }),
+              explain(
+                'confirm-idle',
+                'Confirm idle',
+                'Verify the previous turn has ended. Record its outcome without starting another turn.',
+                {
+                  to: m.name,
+                },
+              ),
             'small',
           ),
         );
@@ -550,7 +601,8 @@
           active && !r.changed && !r.members.some((m) => m.name === q.owner && (m.flight || m.state === 'uncertain'))
             ? action(
                 'Release',
-                () => explain('release', 'Release resource', 'Verify the owner is no longer using ' + q.name + '.', { resource: q.name }, 500),
+                () =>
+                  explain('release', 'Release resource', 'Verify the owner is no longer using ' + q.name + '.', { resource: q.name }, 500),
                 'small',
               )
             : null,
@@ -559,12 +611,59 @@
     list.append(limits(r.limits));
     return list;
   }
+  function checkLabel(name, revision = data.run?.revision) {
+    if (revision !== data.profile.revision || !data.profile.checks.includes(name)) return;
+    return data.checkLabels?.[name];
+  }
+  function checkInfo(name) {
+    const info = checkLabel(name);
+    return box(
+      'en-purpose',
+      title(info?.title || name),
+      info ? el('p', '', info.action) : null,
+      note(info?.scope || 'This script runs on the prepared project copy. It does not test a member’s working copy.'),
+      info ? note('Script · ' + name) : null,
+    );
+  }
+  function checkReceipt(e) {
+    const receipt = receipts.get(e.n);
+    if (!receipt) return box('en-receipt', note('Aven · #' + e.n), el('div', 'en-copy', e.text));
+    const { name, passed, exit } = receipt,
+      info = checkLabel(name);
+    const ask = events.find((x) => x.n === e.ref && x.kind === 'check' && x.version === e.version);
+    const approved = events.findLast(
+      (x) => x.n < e.n && x.ref === e.ref && x.version === e.version && ['approve', 'allocate'].includes(x.kind),
+    );
+    const permission = approved?.kind === 'allocate' ? 'Allowed once at start' : approved ? 'Approved once' : '';
+    const result = passed
+      ? info?.success || 'The script exited successfully. This confirms only the configured check.'
+      : 'The script exited with code ' + exit + '. Its expected result was not confirmed.';
+    return box(
+      'en-receipt',
+      row(
+        badge(passed ? 'Script completed' : 'Script failed', passed ? 'ok' : 'warn'),
+        title(info?.title || name),
+        label('en-muted', 'Aven · #' + e.n),
+      ),
+      el('p', '', result),
+      note(info?.scope || 'The script used the prepared input. Changes in a member’s working copy were outside its scope.'),
+      note([e.to ? 'Requested by ' + author(e.to) : '', permission].filter(Boolean).join(' · ')),
+      details(
+        'script-' + e.n,
+        'Script details',
+        info ? el('p', '', info.action) : null,
+        ask ? box('', title('Request #' + ask.n), prose(ask.text)) : null,
+        note('Script · ' + name + ' · exit ' + exit + ' · input ' + data.run.revision.slice(0, 10)),
+      ),
+    );
+  }
   function ticket(t, active) {
     const ref = t.id;
     const card = box(
       'en-ticket',
-      row(badge(t.kind, 'warn'), title(person(t.asker)), label('en-muted', '#' + ref + ' · ' + t.state)),
-      el('p', 'en-copy', t.text),
+      row(badge(t.kind, 'warn'), title(author(t.asker)), label('en-muted', '#' + ref + ' · ' + t.state)),
+      t.check ? checkInfo(t.check) : null,
+      prose(t.text),
     );
     if (!active || (data.run.changed && t.state !== 'uncertain')) return card;
     if (t.check) {
@@ -582,14 +681,14 @@
                       'Privileged check on the prepared input at ' +
                         data.run.revision.slice(0, 10) +
                         '. Valid for 60 seconds. Once started, it will finish even if you stop the team.',
-                      [el('p', 'en-copy', t.text)],
+                      [checkInfo(t.check), prose(t.text)],
                       'Approve once',
                       () => ({ op: 'approve', ref }),
                     ),
                   'primary',
                 )
               : null,
-            action('Decline', () => explain('deny', 'Decline check', t.text, { ref })),
+            action('Decline', () => explain('deny', 'Decline check', prose(t.text), { ref })),
           ),
         );
       if (t.state === 'uncertain')
@@ -615,7 +714,7 @@
       card.append(
         row(
           t.state === 'open' && t.asker !== 'human' ? action('Take', () => send({ op: 'take', ref })) : null,
-          action(verb, () => explain('answer', verb, t.text, { ref }, 3000), 'primary'),
+          action(verb, () => explain('answer', verb, prose(t.text), { ref }, 3000), 'primary'),
         ),
       );
     }
@@ -638,9 +737,9 @@
   function costNotes(r) {
     const s = r.spend;
     const lines = [
-      amount(s.reported) + ' reported by the provider · ' + s.priced + ' turns',
-      amount(s.estimate) + (s.upper > s.estimate ? '–' + amount(s.upper) : '') + ' estimated at standard text rates · ' + s.quoted + ' turns',
-      s.missing ? s.missing + ' turns without a price. The total is incomplete.' : '',
+      amount(s.reported) + ' reported by the provider · ' + turns(s.priced),
+      amount(s.estimate) + (s.upper > s.estimate ? '–' + amount(s.upper) : '') + ' estimated at standard text rates · ' + turns(s.quoted),
+      s.missing ? turns(s.missing) + ' without a price. The total is incomplete.' : '',
       s.assumed ? 'Older run. Assumed the configured Codex model ' + s.assumed + ' for missing model IDs.' : '',
       s.models.length ? s.models.join(', ') + (s.dates.length ? ' · rates ' + s.dates.join(', ') : '') : '',
       s.upper > s.estimate ? 'One or more turns may include long-context requests. The budget uses the upper estimate.' : '',
@@ -654,7 +753,14 @@
           count(s.output) +
           ' output'
         : '',
-      s.subscription + ' subscription turns · ' + s.key + ' API key turns. API equivalents exclude subscription fees and infrastructure.',
+      s.subscription +
+        ' subscription ' +
+        (s.subscription === 1 ? 'turn' : 'turns') +
+        ' · ' +
+        s.key +
+        ' API key ' +
+        (s.key === 1 ? 'turn' : 'turns') +
+        '. API equivalents exclude subscription fees and infrastructure.',
       r.budgetUsd ? 'New turns stop at ' + amount(r.budgetUsd) + ' or a missing price. Active work can go over.' : 'No USD limit set.',
     ];
     return lines.filter(Boolean);
@@ -672,7 +778,7 @@
         items.push(
           box(
             'en-sources',
-            el('p', 'en-copy', n.text),
+            prose(n.text),
             row(
               note(n.run.slice(0, 8) + ' · v' + n.version + ' · #' + n.n + ' · ' + n.revision.slice(0, 10)),
               editable
@@ -682,7 +788,7 @@
                       modal(
                         'Remove from memory?',
                         'Future turns will no longer receive this note.',
-                        [el('p', 'en-copy', n.text)],
+                        [prose(n.text)],
                         'Remove',
                         () => ({ op: 'forget', ref: n.id }),
                         true,
@@ -744,7 +850,11 @@
       message,
       fields,
       feedback ? (add ? 'Extend and return' : 'Return to team') : 'Extend time',
-      () => ({ op: feedback ? 'return' : 'extend', minutes: add ? Number(extra.value) : undefined, text: feedback ? text.value : undefined }),
+      () => ({
+        op: feedback ? 'return' : 'extend',
+        minutes: add ? Number(extra.value) : undefined,
+        text: feedback ? text.value : undefined,
+      }),
     );
   }
   function editorial(r) {
@@ -777,6 +887,81 @@
     single: 'Single submission',
   };
   const verdicts = { supported: 'Supported', concerns: 'Concerns', unverified: 'Unverified' };
+  const methods = {
+    reviewer: 'After a separate first reading, a fresh session compared the submitted evidence and check records. It did not rerun tests.',
+    team: 'A fresh session of this team member compared the submissions and check records. It did not rerun tests.',
+    editor: 'You wrote this summary from the available evidence.',
+    single: 'One member submitted this result. No separate review ran.',
+  };
+  function assessment(r) {
+    const d = r.decision;
+    const identity = d.source === 'editor' ? 'human' : d.author;
+    const lead = prose(d.summary, 'en-lead');
+    const body = box(
+      'en-decision',
+      row(
+        who(identity),
+        box('en-identity', title(byline(d)), label('en-muted', sources[d.source] + ' · #' + d.n)),
+        badge(verdicts[d.verdict], d.verdict === 'supported' ? 'ok' : 'warn'),
+      ),
+      note(methods[d.source]),
+      lead,
+    );
+    // Older reports often append a long investigation log after a self-contained
+    // opening paragraph. Move whole rendered blocks, never split a link or fence.
+    const first = lead.firstElementChild;
+    if (
+      ['team', 'reviewer'].includes(d.source) &&
+      first?.tagName === 'P' &&
+      first.textContent.length > 70 &&
+      lead.textContent.length - first.textContent.length > 550
+    ) {
+      const rest = box('en-copy md');
+      while (first.nextSibling) rest.append(first.nextSibling);
+      body.append(details('analysis-' + d.n, 'Supporting observations', rest));
+    }
+    for (const [heading, value] of [
+      ['Next step', d.next],
+      ['Disagreement', d.source === 'single' ? '' : d.dissent],
+      ['Unverified', d.gaps],
+    ])
+      if (value) body.append(box('en-line', title(heading), prose(value)));
+    const links = row(note('Based on'));
+    for (const n of d.refs) {
+      const m = r.members.find((x) => x.result?.n === n);
+      if (!m) continue;
+      links.append(
+        action(
+          author(m.name) + ' · #' + n,
+          () => {
+            const evidence = panel.querySelector('[data-section="evidence"]');
+            const item = evidence.querySelector('[data-submission="' + n + '"]');
+            if (!item) return;
+            evidence.open = true;
+            item.focus({ preventScroll: true });
+            item.scrollIntoView({ block: 'start' });
+          },
+          'small',
+        ),
+      );
+    }
+    body.append(links);
+    return body;
+  }
+  function receiptText(e) {
+    const receipt = receipts.get(e.n);
+    if (!receipt) return e.text;
+    const info = checkLabel(receipt.name);
+    return [
+      info?.title,
+      receipt.passed ? info?.success : 'Script failed with exit code ' + receipt.exit,
+      info?.scope,
+      e.to ? 'Requested by ' + author(e.to) : '',
+      e.text,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
   function saveReport(r) {
     const lines = [
       r.slug + ' · ' + r.id + ' · ' + r.status,
@@ -787,11 +972,16 @@
       ...(r.decision
         ? [
             sources[r.decision.source] + ' · ' + verdicts[r.decision.verdict],
+            byline(r.decision) + ' · #' + r.decision.n,
+            methods[r.decision.source],
             r.decision.summary,
             'Disagreement · ' + r.decision.dissent,
             'Gaps · ' + r.decision.gaps,
             'Next · ' + r.decision.next,
-            'Submissions · ' + r.decision.refs.map((n) => '#' + n).join(', '),
+            'Submissions · ' +
+              r.decision.refs
+                .map((n) => '#' + n + ' ' + author(r.members.find((m) => m.result?.n === n)?.name || 'Unknown author'))
+                .join(', '),
             '',
           ]
         : !r.report
@@ -799,7 +989,7 @@
           : []),
       ...costNotes(r),
       '',
-      r.turns + ' turns · ' + count(r.tokens) + ' tokens · ' + price(r),
+      turns(r.turns) + ' · ' + count(r.tokens) + ' tokens · ' + price(r),
       'Open commitments · ' + (r.watch.open.join(', ') || 'none'),
       ...r.watch.attention,
       ...r.members.flatMap((m) => [
@@ -816,7 +1006,7 @@
       'Decisions and checks',
       ...events
         .filter((e) => groups.decisions.includes(e.kind))
-        .map((e) => '#' + e.n + ' v' + e.version + ' ' + e.actor + ' · ' + e.kind + ' · ' + e.text),
+        .map((e) => '#' + e.n + ' v' + e.version + ' ' + author(e.actor) + ' · ' + e.kind + ' · ' + receiptText(e)),
     ];
     const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' }));
     const a = el('a');
@@ -848,34 +1038,30 @@
       'en-review',
       box('en-section-heading', el('h2', '', heading), !data.more ? action('Save report', () => saveReport(r), 'small') : null),
     );
-    if (r.report) result.append(box('en-owner', d ? title('Operator decision') : null, el('p', 'en-copy', r.report)));
+    if (r.report) result.append(box('en-owner', d ? title('Operator decision') : null, prose(r.report)));
     if (d) {
-      const decision = box(
-        'en-decision',
-        row(badge(verdicts[d.verdict], d.verdict === 'supported' ? 'ok' : 'warn'), note(sources[d.source] + ' · #' + d.n)),
-        el('p', 'en-copy en-lead', d.summary),
-      );
-      for (const [heading, value] of [
-        ['Disagreement', d.dissent],
-        ['Unverified', d.gaps],
-        ['Next step', d.next],
-      ])
-        if (value) decision.append(box('en-line', title(heading), el('p', 'en-copy', value)));
-      result.append(decision);
+      result.append(assessment(r));
     } else if (!r.report) {
       result.append(note(h.done + ' of ' + h.total + ' commitments submitted · ' + r.watch.busy + ' running'));
-      if (pending) result.append(note('One bounded review of the submitted evidence is in progress. Acceptance stays with you.'));
-      else {
+      if (pending) {
+        const writer = r.members.find((m) => m.flight?.review);
+        result.append(
+          note(
+            (writer ? author(writer.name) + ' is comparing' : 'A fresh session will compare') +
+              ' the submitted evidence in one separate turn. Acceptance stays with you.',
+          ),
+        );
+      } else {
         if (h.latest && !r.complete)
           result.append(
-            box('en-sources', title('Last recorded progress · #' + h.latest.n), el('p', 'en-copy', h.latest.text), note(h.latest.evidence)),
+            box('en-sources', title('Last recorded progress · #' + h.latest.n), prose(h.latest.text), prose(h.latest.evidence, 'en-muted')),
           );
         if (h.remaining.length)
           result.append(
             details(
               'remaining',
               'Remaining work · ' + h.remaining.length,
-              ...h.remaining.map((m) => box('en-line', title(m.name), note(m.task))),
+              ...h.remaining.map((m) => box('en-line', title(author(m.name)), prose(m.task, 'en-muted'))),
             ),
           );
         result.append(note(h.next));
@@ -888,7 +1074,11 @@
           'en-checks',
           title('Checks and decisions'),
           r.earlierProofs ? note('Most recent 20. See the board for earlier records.') : null,
-          ...checks.map((e) => row(badge('#' + e.n), label('en-copy', e.kind === 'checked' ? e.text : e.kind + ' · ' + e.text))),
+          ...checks.map((e) =>
+            e.kind === 'checked'
+              ? checkReceipt(e)
+              : box('en-receipt', row(badge('#' + e.n), title(author(e.actor)), note(e.kind)), prose(e.text)),
+          ),
         ),
       );
     if (active && r.watch.attention.length) result.append(box('en-alert', r.watch.attention.join(' ')));
@@ -924,7 +1114,8 @@
         actions.append(
           action(
             'Decline and close',
-            () => explain('close', 'Decline and close', 'Record why you are declining the result. The evidence remains available.', {}, 4000),
+            () =>
+              explain('close', 'Decline and close', 'Record why you are declining the result. The evidence remains available.', {}, 4000),
             'small',
           ),
         );
@@ -941,13 +1132,15 @@
       if (c.accept) result.append(note('Accept one team result or send one correction. No individual ratings are required.'));
     }
     const evidence = r.members.map((m) => {
-      const card = box('en-evidence', row(who(m.name), title(m.name), badge(family(m)), m.result ? note('#' + m.result.n) : null));
-      if (m.result) card.append(el('p', 'en-copy', m.result.text), box('en-sources', m.result.evidence));
-      else
-        card.append(
-          note(m.task),
-          ...(m.checkpoint ? [title('Last checkpoint'), note(m.checkpoint.text), box('en-sources', m.checkpoint.evidence)] : []),
-        );
+      const card = box('en-evidence', row(who(m.name), title(author(m.name)), m.result ? note('#' + m.result.n) : null), note(m.role));
+      if (m.result) {
+        card.tabIndex = -1;
+        card.dataset.submission = m.result.n;
+        card.append(prose(m.result.text), box('en-sources', title('Evidence'), prose(m.result.evidence)));
+      } else {
+        card.append(prose(m.task, 'en-muted'));
+        if (m.checkpoint) card.append(title('Last checkpoint'), prose(m.checkpoint.text), prose(m.checkpoint.evidence, 'en-sources'));
+      }
       return card;
     });
     result.append(
@@ -978,6 +1171,7 @@
   const groups = {
     discussion: [
       'closing',
+      'review',
       'conclusion',
       'return',
       'superseded',
@@ -1046,6 +1240,43 @@
     ],
     activity: null,
   };
+  const eventNames = {
+    submit: 'Member result',
+    reply: 'Session reply',
+    checkpoint: 'Progress',
+    conclusion: 'Conclusion',
+    checked: 'Script result',
+    check: 'Check request',
+    accept: 'Accepted',
+    close: 'Closed',
+  };
+  function eventBody(e) {
+    const r = data.run;
+    if (e.kind === 'checked') return checkReceipt(e);
+    if (e.kind === 'review' && e.actor === 'system' && e.to)
+      return note('Aven started a separate session of ' + author(e.to) + ' to compare the submitted evidence.');
+    if (e.kind === 'conclusion' && r.decision?.n === e.n)
+      return box(
+        'en-purpose',
+        note(methods[r.decision.source]),
+        prose(r.decision.summary),
+        row(
+          action(
+            'Read full review',
+            () => {
+              tab = 'review';
+              render();
+            },
+            'small',
+          ),
+        ),
+      );
+    const m = r.members.find((x) => x.name === e.actor);
+    const part = e.kind === 'submit' ? m?.result : e.kind === 'checkpoint' ? m?.checkpoint : null;
+    if (part?.n === e.n) return box('en-purpose', prose(part.text), details('source-' + e.n, 'Evidence', prose(part.evidence)));
+    if (e.actor === 'system') return el('div', 'en-copy', e.text);
+    return prose(e.text);
+  }
   function entries(node, follow) {
     const f = groups[kind];
     const query = search.toLocaleLowerCase();
@@ -1053,21 +1284,30 @@
       (e) =>
         (!f || f.includes(e.kind)) &&
         (!actor || [e.actor, e.to].includes(actor)) &&
-        (!query || [e.text, e.kind, e.actor, e.to].join(' ').toLocaleLowerCase().includes(query)),
+        (!query ||
+          [e.text, e.kind, eventNames[e.kind], author(e.actor), e.to && author(e.to), receipts.get(e.n) && receiptText(e)]
+            .join(' ')
+            .toLocaleLowerCase()
+            .includes(query)),
     );
     const rows = seen.map((e) => {
       const meta = row(
-        title(person(e.actor)),
-        e.to ? label('en-muted', '→ ' + person(e.to)) : null,
-        badge(e.kind, ['failed', 'objection', 'quota', 'uncertain', 'stop'].includes(e.kind) ? 'warn' : e.kind === 'submit' ? 'ok' : ''),
+        title(author(e.actor)),
+        e.to ? label('en-muted', '→ ' + author(e.to)) : null,
+        badge(
+          eventNames[e.kind] || e.kind,
+          ['failed', 'objection', 'quota', 'uncertain', 'stop'].includes(e.kind) ? 'warn' : e.kind === 'submit' ? 'ok' : '',
+        ),
         label('en-time', stamp(e.at) + ' · #' + e.n + (e.ref ? ' ↩ #' + e.ref : '') + ' · v' + e.version),
       );
-      return el(
+      const entry = el(
         'article',
         'en-entry' + (e.actor === 'system' ? ' en-log' : ''),
         who(e.actor),
-        box('en-content', meta, el('div', 'en-copy', e.text)),
+        box('en-content', meta, eventBody(e)),
       );
+      entry.dataset.event = e.n;
+      return entry;
     });
     node.replaceChildren(...(rows.length ? rows : [note('No matching events yet.')]));
     if (follow) node.scrollTop = node.scrollHeight;
@@ -1083,7 +1323,11 @@
       ],
       kind,
     );
-    const people = select('Filter member', [['', 'Everyone'], ['human', 'You'], ...r.members.map((m) => [m.name, m.name])], actor);
+    const people = select(
+      'Filter member',
+      [['', 'Everyone'], ['human', 'You'], ['system', 'Aven'], ...r.members.map((m) => [m.name, author(m.name)])],
+      actor,
+    );
     const find = input(120, 'Search');
     find.type = 'search';
     find.required = false;
@@ -1104,7 +1348,7 @@
     const b = box('en-board', box('en-filters', filter, people, find), feed);
     entries(feed, false);
     if (r.controls.work) {
-      const to = select('Recipient', [['all', 'All primary members'], ...r.members.map((m) => [m.name, m.name])], drafts.get('to'));
+      const to = select('Recipient', [['all', 'All primary members'], ...r.members.map((m) => [m.name, author(m.name)])], drafts.get('to'));
       to.onchange = () => drafts.set('to', to.value);
       const text = input(
         3000,
@@ -1188,7 +1432,6 @@
       'en-strip',
       row(
         badge(root.dataset.node || 'This node'),
-        el('code', '', (tab === 'new' ? data.profile.revision : r?.revision || data.profile.revision).slice(0, 10)),
         r && tab !== 'new'
           ? badge(
               finished(r)
@@ -1227,8 +1470,9 @@
       const goal = el(
         'details',
         'en-goal',
-        el('summary', '', label('en-eyebrow', 'GOAL V' + r.version), label('en-summary', r.goal)),
-        el('p', 'en-copy', r.goal),
+        el('summary', '', label('en-eyebrow', 'GOAL V' + r.version), label('en-summary', data.webTitle || r.goal)),
+        prose(r.goal),
+        note('Prepared project revision · ' + r.revision),
       );
       goal.open = panel.querySelector('.en-goal')?.open || false;
       const used = [
@@ -1246,7 +1490,10 @@
         children.push(box('en-alert', r.changed ? 'Configuration changed. Execution suspended.' : r.limit + '. New turns are blocked.'));
       if (r.watch.closing && !r.changed)
         children.push(
-          box('en-alert', 'Time is nearly up. The team can submit findings or request more time. If time runs out, review the handover here.'),
+          box(
+            'en-alert',
+            'Time is nearly up. The team can submit findings or request more time. If time runs out, review the handover here.',
+          ),
         );
       if (r.watch.attention.length && tab !== 'review') children.push(box('en-alert', r.watch.attention[0]));
       const tabs = box('en-tabs');

@@ -36,6 +36,7 @@ import { MAX_FILES, isSupported } from '../../attachments.js';
 import { renderHomeView, renderMessageView, renderOrgDialog } from './webviews.js';
 import type { MessageView } from '../views.js';
 import { Html, h, markdownToHtml } from './webformat.js';
+import { ensembleView } from './ensembleview.js';
 import { nodePage, nodeRefusedPage } from './nodepage.js';
 import type { NodePicture } from '../../picture.js';
 import type { ActivityBus } from '../../activity.js';
@@ -762,7 +763,7 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     const out = await w.call({op:'read',run:typeof req.query.run === 'string' ? req.query.run : undefined,
       after:Number(req.query.after) || 0, offset:Number(req.query.offset) || 0}).catch(() => undefined);
     if (!out) return void res.status(503).json({error:'Cannot reach this workspace. Check the owner link and access.'});
-    res.json(out);
+    res.json(ensembleView(out));
   });
   app.post(api, async (req: Req, res) => {
     const w = workspace(req);

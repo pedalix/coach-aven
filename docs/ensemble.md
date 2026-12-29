@@ -11,7 +11,10 @@ operate the same board over the node link.
    Select **Starting members**. Even one primary can recruit within the profile. A reader needs its
    designated primary. Choose an optional USD allowance and any individual local checks you wish to
    authorise once. All check permissions start unchecked.
-2. **Board** shows the discussion. Select **All activity** for claims, deliveries, receipts, steps,
+2. **Board** shows the discussion. Each contribution names its author and provider. A session reply
+   can repeat a submitted result. A reply is ordinary conversation and does not settle a commitment.
+   The viewing node formats Markdown, including in history. Search and export use the original text.
+   Select **All activity** for claims, deliveries, receipts, steps,
    continuations, check outcomes and usage. Search the loaded history or filter by participant.
    Direct mail reaches a member at a turn boundary. The group recipient excludes independent readers.
 3. **Team** shows roles, commitments, queues and progress. Anyone can suggest a different plan in a
@@ -21,8 +24,10 @@ operate the same board over the node link.
 4. **Review** shows questions and checks while work is in progress. Take a question, give an answer,
    or take an observation on yourself and record it later. **Approve once** authorises one script
    against the pinned input. A message never grants permission.
-5. On completion, review one conclusion, disagreements, gaps, next action and check receipts.
-   Expand **Original evidence** to audit individual submissions. **Accept and finish** records
+5. On completion, review one conclusion, its author, disagreements, gaps, next action and check receipts.
+   The summary explains what happened in everyday language. Select a contributor under **Based on**
+   to read their observation and supporting excerpt, or expand **Original evidence** to audit
+   individual submissions. **Accept and finish** records
    the operator's decision. **Request changes** sends one correction to the first primary,
    preserving the previous evidence in history. **Save report** includes the details.
    **Close incomplete** or **Decline and close** ends the run without accepting it.
@@ -141,6 +146,32 @@ Both provider logins must work for a mixed run. An example entry in the projects
   Treat the whole sandbox as one trust domain. For mutually untrusted actors, separate capabilities,
   differently scoped credentials or strict blind review, provision independent environments.
   A shared checkout policy and separate Unix accounts cannot guarantee adversarial isolation.
+
+### Explain a script to an operator
+
+The holder can supply plain text labels in `data/ensembles/<slug>.checks.json` beside its ledger.
+Use the prepared revision and an existing script name. For example, a check that requests a local page
+can have the following description.
+
+```json
+{
+  "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "checks": {
+    "preview": {
+      "title": "Local preview",
+      "action": "Start the example site and request its home page.",
+      "success": "The example home page responded.",
+      "scope": "This checks the prepared version only. The new form still needs a test."
+    }
+  }
+}
+```
+
+Reload the registry or restart the holder after editing. Only the title (up to 100 characters)
+and the three descriptions (up to 280 characters each) are shown. Labels do not grant permission or
+change the journal. **Review** distinguishes the requesting member, the script Aven actually ran,
+its scope and the recorded outcome. A failed or uncertain check never receives the success text.
+With missing labels or a different revision, the viewer just explains the recorded exit status.
 
 ## Passing local work between primary members
 

@@ -4,7 +4,19 @@ import { dynamicToolSpecs } from '../codex.js';
 import { sample } from './fixture.js';
 import { newMember } from './model.js';
 import { Ledger } from './store.js';
-import { route } from './tools.js';
+import { instructions, route } from './tools.js';
+
+test('reports must make sense without browsing the repository and keep references in evidence', () => {
+  const project = sample();
+  const member = newMember(project.ensemble!.members[0]);
+  assert.match(instructions(project, member), /without filesystem access/);
+  member.flight = { id: 'later', delivered: [], steps: 0, review: 'basis', since: 0 };
+  const review = instructions(project, member);
+  assert.match(review, /without repository or file access/);
+  assert.match(review, /demonstration or a live test/);
+  assert.match(review, /Use refs for provenance/);
+  assert.match(review, /Do not execute commands/);
+});
 
 test('Codex can start both an ordinary member and an independent reader with one shared instruction', async (t) => {
   const db = new Ledger(':memory:');

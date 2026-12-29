@@ -55,12 +55,22 @@
 .en-detail-body,.en-owner,.en-checks { display: grid; gap: .65rem; }
 .en-detail-body { margin-top: .9rem; }
 .en-owner { padding: .9rem 1rem; background: var(--bot); border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; }
-.en-decision { display: grid; gap: .84rem; }
+.en-decision,.en-purpose,.en-receipt { display: grid; grid-template-columns: minmax(0,1fr); gap: .54rem; }
+.en-decision { gap: .8rem; }
 .en-lead { font-size: 1.02rem; }
 .en-line { display: grid; grid-template-columns: minmax(7.5rem, 19%) minmax(0, 1fr); gap: .8rem; align-items: baseline; }
-.en-line strong,.en-checks strong { font-size: .8rem; color: var(--muted); }
+.en-line > .en-title,.en-checks > .en-title { font-size: .8rem; color: var(--muted); }
 .en-checks { padding: .72rem .92rem; background: var(--hover); border-radius: 8px; }
 .en-checks .en-copy { overflow-wrap: anywhere; }
+.en-checks .en-receipt { margin-top: .5rem; }
+.en-receipt + .en-receipt { padding-top: .7rem; border-top: 1px solid var(--line); }
+.en-receipt .en-details { border: none; }
+.en-receipt .en-details summary { font-size: .8rem; padding: 0; color: var(--muted); }
+.en-receipt .en-detail-body { display: grid; grid-template-columns: minmax(0,1fr); gap: .5rem; margin-top: .42rem; }
+.en-receipt,.en-purpose { overflow-wrap: anywhere; }
+.en-evidence { scroll-margin-block: .7rem; }
+.en-evidence:focus { border-color: var(--accent); }
+.en-evidence + .en-evidence { margin-top: .75rem; }
 .en-field { display: flex; flex-direction: column; gap: .35rem; font-weight: 600; flex: 1; }
 #ensemble .en-field :is(textarea,input,select) { font-weight: 400; }
 .en-tabs { display: flex; padding: 0 1.1rem; gap: 1.25rem; border-bottom: 1px solid var(--line); }
@@ -89,6 +99,24 @@
 .en-content { flex: 1; min-width: 0; }
 .en-content .en-row { margin-bottom: .32rem; }
 .en-copy,.en-sources { white-space: pre-wrap; line-height: 1.55; }
+/* Use Web Chat's code/quote copy controls and table scrolling. Only raw text
+   uses pre-wrap. The renderer already handles newlines in Markdown. */
+#ensemble .en-copy.md { white-space: normal; min-width: 0; overflow-wrap: anywhere; }
+#ensemble .en-copy.md :is(h1,h2,h3,h4,h5,h6) { font-size: 1.04em; font-weight: 680; letter-spacing: normal; line-height: 1.35; }
+#ensemble .en-copy.md :is(h1,h2) { font-size: 1.13em; }
+#ensemble .en-copy.md :is(ul,ol) { padding-left: 1.45em; }
+#ensemble .en-copy.md li + li { margin-top: .34em; }
+#ensemble .en-copy.md :is(p,h1,h2,h3,h4,h5,h6,ul,ol,table,pre,blockquote,.copyable) { margin-block: .65em; }
+#ensemble .en-copy.md :first-child { margin-top: 0; }
+#ensemble .en-copy.md :last-child { margin-bottom: 0; }
+#ensemble .en-copy.md blockquote { padding-right: 2.45rem; }
+#ensemble .en-copy.md pre { white-space: pre; overflow-wrap: normal; }
+#ensemble .en-copy.md pre code { font-size: 1em; }
+#ensemble .en-copy.md table { overflow-wrap: normal; }
+#ensemble .en-copy.md :is(td,th) { min-width: 4em; }
+#ensemble .en-copy.md th { background: var(--code); }
+#ensemble .en-sources > .en-title { display: block; margin-bottom: .35rem; }
+.en-sources:has(.en-copy) { white-space: normal; }
 .en-sources { background: var(--hover); border-radius: 8px; padding: .72rem; font-size: .82rem; }
 .en-time { margin-left: auto; font-size: .72rem; font-variant-numeric: tabular-nums; }
 .en-avatar { width: 2rem; height: 2rem; border-radius: 9px; display: grid; place-items: center; font-weight: 680; font-size: .78rem; color: var(--muted); background: var(--code); flex-shrink: 0; }
@@ -129,6 +157,9 @@
   .en-entry .en-avatar { width: 1.55rem; height: 1.55rem; font-size: .64rem; }
   .en-time { font-size: .68rem; }
   #ensemble .en-filters > * { padding: .42rem .25rem; }
+  .en-filters { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: .35rem; }
+  .en-filters input { grid-column: 1 / -1; }
+  .en-decision > .en-row .en-identity { flex-basis: 50%; }
   .en-control .en-muted { font-size: .75rem; }
   .en-compose { padding-bottom: max(.6rem,env(safe-area-inset-bottom)); }
   .en-modal { padding: 1rem; }
