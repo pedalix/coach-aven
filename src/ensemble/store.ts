@@ -26,6 +26,8 @@ import { observe } from './watch.js';
 import { digest, fingerprint, line, requireThat } from './profile.js';
 
 export interface Request extends Input {
+  topic?: string;
+  setup?: string;
   id?: string;
   run?: string;
   version?: number;
@@ -35,6 +37,14 @@ export interface Request extends Input {
 interface Receipt {
   run: string;
   message: string;
+}
+
+// Bind a new form to the roster, limits and check choices the operator saw.
+// The run's private configuration fingerprint never leaves the holder.
+function launchProfile(p: ProjectConfig) {
+  const { members, checks, localChecks = [], limits, revision } = p.ensemble!;
+  const visible = { members, checks, localChecks, limits, revision };
+  return { ...visible, setup: digest(JSON.stringify(visible)) };
 }
 
 export class Ledger {
@@ -126,7 +136,9 @@ export class Ledger {
         });
       if (complete(r) && !r.readyAt) {
         const last = this.db
-          .prepare(`SELECT entry FROM events WHERE run=? AND json_extract(entry,'$.kind') NOT IN ('accept','close') ORDER BY n DESC LIMIT 1`)
+          .prepare(
+            `SELECT entry FROM events WHERE run=? AND json_extract(entry,'$.kind') NOT IN ('accept','close') ORDER BY n DESC LIMIT 1`,
+          )
           .get(r.id);
         if (last) r.readyAt = JSON.parse(String(last.entry)).at;
       }
@@ -151,7 +163,10 @@ export class Ledger {
     const r = c.run;
     const text = clean(raw, 800);
     const existing = this.notes(r);
-    requireThat(existing.length < 12 && !existing.some((x) => x.text === text), 'Already retained or memory full (12). Remove a note first.');
+    requireThat(
+      existing.length < 12 && !existing.some((x) => x.text === text),
+      'Already retained or memory full (12). Remove a note first.',
+    );
     const n = emit(c, 'human', 'remember', text, undefined, decision(r)?.n);
     this.db
       .prepare('INSERT INTO notes(slug,owner,run,version,revision,n,text) VALUES(?,?,?,?,?,?,?)')
@@ -172,15 +187,37 @@ export class Ledger {
   command(p: ProjectConfig, a: Request) {
     const owner = operatorKey(p);
     return this.once(p.slug + '/' + owner, a.id, a, () => {
-      if (a.op === 'start' || a.op === 'start-team') {
+      if (a.op === 'start' || a.op === 'start-team' || a.op === 'start-next') {
         // A distinct verb fails closed on a pre-allowance holder even if a cached
         // browser form was loaded before the holder was rolled back.
-        if (a.op === 'start-team')
+        if (a.op !== 'start')
           requireThat(
-            Array.isArray(a.starters) && a.revision === p.ensemble!.revision,
+            Array.isArray(a.starters) &&
+              a.revision === p.ensemble!.revision &&
+              ((a.op === 'start-team' && a.setup === undefined) || a.setup === launchProfile(p).setup),
             'Starting team or revision changed. Reload the project.',
           );
-        requireThat(!this.active(p.slug), 'This project already has an open run.');
+        const previous = this.active(p.slug);
+        if (a.op === 'start-next') {
+          // Both writes and the command receipt are in the same transaction. The
+          // old evidence stays open if admission of the new assignment fails.
+          requireThat(
+            previous &&
+              previous.id === a.run &&
+              previous.owner === owner &&
+              previous.version === a.version &&
+              previous.seq === a.seq &&
+              controls(previous, this.now()).accept,
+            'The previous review changed. Open it again before starting.',
+          );
+          this.change(previous.id, (c) =>
+            human(c, {
+              op: 'close',
+              seq: a.seq,
+              text: 'Archived without a verdict when the operator started the next assignment.',
+            }),
+          );
+        } else requireThat(!previous, 'This project already has an open run.');
         const c = begin(p, randomUUID(), a.text, this.now(), a.to, a);
         this.commit(c);
         return { run: c.run.id, message: 'Started' };
@@ -201,7 +238,9 @@ export class Ledger {
         const r = c.run;
         requireThat(r.owner === owner && r.slug === p.slug && a.version === r.version, 'Run or goal changed.');
         requireThat(
-          r.config === fingerprint(p) || ['stop', 'close', 'reconcile', 'confirm-idle'].includes(a.op),
+          r.config === fingerprint(p) ||
+            ['stop', 'close', 'reconcile', 'confirm-idle'].includes(a.op) ||
+            (a.op === 'accept' && !a.remember && controls(r, c.now).accept),
           'Project configuration changed. Restore it or close this run.',
         );
         if (a.op === 'remember') {
@@ -230,7 +269,6 @@ export class Ledger {
   }
   // Never send provider thread ids, reattach coordinates, owner ids or configuration fingerprints to the viewer.
   read(p: ProjectConfig, a: Request) {
-    const x = p.ensemble!;
     const owner = operatorKey(p);
     const cursor = (n: unknown) => (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : 0);
     const history = this.db
@@ -240,7 +278,7 @@ export class Ledger {
         ORDER BY rowid DESC LIMIT 21 OFFSET ?`,
       )
       .all(p.slug, owner, cursor(a.offset));
-    const profile = { members: x.members, checks: x.checks, localChecks: x.localChecks ?? [], limits: x.limits, revision: x.revision };
+    const profile = launchProfile(p);
     const base = {
       protocol: 2,
       profile,
@@ -267,7 +305,7 @@ export class Ledger {
       controls:
         config === fingerprint(p) || terminal(r)
           ? controls(r, base.now)
-          : { ...controls(r, base.now), work: false, pause: false, resume: false, accept: false, extend: false, return: false, review: false },
+          : { ...controls(r, base.now), work: false, pause: false, resume: false, extend: false, return: false, review: false },
       handover: handover(r, base.now),
       watch: observe(r, base.now),
       members: members.map(({ session, attach, flight, observations: _observations, ...m }) => ({

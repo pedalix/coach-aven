@@ -10,6 +10,7 @@ import type { SharedDeps } from '../root.js';
 import { boundGrant, ensemblePath, reject, viewer, type PersonalHandler } from '../node/personal.js';
 import type { Session } from './auth.js';
 import { labelReader } from './checklabels.js';
+import { briefReader, inspectBrain } from './projectcontext.js';
 
 export interface Workspace {
   slug: string;
@@ -28,6 +29,7 @@ export function workspaces(
 ) {
   const local = () => reg.current.projects.filter((p) => p.ensemble && operator(p.ensemble.operator));
   const labels = labelReader(path);
+  const brief = briefReader(path);
   let host: Ensemble | undefined;
   const start = () => {
     if (!host && local().length) {
@@ -35,14 +37,29 @@ export function workspaces(
       host.start();
     }
   };
-  const act = (p: ProjectConfig, input: unknown) => {
+  const act = (p: ProjectConfig, input: unknown, authorised: () => boolean) => {
+    if (!authorised()) return reject();
     const a = input as Request;
     if (!a || typeof a !== 'object' || Array.isArray(a) || typeof a.op !== 'string' || JSON.stringify(a).length > 16000) return reject();
     if (a.op === 'info') return 'ensemble-v1';
     start();
     if (!host) return reject();
     try {
-      if (a.op === 'read') return { ...host.db.read(p, a), checkLabels: labels(p) };
+      if (a.op === 'brain') {
+        return inspectBrain(p, a.topic)
+          .catch(() => ({ error: 'Project notes unavailable.' }))
+          .then((result) => (authorised() ? result : reject()));
+      }
+      if (a.op === 'read') {
+        const view = host.db.read(p, a);
+        return {
+          ...view,
+          checkLabels: labels(p, view.run),
+          brief: brief(p),
+          canInspectBrain: true,
+          canArchive: view.run?.controls.accept === true,
+        };
+      }
       const result = host.db.command(p, a);
       host.tick();
       return result;
@@ -68,13 +85,19 @@ export function workspaces(
       request.op !== 'ensemble' ||
       request.project !== p.slug ||
       request.thread !== undefined ||
-      request.room !== undefined ||
-      !boundGrant(g, plane, web, operator, verified) ||
-      !valid() ||
-      !ownsPrivateHistory(plane.dir, 'ensemble:' + p.slug, g.owner.orgKey, me.key, g.owner.person)
+      request.room !== undefined
     )
       return reject();
-    return act(p, request.payload);
+    const owner = g.owner;
+    return act(
+      p,
+      request.payload,
+      () =>
+        resolveBySlug(reg.current, g.project) === p &&
+        boundGrant(g, plane, web, operator, verified) &&
+        valid() &&
+        ownsPrivateHistory(plane.dir, 'ensemble:' + p.slug, owner.orgKey, me.key, owner.person),
+    );
   };
 
   const list = (s: Session): Workspace[] => {
@@ -84,10 +107,7 @@ export function workspaces(
       .map((p) => ({
         slug: p.slug,
         path: '/ensemble/' + p.slug,
-        call: async (a) => {
-          if (!operator(s.user) || resolveBySlug(reg.current, p.slug) !== p) return reject();
-          return act(p, a);
-        },
+        call: async (a) => act(p, a, () => operator(s.user) && resolveBySlug(reg.current, p.slug) === p),
       }));
     const remote = plane && viewer(plane.link, web, operator, s, plane, false, ensemblePath());
     if (remote?.g.owner && remote.g.driver === 'sandbox') {

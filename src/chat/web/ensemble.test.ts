@@ -13,6 +13,12 @@ import { workspaces } from './ensemble.js';
 
 test('workspace requires the named operator on this device and a confirmed, separately authorised owner on a link', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'ensemble-owner-'));
+  const before = process.env.AVEN_DIR;
+  process.env.AVEN_DIR = dir;
+  t.after(() => {
+    if (before === undefined) delete process.env.AVEN_DIR;
+    else process.env.AVEN_DIR = before;
+  });
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const org = testOrg('bluefin'),
     person = 'owen@bluefin.example';
@@ -62,6 +68,13 @@ test('workspace requires the named operator on this device and a confirmed, sepa
   assert.equal(local.path, '/ensemble/field');
   assert.equal((call() as { run: null }).run, null);
   assert.equal(((await local.call({ op: 'read' })) as { run: null }).run, null);
+  const brain = { ...req, payload: { op: 'brain', topic: 'list' } };
+  assert.deepEqual(await a.serve(g, brain, () => true, remote), { topics: [] });
+  let valid = true;
+  const pending = a.serve(g, brain, () => valid, remote) as Promise<unknown>;
+  valid = false;
+  await assert.rejects(pending);
   blockOwner(dir, c, remote.key, true);
   assert.throws(() => call());
+  assert.throws(() => a.serve(g, brain, () => true, remote));
 });

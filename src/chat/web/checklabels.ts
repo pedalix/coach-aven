@@ -11,12 +11,12 @@ export interface CheckLabel {
   success: string;
   scope: string;
 }
-export function checkLabels(project: ProjectConfig, raw: string): Record<string, CheckLabel> {
+export function checkLabels(project: ProjectConfig, raw: string, historical: string[] = []): Record<string, CheckLabel> {
   const x = project.ensemble;
   const parsed = JSON.parse(raw);
   if (!x || parsed?.revision !== x.revision) return {};
   const labels: Record<string, CheckLabel> = {};
-  for (const name of x.checks) {
+  for (const name of new Set([...x.checks, ...historical])) {
     if (!key(name)) continue;
     const value = parsed.checks?.[name];
     if (!value) continue;
@@ -26,19 +26,21 @@ export function checkLabels(project: ProjectConfig, raw: string): Record<string,
   return labels;
 }
 export function labelReader(ledger: string) {
-  const cache = new WeakMap<ProjectConfig, Record<string, CheckLabel>>();
-  return (project: ProjectConfig) => {
+  const cache = new WeakMap<ProjectConfig, string>();
+  return (project: ProjectConfig, run?: { checks: string[]; revision: string } | null) => {
     if (ledger === ':memory:' || !/^[a-z][a-z0-9-]{0,62}$/.test(project.slug)) return {};
     if (!cache.has(project)) {
       try {
         const path = join(dirname(ledger), project.slug + '.checks.json');
-        cache.set(project, checkLabels(project, readFileSync(path, 'utf8')));
+        const raw = readFileSync(path, 'utf8');
+        JSON.parse(raw);
+        cache.set(project, raw);
       } catch {
         // Missing or malformed copy must never make the operator lose the board.
-        cache.set(project, {});
+        cache.set(project, '{}');
       }
     }
-    return cache.get(project)!;
+    return checkLabels(project, cache.get(project)!, run?.revision === project.ensemble?.revision ? run?.checks : undefined);
   };
 }
 

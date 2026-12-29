@@ -31,6 +31,11 @@ operate the same board over the node link.
    the operator's decision. **Request changes** sends one correction to the first primary,
    preserving the previous evidence in history. **Save report** includes the details.
    **Close incomplete** or **Decline and close** ends the run without accepting it.
+   To keep a finished report without a verdict, open **New run**. Inspect the previous goal
+   and submit **Archive previous and start**. The report stays in **History** and both changes
+   commit together. Merely opening the form has no effect. If a submission fails validation, or
+   the previous report has changed, it stays open. A completed review can still be accepted
+   after a profile change. It cannot dispatch more work or save a pin under the new rules.
 6. **Pause** closes admission and lets live turns reach a boundary. With the team quiet, **Revise
    goal** starts a new version on confirmation. All commitments reopen with fresh sessions, working
    copies and queues. Previous submissions and requests stay in history. Resume explicitly.
@@ -82,6 +87,10 @@ a changed assignment or a new check invalidates the previous assessment.
   Claude Code and Codex share them on primary turns. Only the operator can pin a decision.
   Independent readers and the evidence reviewer stay outside that exchange. Each CLI's
   private transcript is backed up for native resume, separate from the notes.
+  Open **Brain** to read the current shared copy, including the index. Selecting a topic
+  retrieves just that version. A later edit requires returning to the list. When the index
+  and use log agree with the file, the reader shows the change time and the member who
+  last edited it. This view cannot fetch a transcript or open a checkout.
 
 ## Provision a dedicated project
 
@@ -150,6 +159,34 @@ Both provider logins must work for a mixed run. An example entry in the projects
   differently scoped credentials or strict blind review, provision independent environments.
   A shared checkout policy and separate Unix accounts cannot guarantee adversarial isolation.
 
+### Prepare an editable assignment
+
+The holder may place `data/ensembles/<slug>.brief.json` beside its ledger. Keep it private.
+Use the same slug, the full input SHA, and the project owner digest from `operatorKey(project)`
+in `src/ensemble/model.ts`. Compute it on the holder from the loaded project. It is the SHA-256
+of `JSON.stringify([project.ensemble.operator, project.organisation])`. For example, replace the
+two placeholders below with those values.
+
+```json
+{
+  "project": "field",
+  "revision": "<40 lowercase hex digits>",
+  "owner": "<64 lowercase hex digits>",
+  "title": "Field survey",
+  "goal": "Find the missing observations and describe how to reproduce them.",
+  "starters": ["one"]
+}
+```
+
+Reload the holder's project configuration after editing the file. The title and goal have
+limits of 120 and 6,000 characters. Select existing members and include the assigned author
+of any blind reader. A missing, malformed, mismatched or sensitive draft leaves a blank form.
+The operator can edit the goal and team or restore the prepared selection. Only submission
+starts a run. Advance permissions and a spending threshold are separate choices.
+If the setup changes while the form is open, the operator can review the new defaults.
+The Web tab retains an edited goal and spending threshold and clears advance permissions.
+An updated report requires going back to review it before opening a new launch form.
+
 ### Explain a script to an operator
 
 The holder can supply plain text labels in `data/ensembles/<slug>.checks.json` beside its ledger.
@@ -175,6 +212,8 @@ and the three descriptions (up to 280 characters each) are shown. Labels do not 
 change the journal. **Review** distinguishes the requesting member, the script Aven actually ran,
 its scope and the recorded outcome. A failed or uncertain check never receives the success text.
 With missing labels or a different revision, the viewer just explains the recorded exit status.
+Keep old descriptions for retired scripts if the input revision is unchanged. History can
+still explain an earlier receipt. Only the current profile supplies checks for a new run.
 
 ## Passing local work between primary members
 

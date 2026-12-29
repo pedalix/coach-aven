@@ -16,6 +16,8 @@ export function ensembleView(snapshot: unknown) {
     // A one-line plain value needs no second copy over the wire.
     if (html !== '<p>' + escapeHtml(s) + '</p>\n') formatted.set(s, html);
   };
+  const topic = (snapshot as { topic?: { text?: string } }).topic;
+  if (topic) add(topic.text);
   if (Array.isArray(events))
     for (const e of events) {
       if (e.actor !== 'system') add(e.text);
