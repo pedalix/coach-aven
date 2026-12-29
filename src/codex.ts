@@ -8,6 +8,7 @@
 // (design D3). Shapes not listed there are not relied on.
 import type { AskQuestion, QuestionAnswers, TurnResult, TurnUsage } from './claudeSession.js';
 import { CLI_PATH_ENV, CLI_PREFIX } from './cliversion.js';
+import { asUser, home } from './ensemble/workspace.js';
 import type { CreditKind } from './credit.js';
 import { gitIdentityEnv, type GitIdentity } from './gitidentity.js';
 import type { HostServerRoute } from './hosttools.js';
@@ -58,11 +59,12 @@ const sq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
  * it), Codex's home, the conversation id for the gateway's audit, `codex app-server` on stdio. No credential: the
  * session logs in over the protocol (codexSession.ts), so no secret is ever on a command line.
  */
-export function codexCommand(cwd: string, o: { identity: GitIdentity; avenSession?: string }): string {
+export function codexCommand(cwd: string, o: { identity: GitIdentity; avenSession?: string; memberUser?: string }): string {
+  const dir = o.memberUser ? home(o.memberUser) + '/.codex' : CODEX_HOME;
   return (
-    `cd ${sq(cwd)} && ${CLI_PATH_ENV} ${gitIdentityEnv(o.identity)} IS_SANDBOX=1 CODEX_HOME=${CODEX_HOME} ` +
+    `cd ${sq(cwd)} && ${CLI_PATH_ENV} ${gitIdentityEnv(o.identity)} IS_SANDBOX=1 CODEX_HOME=${dir} ` +
     (o.avenSession ? `AVEN_SESSION=${sq(o.avenSession)} ` : '') +
-    `codex app-server`
+    asUser(o.memberUser) + `codex app-server`
   );
 }
 

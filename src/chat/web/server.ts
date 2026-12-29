@@ -54,6 +54,7 @@ import { PRESSES } from '../node/keys.js';
 import type { WebChatDriver, WebCtx } from './driver.js';
 
 export interface WebServerDeps {
+  ensembles?: (s:Session) => import('./ensemble.js').Workspace[];
   personal?: (s:Session,room?:boolean)=>ReturnType<typeof import('../node/personal.js').viewer>;
   cfg: WebConfig;
   store: Store;
@@ -392,7 +393,7 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     const org = cur.id;
     if (org !== kept) res.append('Set-Cookie', cookieHeader(ORG_COOKIE, org, { secure, maxAgeMs: ORG_MAX_AGE_MS }));
     // A page of another node's conversation has that conversation's buttons and no other, so it is signed for it (buttons.ts).
-    res.status(status).type('html').send(signButtons(cfg.sessionSecret, layout({ personal, viewer: viewerOf(req.session!), projects, ...(orgs ? { orgs } : {}), ...(farNav ? { far: farNav } : {}), ...sidebarFor(req.session!.user), now: new Date(now()).toISOString(), verbs: VERBS, maxFileMb: cfg.maxFileMb, ...shell, org }, content), farOf(shell.stream?.conv)));
+    res.status(status).type('html').send(signButtons(cfg.sessionSecret, layout({ ensembles:deps.ensembles?.(req.session!), personal, viewer: viewerOf(req.session!), projects, ...(orgs ? { orgs } : {}), ...(farNav ? { far: farNav } : {}), ...sidebarFor(req.session!.user), now: new Date(now()).toISOString(), verbs: VERBS, maxFileMb: cfg.maxFileMb, ...shell, org }, content), farOf(shell.stream?.conv)));
   };
   /** The organisation of one of this node's projects, for this viewer. */
   const orgOfProject = (req: Req, p: ProjectConfig): string => orgOf(p, deps.orgs?.nav(req.session!.user));
@@ -745,6 +746,34 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     posts.set(user, recent);
     return recent.length > POSTS_PER_MINUTE;
   };
+  // Only an exact, currently admitted workspace is routable. A peer/slug in a URL conveys no authority.
+  const workspace = (req: Req) => deps.ensembles?.(req.session!)?.find(w => w.path === req.path.replace(/^\/api\//,'/'));
+  const paths = ['/ensemble/:slug','/ensemble/:peer/:slug'];
+  app.get(paths, (req: Req, res) => {
+    const w = workspace(req);
+    if (!w) return notFound(req,res,'workspace');
+    page(req,res,{ title:'Ensemble · ' + w.slug, ensemble:w.path },
+      h`<div id="ensemble" data-node="${w.peer ?? ''}" data-project="${w.slug}"><p role="status">Opening workspace…</p></div>`);
+  });
+  const api = paths.map(p => '/api' + p);
+  app.get(api, async (req: Req, res) => {
+    const w = workspace(req);
+    if (!w) return void res.status(404).json({error:'Workspace unavailable.'});
+    const out = await w.call({op:'read',run:typeof req.query.run === 'string' ? req.query.run : undefined,
+      after:Number(req.query.after) || 0, offset:Number(req.query.offset) || 0}).catch(() => undefined);
+    if (!out) return void res.status(503).json({error:'Cannot reach this workspace. Check the owner link and access.'});
+    res.json(out);
+  });
+  app.post(api, async (req: Req, res) => {
+    const w = workspace(req);
+    if (!w) return void res.status(404).json({error:'Workspace unavailable.'});
+    if (rateLimited(req.session!.user)) return void res.status(429).json({error:'Too many actions.'});
+    if (!req.is('application/json') || !req.body?.id || typeof req.body.op !== 'string' ||
+        ['read','info'].includes(req.body.op)) return void res.status(400).json({error:'Invalid command.'});
+    const out = await w.call(req.body).catch(() => undefined);
+    if (!out) return void res.status(503).json({error:'Outcome unknown. Refresh before retrying.'});
+    res.status(typeof out === 'object' && 'error' in out ? 409 : 200).json(out);
+  });
   // A failure on the core's path is journaled (and reaches Sentry), and the conversation hears it.
   const reported = (what: string, conv: string, thread: string | undefined) => (e: unknown) => {
     const text = errText(e instanceof Error ? e : new Error(`${what}: ${String(e)}`));

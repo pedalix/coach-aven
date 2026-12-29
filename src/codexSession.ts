@@ -62,6 +62,7 @@ export const CODEX_REATTACH_PREFIX = `${CODEX_SESSION_PREFIX}2-`;
 export const NEVER_REACHED = 'the message never reached the agent';
 
 export interface CodexSessionOpts {
+  memberUser?: string;
   cwd: string;
   // The conversation's thread id from an earlier process: resumed, else a fresh thread (resumeDropped()).
   resumeSessionId?: string;
@@ -237,7 +238,7 @@ export class CodexSession implements AgentSession {
     const credit = this.opts.credit(); // before any process: no credit → no process
     this.creditKind = credit.kind;
     await this.sandbox.createSession(this.sessionKey);
-    const started = await this.sandbox.startSessionCommand(this.sessionKey, codexCommand(this.opts.cwd, { identity: this.opts.identity, avenSession: this.opts.avenSession }));
+    const started = await this.sandbox.startSessionCommand(this.sessionKey, codexCommand(this.opts.cwd, { identity: this.opts.identity, avenSession: this.opts.avenSession, memberUser: this.opts.memberUser }));
     this.cmdId = started.cmdId;
     void this.sandbox
       .streamSessionCommandLogs(this.sessionKey, this.cmdId, (c) => this.onChunk(c))
@@ -256,7 +257,9 @@ export class CodexSession implements AgentSession {
         sandbox: 'danger-full-access',
         model: this.opts.model,
         ...(this.opts.systemPrompt ? { developerInstructions: this.opts.systemPrompt } : {}),
-        config: codexThreadConfig(this.opts.mcp, this.opts.avenSession),
+        config: this.opts.memberUser
+          ? { mcp_servers: {}, features: { apps: false, plugins: false, multi_agent: false, multi_agent_v2: false } }
+          : codexThreadConfig(this.opts.mcp, this.opts.avenSession),
       };
       let r: unknown;
       if (this.opts.resumeSessionId) {
@@ -270,7 +273,7 @@ export class CodexSession implements AgentSession {
       if (!r) {
         const { specs, failed } = await dynamicToolSpecs(this.opts.hostServers ?? []);
         if (failed.length) log.warn(`codex: no tools listed by ${failed.join(', ')} — left out of the thread`);
-        r = await this.request('thread/start', { ...thread, dynamicTools: [...specs, ASK_USER_SPEC] });
+        r = await this.request('thread/start', { ...thread, dynamicTools: this.opts.memberUser ? specs : [...specs, ASK_USER_SPEC] });
       }
       const id = (r as { thread?: { id?: unknown } })?.thread?.id;
       if (typeof id !== 'string' || !id) throw new Error('codex: the thread has no id');

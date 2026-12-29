@@ -30,6 +30,10 @@ test('a sealed web ask identifies only its assigned signer and generation, witho
     return ran;
   };
   assert.ok(await run());
+  const ensemble={...request,personal:{...request.personal,op:'ensemble',payload:{op:'read'}}};
+  assert.ok(await run(mini,{input:ensemble}));
+  assert.equal(await run(server,{input:ensemble}),false);
+  assert.equal(await run(mini,{input:{...ensemble,personal:{...ensemble.personal,project:'wrong'}}}),false);
   assert.equal(await run(server),false);
   assert.equal(await run(mini,{input:{...request,webOwner:2}}),false);
   assert.equal(await run(mini,{input:{...request,personal:{...request.personal,op:'approve'}}}),false);

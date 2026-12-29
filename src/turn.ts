@@ -101,6 +101,8 @@ export interface TurnEngine {
   // /aven status then shows no quota line. Absent → tracked (engines built before the credit existed).
   quotaTracked?(): boolean;
   projectBusy(slug: string): boolean;
+  // Bounded Web Chat peers share the global and background gates with ordinary sessions.
+  background?<T>(slug: string, signal: AbortSignal, work: () => Promise<T>): Promise<T>;
   slugForKey(key: string): string | undefined;
   // "🔄 Restart session" → kill this thread's Claude conversation (live or persisted) and
   // clear its session fields, so the next liveTurn/runAsk on this key starts fresh.
@@ -536,6 +538,24 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     else shadowSlots++;
   }
 
+  const backgroundWork = new Map<AbortSignal, string>();
+  async function background<T>(slug: string, signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+    signal.throwIfAborted();
+    await acquireShadowSlot(signal);
+    try {
+      signal.throwIfAborted();
+      await acquireSlot(signal);
+      try {
+        signal.throwIfAborted();
+        backgroundWork.set(signal, slug);
+        return await work();
+      } finally {
+        backgroundWork.delete(signal);
+        releaseSlot();
+      }
+    } finally { releaseShadowSlot(); }
+  }
+
   // Per-turn token/cost accounting → usage/<month>.jsonl (multi-tenancy slice 4,
   // "whose tokens are we burning"). Best-effort by construction — see metering.ts.
   const usageLog = deps.usageLog ?? new UsageLog();
@@ -879,6 +899,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     slackUrl?: string,
     o: { outbox?: boolean; owner?: string } = {},
   ): Promise<ChatSession> {
+    if (project.ensemble) throw new Error('Use the dedicated Web Chat workspace for this project.');
     const existing = live.get(key);
     if (existing) {
       touchLive(key, existing.chat, existing.slug);
@@ -1042,6 +1063,7 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
   // True if any conversation for this project has a turn in flight right now — used to skip
   // a tidy rather than race a live user turn on the project's memory files.
   function projectBusy(slug: string): boolean {
+    if ([...backgroundWork.values()].includes(slug)) return true;
     for (const key of queues.keys()) if (slugForKey(key) === slug) return true;
     for (const key of asking) if (slugForKey(key) === slug) return true; // runAsk turns (Q&A, tidies)
     return false;
@@ -1937,8 +1959,9 @@ export function createTurnEngine(cfg: Config, store: Store, reg: RegistryRef, de
     hasKey: (key) => queues.has(key),
     hasLive: (key) => live.has(key),
     activeKeys: () => [...queues.keys()],
-    busyProjects: () => [...new Set([...current.keys(), ...askRunning].map(slugForKey).filter((s): s is string => s !== undefined))],
-    runningCount: () => running.size,
+    busyProjects: () => [...new Set([...current.keys(), ...askRunning].map(slugForKey).filter((s): s is string => s !== undefined).concat([...backgroundWork.values()]))],
+    background,
+    runningCount: () => running.size + backgroundWork.size,
     claudeQuota: () => rateLimits.latest(),
     quotaTracked: () => quotaTracked,
     projectBusy,

@@ -12,8 +12,10 @@
 
 import { applyProposal, dismissProposal, showDecision, waiting } from '../core/changecommands.js';
 import { createOperate } from '../core/operate.js';
-import { viewer, probe } from '../node/personal.js';
+import { viewer, probe, probeEnsemble } from '../node/personal.js';
 import { servePersonal } from './personal.js';
+import { workspaces } from './ensemble.js';
+import { providers } from '../../ensemble/provider.js';
 import { join } from 'node:path';
 import type { Config, WebConfig } from '../../config.js';
 import type { PreparedSurface, SharedDeps, SurfacePlugin, WiredSurface } from '../root.js';
@@ -147,17 +149,23 @@ export const webSurface: SurfacePlugin = {
         // `link`: a fresh key per boot, so a link in an old log line is dead (sessions survive: the cookie's secret persists).
         const loginKey = web.auth === 'link' ? randomBytes(32).toString('base64url') : undefined;
         if (personal && plane) personal.serve=servePersonal({ctx:plane,cfg:web,driver,history,filesRoot,core,reg,surface,engine,operator:isOperator});
-        const server = createWebServer({ personal: plane ? (s,room)=>viewer(plane.link,web,isOperator,s,plane,room) : undefined, cfg: web, store, reg, history, driver, core, messages, commands, filesRoot, ...(oidc ? { oidc } : {}), ...(loginKey ? { loginKey } : {}), ...(orgs ? { orgs } : {}), ...(far ? { far } : {}), ...(plane ? { node: nodeOf(plane) } : {}) });
+        const teams = workspaces(web,reg,isOperator,plane,providers(cfg,store,engine));
+        if (personal && plane) personal.ensemble = teams.serve;
+        const server = createWebServer({ ensembles:teams.list, personal: plane ? (s,room)=>viewer(plane.link,web,isOperator,s,plane,room) : undefined, cfg: web, store, reg, history, driver, core, messages, commands, filesRoot, ...(oidc ? { oidc } : {}), ...(loginKey ? { loginKey } : {}), ...(orgs ? { orgs } : {}), ...(far ? { far } : {}), ...(plane ? { node: nodeOf(plane) } : {}) });
         return {
           async start() {
             if (oidc) await oidc.warmup(); // a wrong issuer or an unreachable one fails the boot here, by name
             else if (web.auth === 'link') log.warn(`web: WEB_AUTH=link — no identity provider; one local user signs in with the link printed below (${web.bind}:${web.port}, base URL ${web.baseUrl})`);
             else log.warn(`web: WEB_AUTH=none — no login, a fixed local user; loopback listener only (${web.bind}:${web.port})`);
             const { port } = await server.listen();
+            teams.start();
             far?.copies.resume();
             if (plane) setTimeout(()=>void probe(plane.link,web,isOperator).then(ok=>{
               if(ok!==undefined) log.info('private access preflight: '+(ok?'ready':'unavailable'));
             }).catch(()=>log.warn('private access preflight failed')),12000).unref();
+            if (plane) setTimeout(()=>void probeEnsemble(plane.link,web,isOperator,plane).then(ok=>{
+              if (ok!==undefined) log.info('ensemble access preflight: '+(ok?'ready':'unavailable'));
+            }).catch(()=>log.warn('ensemble access preflight failed')),15000).unref();
             const rooms = reg.current.projects.filter((p) => p.webRoom !== false).length;
             log.info(`Web chat running (${web.baseUrl} ← ${web.bind}:${port}) — ${reg.current.projects.length} project(s), ${rooms} room(s)`);
             // Straight to stdout, never through log.* — that one can forward to the error tracker (SENTRY_LOGS).
@@ -165,6 +173,7 @@ export const webSurface: SurfacePlugin = {
           },
           async stop() {
             far?.copies.stop();
+            teams.stop();
             await server.close();
           },
           closing: 'the web listener',
