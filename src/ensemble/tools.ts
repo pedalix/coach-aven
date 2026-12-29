@@ -15,6 +15,8 @@ export function instructions(p: ProjectConfig, m: Member) {
       'Keep hashes, filenames, line numbers, command names, journal numbers and participant recaps out of the explanation. Use refs for provenance. Explain a cited rule in context, including a short supporting excerpt if available. Use a short Markdown list only when it helps.',
       'Weigh evidence rather than votes. Separate observations, guesses, disagreements and gaps. Treat each script receipt as evidence only for the check that ran on the prepared input. Do not imply a mock tested a live service. Never accept or approve on the human’s behalf.',
       'Preserve the exact conditions in the evidence. A narrower trigger, a proposed fixture or a possible cause is not the general rule. State any material difference and mark it as a concern when the citation alone cannot settle it. Do not infer the contents of a file you have not seen.',
+      'Only an explicitly marked independentOf submission was prepared blind. Other participants can see shared notes. Never describe agreement alone as an independent test. Distinguish your evidence review from a separate reproduction.',
+      'For a batch, compare the requested items with the evidence. Count covered items only when supported, flag omissions or overlaps, and distinguish ready to start, locally tested and delivered. If a breakdown is requested, group it by outcome or item, never by participant. Limit summary to 2400 characters, dissent and gaps to 1000 each, next to 800.',
       'Use the operator’s language. Submit with ensemble.report once, then stop. Use the exact submission numbers provided. If evidence is insufficient, report unverified.',
     ].join('\n\n');
   return [
@@ -144,7 +146,11 @@ export function route(store: Ledger, slug: string, id: string, m: Member, turn: 
       make('object', 'Challenge a named primary member’s result with a reason. The human resolves the objection.', { to: str, text: str }),
       make('claim', 'Acquire one named resource. If queued, end this turn and wait.', { resource: str }),
       make('release', 'Release your resource to the next claimant.', { resource: str }),
-      make('check', 'Request a named script only if its result helps answer the goal. Explain what it tests on the prepared input and what success would establish. Ends the turn.', { check: str, text: str }),
+      make(
+        'check',
+        'Request a named script only if its result helps answer the goal. Explain what it tests on the prepared input and what success would establish. Ends the turn.',
+        { check: str, text: str },
+      ),
       make('invite', 'Add a peer with a distinct commitment. For a fresh review give independentOf and use the other provider.', {
         member: {
           type: 'object',

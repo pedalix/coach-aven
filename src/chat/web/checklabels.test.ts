@@ -30,6 +30,12 @@ test('a label can describe only an existing script at its prepared revision', (t
   });
   writeFileSync(path, raw);
   assert.deepEqual(read({ ...p }), { browser: label });
+  const retired = { ...p, ensemble: { ...p.ensemble!, checks: [] } };
+  assert.deepEqual(read(retired), {});
+  assert.deepEqual(read(retired, { checks: ['browser'], revision: p.ensemble!.revision }), { browser: label });
+  assert.deepEqual(read(retired, { checks: ['browser'], revision: 'b'.repeat(40) }), {});
+  assert.deepEqual(read(retired), {});
+  assert.deepEqual(retired.ensemble.checks, []);
   assert.deepEqual(read({ ...p, slug: 'else' }), {});
   assert.deepEqual(checkLabels(p, raw.replace('a'.repeat(40), 'b'.repeat(40))), {});
   assert.deepEqual(checkLabels(p, raw.replace('Preview', 'x'.repeat(101))), {});

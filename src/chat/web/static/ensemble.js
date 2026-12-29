@@ -98,6 +98,7 @@
     );
   let data,
     current,
+    archiveTarget,
     offset = 0,
     events = [],
     tab = 'board',
@@ -131,6 +132,7 @@
   }
   function choose(id) {
     drafts.delete('to');
+    archiveTarget = undefined;
     current = id;
     epoch++;
     events = [];
@@ -189,6 +191,9 @@
         events.length,
         value.profile,
         value.checkLabels,
+        value.brief,
+        value.canInspectBrain,
+        value.canArchive,
         value.run?.seq,
         value.run?.limit,
         value.run?.controls,
@@ -380,16 +385,38 @@
     dialog.showModal();
   }
   function startPage() {
-    const { profile } = data;
-    const goal = input(6000, 'Define a result, evidence and boundaries…', drafts.get('start') || '');
-    goal.rows = 4;
+    const { profile, brief } = data;
+    // A poll must never retarget an archival to a newer decision. Even when
+    // another tab has finished that run, make the user leave this form first.
+    const seen = archiveTarget;
+    if (seen && (!data.canArchive || seen.run !== current || seen.version !== data.run?.version || seen.seq !== data.run?.seq))
+      return box('en-alert', 'The previous review changed. Return to the run and review it again. Your draft is saved in this tab.');
+    const previous = seen && data.run;
+    const signature = JSON.stringify([profile, brief]);
+    if (!drafts.has('startProfile')) drafts.set('startProfile', signature);
+    if (drafts.get('startProfile') !== signature) {
+      drafts.delete('permits');
+      return box(
+        'en-alert',
+        note(
+          'The project setup or prepared brief changed. Review the new defaults before starting. Your edited goal and budget are saved. Check permissions have been reset.',
+        ),
+        action('Review updated setup', () => {
+          drafts.set('startProfile', signature);
+          drafts.delete('starters');
+          render();
+        }),
+      );
+    }
+    const goal = input(6000, 'Define a result, evidence and boundaries…', drafts.get('start') ?? brief?.goal ?? '');
+    goal.rows = brief ? 9 : 4;
     goal.oninput = () => drafts.set('start', goal.value);
-    const selected = new Set(drafts.get('starters') ?? [profile.members[0].name]);
+    const selected = new Set(drafts.get('starters') ?? brief?.starters ?? [profile.members[0].name]);
     const choices = box('en-choices');
     const budget = numberField(0.01, 1000000, drafts.get('budget') || '', true);
     budget.placeholder = 'No USD limit';
     budget.oninput = () => drafts.set('budget', budget.value);
-    const start = el('button', 'btn primary', 'Start run');
+    const start = el('button', 'btn primary', previous ? 'Archive previous and start' : 'Start run');
     const toggles = new Map();
     const update = () => {
       for (const m of profile.members) {
@@ -420,11 +447,6 @@
       );
     }
     update();
-    const signature = JSON.stringify(profile);
-    if (drafts.get('permitProfile') !== signature) {
-      drafts.set('permitProfile', signature);
-      drafts.delete('permits');
-    }
     const approved = new Set(drafts.get('permits') || []);
     const permissions = (profile.localChecks || []).map((name) => {
       const toggle = checkBox(approved.has(name));
@@ -465,6 +487,43 @@
       'en-start',
       label('en-eyebrow', 'NEW RUN'),
       el('h2', '', 'What should the team deliver?'),
+      previous
+        ? box(
+            'en-purpose',
+            title('Previous review · ' + date(previous.created)),
+            note(data.webTitle),
+            note('Starting keeps the previous report in History without accepting or declining it. This closes that run permanently.'),
+          )
+        : null,
+      brief
+        ? box(
+            'en-purpose',
+            title(brief.title),
+            note('Prepared for this revision. Edit the goal and team before starting. Checks require a separate choice.'),
+            row(
+              action(
+                'Use prepared brief',
+                () => {
+                  goal.value = brief.goal;
+                  drafts.set('start', goal.value);
+                  selected.clear();
+                  for (const name of brief.starters) selected.add(name);
+                  update();
+                },
+                'small',
+              ),
+              action(
+                'Clear goal',
+                () => {
+                  goal.value = '';
+                  drafts.set('start', '');
+                  goal.focus();
+                },
+                'small',
+              ),
+            ),
+          )
+        : null,
       field('Goal', goal),
       title('Starting members'),
       choices,
@@ -485,16 +544,19 @@
       e.preventDefault();
       send(
         {
-          op: 'start-team',
+          op: previous ? 'start-next' : 'start-team',
           text: goal.value,
           starters: [...selected],
           revision: profile.revision,
+          setup: profile.setup,
           permits: permissions.filter((x) => x.toggle.checked).map((x) => x.name),
           budgetUsd: budget.value ? Number(budget.value) : undefined,
         },
-        {},
+        seen || {},
         () => {
+          drafts.delete('startProfile');
           drafts.delete('start');
+          drafts.delete('starters');
           drafts.delete('budget');
           drafts.delete('permits');
         },
@@ -612,7 +674,7 @@
     return list;
   }
   function checkLabel(name, revision = data.run?.revision) {
-    if (revision !== data.profile.revision || !data.profile.checks.includes(name)) return;
+    if (revision !== data.profile.revision || (!data.profile.checks.includes(name) && !data.run?.checks.includes(name))) return;
     return data.checkLabels?.[name];
   }
   function checkInfo(name) {
@@ -765,9 +827,50 @@
     ];
     return lines.filter(Boolean);
   }
+  async function inspectBrain(topic = 'list') {
+    const page = box('en-history', note('Opening project notes…'));
+    const close = action('Done', () => dialog.close());
+    dialog.replaceChildren(el('h2', '', 'Learned project notes'), page, close);
+    if (!dialog.open) dialog.showModal();
+    try {
+      const value = await response(await fetch(endpoint + '?brain=' + encodeURIComponent(topic), { signal: AbortSignal.timeout(20000) }));
+      if (!dialog.open || !page.isConnected) return;
+      if (topic === 'list') {
+        if (!Array.isArray(value.topics)) throw Error('This holder does not provide project notes.');
+        page.replaceChildren(
+          note(
+            value.topics.length
+              ? 'Shared working knowledge. Check the source before acting. Only you can pin a decision.'
+              : 'No shared topics yet. Primary members can add notes as they work.',
+          ),
+          ...value.topics.map((n) => action(n.title + (n.changed ? ' · ' + date(n.changed) : ''), () => inspectBrain(n.id))),
+        );
+      } else {
+        if (!value.topic) throw Error('This topic is unavailable.');
+        const n = value.topic;
+        const body = box('en-copy md');
+        const html = value.webMarkdown?.find(([text]) => text === n.text)?.[1];
+        if (typeof html === 'string') body.innerHTML = html;
+        else body.textContent = n.text;
+        page.replaceChildren(
+          row(action('All notes', () => inspectBrain(), 'small')),
+          title(n.title),
+          note([n.kind, n.member && 'Updated by ' + n.member, n.changed && date(n.changed)].filter(Boolean).join(' · ')),
+          body,
+        );
+      }
+    } catch (e) {
+      page.replaceChildren(
+        note(e.message),
+        action('Retry', () => inspectBrain(topic), 'small'),
+      );
+    }
+  }
   function memory(r) {
     const notes = data.notes || [];
     const items = [
+      data.canInspectBrain ? row(action('Learned project notes', () => inspectBrain(), 'small')) : null,
+      title('Pinned decisions · ' + notes.length + ' / 12'),
       note(
         'Both providers see these project notes on future primary turns. Independent readers start blind. Removing a note does not erase existing conversations.',
       ),
@@ -810,7 +913,7 @@
           ),
         );
     }
-    return details('memory', 'Project memory · ' + notes.length + ' / 12', ...items);
+    return details('memory', 'Project memory', ...items);
   }
   function accept(r) {
     const d = r.decision;
@@ -820,7 +923,7 @@
     const saved = input(800, 'One reusable decision', (d?.summary || '').slice(0, 800));
     saved.disabled = true;
     const fields = [field('Decision', text)];
-    if (data.notes.length < 12) {
+    if (!r.changed && data.notes.length < 12) {
       const entry = field('Project note · shared with future primary members', saved);
       entry.hidden = true;
       pin.onchange = () => {
@@ -1129,7 +1232,14 @@
         if (r.checks.some((x) => !r.tickets.some((t) => t.check === x))) actions.append(action('Request check', requestCheck));
       }
       if (actions.childElementCount) result.append(actions);
-      if (c.accept) result.append(note('Accept one team result or send one correction. No individual ratings are required.'));
+      if (c.accept)
+        result.append(
+          note(
+            c.return
+              ? 'Accept one team result or send one correction. No individual ratings are required.'
+              : 'The report is ready for your decision. No work will restart.',
+          ),
+        );
     }
     const evidence = r.members.map((m) => {
       const card = box('en-evidence', row(who(m.name), title(author(m.name)), m.result ? note('#' + m.result.n) : null), note(m.role));
@@ -1405,11 +1515,13 @@
             'small',
           ),
         );
-    } else if (!data.history.some((h) => h.active) && offset === 0)
+    }
+    if ((active && data.canArchive) || (!data.history.some((h) => h.active) && offset === 0))
       nav.append(
         action(
           'New run',
           () => {
+            archiveTarget = active ? scope() : undefined;
             tab = 'new';
             render();
           },
@@ -1451,7 +1563,10 @@
             )
           : null,
       ),
-      data.history.length ? action('History', history, 'small') : null,
+      row(
+        data.canInspectBrain ? action('Brain', () => inspectBrain(), 'small') : null,
+        data.history.length ? action('History', history, 'small') : null,
+      ),
     );
     const children = [header];
     if (!r || tab === 'new') {
@@ -1460,6 +1575,7 @@
           box(
             'en-back',
             action('Back to run', () => {
+              archiveTarget = undefined;
               tab = 'review';
               render();
             }),
@@ -1487,7 +1603,16 @@
       ];
       children.push(goal, box('en-control', note(used.join(' · ')), controls(r)));
       if (r.limit || r.changed)
-        children.push(box('en-alert', r.changed ? 'Configuration changed. Execution suspended.' : r.limit + '. New turns are blocked.'));
+        children.push(
+          box(
+            'en-alert',
+            r.changed
+              ? r.controls.accept
+                ? 'The project setup changed after this review. You can decide on this report or keep it in History when starting a new run.'
+                : 'Configuration changed. Execution suspended.'
+              : r.limit + '. New turns are blocked.',
+          ),
+        );
       if (r.watch.closing && !r.changed)
         children.push(
           box(

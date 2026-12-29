@@ -760,7 +760,8 @@ export function createWebServer(deps: WebServerDeps): WebServer {
   app.get(api, async (req: Req, res) => {
     const w = workspace(req);
     if (!w) return void res.status(404).json({error:'Workspace unavailable.'});
-    const out = await w.call({op:'read',run:typeof req.query.run === 'string' ? req.query.run : undefined,
+    const out = await w.call(typeof req.query.brain === 'string' ? {op:'brain',topic:req.query.brain} :
+      {op:'read',run:typeof req.query.run === 'string' ? req.query.run : undefined,
       after:Number(req.query.after) || 0, offset:Number(req.query.offset) || 0}).catch(() => undefined);
     if (!out) return void res.status(503).json({error:'Cannot reach this workspace. Check the owner link and access.'});
     res.json(ensembleView(out));
@@ -770,7 +771,7 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     if (!w) return void res.status(404).json({error:'Workspace unavailable.'});
     if (rateLimited(req.session!.user)) return void res.status(429).json({error:'Too many actions.'});
     if (!req.is('application/json') || !req.body?.id || typeof req.body.op !== 'string' ||
-        ['read','info'].includes(req.body.op)) return void res.status(400).json({error:'Invalid command.'});
+        ['read','info','brain'].includes(req.body.op)) return void res.status(400).json({error:'Invalid command.'});
     const out = await w.call(req.body).catch(() => undefined);
     if (!out) return void res.status(503).json({error:'Outcome unknown. Refresh before retrying.'});
     res.status(typeof out === 'object' && 'error' in out ? 409 : 200).json(out);
