@@ -1115,7 +1115,9 @@ test('ensemble navigation and every read or command are gated at request time, i
   const calls: unknown[] = [];
   let allowed = true;
   const { server } = harness({},fakeOidc(),{ensembles:s => allowed && s.user === 'operator' ? [{
-    path,peer:'desk',slug:'field',call:async a => { calls.push(a); return {run:null}; },
+    path,peer:'desk',slug:'field',call:async a => { calls.push(a); return {
+      run:null, events:[{actor:'one',text:'**field**'}], webMarkdown:[['**field**','<img src=x>']],
+    }; },
   }] : []});
   const address = 'http://127.0.0.1:' + (await server.listen()).port;
   t.after(() => server.close());
@@ -1131,7 +1133,10 @@ test('ensemble navigation and every read or command are gated at request time, i
     body:JSON.stringify({op:'pause',id:'cmd'})});
   assert.equal((await send('invalid')).status,403);
   assert.equal(calls.length,0);
-  assert.equal((await fetch(api+'?after=4&op=approve',{headers})).status,200);
+  const view = await fetch(api+'?after=4&op=approve',{headers});
+  assert.equal(view.status,200);
+  const body = await view.json() as { webMarkdown:string[][] };
+  assert.deepEqual(body.webMarkdown,[['**field**','<p><strong>field</strong></p>\n']]);
   assert.equal((await send(csrf('operator',cookie))).status,200);
   allowed = false;
   assert.equal((await send(csrf('operator',cookie))).status,404);

@@ -9,6 +9,7 @@ import { resolveBySlug, type ProjectConfig, type RegistryRef } from '../../proje
 import type { SharedDeps } from '../root.js';
 import { boundGrant, ensemblePath, reject, viewer, type PersonalHandler } from '../node/personal.js';
 import type { Session } from './auth.js';
+import { labelReader } from './checklabels.js';
 
 export interface Workspace {
   slug: string;
@@ -26,6 +27,7 @@ export function workspaces(
   path = installPath('data/ensembles/board.sqlite'),
 ) {
   const local = () => reg.current.projects.filter((p) => p.ensemble && operator(p.ensemble.operator));
+  const labels = labelReader(path);
   let host: Ensemble | undefined;
   const start = () => {
     if (!host && local().length) {
@@ -40,7 +42,7 @@ export function workspaces(
     start();
     if (!host) return reject();
     try {
-      if (a.op === 'read') return host.db.read(p, a);
+      if (a.op === 'read') return { ...host.db.read(p, a), checkLabels: labels(p) };
       const result = host.db.command(p, a);
       host.tick();
       return result;
