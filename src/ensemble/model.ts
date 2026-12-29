@@ -22,6 +22,8 @@ export interface Flight {
   sent?: boolean;
   settled?: boolean;
   steps: number;
+  // Dispatched Brain snapshot hashes. Kept off every human and agent projection.
+  memoryBase?: Record<string, string>;
   // A separate evidence review must never resume or replace the original blind session.
   review?: string;
   attach?: Member['attach'];

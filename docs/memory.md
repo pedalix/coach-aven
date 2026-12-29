@@ -1,22 +1,19 @@
 # Project memory
 
-How CoachAven gives the agent **per-project memory** that survives across threads —
-so it stops re-learning "edits go to repo X, never Y" every conversation.
-
-> **Status: verified on prod (`proj-caldora`, 2026-06-26).** Claude Code `2.1.183` is in
-> the snapshot and native auto memory is already writing real, useful per-project notes
-> with no configuration. v1 reads it straight out of the sandbox. Durability across
-> sandbox rebuilds is explicitly **out of scope for v1**.
+The host keeps two kinds of state for each container project. Claude Code and Codex
+share Markdown notes through **Brain**. A private **session journal** lets each
+provider resume its own conversation after the container is replaced. A provider
+switch carries the project's knowledge forward without exporting private conversations
+into the other provider's prompt.
 
 ## Decision (TL;DR)
 
-- Use **Claude Code's native auto memory** — we do **not** build our own memory file or
-  set `autoMemoryDirectory`. The agent already writes memory by default; we just read it.
-- Memory is **per project**, isolated — no cross-project sharing (mirrors a Claude Tag
-  *private* channel, not the workspace-shared model).
-- Memory lives inside the project's warm sandbox, which stays the source of truth. The host
-  keeps a journal of it and seeds a sandbox that was created anew from that journal; it does the
-  same for each conversation's transcript ([session journal](#session-journal)).
+- Both providers use the project's existing auto-memory directory. Claude discovers
+  it natively. Codex receives the exact path and a bounded index as untrusted
+  reference data at the first turn and on changes. Both can read and edit the same
+  topics. The host applies the same record contract, Git journal, use log and lint.
+- A sandbox rebuild seeds the empty directory from the host. A machine user's own
+  host project keeps its existing backup-only behavior.
 - Reading is exposed via `/aven memory` (the learned layer) and read-only `/aven prompt`
   (the deliberate layer); writing memory happens through normal conversation. Editing the
   prompt is deferred to [runtime config](runtime-config.md).
@@ -56,11 +53,12 @@ deliberate vs learned.
 Auto memory lives at the Claude Code default path inside the sandbox:
 
 ```
-/root/.claude/projects/<cwd-with-'/'→'-'>/memory/MEMORY.md   # index, loaded every session
-/root/.claude/projects/<cwd-with-'/'→'-'>/memory/<topic>.md  # detail, loaded on demand
+/root/.claude/projects/<normalised-cwd>/memory/MEMORY.md   # index, loaded every session
+/root/.claude/projects/<normalised-cwd>/memory/<topic>.md  # detail, loaded on demand
 ```
 
-The `<cwd-...>` derivation is the **same** one we already use in
+The CLI replaces every non-alphanumeric character in the path with a hyphen, including dots
+and underscores in repository names. Aven shares that mapping with
 `sessionTranscriptValid` (`src/tasks.ts`) for the transcript path — so no new path logic
 is needed.
 
@@ -162,10 +160,13 @@ log. Implemented in `src/memjournal.ts` (host git + sandbox file IO; pure helper
 
 ## Session journal
 
-A conversation continues through `claude --resume`, which needs the session's transcript — a file in the
-sandbox's own file system (`~/.claude/projects/<working directory>/<session id>.jsonl`). A container created
-anew used to start every conversation of the project from nothing ("Lost the previous session context"). The
-bot now keeps a copy on its host (OpenSpec `session-journal`, `src/sessionjournal.ts`):
+A Claude session uses `~/.claude/projects/<working directory>/<session id>.jsonl`.
+Codex uses a dated `~/.codex/sessions/YYYY/MM/DD/rollout-<timestamp>-<thread id>.jsonl`.
+Both feed the session journal (OpenSpec `session-journal`, `src/sessionjournal.ts`,
+`src/codexjournal.ts`). Codex retains its original rollout basename so the date directory
+can be recovered. The adapter checks the UUID, path, uniqueness and first metadata record.
+On a fresh profile Aven supplies the restored path with the thread id at resume.
+The journal never backs up the surrounding login files or the local account database.
 
 - **After a turn** of a conversation, once the answer is out, one exec asks the sandbox for what the transcript
   gained since the host's copy: its size, the digest of the part the host holds, and the rest. The usual case
@@ -176,12 +177,37 @@ bot now keeps a copy on its host (OpenSpec `session-journal`, `src/sessionjourna
 - **A container replaced under a running bot.** A session that reopens in a container without the project's
   checkout prepares the project again first — tooling, clones, the memory from its journal. Before, the process
   started in a directory that was not there and the turn never answered.
-- **Where and how long.** `sessions/<slug>/<session id>.jsonl` in the installation directory, directory 0700,
-  file 0600: it is the whole conversation, tool results included. A copy untouched for 90 days is removed.
-- **Not covered.** Turns that are not a conversation's own (a routine, the tidy, a review) are copied only when
-  their conversation next has a chat turn; a session the CLI filed under another directory (it entered a
-  worktree) is not found; a Codex thread and a host project are left alone. Work that was not pushed is not
-  part of any journal.
+- The installation stores native files under `sessions/<slug>/` with directory mode
+  0700 and file mode 0600. A copy untouched for 90 days is removed. Treat these
+  as sensitive material, including tool results. The Brain index contains no raw
+  transcript. No team board exposes a CLI session id.
+- A host project keeps its own history locally. A routine or review outside the
+  conversation loop has no separate archive hook. Worktrees, unpushed branches
+  and a Claude session moved by its CLI to another directory have no recovery guarantee.
+
+### Web team projects
+
+Web teams have separate Unix homes. Aven uses the same three installation roots
+(`sessions`, `memory`, `brain`) with a key of `<slug>__<owner digest>` to prevent
+a reassigned project from inheriting another operator's private history. The primary
+participants receive a fresh working copy before a turn. Aven remembers the hashes
+on dispatch, including across restart, and commits only changed Markdown files.
+When two members change one topic, the later edit is kept as a linked alternative
+for reconciliation. A missing file in a private home cannot delete a peer's note.
+
+Each copy is limited to 128 Markdown files of up to 32 KiB each and 512 KiB total.
+Use short ASCII topic names. The transfer skips symlinks, special files, oversized
+notes and detected secrets or personal data. Transfer failures appear on the board.
+Independent readers and the final reviewer have their own session journals and
+receive no team Brain records. The answer log never receives private team messages.
+Pinned operator decisions remain separately revocable.
+
+To verify a deployment, use a throwaway project. Have Claude record an invented
+marker in a topic, keep its value out of the index and have Codex state and revise
+it in a new conversation. A fresh Claude conversation must see the revision.
+Check two commits, three native transcripts and the corresponding Brain uses.
+On disposable profiles, restore each CLI separately and ask for the original marker
+without reading the revised note. Check continuity by id and by the appended bytes.
 
 ## Company brain
 

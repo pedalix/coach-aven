@@ -20,6 +20,7 @@ test('atomic event, effect and receipt survive process replacement, crossed proj
     reserve(c, 'one', 't');
     dispatch(c, c.run.members[0]);
     c.run.members[0].session = 'thread-private';
+    c.run.members[0].flight!.memoryBase = { 'private.md': 'hash-private' };
     c.run.members[0].attach = { sessionKey: 'private', cmdId: 'private' };
   });
   const a = { op: 'post', to: 'two', text: 'Evidence' };

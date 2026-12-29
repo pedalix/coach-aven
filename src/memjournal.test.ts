@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -95,7 +95,7 @@ test('snapshotLog is empty for a non-repo dir', async () => {
 });
 
 test('hashListScript / parseHashListing — one line per file; unsafe names and noise are dropped', () => {
-  assert.match(hashListScript("/root/.claude/projects/-root-work-x/memory"), /^\[ -d '\/root\/.claude\/projects\/-root-work-x\/memory' \] \|\| exit 0; cd /);
+  assert.match(hashListScript("/root/.claude/projects/-root-work-x/memory"), /\[ -d '\/root\/.claude\/projects\/-root-work-x\/memory' \] \|\| exit 0; cd /);
   const h = 'a'.repeat(64);
   assert.deepEqual(parseHashListing(`${h}  MEMORY.md\n${h} *glacier-12.md\n${h}  a b.md\n${h}  ../x\nsha256sum: x: Is a directory\n`), {
     'MEMORY.md': h,
@@ -104,7 +104,7 @@ test('hashListScript / parseHashListing — one line per file; unsafe names and 
 });
 
 test('readBackScript / parseReadBack — the changed files in one exec; an empty file, an unsafe name', () => {
-  assert.equal(readBackScript('/mem', ['a.md', "it's.md"]), `cd '/mem' || exit 1; for f in 'a.md' 'it'\\''s.md'; do [ -f "$f" ] || continue; b=$(base64 < "$f") || exit 1; printf '%s %s\\n' "$f" "$(printf '%s' "$b" | tr -d '\\n')"; done`);
+  assert.equal(readBackScript('/mem', ['a.md', "it's.md"]), `[ ! -L '/mem' ] && cd '/mem' || exit 1; for f in 'a.md' 'it'\\''s.md'; do [ -f "$f" ] && [ ! -L "$f" ] || continue; b=$(base64 < "$f") || exit 1; printf '%s %s\\n' "$f" "$(printf '%s' "$b" | tr -d '\\n')"; done`);
   const got = parseReadBack(`a.md ${Buffer.from('A\n').toString('base64')}\nempty.md \n../x QQ==\n`);
   assert.deepEqual(Object.keys(got), ['a.md', 'empty.md']);
   assert.equal(got['a.md'].toString(), 'A\n');
@@ -252,4 +252,19 @@ test('mirrorMemory — two turns ending together do not collide in one journal',
   } finally {
     await rm(repo, { recursive: true, force: true });
   }
+});
+test('neither pass follows a link to a private native session or a linked memory directory', async (t) => {
+  const d = await mkdtemp(join(tmpdir(), 'mem-links-'));
+  t.after(() => rm(d, { recursive: true, force: true }));
+  const mem = join(d, 'memory');
+  await mkdir(mem);
+  await writeFile(join(d, 'thread.jsonl'), 'private');
+  await writeFile(join(mem, 'ok.md'), 'public');
+  await symlink('../thread.jsonl', join(mem, 'hidden.md'));
+  await symlink('memory', join(d, 'other'));
+  const sh = (script: string) => execFileSync('sh', ['-c', script], { encoding: 'utf8' });
+  assert.deepEqual(Object.keys(parseHashListing(sh(hashListScript(mem)))), ['ok.md']);
+  assert.deepEqual(Object.keys(parseReadBack(sh(readBackScript(mem, ['ok.md', 'hidden.md'])))), ['ok.md']);
+  assert.throws(() => sh(hashListScript(join(d, 'other'))));
+  assert.throws(() => sh(readBackScript(join(d, 'other'), ['ok.md'])));
 });

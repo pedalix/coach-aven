@@ -20,6 +20,7 @@ import {
   askQuestions,
   codexCommand,
   codexFailureText,
+  codexRecords,
   codexThreadConfig,
   codexTurnResult,
   dynamicToolSpecs,
@@ -67,6 +68,8 @@ export interface CodexSessionOpts {
   cwd: string;
   // The conversation's thread id from an earlier process: resumed, else a fresh thread (resumeDropped()).
   resumeSessionId?: string;
+  // Only for a native rollout put back by the journal. A new home has no thread database yet.
+  resumePath?: string;
   systemPrompt?: string;
   mcp?: McpServerSpec[];
   avenSession?: string;
@@ -135,6 +138,7 @@ export class CodexSession implements AgentSession {
   private dropped = false;
   private pending?: Pending;
   private turnStarted = false;
+  private records = new Set<string>();
   private nextId = 0;
   private readonly waiters = new Map<number, Waiter>();
   private tokens: CodexTokens = ZERO_TOKENS;
@@ -172,7 +176,7 @@ export class CodexSession implements AgentSession {
     this.dropped = false;
     return v;
   }
-  // What part one leaves out (proposal → Out of scope): no ledger, no background work, no memory use log.
+  // No Claude ledger or background work.
   hasLedger(): boolean {
     return false;
   }
@@ -183,7 +187,7 @@ export class CodexSession implements AgentSession {
     return [];
   }
   memoryReads(): string[] {
-    return [];
+    return [...this.records].sort();
   }
   pendingTurnTakenUp(): boolean {
     return Boolean(this.pending && this.turnStarted);
@@ -266,7 +270,7 @@ export class CodexSession implements AgentSession {
       let r: unknown;
       if (this.opts.resumeSessionId) {
         try {
-          r = await this.request('thread/resume', { threadId: this.opts.resumeSessionId, ...thread });
+          r = await this.request('thread/resume', { threadId: this.opts.resumeSessionId, ...(this.opts.resumePath ? { path: this.opts.resumePath } : {}), ...thread });
         } catch (e) {
           log.warn(`codex: thread ${this.opts.resumeSessionId} could not be resumed (${e instanceof Error ? e.message : String(e)}) — a fresh thread`);
           this.dropped = true;
@@ -299,6 +303,7 @@ export class CodexSession implements AgentSession {
     this.cmdId = cmdId;
     this.attached = true;
     this.threadId = snap.threadId;
+    this.records = new Set((snap.turn ?? snap.last)?.records);
     // The configuration may have changed since that process was started.
     this.model = snap.model;
     this.tokens = snap.tokens;
@@ -351,6 +356,7 @@ export class CodexSession implements AgentSession {
     if (this.orphan) return { status: 'busy', resultText: 'a turn is still running in this conversation', isError: true, started: false };
     this.orphanDone = undefined;
     this.turnStarted = false;
+    this.records.clear();
     this.turnId = undefined;
     return await new Promise<TurnResult>((resolve) => {
       const p: Pending = { resolve, onStep, onQuestion, onLongRunning, settled: false, canceled: false, start: this.tokens };
@@ -513,6 +519,10 @@ export class CodexSession implements AgentSession {
     const p = this.pending;
     // What is kept of a turn nobody awaits yet: one found running at a reattach (adoptInflight takes it over).
     const seen: CodexTurnSeen | undefined = p ?? this.orphan;
+    if (method === 'turn/started') this.records.clear();
+    if (seen && (method === 'item/started' || method === 'item/completed')) {
+      for (const name of codexRecords(params.item)) this.records.add(name);
+    }
     switch (method) {
       case 'turn/started':
         // A turn that begins on a reattached process before anyone here sent one: the old bot's last request, taken

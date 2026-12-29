@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { hostMemoryDir, hostMemorySettingsScript, memoryDir, memoryFilePath } from './memory.js';
 
 test('memoryDir maps a session cwd to its auto-memory path', () => {
+  assert.equal(memoryDir('/root/work/team/my_repo.v2'), '/root/.claude/projects/-root-work-team-my-repo-v2/memory');
   assert.equal(memoryDir('/root/work/caldora'), '/root/.claude/projects/-root-work-caldora/memory');
   assert.equal(
     memoryDir('/root/work/caldora/caldora-admin'),

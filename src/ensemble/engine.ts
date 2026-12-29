@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { AgentSession } from '../agent.js';
+import type { MemberSession } from './journal.js';
 import { log } from '../log.js';
 import type { ProjectConfig } from '../projects.js';
 import type { RateLimitInfo } from '../ratelimit.js';
@@ -25,7 +25,7 @@ import { Ledger } from './store.js';
 import { prompt, route } from './tools.js';
 
 interface Open {
-  session: AgentSession;
+  session: MemberSession;
   run: string;
   version: number;
   who: string;
@@ -210,12 +210,15 @@ export class Ensemble {
           target.attach = s.attachInfo();
           target.session = s.sessionId() ?? target.session;
         };
+        const prepared = !adopt && s.journal ? await s.journal.prepare() : undefined;
         requireThat(this.current(p, r), 'Profile changed during setup.');
         const call = this.db.update(id, (c) => {
           const who = seatOf(c.run, m.name);
           requireThat(who.flight?.id === turn, 'Superseded turn.');
           remember(who);
           if (!adopt && !dispatch(c, who)) return;
+          if (prepared?.base) who.flight.memoryBase = prepared.base;
+          if (prepared?.failed || prepared?.skipped) emit(c, 'system', 'brain', 'Some shared notes could not be loaded.', who.name);
           if (adopt) emit(c, 'system', 'adopt', 'Reattaching without resending.', who.name);
           return { r: c.run, m: who, f: who.flight };
         });
@@ -242,17 +245,21 @@ export class Ensemble {
         const result = adopt
           ? await s.adoptInflight(step, ac.signal, long, turn)
           : await s.send(
-              prompt(call.r, call.m, this.db.mail(id, call.f.delivered), this.db.notes(call.r), this.now()),
+              (prepared?.prefix ?? '') + prompt(call.r, call.m, this.db.mail(id, call.f.delivered), this.db.notes(call.r), this.now()),
               step,
               ac.signal,
               undefined,
               long,
               turn,
             );
+        const notices = await s.journal
+          ?.finish(s, turn, result.status === 'ok' && !result.isError, call.f.memoryBase)
+          .catch(() => ['Project journal unavailable.']);
         this.db.update(id, (c) => {
           const who = seatOf(c.run, m.name);
           requireThat(who.flight?.id === turn, 'Superseded result.');
           remember(who);
+          for (const note of notices ?? []) emit(c, 'system', 'brain', note, who.name);
           finish(c, who, result, quota);
         });
         if (result.status !== 'ok' || result.isError || reviewing) this.drop(processKey);

@@ -7,7 +7,7 @@
 import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { brainDir } from '../paths.js';
-import { safeSlug, type MirrorResult } from '../memjournal.js';
+import { journalSerial, safeSlug, type MirrorResult } from '../memjournal.js';
 import { log } from '../log.js';
 import { buildIndex, type BrainIndex } from './index.js';
 import { lint, type Finding } from './lint.js';
@@ -132,29 +132,34 @@ export async function brainAfterTurn(
   turn: BrainTurn,
   now: Date = new Date(),
 ): Promise<MirrorResult | undefined> {
-  if (!session.mirrorMemory) return undefined;
-  try {
-    const m = await session.mirrorMemory(`turn ${turn.turnId}`);
-    // No memory at all yet: nothing to index, and no directory for a project that never wrote a record.
-    if (!Object.keys(m.files).length) return m;
-    const dir = brainProjectDir(slug);
-    await mkdir(dir, { recursive: true });
-    const at = now.toISOString();
-    // The mirror's diff is the whole project's: a first mirror holds every record, and a turn of another
-    // conversation (or a dream) may have written since the last one. This turn changed only what its own tool
-    // inputs named.
-    const named = session.memoryReads?.() ?? [];
-    const changed = m.changed.filter((n) => named.includes(n));
-    const use = useEntry({ at, key: turn.key, turnId: turn.turnId, by: turn.by, read: named, changed, known: Object.keys(m.files) });
-    if (use) await appendFile(join(dir, 'uses.jsonl'), JSON.stringify(use) + '\n');
-    const { index } = await rebuildBrain(slug, m.files, now, m.instructions);
-    if (use && turn.logAnswer) {
-      const entry = answerEntry({ at, key: turn.key, turnId: turn.turnId, asker: turn.asker, question: turn.question, answer: turn.answer, link: turn.link, used: [...use.read, ...use.changed], index });
-      if (entry) await appendFile(join(dir, 'answers.jsonl'), JSON.stringify(entry) + '\n');
+  const mirror = session.mirrorMemory?.bind(session);
+  if (!mirror) return undefined;
+  // The journal serializes Git writes. Keep the derived index, lint and logs in
+  // that same order too, including when several members finish together.
+  return journalSerial(brainProjectDir(slug), async () => {
+    try {
+      const m = await mirror(`turn ${turn.turnId}`);
+      // No memory at all yet: nothing to index, and no directory for a project that never wrote a record.
+      if (!Object.keys(m.files).length) return m;
+      const dir = brainProjectDir(slug);
+      await mkdir(dir, { recursive: true });
+      const at = now.toISOString();
+      // The mirror's diff is the whole project's: a first mirror holds every record, and a turn of another
+      // conversation (or a dream) may have written since the last one. This turn changed only what its own tool
+      // inputs named.
+      const named = session.memoryReads?.() ?? [];
+      const changed = m.changed.filter((n) => named.includes(n));
+      const use = useEntry({ at, key: turn.key, turnId: turn.turnId, by: turn.by, read: named, changed, known: Object.keys(m.files) });
+      if (use) await appendFile(join(dir, 'uses.jsonl'), JSON.stringify(use) + '\n');
+      const { index } = await rebuildBrain(slug, m.files, now, m.instructions);
+      if (use && turn.logAnswer) {
+        const entry = answerEntry({ at, key: turn.key, turnId: turn.turnId, asker: turn.asker, question: turn.question, answer: turn.answer, link: turn.link, used: [...use.read, ...use.changed], index });
+        if (entry) await appendFile(join(dir, 'answers.jsonl'), JSON.stringify(entry) + '\n');
+      }
+      return m;
+    } catch (e) {
+      log.warn(`brain ${slug} turn ${turn.turnId}: ${e instanceof Error ? e.message : String(e)}`);
+      return undefined;
     }
-    return m;
-  } catch (e) {
-    log.warn(`brain ${slug} turn ${turn.turnId}: ${e instanceof Error ? e.message : String(e)}`);
-    return undefined;
-  }
+  });
 }

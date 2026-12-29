@@ -608,3 +608,25 @@ test('reattach — an unanswered token refresh is renewed now', async () => {
   await tick();
   assert.equal(writes.find((w) => w.id === 7).result.accessToken, 'acc-renewed');
 });
+test('Codex resumes a restored file and accounts only this turn’s memory tool inputs', async () => {
+  const path = '/root/.codex/sessions/2026/03/19/rollout.jsonl';
+  const { s, push, writes } = await openFake({ resumeSessionId: THREAD, resumePath: path });
+  assert.equal(writes.find((w) => w.method === 'thread/resume').params.path, path);
+  const finish = () => push({ method: 'turn/completed', params: { threadId: THREAD, turn: { id: TURN, status: 'completed' } } });
+  const result = s.send('read');
+  await tick();
+  const item = (item: unknown, threadId = THREAD) => push({ method: 'item/completed', params: { threadId, item } });
+  item({ type: 'commandExecution', command: 'cat /memory/a.md', aggregatedOutput: 'cat /memory/b.md' });
+  item({ type: 'fileChange', changes: [{ path: '/memory/c.md', diff: '/memory/d.md' }] });
+  item({ type: 'commandExecution', command: 'cat /memory/e.md' }, 'foreign');
+  item({ type: 'agentMessage', text: 'I used /memory/f.md' });
+  finish();
+  await result;
+  assert.deepEqual(s.memoryReads(), ['a.md', 'c.md']);
+  const next = s.send('new');
+  await tick();
+  finish();
+  await next;
+  assert.deepEqual(s.memoryReads(), []);
+  await s.close();
+});

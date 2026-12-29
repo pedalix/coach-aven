@@ -1,18 +1,16 @@
 import { hostClaudeProjectDir } from './hostproject.js';
 
 // Pure path helpers for a project's Claude Code auto memory. Claude Code writes auto memory
-// to ~/.claude/projects/<cwd with '/'→'-'>/memory/ inside the sandbox — keyed off the same
+// to ~/.claude/projects/<normalised cwd>/memory/ inside the sandbox — keyed off the same
 // session cwd the transcript uses (see sessionTranscriptValid in tasks.ts). Kept pure and
 // tested so the path mapping — and the topic sanitization that guards the shell `cat` in
 // slack.ts — can't silently drift or open a path-traversal hole.
 
 // The auto-memory directory for a session whose working directory is `cwd`.
-// A host project's (`home` given, OpenSpec host-driver) default is under its machine user's home, with the CLI's full
-// rule for the directory name (hostproject.ts hostClaudeProjectDir) — its user's settings may move it (hostMemoryDir
-// below); a sandbox's stays as it always was.
-export function memoryDir(cwd: string, home?: string): string {
-  if (home !== undefined) return `${hostClaudeProjectDir(home, cwd)}/memory`;
-  return `/root/.claude/projects/${cwd.replace(/\//g, '-')}/memory`;
+// The same naming rule applies to host, container and member homes. User settings
+// can move a host project's directory (hostMemoryDir below).
+export function memoryDir(cwd: string, home = '/root'): string {
+  return `${hostClaudeProjectDir(home, cwd)}/memory`;
 }
 
 // ── a host project's memory directory: the one its session writes ──────────────────────────────────────────────────

@@ -77,8 +77,11 @@ a changed assignment or a new check invalidates the previous assessment.
 - **Project memory** holds up to twelve operator-pinned decisions of 800 characters each per project
   and owner. Pin a note during a run or opt in when accepting. Both providers receive the same notes,
   including source run, event, assignment version and revision, on future primary turns. Remove a note
-  to stop future injection. Earlier contexts and the audit log remain. This is distinct from native
-  provider history and ordinary project memory files. Notes are data and cannot authorise work.
+  to stop future injection. Earlier contexts and the audit log remain. Pins cannot authorise work.
+- **Learned project notes** flow through the [existing Brain](memory.md#web-team-projects).
+  Claude Code and Codex share them on primary turns. Only the operator can pin a decision.
+  Independent readers and the evidence reviewer stay outside that exchange. Each CLI's
+  private transcript is backed up for native resume, separate from the notes.
 
 ## Provision a dedicated project
 

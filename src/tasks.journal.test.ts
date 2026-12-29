@@ -26,8 +26,9 @@ test('a transcript the sandbox lost is put back, then checked again, before the 
   assert.match(reopen.slice(decided), /else droppedResume = true;/);
 });
 
-test('the copy after a turn exists for a container\'s Claude session only, and never throws', () => {
-  const copy = src.slice(src.indexOf('...(codex || host ? {} : { mirrorTranscript: async () => {'));
+test('the copy after a turn covers both container providers only, and never throws', () => {
+  const copy = src.slice(src.indexOf('...(host ? {} : { mirrorTranscript: async () => {'));
   assert.ok(copy.length > 0);
+  assert.match(copy.slice(0, 900), /await mirrorCodexTranscript\(exec, opts.slug, id\)/);
   assert.match(copy.slice(0, 900), /try \{[\s\S]*await mirrorTranscript\([\s\S]*\} catch \(e\) \{\s*log\.warn\(/);
 });

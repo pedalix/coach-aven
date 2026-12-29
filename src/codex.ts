@@ -8,6 +8,7 @@
 // (design D3). Shapes not listed there are not relied on.
 import type { AskQuestion, QuestionAnswers, TurnResult, TurnUsage } from './claudeSession.js';
 import { estimate } from './pricing.js';
+import { memoryNames } from './brain/uses.js';
 import { CLI_PATH_ENV, CLI_PREFIX } from './cliversion.js';
 import { asUser, home } from './ensemble/workspace.js';
 import type { CreditKind } from './credit.js';
@@ -527,11 +528,24 @@ export function codexFailureText(o: { message: string; info?: unknown; credit?: 
  * not be retried.
  */
 export interface CodexTurnSeen {
+  records?: string[];
   clientId?: string;
   message?: string;
   error?: string;
   errorInfo?: unknown;
   canceled?: boolean;
+}
+
+// Only tool inputs count. Neither the answer nor the output of a recursive search
+// is evidence the model opened any named record. File changes can have a diff
+// containing index links, so take just their targets, never the patch.
+export function codexRecords(item: unknown): string[] {
+  if (!item || typeof item !== 'object') return [];
+  const { type, command, changes, arguments: args } = item as Record<string, unknown>;
+  if (type === 'commandExecution' && typeof command === 'string') return memoryNames(command);
+  if (type === 'fileChange' && Array.isArray(changes)) return memoryNames(changes.map((c) => c?.path));
+  if (type === 'mcpToolCall' || type === 'dynamicToolCall') return memoryNames(args);
+  return [];
 }
 
 /**
@@ -639,6 +653,8 @@ export function readCodexSnapshot(stdout: string): CodexSnapshot {
       case 'item/started':
       case 'item/completed': {
         const item = params.item;
+        const records = codexRecords(item);
+        if (snap.turn && records.length) snap.turn.records = [...new Set([...(snap.turn.records ?? []), ...records])];
         if (item?.type === 'userMessage' && typeof item.clientId === 'string' && snap.turn) snap.turn.clientId = item.clientId;
         if (m.method === 'item/completed' && item?.type === 'agentMessage' && typeof item.text === 'string' && snap.turn) snap.turn.message = item.text;
         break;

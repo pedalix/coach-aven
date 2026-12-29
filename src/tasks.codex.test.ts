@@ -25,7 +25,7 @@ test('openChat — a Codex process left by a restart is reattached to once; one 
   assert.match(openCodex, /if \(old\.sessionKey\.startsWith\(CODEX_REATTACH_PREFIX\)\) \{\n\s+try \{\n\s+const s = make\(old\);\n\s+await s\.open\(\);\n\s+session = s;\n\s+emitOpen\(\);\n\s+return s;\n\s+\} catch \{/);
   assert.match(openCodex, /attach = undefined;\n\s+if \(old\.sessionKey\.startsWith/); // consumed before the attempt: tried once
   assert.match(src, /tagsTurns: \(\) => codex,/); // the engine then gives every Codex turn a message id
-  assert.match(openCodex, /\}\n\s+await sandbox\.deleteSession\(old\.sessionKey\)\.catch\(\(\) => \{\}\);\n\s+\}\n\s+const s = make\(\);/);
+  assert.match(openCodex, /await sandbox\.deleteSession\(old\.sessionKey\)[\s\S]*restoreCodexTranscript\(sandbox, opts\.slug, sessionId\)[\s\S]*const s = make\(\);/);
   assert.match(openCodex, /\.\.\.\(reattach \? \{ attach: reattach \} : \{\}\),/);
 });
 
@@ -41,12 +41,13 @@ test('openChat — a Codex session gets no Claude token or MCP file on a warm tu
   assert.match(src, /if \(!codex\) mcpConfigPath = await seedMcpConfig\(sandbox, mcp\);\n\s+await seedGatewayAuth\(sandbox, opts\.slug, mcp\);\n\s+\}\n\s+if \(codex\) return openCodex\(\);/);
 });
 
-test('openChat — the pinned Codex CLI at preparation, the Codex prompt, no memory mirror', () => {
+test('openChat — the pinned Codex CLI at preparation, the Codex prompt and the common memory mirror', () => {
   assert.match(src, /if \(agent === 'codex'\) await provisionCodex\(sandbox, \{ upgrade: upgradeCli, where: proj\.sandboxName \}\);/);
   // The Codex prompt is built at open, after seedRepoAuth knows the project's account.
   assert.match(src, /\.\.\.\(codexPrompt \? \{ codex: attributionSettings\(gitIdentityOf\(cfg\)\) \} : \{\}\)/);
   assert.match(openCodex, /systemPrompt: buildPrompt\(true\)/);
-  assert.match(src, /\.\.\.\(codex \? \{\} : \{ mirrorMemory:/);
+  assert.match(src, /^    mirrorMemory: async/m);
+  assert.match(src, /memoryExcerpt\(await readSnapshotFile\(memoryRepoDir\(opts.slug\), 'MEMORY.md'/);
 });
 
 test('openChat — a model-refused Codex turn is not resent; a dead process is deleted before the reopen', () => {

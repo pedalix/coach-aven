@@ -36,7 +36,9 @@ import { FactStore } from './facts.js';
 import { eachLimit } from './pool.js';
 import { reachableDependencyRepos, scanDependencyRepos, tokenRepos } from './deps.js';
 import { recordSessionCommands, scanProjectSkills } from './skills.js';
-import { memoryRepoDir, mirrorMemory, restoreMemoryIfEmpty, type MirrorExec, type MirrorResult } from './memjournal.js';
+import { memoryRepoDir, mirrorMemory, readSnapshotFile, restoreMemoryIfEmpty, type MirrorExec, type MirrorResult } from './memjournal.js';
+import { mirrorCodexTranscript, restoreCodexTranscript } from './codexjournal.js';
+import { memoryExcerpt } from './brain/primer.js';
 import { hostTranscriptPath, isSessionId, mirrorTranscript, pruneTranscripts, restoreTranscript, sandboxTranscriptPath, type MirrorOutcome } from './sessionjournal.js';
 import { hostMemoryDir, hostMemorySettingsScript, memoryDir } from './memory.js';
 import { log } from './log.js';
@@ -217,7 +219,7 @@ export interface ChatSession {
   // The memory record files the last turn's tool inputs named (a heuristic; company-brain's use log).
   memoryReads?(): string[];
   // Session journal (sessionjournal.ts, OpenSpec session-journal): copy what the conversation's transcript gained
-  // to the host. Never throws; absent for a Codex session and a host project. The turn engine calls it after a turn.
+  // to the host. Never throws. Only host projects omit this hook.
   mirrorTranscript?(): Promise<MirrorOutcome | undefined>;
   // Kill the sandbox-side persistent session-command and mark this object dead — an
   // explicit "forget this conversation" (vs. the LRU/prune paths, which only drop the
@@ -353,7 +355,7 @@ export function sessionWiring(cfg: Config, opts: { slug: string; repos: string[]
   };
 }
 
-// Claude stores a session's transcript at ~/.claude/projects/<cwd with '/'→'-'>/<id>.jsonl.
+// Claude stores a session's transcript at ~/.claude/projects/<normalised cwd>/<id>.jsonl.
 // Resuming an id whose transcript isn't flushed/real fails silently — verify it first
 // (file non-empty AND contains at least one real entry), else start fresh.
 async function sessionTranscriptValid(
@@ -522,6 +524,7 @@ export async function openChat(
   let session: AgentSession | undefined;
   // A Codex project's sessions (OpenSpec codex-agent): `codex app-server`, opened by openCodex below.
   const codex = opts.agent === 'codex' && !host;
+  let lastIndex = '';
   let droppedResume = false;
   let lastUsage: TurnUsage | undefined;
   let attach = opts.attach; // consumed once: cleared after the first (re)open attempt
@@ -590,9 +593,11 @@ export async function openChat(
   // Called under the sandbox lock, seeded.
   async function openCodex(): Promise<AgentSession> {
     const authFile = codexAuthFile(process.env, process.env.HOME);
+    let resumePath: string | undefined;
     const make = (reattach?: { sessionKey: string; cmdId: string }): CodexSession => {
       const s = new CodexSession(sandbox, {
         cwd,
+        resumePath,
         ...(sessionId ? { resumeSessionId: sessionId } : {}),
         systemPrompt: buildPrompt(true),
         mcp,
@@ -629,6 +634,15 @@ export async function openChat(
       }
       await sandbox.deleteSession(old.sessionKey).catch(() => {});
     }
+    // A reattached process already has a live rollout. Only restore after ruling it out.
+    if (sessionId) {
+      try {
+        resumePath = await restoreCodexTranscript(sandbox, opts.slug, sessionId);
+      } catch {
+        log.warn(`session journal ${opts.slug}: Codex restore failed, trying native resume`);
+      }
+    }
+    lastIndex = '';
     const s = make();
     await s.open();
     if (s.resumeDropped()) droppedResume = true;
@@ -816,8 +830,8 @@ export async function openChat(
     // The sandbox is awake: the turn that filled the outbox has just ended on it.
     collectOutbox: (turnId: string) => collectOutbox((c) => sandbox.exec(c), turnId, { scrub: opts.scrubSecrets !== false, root: handleFilesRoot(sandbox) }),
     filesRoot: () => handleFilesRoot(sandbox),
-    // A Codex session keeps no memory records yet (OpenSpec codex-agent, part two): nothing to mirror.
-    ...(codex ? {} : { mirrorMemory: async (message: string) => {
+    // Both CLIs work in the same project memory directory. Only the raw sessions differ.
+    mirrorMemory: async (message: string) => {
       const exec = (c: string) => sandbox.exec(c, { timeout: MIRROR_EXEC_TIMEOUT_S });
       return mirrorMemory(
         exec,
@@ -830,14 +844,17 @@ export async function openChat(
         // Each repository's CLAUDE.md on its default branch, for the tidy's "changed instructions" finding (company-brain D9).
         Object.fromEntries(opts.repos.map((r) => [`${repoName(r)}/CLAUDE.md`, repoCheckout(cfg, opts.slug, r)])),
       );
-    } }),
+    },
     memoryReads: () => session?.memoryReads() ?? [],
-    // A Codex thread's files are Codex's own, and a host project's transcript is on a machine nobody recreates.
-    ...(codex || host ? {} : { mirrorTranscript: async () => {
+    // The host driver runs on the machine user's own history and never exports it.
+    ...(host ? {} : { mirrorTranscript: async () => {
       const id = session?.sessionId();
       if (!id || !isSessionId(id)) return undefined;
       try {
-        const outcome = await mirrorTranscript((c) => sandbox.exec(c, { timeout: MIRROR_EXEC_TIMEOUT_S }), hostTranscriptPath(opts.slug, id), sandboxTranscriptPath(cwd, id));
+        const exec = (c: string) => sandbox.exec(c, { timeout: MIRROR_EXEC_TIMEOUT_S });
+        const outcome = codex
+          ? await mirrorCodexTranscript(exec, opts.slug, id)
+          : await mirrorTranscript(exec, hostTranscriptPath(opts.slug, id), sandboxTranscriptPath(cwd, id));
         await pruneTranscripts(opts.slug, new Date());
         return outcome;
       } catch (e) {
@@ -854,6 +871,13 @@ export async function openChat(
       uuid?: string,
     ): Promise<string> => {
       let s = await ensureSession();
+      if (codex) {
+        // Claude loads the index natively. Give Codex the same starting point and
+        // refresh it when a peer changes it without repeating it on every turn.
+        const index = memoryExcerpt(await readSnapshotFile(memoryRepoDir(opts.slug), 'MEMORY.md').catch(() => null));
+        if (index && index !== lastIndex) prompt = index + prompt;
+        lastIndex = index;
+      }
       let r = await s.send(prompt, onStep, signal, onQuestion, onLongRunning, uuid);
       // Retry ONLY if the process died before the turn produced any output (started ===
       // false) — re-sending a turn that already ran tools could double-apply (duplicate
