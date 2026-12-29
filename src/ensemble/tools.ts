@@ -38,7 +38,6 @@ export function route(store: Ledger, slug: string, id: string, m: Member, turn: 
   const make = (op: string, description: string, properties: Record<string, unknown>, required = Object.keys(properties)): HostToolDef => ({
     name: op,
     description,
-    instructions: 'Use these tools to cooperate. Call submit with evidence, ask or wait before ending each turn.',
     inputSchema: { type: 'object', properties, required, additionalProperties: false },
     call(args, ctx) {
       try {
@@ -87,5 +86,8 @@ export function route(store: Ledger, slug: string, id: string, m: Member, turn: 
         },
       }),
     );
+  // mcpServer joins the per-tool instructions into one namespace description. Codex rejects
+  // descriptions over 1024 characters at thread/start. Give the shared guidance just once.
+  tools[0].instructions = 'Use these tools to cooperate. End every turn with submit, ask, wait or checkpoint.';
   return { name: 'ensemble', handle: mcpServer('ensemble', tools) };
 }
