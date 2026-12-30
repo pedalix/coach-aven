@@ -61,7 +61,7 @@ function methodNames(functions: readonly McpTool[]) {
     !/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(s) && scrubText(s).text === s))].sort();
 }
 
-function problem(t: NodeToolEntry | McpEntry): string | undefined {
+export function toolProblem(t: NodeToolEntry | McpEntry): string | undefined {
   const fields = [...(t.headers ?? []), ...('env' in t ? t.env ?? [] : [])];
   const missing = fields.flatMap(f => (f.refs ?? []).flatMap(ref => ref.set ? [] : [ref.name]));
   if (t.token && !t.token.client.set) missing.push('gateway client credentials');
@@ -70,7 +70,7 @@ function problem(t: NodeToolEntry | McpEntry): string | undefined {
 
 /** Project fields as written, as in parsePluggedTools. An implicit own organisation
  * does not enable a cross-node plug. The writer still judges every edit afresh. */
-export function canConnect(row: MatrixRow, p: ProjectConfig): boolean {
+export function canConnect(row: Pick<MatrixRow, 'kind' | 'name' | 'org'>, p: ProjectConfig): boolean {
   if (p.ensemble || p.mcp?.some(m => m.name === row.name) || p.tools?.some(t => t.split('/').at(-1) === row.name)) return false;
   if (row.kind === 'remote') return !!p.organisation && p.organisation === row.org;
   if (row.kind === 'memory') return inOrganisation({ name: row.name, organisation: row.org }, p.organisation);
@@ -95,7 +95,7 @@ export function toolMatrix(pic: NodePicture, extra: MatrixExtras = {}): MatrixRo
     const known = extra.cached?.(t.name);
     shared.set(t.name, row('shared', t.name, {
       transport: t.kind, risky: t.risky,
-      problem: problem(t) ?? (known?.failed ? 'The last request for functions failed.' :
+      problem: toolProblem(t) ?? (known?.failed ? 'The last request for functions failed.' :
         known && !known.functions.length ? 'The server returned no functions.' : undefined),
       ...(known ? { methods: known.failed ? undefined : methodNames(known.functions), at: known.at } : {}),
     }));
@@ -123,7 +123,7 @@ export function toolMatrix(pic: NodePicture, extra: MatrixExtras = {}): MatrixRo
   }
 
   for (const p of inv.projects) {
-    for (const t of p.mcp) row('direct', t.name, { scope: p.slug, transport: t.kind, problem: problem(t) }).links.push({ project: p.slug, calls: 'direct' });
+    for (const t of p.mcp) row('direct', t.name, { scope: p.slug, transport: t.kind, problem: toolProblem(t) }).links.push({ project: p.slug, calls: 'direct' });
     for (const s of p.served) {
       if (s.declared) continue;
       const methods = s.server === 'host' ? [

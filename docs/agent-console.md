@@ -1,8 +1,44 @@
 # Agent console
 
-Open **Agent console** from *Node*, or choose a project or a tool in *Map*. The direct address is
-`/console` on a web chat running with `RULES=1`. The heading gives the node and the time of the
-snapshot. **Refresh** takes another snapshot. Download drafts you want to keep before leaving.
+Open **Agent console** from *Node*, or choose a project or a tool in *Map*. The direct address
+is `/console` on a web chat with `RULES=1`. The entire console requires a local node operator
+with `see` on that node. **Refresh** takes another snapshot. Download drafts you want to keep
+before leaving.
+
+## Which installations can I manage from here?
+
+Open **Installations** (**Nodes** on a phone) or go to `/console?view=nodes`. The directory uses
+local membership records and hub presence at the time shown. A key holder can list admitted
+nodes. Other nodes know only members that have introduced themselves. **Manage members** opens
+the existing membership dialog on the key holder. **Add organisation** opens the join and create
+dialog. These buttons have the same checks as in the sidebar.
+
+1. Find the organisation first. The same server can appear in more than one group.
+   Choosing it under *bluefin* can only show *bluefin* projects. **Online** reports hub
+   presence. A new node must introduce itself before it can receive an inspection.
+2. **Sign in** to the organisation if prompted. Choose **Inspect projects** on a member.
+   This is the first remote request. The holder checks your current provider identity, its
+   operators group and `see context:bluefin`. A personal device assignment or membership
+   alone cannot prove this role. Organisations without a provider still have membership
+   management on their key holder.
+3. Pick a project to see its agent, number of direct MCP entries, connected tools and
+   other shared tools in scope. That list covers tools used by the organisation's projects
+   or opened to the organisation or asking node. The effective organisation includes the
+   holder's default. Host projects, ambiguous slugs, private memory names, repositories,
+   prompts, credentials, conversations and other organisations' projects stay private.
+4. **Connect** and **Disconnect** apply to shared tools defined on the selected installation.
+   Review the organisation, node, project and before and after lists. The holder rechecks
+   the current rights and configuration, records the change and uses it for new sessions.
+   **Inspect again** reads the result. If confirmation is lost, check before retrying.
+   The console never resends an edit automatically.
+
+Inspection and writing have separate [rules](rules.md). For example, on a node where
+*bluefin* uses the provider group *operators*, the holder derives the revocable rule
+`bluefin:group:operators see context:bluefin`. A separate rule such as
+`bluefin:group:operators change project:shop` would allow that group to change *shop*.
+The console creates neither rule.
+Edits also need `CONFIG_WRITES=1` and a current file on the holder. A team or a list with
+hidden connections is read only. An older installation can decline inspection or an edit.
 
 ## What will this agent see?
 
@@ -107,16 +143,20 @@ and 1,000 per node.
 ## What the node exposes
 
 ```text
-web session → see on node → node picture → connection matrix + cards the reader may decide
-             + operator   → loaded project + synthetic input → shared prompt builders → preview
-             + operator   → confirmed edit → change ask → existing writer → history + reload
+web session → local operator + see node → catalogue, requests and directory
+                                       → loaded project + synthetic input → prompt preview
+                                       → confirmed local edit → change ask → writer → history
+                                       → inspect member → operator proof + see context
+                                                        → reviewed edit + change project
 agent session → host.propose_change → edit → signed proposal → person's decision → change ask
                                    → need → bounded suggestions → operator's planning decision
 ```
 
-The operator check runs on each preview, manual connection change and suggestion decision.
-The page and API use `no-store`. Project prompt text stays out of the initial HTML, map,
-`/api/node` and activity stream. A reader with only `see` can inspect the matrix and any
-proposal cards already available to them. The operator view adds instructions, saved MCP
-method names, goals and suggestions. Access to this view deserves review before rollout,
-especially for installations serving multiple teams.
+The operator check runs on the page and each request. The page and API use `no-store`.
+Project prompt text stays out of the initial HTML, map, `/api/node` and activity stream.
+Topology readers retain their existing Map, Node and proposal permissions. Local operators
+also see saved MCP method names, proposal goals and suggestions in the console.
+
+Before rollout, review the local operators, the organisation's provider group and
+`see context` and `change` rules on each participating holder. The new inspection uses
+the existing inter-node link even when that holder runs without a local web surface.

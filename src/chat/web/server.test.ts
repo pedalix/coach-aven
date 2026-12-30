@@ -1145,15 +1145,15 @@ test('ensemble navigation and every read or command are gated at request time, i
   assert.deepEqual(calls,[{op:'read',after:4,offset:0,run:undefined},{op:'pause',id:'cmd'}]);
 });
 
-test('console gates every POST, keeps prompts out of HTML and the node API, and uses signed proposal buttons', async () => {
+test('only node operators see the console, its links and API. Prompts stay out of HTML and proposal buttons are signed', async () => {
   let allowed = true, operator = true;
   const calls: string[] = [];
   const card = { kind: 'proposal' as const, proposal: { id: 'p1', node: 'server', project: 'shop', edits: [{ plug: 'tracker' }] }, state: 'pending' as const };
   const attack = '</script><img src=x onerror=alert(1)>';
   const inspect: AgentConsole = {
     operator: user => operator && user === 'owen',
-    read: (pic, user) => ({ node: pic.node, at: pic.at, pending: false, operator: inspect.operator(user),
-      tools: [{ kind: 'direct', holder: 'here', name: attack, entry: attack, links: [] }], projects: [], proposals: [], needs: [] }),
+    read: (pic, user) => { assert.equal(user, 'owen'); return { node: pic.node, at: pic.at, pending: false, revision: undefined, installations: [], addOrganisation: false,
+      tools: [{ kind: 'direct', holder: 'here', name: attack, entry: attack, links: [] }], projects: [], proposals: [], needs: [] }; },
     start: (_pic, _user, input) => {
       calls.push('start');
       if (input.slug !== 'shop') return;
@@ -1163,10 +1163,16 @@ test('console gates every POST, keeps prompts out of HTML and the node API, and 
         sessions: { matching: 0, previous: 0, unknown: 0, latest: [] },
       };
     },
+    installation: async (_pic, _user, body) => {
+      calls.push('installation');
+      if ((body as { revoke?: boolean }).revoke) operator = false;
+      return { ok: true, changed: true };
+    },
     change: async () => { calls.push('change'); return { ok: false, why: 'stale' }; },
     decideNeed: (_user, id, plan) => { calls.push('need'); return id === 'n' && plan; },
   };
   const w = harness({}, fakeOidc(), { node: {
+    map: { read: () => ({ ok: true, map: topologyMap(PICTURE, []) }), activity: createActivity(), busy: () => [], held: () => [] },
     console: inspect, picture: () => allowed ? { ok: true, picture: PICTURE } : { ok: false, why: 'no access' },
     waiting: user => user === 'owen' ? [card] : [],
   } });
@@ -1189,8 +1195,17 @@ test('console gates every POST, keeps prompts out of HTML and the node API, and 
     const block = /id="ac-data">([^<]+)<\/script>/.exec(html)![1];
     assert.equal(JSON.parse(block).tools[0].name, attack);
     assert.equal(/data-action="proposal_apply" data-value="p1" data-sig="([^"]+)"/.exec(html)?.[1], buttonSig(SECRET, 'proposal_apply', 'p1'));
-    assert.doesNotMatch(await (await get('sam', '/console')).text(), /proposal_apply/);
-    assert.match(await (await get('owen', '/node')).text(), /href="\/console"/);
+    for (const path of ['/console', '/console?view=tools', '/console?view=nodes']) {
+      const refusal = await get('sam', path);
+      assert.equal(refusal.status, 403);
+      assert.doesNotMatch(await refusal.text(), /proposal_apply|ac-data|agent-console|\/assets\/console\.|href="\/console"/);
+    }
+    for (const path of ['/node', '/map']) {
+      const viewer = await get('sam', path);
+      assert.equal(viewer.status, 200);
+      assert.doesNotMatch(await viewer.text(), /href="\/console"|id="map-console"/);
+      assert.match(await (await get('owen', path)).text(), /href="\/console"/);
+    }
     assert.doesNotMatch(await (await get('owen', '/api/node')).text(), /secret project instructions|ac-data/);
     const body = { slug: 'shop', projectDraft: 'Preview only' };
     assert.equal((await post('start', body, 'owen', { 'x-csrf': '' })).status, 403);
@@ -1215,13 +1230,19 @@ test('console gates every POST, keeps prompts out of HTML and the node API, and 
     assert.equal((await post('need', { id: 'n', action: 'plan' })).status, 200);
     assert.equal((await post('need', { id: 'n', action: 'apply' })).status, 400);
     assert.equal((await post('need', { id: 'n', action: 'plan', plug: 'orders' })).status, 400);
-    operator = false;
-    for (const path of ['start', 'tools', 'need']) assert.equal((await post(path, body)).status, 403, 'the operator role changed with the tab open');
+    assert.equal((await post('installation', {}, 'sam')).status, 403);
+    assert.equal((await post('installation', {}, 'owen', { 'x-csrf': 'wrong' })).status, 403);
+    const read = await post('installation', {});
+    assert.equal(read.status, 200);
+    assert.equal(read.headers.get('cache-control'), 'no-store');
+    assert.equal((await post('installation', { revoke: true })).status, 403, 'role lost while the holder was answering');
+    assert.equal((await get('owen', '/console')).status, 403);
+    for (const path of ['start', 'tools', 'need', 'installation']) assert.equal((await post(path, body)).status, 403, 'the operator role changed with the tab open');
     operator = true;
     allowed = false;
     assert.equal((await get('owen', '/console')).status, 403);
-    for (const path of ['start', 'tools', 'need']) assert.equal((await post(path, body)).status, 403);
-    assert.deepEqual(calls, ['start', 'start', 'change', 'need']);
+    for (const path of ['start', 'tools', 'need', 'installation']) assert.equal((await post(path, body)).status, 403);
+    assert.deepEqual(calls, ['start', 'start', 'change', 'need', 'installation', 'installation']);
   } finally {
     await w.server.close();
   }

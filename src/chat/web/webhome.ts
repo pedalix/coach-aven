@@ -11,7 +11,7 @@ export const WEB_LACKS: Record<string, string> = {
   autofix: 'the autofix watcher posts its Fix button to Slack or Teams only (web-chat-driver 5.1)',
 };
 
-export function webHomeBullets(opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; rules?: boolean; writes?: boolean; organisations?: readonly string[] } = {}): string[] {
+export function webHomeBullets(opts: { messaging?: boolean; outboundFiles?: boolean; operatorControls?: boolean; rules?: boolean; console?: boolean; writes?: boolean; organisations?: readonly string[] } = {}): string[] {
   return [
     '• *Start a task* — post in a project\'s room: every post there starts a thread, no mention needed, and the thread opens beside the room (on a phone, in its place; ← goes back). Reply in the thread to continue; I remember the conversation. ☰ in the header opens your rooms on a phone.',
     '• *Ask privately* — each project has a 🔒 private conversation in the navigation that only you see. Or type `/<your question>` anywhere: I answer where you are, for you alone.',
@@ -42,7 +42,7 @@ export function webHomeBullets(opts: { messaging?: boolean; outboundFiles?: bool
     ...(opts.rules
       ? [
           '• *Rules* — what people and sessions may do on this node is one table of rules. `/rules` lists those that reach this room\'s project, `/rules node` those of the whole node. `/allow session:<id> call tool:sources for 30m` writes one (a session\'s id and owner are on its *⚙️ Session* card), and `/revoke web:* write project:shop` takes one out, a derived one too. Another node\'s thing is written `<kind>:<node>/<name>`: `/allow project:vm/clientsite call tool:tracker` lets the sessions of `clientsite` on `vm` call this node\'s `tracker`. Who may: the operators, a session\'s owner for that session, and whoever a rule lets change the thing; the answer is yours alone. The whole node on one page — its organisations, each project with what its agent reaches and who reaches it, and every rule in force — is the link Node in the organisation\'s menu (its name at the top of the navigation), for an operator; whoever a rule lets see the node opens the address /node. Its link Map draws the same as a live map: the doors, projects, tools, rules and the other nodes linked to this one, a click on any of them for its details, and the work as it happens — the project where a turn runs, an edge that lights when a tool is called or an agent asks another, a held message and a refusal marked.',
-          '• *Agent console* — open it from Node or Map to check which tools each project has and who handles calls. Node operators can compare how chat, a webhook and a tracker start the agent, try a draft and review requests for missing functions.',
+          ...(opts.console ? ['• *Agent console* — open it from Node or Map to compare how agents start, check tool access and review requests. Installations shows the other nodes in each organisation and what they allow.'] : []),
         ]
       : []),
     ...(opts.writes

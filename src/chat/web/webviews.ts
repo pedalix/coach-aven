@@ -347,7 +347,7 @@ export function renderOrgDialog(v: OrgDialog, c: RenderCtx = {}): { title: strin
 // organization), with the room links the web serves.
 
 /** `list: false`: without its list of projects — the web's Home lists them itself, with their activity, above it. */
-export function renderHomeView(v: HomeView, rooms: (slug: string) => string | undefined = () => undefined, opts: { list?: boolean } = {}): Html {
+export function renderHomeView(v: HomeView, rooms: (slug: string) => string | undefined = () => undefined, opts: { list?: boolean; console?: boolean } = {}): Html {
   // `empty`: a node that holds no project yet (views.ts). A command needs a room to be typed in, and there is none,
   // so the first project comes from the node's command line.
   if (v.kind === 'onboarding' && v.empty) {
@@ -358,7 +358,7 @@ export function renderHomeView(v: HomeView, rooms: (slug: string) => string | un
     const url = rooms(p.slug);
     return h`<li>${url ? h`<a href="${url}"><strong>${p.slug}</strong></a>` : h`<strong>${p.slug}</strong>`} — ${p.repos.map(shortRepo).join(', ')}</li>`;
   });
-  const bullets = webHomeBullets({ ...(v.messaging ? { messaging: true } : {}), ...(v.outboundFiles ? { outboundFiles: true } : {}), ...(v.operatorControls ? { operatorControls: true } : {}), ...(v.rules ? { rules: true } : {}), ...(v.writes ? { writes: true } : {}), ...(v.organisations?.length ? { organisations: v.organisations } : {}) }).map((b) => h`<li>${mrkdwnToHtml(b.replace(/^•\s*/, ''))}</li>`);
+  const bullets = webHomeBullets({ console: opts.console, ...(v.messaging ? { messaging: true } : {}), ...(v.outboundFiles ? { outboundFiles: true } : {}), ...(v.operatorControls ? { operatorControls: true } : {}), ...(v.rules ? { rules: true } : {}), ...(v.writes ? { writes: true } : {}), ...(v.organisations?.length ? { organisations: v.organisations } : {}) }).map((b) => h`<li>${mrkdwnToHtml(b.replace(/^•\s*/, ''))}</li>`);
   // The operator's section (operator-controls): a read-out; here the changes are typed in the project's room.
   const op = v.operator
     ? h`<h3>🛠 Operator</h3><p class="meta"><em>Only operators see this section.</em></p>${v.operator.note ? h`<div class="note">${mrkdwnToHtml(v.operator.note)}</div>` : ''}${mrkdwnToHtml(`*Operators:* ${v.operator.operators.join(', ') || '_none_'}`)}<ul class="operator">${v.operator.projects.map((p) => h`<li>${mrkdwnToHtml(p.line)}</li>`)}</ul><p class="meta"><em>Change with <code>/model</code>, <code>/effort</code>, <code>/grant</code> in a project's room; <code>/reload</code> re-reads the config.</em></p>`

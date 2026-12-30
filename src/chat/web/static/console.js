@@ -13,11 +13,13 @@
   const imported = new Map();
   const project = slug => projects.find(p => p.slug === slug);
   const first = projects.find(p => !p.team);
-  const canPreview = data.operator && !!first;
+  const canPreview = !!first;
   let active = project(query.get('project')) ?? first ?? projects[0];
-  let view = query.get('view') === 'tools' || !canPreview || active?.team ? 'tools' : 'start';
+  const groups = data.installations;
+  let view = query.get('view') === 'nodes' ? 'nodes' : query.get('view') === 'tools' || !canPreview || active?.team ? 'tools' : 'start';
   const date = at => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-  const narrow = matchMedia('(max-width: 860px)');
+  // Use the same breakpoint as the grid, including when chat navigation is open.
+  const narrow = () => getComputedStyle(root).getPropertyValue('--ac-compact').trim() === '1';
 
   // Do not interpret values from MCP, the project registry or a proposal as markup.
   function el(tag, cls, ...children) {
@@ -83,6 +85,7 @@
     const result = await response.json().catch(() => ({}));
     if (response.status === 401 || response.status === 403) {
       drafts.clear();
+      imported.clear();
       if (dialog.open) dialog.close();
       // A revoked session must not leave the previous project visible.
       root.replaceChildren(empty('Access changed', 'Reopen the agent console to check your session and permissions.'));
@@ -108,13 +111,18 @@
     nav.append(tab('Tools', view === 'tools', () => {
       if (view !== 'tools') openTools();
     }, 'boxes', data.tools.length));
-    const title = view === 'start' ? 'Agent start' : 'Tool catalogue';
-    const desc = [data.node, projects.length + ' projects', date(data.at)].join(' · ');
-    const right = line(data.pending && badge('Reload pending', 'warn'), data.operator ? badge('Operator', 'good') : badge('Viewer'),
+    const nodes = tab(el('span', 'ac-node-tab', 'Installations'), view === 'nodes', () => {
+      if (view !== 'nodes') openNodes();
+    }, 'net');
+    nodes.append(el('span', 'ac-node-short', 'Nodes'));
+    nav.append(nodes);
+    const title = view === 'nodes' ? 'Installations' : view === 'start' ? 'Agent start' : 'Tool catalogue';
+    const count = view === 'nodes' ? quantity(groups.length, 'organisation') : quantity(projects.length, 'project');
+    const desc = [data.node, count, date(data.at)].join(' · ');
+    const right = line(data.pending && badge('Reload pending', 'warn'), badge('Node operator', 'good'),
       button('Refresh', () => location.reload()));
     get('heading').replaceChildren(stack(el('h2', '', title), small(desc)), right);
-    status(data.pending ? 'Files on disk changed. This snapshot uses the loaded configuration.' :
-      !data.operator ? 'Viewing connections. A node operator can also inspect instructions and agent feedback.' : '', data.pending ? 'warn' : '');
+    status(data.pending ? 'Files on disk changed. This snapshot uses the loaded configuration.' : '', data.pending ? 'warn' : '');
   }
 
   // One project draft across all entry points. Examples and trigger instructions
@@ -133,7 +141,7 @@
     }, signal);
   }
   function openStart(p, id) {
-    if (!data.operator || !p || p.team) return;
+    if (!p || p.team) return;
     if (active !== p || view !== 'start') {
       mode = 'layers';
       otherId = undefined;
@@ -425,7 +433,7 @@
   let scope = ['connected', 'available'].includes(query.get('scope')) ? query.get('scope') : '';
   let focused = query.get('tool');
   let term = data.tools.find(t => t.mapId === focused)?.name ?? query.get('q') ?? '', kind = '', chosen, selected;
-  let mobileDetail = narrow.matches && !!focused && data.tools.filter(t => t.mapId === focused).length === 1;
+  let mobileDetail = narrow() && !!focused && data.tools.filter(t => t.mapId === focused).length === 1;
   let previousFocus;
   const sourceLine = row => [row.scope || row.holder, row.org, kinds[row.kind][0]].filter(Boolean).join(' · ');
   function toolName(row) {
@@ -500,7 +508,7 @@
     selected = request;
     active = p ?? active;
     previousFocus = b;
-    mobileDetail = narrow.matches;
+    mobileDetail = narrow();
     paintDetail();
     const grid = content.querySelector('.ac-tools');
     for (const tr of grid.querySelectorAll('tr[data-row]')) {
@@ -663,7 +671,7 @@
         access.append(div('', why[ll.calls] || 'Supplied by CoachAven when the session opens.'));
       } else access.append(div('', 'Not connected to this project.'));
       if (row.risky) access.append(badge('Every call requires approval', 'warn'));
-      if (active && !active.team && data.operator) access.append(button('Inspect agent start →', () => openStart(active), 'ac-link'));
+      if (active && !active.team) access.append(button('Inspect agent start →', () => openStart(active), 'ac-link'));
       if (!pending.some(item => !item.idea)) access.append(connection(row, active, ll));
       panel.append(access);
     } else panel.append(hint('No local project can use this entry in its current organisation.'));
@@ -705,7 +713,7 @@
     return card;
   }
   function connection(row, p, link) {
-    if (!['shared', 'memory', 'remote'].includes(row.kind) || p.team || !data.operator) return hint('This entry is managed at its source.');
+    if (!['shared', 'memory', 'remote'].includes(row.kind) || p.team) return hint('This entry is managed at its source.');
     if (!data.revision || data.pending) return hint('Changes unavailable. Check CONFIG_WRITES and the loaded configuration.');
     if (!link && row.problem) return hint('Resolve the issue above before connecting.');
     if (!link && data.tools.some(t => t.kind === 'direct' && t.name === row.name && t.scope === p.slug))
@@ -739,14 +747,13 @@
     const names = uploaded?.names ?? link?.methods ?? row.methods;
     const block = stack(line(label('Functions'), names && badge(names.length)));
     if (names?.length) block.append(line(...names.map(name => el('code', 'ac-method', name))));
-    else block.append(hint(names ? 'No functions advertised.' : !data.operator ?
-      'Only operators can inspect saved MCP function names.' : 'No listing on file. Opening the console does not start a process or call the tool.'));
+    else block.append(hint(names ? 'No functions advertised.' : 'No listing on file. Opening the console does not start a process or call the tool.'));
     if (row.at) block.append(small((row.kind === 'remote' ? 'Holder reply · ' : 'Last tool listing · ') + date(row.at)));
     if (uploaded) {
       block.append(line(badge(uploaded.partial ? 'Partial list from file' : 'List from file', 'purple'),
         button('Forget file', () => { imported.delete(row); paintDetail(); })),
         hint('Local to this tab. The node has not verified these names.'));
-    } else if (data.operator && !names && ['direct', 'shared', 'remote'].includes(row.kind)) {
+    } else if (!names && ['direct', 'shared', 'remote'].includes(row.kind)) {
       const file = el('input');
       file.type = 'file';
       file.accept = 'application/json,.json';
@@ -793,11 +800,227 @@
     return block;
   }
 
-  narrow.addEventListener('change', () => {
-    if (view === 'tools') { mobileDetail = false; paintDetail(); }
+  // The directory is local. Membership, presence, a provider login and an
+  // affirmative answer from the holder are four different things.
+  function quantity(n, noun) { return n + ' ' + noun + (n === 1 ? '' : 's'); }
+  function orgButton(title, step, name) {
+    // Reuse app.js and its signed-in, server-checked organisation dialogs.
+    const b = el('button', 'ac-btn ac-soft', title);
+    b.type = 'button';
+    b.dataset.org = step;
+    if (name) b.dataset.name = name;
+    return b;
+  }
+  function openNodes() {
+    request?.abort();
+    view = 'nodes';
+    scroll.scrollTop = 0;
+    header();
+    renderNodes();
+  }
+  function renderNodes() {
+    url({ view: 'nodes' });
+    content.setAttribute('aria-busy', 'false');
+    const list = div('ac-card ac-directory');
+    const panel = el('section', 'ac-card ac-installation');
+    const grid = div('ac-nodes', list, panel);
+    content.replaceChildren(grid);
+    const members = groups.flatMap(g => g.members);
+    const organisations = div('ac-orgs');
+    const local = nodeRow(data.node, 'This node', 'Local', 'good', () => show(local));
+    const top = div('ac-between', el('h3', '', 'Directory'), data.addOrganisation && orgButton('Add organisation', 'add'));
+    list.append(top, local);
+    if (members.length > 7 || groups.length > 3) {
+      const search = el('input', 'ac-input');
+      search.placeholder = 'Organisation or node';
+      search.type = 'search';
+      search.setAttribute('aria-label', search.placeholder);
+      search.oninput = () => {
+        const term = search.value.toLowerCase().trim();
+        for (const section of organisations.children) {
+          const all = section.dataset.name.toLowerCase().includes(term);
+          const rows = [...section.querySelectorAll('.ac-member')];
+          for (const row of rows) row.hidden = !all && !row.dataset.name.toLowerCase().includes(term);
+          section.hidden = !all && rows.every(r => r.hidden);
+        }
+        noMatch.hidden = [...organisations.children].some(el => !el.hidden);
+      };
+      list.append(el('label', 'ac-search', icon('search'), search));
+    }
+    const noMatch = hint('No matching organisations or nodes.');
+    noMatch.hidden = true;
+    list.append(organisations, noMatch);
+    for (const g of groups) {
+      const title = div('ac-between', line(icon('net'), el('strong', '', g.org)),
+        line(g.signIn && orgButton('Sign in', 'signin', g.org), g.manage && orgButton('Manage members', 'nodes', g.org)));
+      const section = el('section', 'ac-org', title);
+      section.dataset.name = g.org;
+      if (!g.members.length) section.append(hint('No other known nodes.'));
+      else if (g.access === 'membership') section.append(hint('Membership only. This organisation has no sign-in provider.'));
+      else if (g.access === 'sign-in') section.append(hint('Sign in to this organisation to request access.'));
+      for (const m of g.members) {
+        const caption = !m.introduced ? 'Awaiting introduction' : !m.online ? 'Member' :
+          m.binding ? 'Inspect projects' : g.access === 'sign-in' ? 'Sign-in required' : 'Member';
+        const row = nodeRow(m.node, caption, m.online ? 'Online' : 'Offline', m.online ? 'good' : '',
+          m.binding ? () => show(row, g, m) : undefined);
+        if (m.binding) row.setAttribute('aria-label', 'Inspect ' + m.node + ' in ' + g.org);
+        section.append(row);
+      }
+      organisations.append(section);
+    }
+    if (!groups.length) list.append(hint('This node has no active organisations.'));
+    list.append(hint('Online shows hub presence. Each node checks your organisation role when you inspect it.'));
+    show(local, undefined, undefined, true);
+
+    function nodeRow(name, caption, state, tone, action) {
+      const row = action ? button('', action, 'ac-member') : div('ac-member');
+      row.dataset.name = name;
+      row.append(div('ac-glyph', icon('server')), stack(el('strong', '', name), small(caption)), badge(state, tone));
+      if (action) row.append(icon('arrow'));
+      return row;
+    }
+    function show(row, g, m, initial = false) {
+      request?.abort();
+      for (const b of list.querySelectorAll('button.ac-member')) b.setAttribute('aria-pressed', String(b === row));
+      grid.classList.toggle('ac-show-node', !initial);
+      const back = button('← All installations', () => {
+        show(local, undefined, undefined, true);
+        row.focus();
+      }, 'ac-btn ac-back');
+      const body = div('ac-node-body');
+      panel.replaceChildren(back, body);
+      scroll.scrollTop = 0;
+      if (!initial && narrow()) back.focus();
+      if (!m) return localProjects(body);
+      const refresh = slug => inspect(body, g.org, m, refresh, slug);
+      refresh();
+    }
+  }
+
+  function localProjects(body) {
+    body.append(div('ac-between', stack(label('This node'), line(el('h2', '', data.node), badge('Node operator', 'good'))),
+      button('Tool catalogue', () => openTools(), 'ac-btn ac-soft')),
+      section('Local projects', badge(projects.length)));
+    if (!projects.length) body.append(hint('No projects are loaded on this installation.'));
+    for (const p of projects) {
+      const meta = [p.org, p.team ? 'Team' : p.agent, quantity(p.tools.length, 'shared tool')].filter(Boolean).join(' · ');
+      body.append(div('ac-node-project ac-between', stack(el('strong', '', p.slug), small(meta)), line(
+        !p.team && button('Agent start', () => openStart(p)), button('Tools', () => openTools(p.slug)))));
+    }
+  }
+
+  async function inspect(body, org, m, refresh, slug) {
+    request?.abort();
+    request = new AbortController();
+    const { signal } = request;
+    const headline = stack(label(org + ' · Remote'), el('h2', '', m.node));
+    const result = div('ac-node-result');
+    result.setAttribute('role', 'status');
+    result.append(hint('Checking your organisation role on ' + m.node + '…'));
+    body.replaceChildren(headline, result);
+    try {
+      const { view: info } = await post('installation', { binding: m.binding }, signal);
+      if (signal.aborted || !body.isConnected) return;
+      const count = info.projects.filter(p => p.edit).length;
+      const summary = line(badge(quantity(info.projects.length, 'project')), badge(quantity(count, 'editable project'), count ? 'blue' : ''),
+        small('Checked ' + date(info.at)));
+      const title = div('ac-between', stack(headline, summary), button('Inspect again', () => refresh(slug)));
+      headline.lastChild.append(' ', badge('Org operator', 'good'));
+      body.replaceChildren(title);
+      if (!info.projects.length) return body.append(empty('No projects here', 'This node has no projects visible in ' + org + '.'));
+      const current = div('ac-node-result');
+      const choose = next => {
+        slug = next;
+        const p = info.projects.find(p => p.slug === slug);
+        remoteConnections(current, info, m.binding, p, () => refresh(slug));
+      };
+      slug = info.projects.some(p => p.slug === slug) ? slug : info.projects[0].slug;
+      const picker = select('Remote project', slug, info.projects.map(p => [p.slug, p.slug + (p.edit ? ' · Can edit' : ' · Read only')]), choose);
+      body.append(el('label', 'ac-stack', label('Project in ' + org), picker), current);
+      choose(slug);
+    } catch (e) {
+      if (!signal.aborted && body.isConnected) result.replaceChildren(div('ac-note warn', e.message), button('Inspect again', () => refresh(slug)));
+    }
+  }
+
+  function remoteConnections(box, info, binding, p, refresh) {
+    const details = line(badge(p.agent), badge(p.edit ? 'Can change connections' : 'Read only', p.edit ? 'blue' : ''),
+      p.direct > 0 && badge(p.direct + ' direct MCP'));
+    const title = section('Shared connections', badge(p.tools.length));
+    box.replaceChildren(details, title);
+    if (!p.tools.length && !p.withheld) box.append(hint('No shared tools connected.'));
+    const row = (entry, linked) => {
+      const def = info.tools.find(t => t.name === entry);
+      const tags = line(el('strong', '', entry), def?.risky && badge('Call approval', 'warn'), def && !def.ready && badge('Setup needed', 'warn'));
+      const action = linked ? 'Disconnect' : 'Connect';
+      const edit = def && p.edit && (linked || p.edit.connect.includes(entry));
+      const control = edit ? button(action, () => reviewConnection(box, info, binding, p, entry, linked, refresh), 'ac-btn ac-soft') :
+        badge(!def ? 'Managed separately' : linked ? 'Connected' : p.edit ? 'Unavailable' : 'Read only');
+      if (edit) control.setAttribute('aria-label', action + ' ' + entry);
+      return div('ac-between ac-node-tool', tags, control);
+    };
+    for (const entry of p.tools) box.append(row(entry, true));
+    if (p.edit) {
+      box.append(section('Available to connect', badge(p.edit.connect.length)));
+      if (!p.edit.connect.length) box.append(hint('No additional tools are available to this project.'));
+      for (const name of p.edit.connect) box.append(row(name, false));
+    } else if (p.withheld) box.append(div('ac-note', quantity(p.withheld, 'private connection') +
+      ' hidden. Open the console on ' + info.node + ' to review the full list.'));
+    else if (p.agent === 'team') box.append(hint('Each team member has its own connections.'));
+    else box.append(div('ac-note', 'Editing requires a change rule on this project and a writable configuration on ' + info.node + '.'));
+    const others = info.tools.filter(t => !p.tools.includes(t.name) && !p.edit?.connect.includes(t.name));
+    if (others.length) {
+      box.append(section('Other shared tools in ' + info.org, badge(others.length)));
+      for (const t of others) box.append(row(t.name, false));
+    }
+    box.append(hint('This view covers shared tools in ' + info.org + '. Direct MCP settings, prompts and call permissions stay on ' + info.node + '.'));
+  }
+
+  function reviewConnection(box, info, binding, p, entry, linked, refresh) {
+    const title = linked ? 'Disconnect' : 'Connect';
+    const edit = { slug: p.slug, entry, action: linked ? 'unplug' : 'plug', revision: p.edit.revision };
+    const after = linked ? p.tools.filter(t => t !== entry) : [...p.tools, entry];
+    const apply = button(title + ' on ' + info.node, async () => {
+      apply.disabled = true;
+      dialog.close();
+      // Retire this review before sending. Even a lost response may have been
+      // applied. Only a fresh inspection can produce the next confirmation.
+      const body = box.closest('.ac-node-body');
+      const message = div('ac-note', 'Waiting for ' + info.node + ' to confirm the change…');
+      message.setAttribute('role', 'status');
+      body.replaceChildren(stack(label(info.org + ' · ' + info.node), el('h2', '', p.slug)), message);
+      try {
+        const answer = await post('installation', { binding, edit });
+        if (!answer.changed) throw new Error();
+        message.className = 'ac-note good';
+        message.textContent = entry + (linked ? ' disconnected from ' : ' connected to ') + p.slug + ' on ' + info.node + '.';
+      } catch (e) {
+        message.className = 'ac-note warn';
+        message.textContent = e instanceof TypeError || !e.message ? 'The outcome is unknown. Inspect again before retrying.' : e.message;
+      }
+      if (!body.isConnected) return;
+      const check = button('Inspect again', refresh, 'ac-btn ac-primary');
+      body.append(line(check));
+      check.focus();
+    }, 'ac-btn ac-primary');
+    modal(title + ' ' + entry + ' · ' + p.slug,
+      line(badge(info.org, 'blue'), icon('arrow'), badge(info.node, 'purple'), icon('arrow'), badge(p.slug)),
+      hint('This changes shared tools on another installation. New sessions use the new list. Call permissions stay in force.'),
+      label('Before'), pre(p.tools.join(', ') || '—'), label('After'), pre(after.join(', ') || '—'), apply);
+  }
+
+  let compact = narrow();
+  const resize = new ResizeObserver(() => {
+    const next = narrow();
+    if (compact === next) return;
+    compact = next;
+    if (view === 'tools' && content.isConnected) { mobileDetail = false; paintDetail(); }
   });
+  resize.observe(root);
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && mobileDetail && !document.querySelector('dialog[open]')) backToList();
+    if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+    if (view === 'tools' && mobileDetail) backToList();
+    if (view === 'nodes' && narrow()) content.querySelector('.ac-show-node .ac-back')?.click();
   });
   // An operator may have unexported drafts. Never put them into a form, a URL,
   // localStorage or the back-forward cache for a subsequent viewer of this page.
@@ -805,6 +1028,7 @@
     if (drafts.size) { e.preventDefault(); e.returnValue = true; }
   });
   window.addEventListener('pagehide', () => {
+    resize.disconnect();
     request?.abort();
     imported.clear();
     drafts.clear();
@@ -813,5 +1037,6 @@
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
   header();
   if (view === 'start') renderStart(true);
+  else if (view === 'nodes') renderNodes();
   else renderTools();
 })();

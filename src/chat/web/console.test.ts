@@ -61,12 +61,10 @@ test('operator previews use loaded instructions, leave both files untouched, hid
   const before = configFingerprint(path);
   store.addToolNeed('thread:1', { slug: 'shop', entry: 'direct', direct: true, method: 'by_status', goal: 'Group results' });
   const viewer = api.read(pic, 'sam', []);
-  assert.equal(viewer.revision, undefined);
-  assert.equal(viewer.operator, false);
-  assert.equal(viewer.needs.length, 0);
+  assert.equal(viewer, undefined, 'a node viewer gets no projection of the console');
   assert.equal(api.start(pic, 'sam', { slug: 'shop' }), undefined);
   const owner = api.read(pic, 'owen', []);
-  assert.equal(owner.operator, true);
+  assert.ok(owner);
   assert.equal(owner.needs[0].goal, 'Group results');
   assert.equal(owner.tools[owner.needs[0].row].kind, 'direct');
   assert.doesNotMatch(JSON.stringify([viewer, owner]), /Private project instructions|private.example|Registry fallback/);
@@ -79,15 +77,15 @@ test('operator previews use loaded instructions, leave both files untouched, hid
   const id = owner.needs[0].id;
   assert.equal(api.decideNeed('sam', id, false), false);
   assert.equal(api.decideNeed('owen', id, true), true);
-  assert.equal(api.read(pic, 'owen', []).needs[0].planned, true);
+  assert.equal(api.read(pic, 'owen', [])!.needs[0].planned, true);
   assert.equal(api.decideNeed('owen', id, false), true);
-  assert.equal(api.read(pic, 'owen', []).needs.length, 0);
+  assert.equal(api.read(pic, 'owen', [])!.needs.length, 0);
 });
 
 test('connect and disconnect share the real authorised writer. An old tab, a direct collision and a hand edit are refused', async t => {
   const { api, cfg, picture, path, config, reg, markdown } = setup(t);
   const pic = picture();
-  const revision = api.read(pic, 'owen', []).revision;
+  const revision = api.read(pic, 'owen', [])!.revision;
   assert.ok(revision);
   const body = { slug: 'shop', action: 'plug', entry: 'orders', revision };
   assert.equal((await api.change(pic, 'sam', body)).ok, false);
@@ -104,17 +102,17 @@ test('connect and disconnect share the real authorised writer. An old tab, a dir
   assert.ok(history.ok);
   assert.equal(history.history.length, 1);
   assert.equal((await api.change(picture(), 'owen', { ...body, action: 'unplug' })).ok, false);
-  const fresh = { ...body, action: 'unplug', revision: api.read(picture(), 'owen', []).revision };
+  const fresh = { ...body, action: 'unplug', revision: api.read(picture(), 'owen', [])!.revision };
   assert.notEqual(fresh.revision, revision);
   const removed = await api.change(picture(), 'owen', fresh);
   assert.ok(removed.ok, JSON.stringify(removed));
   assert.deepEqual(reg.current.projects[0].tools ?? [], []);
-  const after = api.read(picture(), 'owen', []).revision;
+  const after = api.read(picture(), 'owen', [])!.revision;
   cfg.configWrites = false;
   assert.equal((await api.change(picture(), 'owen', { ...body, revision: after })).ok, false);
   cfg.configWrites = true;
   writeFileSync(markdown, 'Changed by hand.');
-  assert.equal(api.read(picture(), 'owen', []).revision, undefined);
+  assert.equal(api.read(picture(), 'owen', [])!.revision, undefined);
   assert.equal((await api.change(picture(), 'owen', { ...body, revision: after })).ok, false);
   assert.equal(readFileSync(markdown, 'utf8'), 'Changed by hand.');
 });

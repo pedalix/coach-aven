@@ -134,6 +134,12 @@ the node's organisations and projects: the rows `rules node` lists, behind the s
 picture it shows *when* work happens in each project: turns, tool calls, asks and tasks, without their content. A
 rule that lets somebody see the node lets them watch that too (decided 2026-12-21).
 
+The entire [Agent console](agent-console.md) also requires a local node operator. Its installation
+directory sends a `see context` ask only when the operator inspects a member. The member requires
+a verified sign-in in that organisation's operators group and the rule to see that context.
+A console edit also needs `change` on the project there. A rule covering nodes alone cannot
+substitute for the organisation operator's proof.
+
 **Who may.** Writing or revoking a rule changes the rule's thing. That is allowed to the node's operators, to a
 session's owner for the session, and to whom a `change` rule on the thing covers. The answer, a refusal included, is
 shown to the person who typed the command only.

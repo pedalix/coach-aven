@@ -8,6 +8,8 @@ import { gitIdentityOf } from '../../github.js';
 import { projectGitHub } from '../../githubaccess.js';
 import { attributionSettings } from '../../gitidentity.js';
 import { hostCwd } from '../../hostproject.js';
+import type { InstallationResult } from '../../installationlink.js';
+import type { OrgNav } from '../../org/webjoin.js';
 import type { NodePicture } from '../../picture.js';
 import type { Plane } from '../../plane.js';
 import { projectCwd } from '../../project.js';
@@ -18,27 +20,27 @@ import type { SharedDeps } from '../root.js';
 import type { ProposalCard } from '../views.js';
 
 interface Dependencies extends Pick<SharedDeps, 'cfg' | 'store' | 'reg' | 'changes' | 'inspection'> {
-  plane: Pick<Plane, 'authority' | 'tools'>;
+  plane: Pick<Plane, 'authority' | 'tools' | 'installations'>;
   person: (user: string) => string;
   facts?: Pick<FactStore, 'dependsOnRepos'>;
 }
 
 export type AgentConsole = ReturnType<typeof agentConsole>;
-export type ConsoleData = ReturnType<AgentConsole['read']>;
+export type ConsoleData = NonNullable<ReturnType<AgentConsole['read']>>;
 export type ActionResult = { ok: true; text: string } | { ok: false; why: string };
 
 export function agentConsole({ cfg, store, reg, plane, changes, inspection, person, facts = new FactStore() }: Dependencies) {
-  // A grant of "see node" makes the matrix visible. The same operator test that
-  // guards cross-node proposals protects instruction text, method feedback and edits.
+  // A node picture is also available to readers with a "see" rule. Every console
+  // operation, including the initial catalogue, requires a current local operator.
   const operator = (user: string) => plane.authority.facts(Date.now()).operator(person(user));
   const revision = () => store.getConfigLoaded()?.fingerprint;
   const writable = () => changes && cfg.configWrites && changes.config.read().ok ? revision() : undefined;
 
-  function read(pic: NodePicture, user: string, waiting: ProposalCard[]) {
-    const admin = operator(user);
+  function read(pic: NodePicture, user: string, waiting: ProposalCard[], nav?: OrgNav) {
+    if (!operator(user)) return;
     const tools = toolMatrix(pic, {
       projects: reg.current.projects,
-      ...(admin ? { cached: plane.tools.cached, kept: inspection?.kept } : {}),
+      cached: plane.tools.cached, kept: inspection?.kept,
       projectCalls: (slug, name) => plane.authority.projectCalls(slug, name),
     });
     const projects = pic.inventory.projects.map(p => {
@@ -56,17 +58,18 @@ export function agentConsole({ cfg, store, reg, plane, changes, inspection, pers
       project: card.project, node: card.node, row: proposalRow(pic, tools, card),
       label: card.edits.map(e => 'plug' in e ? 'Connect ' + e.plug : 'unplug' in e ? 'Disconnect ' + e.unplug :
         'define' in e ? 'Define ' + e.define.name : 'add' in e ? 'Add project ' + e.add.slug : 'Undo').join(' · '),
-      ...(admin ? { goal: store.getProposal(card.id)?.goal } : {}),
+      goal: store.getProposal(card.id)?.goal,
     }));
     // A project may have moved to another organisation after the request was made.
     // Its operator can still dismiss the old request but it no longer marks a connection.
-    const needs = admin && changes ? store.listToolNeeds().map(n => ({
+    const needs = changes ? store.listToolNeeds().map(n => ({
       row: reg.current.projects.some(p => p.slug === n.slug && p.organisation === n.org) ? needRow(tools, n) : -1, id: n.id, project: n.slug, entry: n.entry, method: n.method, count: n.count,
       last: n.last, goal: n.goal, planned: n.planned,
     })) : [];
     return {
-      node: pic.node, at: pic.at, pending: pic.inventory.config?.status === 'pending', operator: admin,
-      ...(admin ? { revision: writable() } : {}), projects, tools, proposals, needs,
+      node: pic.node, at: pic.at, pending: pic.inventory.config?.status === 'pending',
+      revision: writable(), projects, tools, proposals, needs,
+      installations: plane.installations?.list(pic, person(user), nav) ?? [], addOrganisation: !!nav?.add,
     };
   }
 
@@ -141,5 +144,10 @@ export function agentConsole({ cfg, store, reg, plane, changes, inspection, pers
     return !!changes && operator(user) && store.decideToolNeed(id, plan);
   }
 
-  return { operator, read, start, change, decideNeed };
+  async function installation(pic: NodePicture, user: string, body: unknown): Promise<InstallationResult> {
+    if (!operator(user) || !plane.installations) return { ok: false, why: 'Installation access is unavailable.' };
+    return plane.installations.request(pic, person(user), body);
+  }
+
+  return { operator, read, start, change, decideNeed, installation };
 }

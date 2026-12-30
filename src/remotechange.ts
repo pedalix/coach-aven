@@ -169,6 +169,8 @@ export function createRemoteChanges(deps: RemoteChangesDeps): RemoteChanges {
 // ── the receiving side ───────────────────────────────────────────────────────────────────────────
 
 export interface ReceiveChangesDeps {
+  /** A reviewed installation edit carries its own version and no legacy wire edit. */
+  installation?: AskHandler<'change project'>;
   /** The way in every change takes (`createChange`), over this node's store, its facts and the holders' answers. */
   change: Change;
   /** The registry in force: the projects this node has, and the definitions of its own tools, whose unset secrets an answer names. */
@@ -232,12 +234,14 @@ export function receiveChanges(link: Pick<NodeLink, 'onAsk'>, deps: ReceiveChang
     }
     return [...out];
   };
-  const handle: AskHandler<'change project' | 'change node'> = async (ask, authority, proven, input) => {
+  const handle: AskHandler<'change project' | 'change node'> = async (ask, authority, proven, input, deadline) => {
     // The person's own ask, as its proof proves them: never a session's, never a person named beside another's proof.
     // Where the organisation has no provider, the asking node's word (the head of this file).
     if (!farAsker(ask, proven, deps.provider(proven.org))) throw new Refused('not allowed');
     // A project this node does not have, refused as one of another organisation is: by the rules, with nothing said.
     if (ask.on.kind === 'project' && !deps.registry().projects.some((p) => p.slug === ask.on.name)) throw new Refused('not allowed');
+    if (ask.on.kind === 'project' && deps.installation && obj(input) && 'installation' in input)
+      return deps.installation(ask, authority, proven, input, deadline);
     const edit = editOf(ask, input);
     // The check `changeConfig` makes itself: a refusal by it is the rules', and says nothing more than the link's would.
     let byRules = false;
