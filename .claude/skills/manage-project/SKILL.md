@@ -1,227 +1,70 @@
 ---
 name: manage-project
-description: Add a new project to CoachAven prod OR edit an existing one (add/remove repos, change the system prompt, MCP / gateway route, YouTrack prefixes, sandbox driver, CLI pin, workspace membership) — sync from the box, edit infra/<slug>/projects.config.json + projects.d/<slug>.md, wire the gateway/identity side (your infra repo: gateway route, Auth0 bot client) when needed, then export + /aven reload and verify. Use when the user wants to onboard, change, or remove a project/repo of the Slack coding agent.
+description: Add, edit, temporarily disable or restore a CoachAven project on a specific installation. Use for registry entries, project instructions, repository scope, workspace membership, tool connections and related configuration.
 ---
 
-> Instance values (gateway host, team ids, slugs, YouTrack prefixes) live in your ops repo at `infra/<slug>/README.md`; this skill only knows the mechanics.
+# Manage a CoachAven project
 
-# Add or edit a CoachAven project (prod)
+## Locate the active registry
 
-A project is one entry in **`infra/<slug>/projects.config.json`** (gitignored **prod
-truth**, NOT the repo-root `projects.config.json`, which is local dev) plus its system
-prompt in **`infra/<slug>/projects.d/<slug>.md`**. `npm run ops -- <slug> export` uploads both;
-`/aven reload` in Slack re-reads them without a restart. This skill drives the whole
-loop: sync → gather → edit → (gateway/identity side) → confirm → export → reload → verify.
+Resolve the **installation** and **project slug** separately. A slug can occur on multiple installations. Use the user's target and current runtime evidence. Ask only if the target or intended access remains ambiguous.
 
-Work against `infra/<slug>/` only — `<slug>` is the INSTALLATION being edited (its ops repo is checked
-out there; `ls infra/` shows the ones present — ask when several exist). NEVER edit the repo-root files for this.
+1. From the checkout with the private overlays, inspect `infra/<installation>/deploy.env` and any installation runbook. `npm run where` lists staged installations. `npm run ops -- <installation> status` shows the pin and containers. These commands do not determine the loaded registry.
+2. Check the running bot's installation directory, mounts and environment. `DEPLOY_HOST=localhost` runs locally. A compose installation usually mounts `REMOTE_DIR` at the same path inside the container. A deployment overlay may contain only `deploy.env`. The compose pin file and the bot's own `.env` serve different purposes.
+3. Use the same path rules as `src/paths.ts` and `src/config.ts`. The process sets `AVEN_DIR` before the bot reads its `.env`. An absolute `PROJECTS_CONFIG_PATH` wins. Resolve a relative value against the installation directory. The default is `projects.config.json` inside that directory. Prompts and `projects.history.jsonl` live **beside the selected registry**. A file in a source checkout or overlay can be unrelated to the running bot.
 
-## Step 0 — make sure local runtime == the box (mandatory, before ANY edit)
-
-An export uploads the whole runtime dir, so a stale local copy would silently overwrite
-newer prod config (someone edited prod, or another session exported). Compare first:
+The following read-only check runs in the bot's environment with its code and dependencies (typically `/app` in the bot container). It prints paths and counts only. Keep the output private. If the running process has no `AVEN_DIR`, first establish its package root and set the equivalent directory for this check.
 
 ```bash
-source infra/<slug>/deploy.env
-tmp=$(mktemp -d)
-ssh -o StrictHostKeyChecking=accept-new "${DEPLOY_USER}@${DEPLOY_HOST}" \
-  "tar -C ${REMOTE_DIR} -cf - .env projects.config.json projects.d" | tar -C "$tmp" -xf -
-diff -q "$tmp/.env" infra/<slug>/.env          # -q: never print secrets
-diff -u "$tmp/projects.config.json" infra/<slug>/projects.config.json
-diff -ru "$tmp/projects.d" infra/<slug>/projects.d
-rm -rf "$tmp"
-```
-
-- **No differences** → proceed.
-- **Differences and local has NO unexported work of ours** → `npm run ops -- <slug> import`
-  (pulls `.env`, `projects.config.json`, `projects.d/`, github key) and proceed.
-- **Local has changes not on the box** (a half-finished earlier edit) → STOP, show the
-  diff, ask the user which side wins. Never import over it or export it blindly.
-
-If SSH/preflight fails, stop and surface the error — don't edit a possibly-stale copy.
-
-## Step 1 — what is being done?
-
-Ask (or infer from the request): **add** a new project, or **edit** an existing `<slug>`.
-For an edit, print the project's current entry + whether `projects.d/<slug>.md` exists,
-then gather only what changes. The field reference (shape in `src/projects.ts`):
-
-| Field | What / notes | Applies |
-|---|---|---|
-| `slug` | kebab-case, unique. Sandbox `proj-<slug>`, channel `aven-<slug>`, env names `GATEWAY_OAUTH_<SLUG>_*` (only if the project needs its own gateway client). **Never rename** an existing one (routing keys orphan live sessions) — add new + remove old instead. | — |
-| `repos` | `["Org/repo", …]`, `repos[0]` primary, all cloned side by side. Token scope = repos + their composer deps (automatic, see below). | new sessions; an added repo is cloned at the next chat prep |
-| prompt | `projects.d/<slug>.md` — a non-empty file **wins** over the legacy JSON `systemPrompt` (only `coach-aven` still uses the JSON field). Step 2 generates it. | new sessions |
-| `mcp` | Gateway projects: exactly `[{"name":"gw","url":"https://<gateway-host>/gw/<slug>/mcp","auth":"gateway-m2m","oauth":{"tokenUrl":"https://<tenant>/oauth/token","audience":"https://<gateway-host>/gw/<slug>/mcp"}}]` (name MUST be `gw`; `audience` = THIS project's route URL — a copy of another project's fails the load; Cognito: `"scope"` instead of `"audience"`, `docs/runtime-config.md` → *MCP gateway*). An entry without `oauth` fails the load. No MCP → `[]`. Direct entries (`url`+`headers` or `command`/`args`/`env`, secrets as `${VAR}` from runtime `.env`) are legacy. | new sessions |
-| `mcpDirectBackup` | Not read by the code — the pre-gateway direct list parked for rollback (move it back into `mcp` to bypass the gateway). Keep it when switching a project to `gw`. | — |
-| `asanaProjects` | `["1200000000000010"]` — Asana boards (project gids) whose tagged tasks the investigation poller routes here. Needs `ASANA_TOKEN` + `ASANA_TAG` in the installation's `.env`. |
-| `youtrackProjects` | `["CG","CAR",…]` — YouTrack prefixes whose tagged tickets the investigation poller routes here. A new prefix ALSO needs the bot's read scope in your YouTrack proxy (`YT_MCP_SCOPES`, see Step 4) or the agent can't read the ticket (CAR-14 lesson). | reload |
-| `driver` | Set `"ssh-docker"`, the only driver. Omitted, it is the installation's `SANDBOX_DRIVER`: ssh-docker on current releases, but a rollback to v0.42.0 or older reads an omitted field as the removed Daytona driver unless `.env` sets `SANDBOX_DRIVER=ssh-docker`. Any other value is refused at boot and at `/aven reload`, never followed (`docs/sandbox-drivers.md`). | next turn |
-| `sandbox` | ssh-docker only: `{dind, privileged, mounts, image}` — container-creation options. Without it the project is a plain unprivileged container; Laravel Sail needs `"dind": true` (and the laravel image, as the installation's `SANDBOX_IMAGE` or the project's `image`). An existing `proj-<slug>` must be `docker rm`'d to pick changes up. | new container |
-| `cliVersion` | per-project Claude Code CLI pin (canary over `CLAUDE_CLI_VERSION`). | next chat prep |
-| `scrubSecrets` | default true; `false` opts out of redacting pasted secrets. | new sessions |
-| `slackChannel` | explicit channel id override — avoid, name binding is the default. | reload |
-| `sources` | mail/chat/calendar archive the bot pulls (`docs/sources.md`); needs `orch sources auth` on the host. Rare — follow that doc. | partly |
-| `env` | reserved, keep `{}`. | — |
-| top-level `workspaces` | tenant → slugs. When present, membership is **explicit-only**: a new slug MUST be added to a tenant (the home team id unless told otherwise — see `infra/<slug>/README.md`), and a removed slug MUST be removed there too (unknown slug = reload error). | reload |
-
-Not config any more (don't ask for them): `composerAuth` — gone. Private composer deps
-are found by the dependency scanner (`docs/project-facts.md`): `facts/<slug>.json`
-widens the GitHub token scope and writes `auth.json` automatically, as long as the
-GitHub App covers the package repos (it's installed org-wide).
-
-**Removing a project:** drop the entry, its slug from `workspaces`, and its
-`projects.d/<slug>.md` (export doesn't delete on the box, harmless — the loader ignores
-unknown slugs). Its sandbox `proj-<slug>` and channel stay until removed by hand; say so.
-
-Echo back the assembled entry (or the field diff for an edit) and confirm before writing.
-
-## Step 2 — the system prompt (generate it, don't make the user write it)
-
-Offer to generate/update `projects.d/<slug>.md` from the repos themselves:
-
-1. Read each repo's `CLAUDE.md` / `README.md`
-   (`gh api repos/<Org>/<repo>/contents/CLAUDE.md --jq .content | base64 -d`, same for
-   README). Write a short factual section: what each repo is (stack/role), how they relate
-   (frontend↔backend, shared lib, deploy/merge order), doc links. Coding conventions stay in
-   each repo's own CLAUDE.md — the sandbox reads it as the 3rd prompt layer.
-2. **Gateway project →** add a tool map: tool names arrive as `mcp__gw__<target>_<tool>`
-   (e.g. `youtrack_search_issues`, `grafana_query_loki_logs`, `sentry_search_issues`).
-   List which targets this project's route has (the gateway config in your infra repo, the
-   project's backend `targets`) and what each is for. Model it on an existing gateway
-   project's prompt in `infra/<slug>/projects.d/`.
-3. **Grafana on the shared stack →** every query must be scoped to this project and exclude
-   siblings. Mine the real labels first (works before any sandbox exists):
-
-   ```bash
-   scripts/grafana-probe.sh '<selector>' '<metric_prefix>'   # e.g. 'app="my-app"' 'myapp_'
-   ```
-
-   Bake in: datasource catalog (Loki UID is `Loki`), this project's exact selectors,
-   a tenant note if data splits by `tenant`/`site_id`, an explicit EXCLUDE list of siblings.
-   (For an existing project, its container can mine real past queries — only if the API
-   can't answer. It is usually asleep: start it first, then exec — `ssh <SANDBOX_HOST>
-   docker start proj-<slug>`, then `ssh <SANDBOX_HOST> docker exec proj-<slug> sh -c '<cmd>'`
-   (plain `docker` in local mode; `docs/sandbox-drivers.md` → *Looking inside a container*).)
-
-For an edit, show the prompt diff, not the whole file. Don't belabor variants.
-
-## Step 3 — edit the prod config
-
-Edit `infra/<slug>/projects.config.json` (+ `projects.d/<slug>.md`). Minimal new entry:
-
-```json
-{
-  "slug": "my-project",
-  "repos": ["your-org/my-repo"],
-  "driver": "ssh-docker",
-  "env": {},
-  "mcp": [{
-    "name": "gw",
-    "url": "https://<gateway-host>/gw/my-project/mcp",
-    "auth": "gateway-m2m",
-    "oauth": { "tokenUrl": "https://<tenant>/oauth/token", "audience": "https://<gateway-host>/gw/my-project/mcp" }
-  }]
+node --import tsx --input-type=module <<'JS'
+if (!process.env.AVEN_DIR?.trim()) throw new Error('Identify the installation directory first')
+const { configWritesEnv } = await import('./src/config.ts')
+const { installDir, settingPath, projectsConfigDefault } = await import('./src/paths.ts')
+const { loadProjects } = await import('./src/projects.ts')
+const registry = settingPath(process.env.PROJECTS_CONFIG_PATH) ?? projectsConfigDefault()
+const mayBeEmpty = configWritesEnv(process.env, registry).on
+console.log({ directory: installDir(), registry, mayBeEmpty })
+try {
+  const { projects } = loadProjects(registry, process.env, { mayBeEmpty })
+  const unique = new Set(projects.map(p => p.slug))
+  console.log({ projects: projects.length, duplicateSlugs: projects.length - unique.size })
+} catch {
+  console.error('Registry validation failed. Inspect the error privately on this installation.')
+  process.exitCode = 1
 }
+JS
 ```
 
-Validate with the real loader (same checks the bot runs on reload — workspaces slugs,
-gateway entry shape, sandbox options, the `driver` value):
+This reads the files on disk. The node inventory reports which configuration is loaded. A pending change requires reconciliation before further edits. When multiple home tenants share a project, use the same tenant identities as `src/chat/root.ts` for the loader's sharing check.
 
-```bash
-npx tsx -e "import('./src/projects.ts').then(m=>{const r=m.loadProjects('infra/<slug>/projects.config.json');console.log(r.projects.length,'projects:',r.projects.map(p=>p.slug).join(', '))})"
-```
+## Choose a writer
 
-Must not throw. For direct `${VAR}` MCP refs, check each `VAR` is in `infra/<slug>/.env`; if a
-secret is missing ask for it (never invent one), append, keep `chmod 600`.
+- **Supported operator action.** For a connection change, prefer the existing audited commands or a permitted Agent console action. Check the installation, organisation, project and before/after lists. The receiving node enforces inspection and change rights separately. Use the authenticated operator on the correct node. A preview or proposal has no effect until applied.
+- **Standard private overlay.** Check `infra/deploy/deploy.sh` for exactly which files `import` and `export` transfer. Compare those files against the live installation without printing secrets, including the project history and prompt directory. Check for local edits and changes made by the bot. If the live files are newer and no local edits would be lost, use `npm run ops -- <installation> import` and review the private diff. Resolve conflicting edits before applying anything. Export requires a clean private overlay and guards against newer history on the host. A matching line count alone cannot establish equal contents.
+- **Custom registry or local installation without a runtime overlay.** Check the actual bind mount, ownership, path and installation-specific source of truth. The standard export copies a fixed set of paths. It can miss a custom registry or overwrite unrelated files. Use the installation's writer or a narrowly scoped edit of the verified live files. Validate a candidate in the same directory, preserve permissions, compare the inputs again immediately before replacement and use an atomic rename. Stop if the target changed or a symlink would be replaced. Keep unrelated user changes intact.
 
-## Step 4 — the other side: GitHub, gateway, identity (only what this change needs)
+For file edits, keep a private, timestamped backup outside the live prompt and registry paths. Restrict its directory and files to the owner. Include the original entry, its position, affected references, prompts and any files being changed. Confirm you can reconstruct the original before switching. Keep customer names, credentials, private prompts and configuration out of the public repository, PRs and logs.
 
-**GitHub (new repos):** `gh api repos/<Org>/<repo> --jq .full_name` for each. A 404 means
-the GitHub App isn't installed on it — warn, let the user decide.
+## Change the requested scope
 
-**Gateway + identity (new `gw` project, or new/changed MCP sources)** live in your
-infra repo (its path and runbooks are in `infra/<slug>/README.md`). Prepare the change there
-(on a branch, as a PR in that repo) and tell the user what to apply — don't apply Terraform or
-deploy the gateway yourself unless asked. The shape, for an Auth0 + agentgateway setup:
+Use the deployed version's `src/projects.ts` for the schema. Consult `docs/runtime-config.md`, `docs/configuration.md`, `docs/sandbox-drivers.md` or `docs/ensemble.md` for the relevant mode.
 
-1. **Auth0** (`id/auth0/main.tf`): add the slug to `local.projects` → `terraform apply`
-   creates the API (identifier = the route URL) + the grant of the installation's ONE bot
-   client on it. No new client per project (a free tenant caps applications at 10, M2M
-   included, and APIs at 10). Never print secrets.
-2. **Gateway** (`engine/config.yaml`): a backend with the project's `targets` (analytics
-   first — instructions are cut at 2048 chars) + a route `/gw/<slug>/mcp` with its
-   `mcpAuthorization` policy block (copy an existing one; `<slug>:bot` must get the tools
-   the bot needs, e.g. `youtrack`). Upstream credentials → `engine/.env`. Then
-   deploy the gateway (your infra repo's command).
-3. **YouTrack prefix** (new project or new `youtrackProjects` entry): the bot's `youtrack`
-   target is our read-only mcp-youtrack, scoped per basic-auth user via `YT_MCP_SCOPES`
-   in the observability `.env` — add the prefix there (and an htpasswd user +
-   `YT_MCP_BASIC_AUTH_<SLUG>` for a new project). Prefix in `youtrackProjects` without
-   the scope = poller fires, agent can't read the ticket.
-4. **CoachAven runtime `.env`:** nothing per project — `GATEWAY_OAUTH_ID` / `_SECRET` (the
-   installation's bot client) serve every `oauth` entry. Only a project with its own client (another
-   provider) gets `GATEWAY_OAUTH_<SLUG>_ID` / `_SECRET` (slug upper-cased, `-`→`_`). Any `.env`
-   change means **`npm run ops -- <slug> restart`, not just `/aven reload`** — env is read at boot.
+- **Identity and access.** Check for duplicate slugs. A rename changes session and sandbox identity. Check the effective organisation, including `DEFAULT_ORG`, and keep personal node ownership separate. When `workspaces` exists it is explicit. Preserve both array and `{ projects, channelPrefix }` forms. Only add the requested tenants. Review any new access, data deletion or hard-to-reverse change under `docs/rollout.md`. Apply existing authorisation without asking for it twice.
+- **Repositories and execution.** Check the primary repository, checkout layout, GitHub or Bitbucket access and any dependency-derived scope (`docs/project-facts.md`). Verify the agent, driver and sandbox options. A host project, an ordinary sandbox and a team profile have different constraints. A changed image or mount can require a replacement sandbox. Keep existing work and sessions safe.
+- **Instructions.** A nonempty `projects.d/<project>.md` overrides `systemPrompt`. Check both. For a new prompt use the repository's actual instructions and relevant project decisions. Describe responsibilities, workflow and constraints. Avoid repeating universal instructions or copying secrets. Review the rendered result for applicable entry points when the console is available.
+- **Tools and triggers.** Distinguish direct MCP entries, shared tool connections and holder-side permissions. Verify required variable names and availability privately. Gateway entries use `auth: "gateway-m2m"` with `oauth` and installation or project credentials. Check the target gateway route and scopes when relevant. Check tracker routing, pollers, webhook conditions, Slack channel bindings and source credentials only where affected. Creating grants, deploying another service or sending a test message requires appropriate authority.
 
-Verify the route before switching the bot to it (expect 200 + instructions; token
-request in `engine/README.md` → *Bot identity*):
+## Temporarily disable or restore
 
-```bash
-curl -s -X POST https://<gateway-host>/gw/<slug>/mcp -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
-```
+Check for in-flight work, pending approvals and dependencies. A board can remain active after all members have finished. Inspect actual work before interrupting anything.
 
-Order matters: the gateway route + the bot's grant on its API (+ `.env` secrets, the first time) must exist BEFORE the
-`gw` entry ships, or the project's sessions start with no tools (401).
+Remove only the selected entry and its explicit membership references. Archive its prompt so reusing the slug cannot silently load it. Export copies files and leaves remote files omitted locally in place. Verify the prompt on the host. For a team, inspect its brief, check labels and any dedicated access file. Archive only files proven to belong solely to this project. Preserve shared grants, personal access, ledger, conversations, worktrees, sandboxes, credentials and history.
 
-## Step 5 — show the diff and confirm deploy
+For restoration, first check for slug conflicts and changes since the backup. Validate against the running version, which may no longer support the archived options. Reinsert just the affected records into the current registry. Verify prompt and file checksums. Reassess expiring grants, owner assignments and access separately. Avoid replaying an old grant or overwriting newer configuration.
 
-Show what changed: config diff vs the Step 0 box copy (or the added block), the prompt
-diff, `.env` keys added (names only), and anything still pending in the infra repo. Then ask:
+## Apply and verify
 
-> Выкатываем на прод сейчас? (export + reload)
-
-Do not proceed to Step 6 without an explicit yes.
-
-## Step 6 — deploy
-
-```bash
-npm run ops -- <slug> export     # upload infra/<slug>/ (incl. projects.d/) → the box
-```
-
-- **Only `projects.config.json` / `projects.d/` changed** → ask the user to run
-  `/aven reload` in Slack (home workspace, operator-only). No restart. New sessions get
-  the new prompt/MCP; running conversations keep theirs until their claude process ends.
-- **`.env` changed** (new M2M secrets, new `${VAR}`) or deployment-wide vars
-  (`SNAPSHOT_*`, `SANDBOX_*`, `CLAUDE_CLI_VERSION`…) → `npm run ops -- <slug> restart`
-  (interrupts in-flight turns — say so).
-
-## Step 7 — verify
-
-- `/aven reload` reply: `Config reloaded — N project(s) (added: <slug> / removed: …)`.
-- After a restart: `npm run ops -- <slug> status` (active/running), then the startup line:
-
-  ```bash
-  source infra/<slug>/deploy.env
-  ssh "${DEPLOY_USER}@${DEPLOY_HOST}" \
-    "journalctl -u ${SERVICE_NAME}.service --since '-90s' --no-pager | grep -E 'Slack bot running|project\\(s\\)' | tail -3"
-  ```
-
-  If it failed to start, show the last ~15 journal lines and stop.
-- Gateway project: a test turn in the channel should show `mcp__gw__…` tool calls; the
-  gateway's audit log shows `coach-aven-<slug>@bot`.
-
-## Step 8 — Slack channel (new project, manual — tell the user)
-
-1. Create **`aven-<slug>`** (exact prefix; a client workspace may use its own
-   `channelPrefix` from `workspaces`).
-2. Invite the prod CoachAven bot.
-3. Post a message — the channel binds by name on first use.
-
-## Done
-
-Summarize: project added/changed (fields), new project count, deploy path (reload vs
-restart), infra-repo changes made or still pending (PR link, `terraform apply`,
-gateway deploy), and any manual Slack step. Remind that the repo-root local-dev config
-was untouched.
+1. Validate with `parseRegistry` or `loadProjects` from the target version using the installation's environment. Confirm other projects, tools and workspace links are unchanged. Recheck the live inputs before applying.
+2. For a standard overlay, commit only the reviewed private changes and use `npm run ops -- <installation> export`. For a custom path, apply only the validated changes to the confirmed destination. Never upload bot-owned history or state.
+3. For registry or prompt edits use the authorised local operator's `/reload` in Web Chat or `/aven reload` in Slack. A pending software deployment can also load the files at startup. Environment changes require the installation's restart procedure. Existing conversations keep the instructions and MCP setup they opened with.
+4. Verify the loaded inventory (`/node` or `/api/node` where available), expected project count, entries, permissions and absence of pending changes. Check the affected workflow and bot logs without exposing private data. A successful upload or HTTP response alone is insufficient. Report the installation, result, backup location and any remaining action. If validation or reload fails, protect the last good configuration and reconcile any concurrent changes before trying again.
