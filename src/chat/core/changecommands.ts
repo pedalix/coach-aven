@@ -40,6 +40,7 @@ import type { Authority } from '../../authority.js';
 import { asksFor, NOT_YOURS, type Change, type ConfigAsk, type RemoteChanges } from '../../changeconfig.js';
 import { apply, fits, parseChange, sameTools, type ChangeText, type ConfigEdit, type ConfigJson, type Fit, type FitsContext, type ToolDefinition } from '../../changes.js';
 import type { ConfigStore } from '../../confighistory.js';
+import { servedServers } from '../../hostrouter.js';
 import { NOT_REACHABLE, type HostCaller, type Propose, type ToolResult } from '../../hosttools.js';
 import { log } from '../../log.js';
 import { TOOL_NAME } from '../../nodetools.js';
@@ -47,6 +48,8 @@ import { personOf } from '../../ruletable.js';
 import { formatThing, parseThing, type Ask, type Thing } from '../../rules.js';
 import { proposalExpired, type ChangeProposal, type ProposalState, type Store } from '../../state.js';
 import { splitTeam } from '../../teamkeys.js';
+import { goalText, requestedMethod } from '../../toolneeds.js';
+import type { ProjectConfig } from '../../projects.js';
 import type { FarActor, MsgRef } from '../driver.js';
 import type { ChatDriverName } from '../drivers.js';
 import { driverForKey, type DriverFor } from '../surfaces.js';
@@ -238,6 +241,7 @@ function assumedOpen(e: ConfigEdit, node: string): Pick<FitsContext, 'catalogue'
 
 /** A proposal as it is made: the asks Apply will make, where they are decided, and where it waits. */
 interface Draft {
+  goal?: string;
   asks: readonly ConfigAsk[];
   /** Another node that decides it; none: this one. */
   node?: string;
@@ -299,6 +303,7 @@ async function propose(d: Draft, deps: ChangesChat, post: Post): Promise<{ ok: t
       project: d.project,
       conversation: d.conversation,
       asks: d.asks.map((a) => ({ on: a.on, edit: a.edit })),
+      ...(d.goal ? { goal: d.goal } : {}),
       ...(j.shown ? { shown: j.shown } : {}),
       ...(d.asker ? { asker: d.asker } : {}),
     },
@@ -531,6 +536,7 @@ const DEFINED_THERE = 'A new tool is defined on the node that will hold its cred
  * the rest — a slug's form, a definition's content — by `fits`, as for any proposal.
  */
 export function agentChange(args: Record<string, unknown>): ChangeText | { error: string } {
+  if (args.need !== undefined) return { error: 'A method suggestion cannot be combined with a configuration change.' };
   const given = EDITS.filter((k) => args[k] !== undefined);
   if (given.length !== 1) return { error: 'propose_change takes exactly one of `plug`, `unplug`, `undo`, `define` and `add`' };
   const k = given[0]!;
@@ -562,6 +568,8 @@ export function agentChange(args: Record<string, unknown>): ChangeText | { error
 
 /** The session's side the agent's proposals need: who spoke its turn, and where its conversation shows a card. */
 export interface AgentProposalDeps {
+  /** A suggestion for an existing connection. No grant, card or remote action is involved. */
+  needs?: { project(slug: string): ProjectConfig | undefined; store: Pick<Store, 'addToolNeed'> };
   /** Who spoke the running turn of a conversation: the platform's user id (turn.ts `turnOn(key)?.speaker`); none: nobody. */
   speaker: (conversationKey: string) => string | undefined;
   /** Shows a card in a session's conversation (`sessionCardPoster`); undefined: it has nowhere to show one. */
@@ -587,6 +595,17 @@ export const beyondOwn = (slug: string, what: string, node: string): string =>
  */
 export function agentProposals(deps: ChangesChat, session: AgentProposalDeps): Propose {
   return async (caller: HostCaller, args) => {
+    if (args.need !== undefined) {
+      const p = session.needs?.project(caller.slug);
+      // Bind feedback now, even when the project inherits the node's own organisation.
+      const need = p && requestedMethod(p, args, deps.authority.facts(now(deps)).projectOrg({ kind: 'project', name: p.slug }), servedServers(p));
+      if (!session.needs || !need) return refused('Use need alone with a tool already connected to this project, a method name and an optional one-line goal.');
+      return session.needs.store.addToolNeed(caller.conversationKey, need, now(deps))
+        ? { text: 'Noted for the operators. No tool or permission changed.' }
+        : refused('This project has too many open suggestions.');
+    }
+    const goal = goalText(args.goal);
+    if (args.goal !== undefined && !goal) return refused('Use a brief goal on one line (240 characters at most).');
     const c = agentChange(args);
     if ('error' in c) return refused(c.error);
     // In a conversation another node holds with this project the card is that conversation's, where the people of
@@ -615,7 +634,7 @@ export function agentProposals(deps: ChangesChat, session: AgentProposalDeps): P
     }
     const asker = session.speaker(caller.conversationKey);
     const made = await propose(
-      { asks, ...(far !== undefined ? { node: far } : {}), project: project.name, own, conversation: caller.conversationKey, ...(asker ? { asker } : {}) },
+      { asks, ...(far !== undefined ? { node: far } : {}), project: project.name, own, conversation: caller.conversationKey, ...(asker ? { asker } : {}), ...(goal ? { goal } : {}) },
       deps,
       (view) => session.post(caller.conversationKey, view),
     );

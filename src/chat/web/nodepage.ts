@@ -56,13 +56,13 @@ const waitingSection = (cards: readonly Html[]): Html | '' =>
   cards.length ? h`<h2>Waiting for your decision</h2><p class="meta">Changes a project's agent proposed. Nothing changes until somebody who may make a change presses Apply.</p>${cards.map((c) => h`<div class="node-waiting">${c}</div>`)}` : '';
 
 /** `map`: the page *Map* is served (OpenSpec topology-map), and the top of this page links it. */
-export function nodePage(pic: NodePicture, waiting: readonly Html[] = [], o: { map?: boolean } = {}): Html {
+export function nodePage(pic: NodePicture, waiting: readonly Html[] = [], o: { map?: boolean; console?: boolean } = {}): Html {
   const inv = pic.inventory;
   const config = inv.config?.status === 'pending' ? h` <span class="warn">The configuration on disk changed after the bot loaded it: a reload applies it.</span>` : '';
   const hub = pic.hub.url ? h`on the hub ${code(pic.hub.url)}` : pic.hub.problem ? h`on no hub (${pic.hub.problem})` : 'on no hub';
   return h`<section class="node-page">
 <h1>Node ${pic.node}</h1>
-<p class="meta">${hub} · as of ${when(pic.at)} · the same as JSON: <a href="/api/node">/api/node</a>${o.map ? h` · drawn, live: <a href="/map">Map</a>` : ''}.${config}</p>
+<p class="meta">${hub} · as of ${when(pic.at)} · the same as JSON: <a href="/api/node">/api/node</a>${o.map ? h` · drawn, live: <a href="/map">Map</a>` : ''}${o.console ? h` · <a href="/console">Agent console</a>` : ''}.${config}</p>
 ${waitingSection(waiting)}
 <h2>Organisations</h2>
 ${pic.organisations.length ? h`<table class="node"><thead><tr><th>Organisation</th><th>Its key</th><th>Nodes</th><th>People signed in here</th></tr></thead><tbody>${pic.organisations.map(orgRow)}</tbody></table>` : h`<p class="meta">This node holds no organisation.</p>`}

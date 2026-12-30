@@ -60,8 +60,11 @@ test('openChat — a Claude reattach never adopts a Codex process (the project c
 
 
 // OpenSpec codex-cancel-stops-commands: a canceled first turn ends its process, so the thread id is kept from the open.
-test('openChat — a Codex session\'s thread id is handed to the engine at the open; a Claude session\'s open is what it was', () => {
-  assert.match(src, /const thread = codex \? session!\.sessionId\(\) : undefined;\n\s+if \(a\) opts\.onOpen\?\.\(\{ \.\.\.a, ledger: session!\.hasLedger\(\), \.\.\.\(thread \? \{ sessionId: thread \} : \{\}\) \}\);/);
+test('openChat — a Codex session\'s thread id is handed to the engine at the open and only a fresh process records the instructions', () => {
+  assert.match(src, /const thread = codex \? session!\.sessionId\(\) : undefined;\n\s+if \(a\) opts\.onOpen\?\.\(\{\s+\.\.\.a, ledger: session!\.hasLedger\(\), \.\.\.\(thread \? \{ sessionId: thread \} : \{\}\),\s+\.\.\.\(started \? \{ instructions:/);
+  assert.equal(src.match(/emitOpen\(true\);/g)?.length, 2);
+  assert.equal(src.match(/emitOpen\(\);/g)?.length, 2);
   const turn = readFileSync(new URL('./turn.ts', import.meta.url), 'utf8');
   assert.match(turn, /onOpen: \(info\) => store\.patchChat\(key, project\.slug, \{ sessionKey: info\.sessionKey, cmdId: info\.cmdId, \.\.\.\(info\.sessionId \? \{ sessionId: info\.sessionId \} : \{\}\),/);
+  assert.match(turn, /\.\.\.\(info\.instructions \? \{ instructions: info\.instructions \} : \{\}\)/);
 });

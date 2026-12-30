@@ -22,6 +22,9 @@ export class Html {
 }
 export const raw = (html: string): Html => new Html(html);
 
+/** Only for non-executable JSON data blocks. No closing tag, even in a tool name. */
+export const scriptJson = (data: unknown): string => JSON.stringify(data).replace(/</g, '\\u003c').replace(/[\u2028\u2029]/g, c => `\\u${c.charCodeAt(0).toString(16)}`);
+
 /** A template tag that escapes interpolations: strings and numbers are text, `Html` is embedded, arrays are joined. */
 export function h(strings: TemplateStringsArray, ...values: unknown[]): Html {
   let out = '';

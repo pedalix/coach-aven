@@ -26,6 +26,9 @@ import { configFingerprint } from './inventory.js';
 import { DO_MS } from './messaging/link.js';
 import { LocalTransport, type LocalNodes } from './messaging/local.js';
 import { Refused, createNodeLink, type AskHandler, type NodeLink } from './messaging/nodelink.js';
+import { createInstallations } from './installationlink.js';
+import type { Installation } from './installations.js';
+import type { OrgPart } from './picture.js';
 import { isMember } from './messaging/nodes.js';
 import type { WireEnvelope } from './messaging/protocol.js';
 import { memoryStore } from './messaging/transport.js';
@@ -107,6 +110,7 @@ interface Node {
   alerts: string[];
   change: Change;
   remote: RemoteChanges;
+  installations: ReturnType<typeof createInstallations>;
   /** What a holder answers this node's question (`opens`): by default, as its catalogue would. */
   answers: Opens;
   /** Each question this node's `opens` was asked: `<holder> <org>`. */
@@ -158,6 +162,10 @@ function node(name: string, config: ConfigJson, nodes: LocalNodes, operator: str
     wires: [],
     alerts,
     change: undefined as unknown as Change,
+    installations: createInstallations({
+      node: name, link, proofOf: proofOfMachine(m), contexts, clock: () => t, registry: () => reg.current,
+      record: rules.record, version: () => store.read().ok ? state.getConfigLoaded()?.fingerprint : undefined, ready: () => true,
+    }),
     remote: createRemoteChanges({ link, record: rules.record, via: 'chat', clock: () => t }),
     answers: async (holder, org) => {
       const h = holders.get(holder);
@@ -176,7 +184,8 @@ function node(name: string, config: ConfigJson, nodes: LocalNodes, operator: str
     facts: () => ({ node: name, held: contexts().map((c) => c.name), sandboxes: state.projectSlugs() }),
     opens: (holder, org) => (n.asked.push(`${holder} ${org}`), n.answers(holder, org)),
   });
-  receiveChanges(link, { change: n.change, registry: () => reg.current, env, provider: (org) => contexts().some((c) => c.name === org && hasProvider(c.entry)) });
+  link.onAsk('see context', n.installations.inspect);
+  receiveChanges(link, { change: n.change, installation: n.installations.edit(n.change), registry: () => reg.current, env, provider: (org) => contexts().some((c) => c.name === org && hasProvider(c.entry)) });
   n.lt.onWire((w) => link.inbound(w).then(() => undefined));
   link.attach({ keys: m.keys, peers: () => ({}), transport: { sendWire: (w) => (n.wires.push(w), n.lt.sendWire(w)), presence: () => n.lt.presence() } });
   holders.set(name, n);
@@ -872,4 +881,130 @@ describe('node-word-changes: in an organisation with no identity provider a pers
     assert.equal(farAsker({ person: 'slack:U0MIRA', session: { id: 's1', project: 'shop' } }, {}, false), false, 'an agent never changes another node');
     assert.equal(farAsker({ person: MIRA }, { signIn: { person: SAM } }, false), false, 'never a person named beside another\'s proof');
   });
+});
+
+describe('operator console across real node links', () => {
+  function directoryOf(n: Node) {
+    const organisations = contextsOf(n.m).map((ctx): OrgPart => ({
+      name: ctx.name, id: ctx.id, admitted: ctx.at, entry: ctx.entry.number, key: 'elsewhere', signIns: [],
+      met: Object.keys(n.link.known().nodes).filter(key => isMember(n.link.known().nodes, key, ctx)),
+    }));
+    return { node: n.name, organisations };
+  }
+
+  function choose(n: Node, person = MIRA, to = 'laptop', org = 'bluefin') {
+    const pic = directoryOf(n);
+    const binding = n.installations.list(pic, person).find(g => g.org === org)?.members.find(m => m.node === to)?.binding;
+    assert.ok(binding);
+    const send = (edit?: unknown) => n.installations.request(pic, person, { binding, ...(edit ? { edit } : {}) });
+    const read = async (): Promise<Installation> => {
+      const r = await send();
+      assert.ok(r.ok && 'view' in r, JSON.stringify(r));
+      return r.view;
+    };
+    return { binding, read, send };
+  }
+
+  test('membership, a regular sign-in with a see rule, or a session do not give operator access', async () => {
+    const { server, laptop } = await world();
+    allow(laptop, 'bluefin:group:staff see context:bluefin');
+    const before = server.wires.length;
+    const groups = server.installations.list(directoryOf(server), OWEN);
+    assert.ok(groups[0]?.members.length);
+    assert.ok(groups[0]?.members.every(m => !m.binding));
+    const sam = choose(server, SAM);
+    assert.equal(server.wires.length, before, 'a directory read sends nothing');
+    assert.equal((await sam.send()).ok, false);
+    const { binding, read } = choose(server);
+    assert.equal((await server.installations.request(directoryOf(server), SAM, { binding })).ok, false);
+    const r = await read();
+    assert.deepEqual(r.projects, [{ slug: 'caldora', agent: 'claude', direct: 0, tools: ['notes', 'server/monitoring'] }]);
+    assert.deepEqual(r.tools.map(t => t.name), ['notes']);
+    assert.doesNotMatch(JSON.stringify(r), /harbor|wiki|Harbor|https:|systemPrompt|person|email|repo/i);
+    assert.equal(laptop.records().filter(l => l.via === 'link' && l.answer === 'done').length, 1);
+    const input = { installation: 1, entry: server.m.orgs.bluefin!.entry.number };
+    const res = await server.link.send('laptop', { act: 'see', on: 'context:laptop/bluefin', input, session: { id: 's1', project: 'shop' } }, { org: 'bluefin', person: MIRA });
+    assert.ok('ended' in res);
+    const mixed = await server.link.send('laptop', { act: 'see', on: 'context:laptop/harbor', input }, { org: 'bluefin', person: MIRA });
+    assert.ok('ended' in mixed);
+  });
+
+  test('a change rule, a current review and a local shared tool are all required. One history line per change', async () => {
+    const { server, laptop } = await world();
+    const { read, send } = choose(server);
+    assert.equal((await read()).projects[0]?.edit, undefined);
+    allow(laptop, 'bluefin:group:operators change project:caldora');
+    const review = (await read()).projects[0]?.edit;
+    assert.ok(review);
+    const drop = { action: 'unplug', slug: 'caldora', entry: 'notes', revision: review.revision };
+    for (const edit of [
+      { ...drop, slug: 'harborsite' }, { ...drop, entry: 'server/monitoring' },
+      { ...drop, entry: 'wiki', action: 'plug' }, { ...drop, revision: '0'.repeat(64) },
+    ]) assert.equal((await send(edit)).ok, false);
+    assert.equal(laptop.history().length, 0);
+    assert.deepEqual(await send(drop), { ok: true, changed: true });
+    assert.deepEqual(laptop.tools('caldora'), ['server/monitoring']);
+    assert.equal((await send(drop)).ok, false, 'a repeat is stale');
+    assert.equal(laptop.history().length, 1);
+    const done = laptop.records().filter(l => l.act === 'change' && l.answer === 'done' && l.via === 'link');
+    assert.equal(done.length, 1);
+    assert.equal(done[0]?.person, MIRA);
+    assert.equal(done[0]?.ask, laptop.history()[0]?.ask);
+    assert.equal(sentLines(server, 'laptop').filter(l => l.answer === 'done').length, 1);
+    assert.deepEqual((await read()).tools, [], 'an unused tool without a call rule stays private');
+    allow(laptop, 'bluefin:group:operators call tool:notes');
+    const next = (await read()).projects[0]!.edit!;
+    assert.deepEqual(next.connect, ['notes']);
+    assert.deepEqual(await send({ ...drop, action: 'plug', revision: next.revision }), { ok: true, changed: true });
+    assert.deepEqual(laptop.tools('caldora')?.sort(), ['notes', 'server/monitoring']);
+    assert.equal(laptop.history().length, 2);
+    assert.deepEqual(laptop.asked, [], 'no calls to a third holder');
+  });
+
+  test('two organisations on the same pair of nodes keep separate people and projects', async () => {
+    const { laptop, server } = await world();
+    await joined(server, 'harbor', 'idpHarbor', [['owen', OPERATORS]], T0);
+    await listed(laptop.m.orgs.harbor!, [laptop, server]);
+    const one = choose(server, MIRA);
+    const two = choose(server, OWEN_HARBOR, 'laptop', 'harbor');
+    assert.notEqual(one.binding, two.binding);
+    assert.deepEqual((await one.read()).projects.map(p => p.slug), ['caldora']);
+    assert.deepEqual((await two.read()).projects.map(p => p.slug), ['harborsite']);
+    assert.equal((await server.installations.request(directoryOf(server), MIRA, { binding: two.binding })).ok, false);
+    assert.equal((await server.installations.request(directoryOf(server), OWEN_HARBOR, { binding: one.binding })).ok, false);
+    assert.equal(laptop.history().length, 0);
+  });
+
+  test('an older receiver with only the ordinary change handler refuses a reviewed edit', async () => {
+    const { laptop, server } = await world();
+    allow(laptop, 'bluefin:group:operators change context:bluefin');
+    const { read, send } = choose(server);
+    const revision = (await read()).projects[0]!.edit!.revision;
+    receiveChanges(laptop.link, { change: laptop.change, registry: () => laptop.reg.current, env: laptop.env, provider: () => true });
+    assert.equal((await send({ slug: 'caldora', action: 'unplug', entry: 'notes', revision })).ok, false);
+    assert.equal(laptop.history().length, 0);
+  });
+
+  for (const what of ['read', 'change', 'config', 'stay', 'account']) {
+    test('a reviewed connection cannot be applied after a change of ' + what, async () => {
+      const { server, laptop } = await world();
+      const grant = 'bluefin:group:operators change context:bluefin';
+      allow(laptop, grant);
+      const { send, read } = choose(server);
+      const review = (await read()).projects[0]!.edit!;
+      if (what === 'config') writeFileSync(laptop.path, readFileSync(laptop.path, 'utf8') + '\n');
+      else if (what === 'stay') server.since.set('bluefin', T0 + MIN);
+      else if (what === 'account') server.m.signIns = server.m.signIns.filter(s => s.person !== MIRA);
+      else {
+        const rule = parseRule(what === 'read' ? 'bluefin:group:operators see context:bluefin' : grant, t, 'UTC');
+        assert.ok(!('error' in rule));
+        const revoke = laptop.authority.change({ id: randomUUID(), from: 'laptop', person: CLI_PERSON, act: 'change', on: rule.on, edit: { revoke: rule } }, 'cli');
+        assert.ok(revoke.ok);
+      }
+      const result = await send({ slug: 'caldora', revision: review.revision, entry: 'notes', action: 'unplug' });
+      assert.equal(result.ok, false);
+      assert.equal(laptop.history().length, 0);
+      assert.deepEqual(laptop.tools('caldora'), ['notes', 'server/monitoring']);
+    });
+  }
 });

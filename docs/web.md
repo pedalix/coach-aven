@@ -213,6 +213,20 @@ Who may open it is decided as for the page *Node*: `see` on the node, one record
 stream. The drawing library is [Cytoscape.js](https://js.cytoscape.org) (MIT), served by the web chat itself under its
 unchanged CSP.
 
+### Agent console
+
+A local node operator with `see` on the node can open **Agent console** from *Node* or *Map*
+or go to `/console`. Compare the instructions for a new session, try a draft, inspect saved MCP
+function names and review feedback from agents. Connections and call permissions are separate.
+
+**Installations** (`/console?view=nodes`) groups known nodes by organisation. Use the existing
+membership and sign-in dialogs there. A member can show its scoped projects and tools after
+it verifies your organisation operator role and `see context`. Changing a connection also
+requires `change` on the project and enabled configuration writes there.
+
+See the [agent console guide](agent-console.md) for a walkthrough, including what changes an active
+configuration, what stays in a preview, and how an agent requests a missing function.
+
 ### Projects of other nodes
 
 A project of another node of the organisation is listed here once that node opens it, with the node's name beside it.

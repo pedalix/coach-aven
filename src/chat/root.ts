@@ -13,7 +13,8 @@ import { checkLocalDocker } from '../sshdocker.js';
 import { configWritesEnv, type Config } from '../config.js';
 import { completeHistory } from '../confighistory.js';
 import { CHANGE_OP, handleChangeRequest } from '../changescli.js';
-import { Store } from '../state.js';
+import { Store, type RoutineRecord } from '../state.js';
+import { hostTurnRefusal } from '../hostproject.js';
 import { homeWorkspaceWarning, loadProjects, registryPrivilegeWarnings, setOwnTenants, type RegistryRef } from '../projects.js';
 import { createTurnEngine, type TurnEngine } from '../turn.js';
 import { createChannels, type Channels, type ChannelsOptions } from '../channels.js';
@@ -58,6 +59,15 @@ export interface SharedDeps {
   surface?: ChatDriverName;
   /** The control plane (src/plane.ts): present only with `RULES=1`. */
   plane?: Plane;
+  /** Facts for a web preview. Reading these must not start a listener, ask another node or probe MCP. */
+  inspection?: {
+    pollers: boolean;
+    defaultSurface: string;
+    filesOn(surface: string): boolean;
+    hostRoutine(routine: RoutineRecord): boolean;
+    hookListener(): boolean;
+    kept?: import('../catalogue.js').Catalogue['kept'];
+  };
   /** The organisations' other nodes, as the link counts them now; with the plane. */
   nodes?: MemberNodes;
   /** The chat's changes of the configuration on this surface (core/changecommands.ts): present only where the bot may write its file (`CONFIG_WRITES`). */
@@ -272,7 +282,9 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
   const turns: { engine?: TurnEngine } = {};
   const hostRoutes = createHostRouter({
     tz: ROUTINE_TZ, messaging: messaging.messaging, ...(plane ? { tools: plane.tools } : {}),
-    ...(agentChanges ? { proposals: agentProposals(agentChanges, { speaker: (key) => turns.engine?.turnOn(key)?.speaker, post: sessionCardPoster(store, (ref) => driverFor(ref)) }) } : {}),
+    ...(agentChanges ? { proposals: agentProposals(agentChanges, {
+      needs: { project: slug => reg.current.projects.find(p => p.slug === slug), store },
+      speaker: (key) => turns.engine?.turnOn(key)?.speaker, post: sessionCardPoster(store, (ref) => driverFor(ref)) }) } : {}),
   });
   // The default surface names a session's owner when its key names none (session-authority D5).
   // Who drives a host project (OpenSpec host-driver): an operator a surface names itself (TEAMS_OPERATORS, WEB_OPERATORS,
@@ -309,9 +321,24 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
   if (sinks.length) setAlertSink((text, level) => sinks.forEach((f) => f(text, level)));
 
   const personal: import('./node/personal.js').PersonalRoute = {};
+  let hookServer: import('node:http').Server | undefined;
+  const inspection = {
+    pollers: !!def.hasHome, hookListener: () => !!hookServer?.listening, kept: catalogue?.kept,
+    defaultSurface: defaultName,
+    hostRoutine(r: RoutineRecord) {
+      return !hostTurnRefusal({
+        key: 'preview', routineCreator: { surface: r.surface as ChatDriverName | undefined, tenant: r.teamId, user: r.createdBy },
+      }, namedOperator);
+    },
+    filesOn(name: string) {
+      // Only a home driver's capabilities. Never resolve a ticket, channel or tenant for a preview.
+      const surface = surfaces.get(name as ChatDriverName);
+      return !!(surface?.hasHome && surface.driverFor().capabilities.outboundFiles);
+    },
+  };
   const wired = new Map<ChatDriverName, WiredSurface>();
   for (const [name, s] of surfaces) {
-    wired.set(name, await s.wire({ personal, cfg, store, reg, engine, channels: channelsOf.get(name)!, pollers, messaging, driverFor, ...(name === defaultName ? {} : { surface: name }), ...(plane ? { plane, nodes, orgsRead } : {}), ...(changesFor(name) ? { changes: changesFor(name)! } : {}) }));
+    wired.set(name, await s.wire({ personal, cfg, store, reg, engine, channels: channelsOf.get(name)!, pollers, messaging, driverFor, ...(name === defaultName ? {} : { surface: name }), ...(plane ? { plane, nodes, orgsRead, inspection } : {}), ...(changesFor(name) ? { changes: changesFor(name)! } : {}) }));
   }
 
   // Recovery order matters: reattach the turns that were RUNNING first, then replay the journaled
@@ -340,7 +367,7 @@ export async function runChat(cfg: Config, defaultName: ChatDriverName, options:
   // answer is posted the way a poller's delivery is. After the queued turns' recovery, so a delivery a restart left
   // unfinished runs again behind them.
   if (cfg.hooksListen && def.hasHome) {
-    void startHooks({ listen: cfg.hooksListen, projects: () => reg.current.projects, engine, deliver: pollers.deliver, alert: (text) => alertOps(text, 'warning'), log }).catch((e) =>
+    void startHooks({ listen: cfg.hooksListen, projects: () => reg.current.projects, engine, deliver: pollers.deliver, alert: (text) => alertOps(text, 'warning'), log }).then(({ server }) => { hookServer = server; }).catch((e) =>
       log.error(`hooks: ${e instanceof Error ? e.message : String(e)}`),
     );
   } else if (cfg.hooksListen) {

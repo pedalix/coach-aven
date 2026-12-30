@@ -263,6 +263,12 @@ export function sharingParties(reg: ProjectsRegistry, slug: string, own: readonl
   return [...new Set(sharingTenants(reg, slug).map((t) => (mine.has(t) ? 'own' : t)))];
 }
 
+// Provenance belongs to this particular load. Looking at the file during a preview would
+// mislabel a running registry after a hand edit. Keep it out of the config and all existing exports.
+const fromMarkdown = new WeakSet<ProjectConfig>();
+export const promptSource = (p: ProjectConfig): 'markdown' | 'json' | 'none' =>
+  fromMarkdown.has(p) ? 'markdown' : p.systemPrompt?.trim() ? 'json' : 'none';
+
 // The registry in force: the file read, then parseRegistry's checks, then the prompts beside it. Boot and
 // `/aven reload` call this. `env` is read for checks only (the installation gateway client, BITBUCKET_TOKEN,
 // composerAuth refs, RULES); tests inject it.
@@ -283,7 +289,10 @@ export function loadProjects(path: string, env: Record<string, string | undefine
     const f = join(promptDir, `${p.slug}.md`);
     if (existsSync(f)) {
       const body = readFileSync(f, 'utf8').trim();
-      if (body) p.systemPrompt = body;
+      if (body) {
+        p.systemPrompt = body;
+        fromMarkdown.add(p);
+      }
     }
   }
   return reg;

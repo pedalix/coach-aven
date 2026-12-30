@@ -42,6 +42,9 @@ import type { NodePicture } from '../../picture.js';
 import type { ActivityBus } from '../../activity.js';
 import { activityMarks, type MarkOn, type TopologyMap } from '../../topologymap.js';
 import { mapPage } from './mappage.js';
+import { startInput } from '../../agentstart.js';
+import type { AgentConsole } from './console.js';
+import { consolePage } from './consolepage.js';
 import { webAssets } from './assets.js';
 import { personalPage, bodyAt, deniedPage, farPlace, homePage, layout as renderLayout, linkLoginPage, loginPage, messageHtml, ownPrivate, ownRoom, privatePage, roomPage, signedOutPage, signingOutPage, feedItemHtml, homeManual, homeProjectsHtml, type HomeRow, type Place, type Shell, type Viewer } from './pages.js';
 import { chosen, orgId, orgList, orgOf, personalLink } from './switcher.js';
@@ -78,6 +81,7 @@ export interface WebServerDeps {
   far?: FarRooms & { person(user: string): string };
   /** The node's picture for a session's user (src/picture.ts): the page *Node* and `/api/node`; with `RULES=1` only. */
   node?: {
+    console?: AgentConsole;
     picture(user: string): { ok: true; picture: NodePicture } | { ok: false; why: string };
     /** The proposals that wait and that this user could decide (OpenSpec proposal-inbox; changecommands.ts `waiting`); absent where the bot writes no configuration. */
     waiting?(user: string): Extract<MessageView, { kind: 'proposal' }>[];
@@ -159,14 +163,13 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     const p = resolveBySlug(reg.current, slug);
     return p && p.webRoom !== false ? p : undefined;
   };
+  const canOpenConsole = (user: string) => deps.node?.console?.operator(user) === true;
   const assets = webAssets((name) => readFileSync(new URL(name, STATIC)));
   const layout = (shell: Shell, content: Html) => renderLayout(shell, content, assets.urls);
 
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
-  app.use(express.json({ limit: '64kb' }));
-  app.use(express.urlencoded({ extended: false, limit: '16kb' }));
   app.use((_req, res, next) => {
     res.setHeader('Content-Security-Policy', CSP);
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -175,6 +178,8 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
+  app.use(express.json({ limit: '64kb' }));
+  app.use(express.urlencoded({ extended: false, limit: '16kb' }));
 
   // The local modes (`none`, `link`) answer only to a loopback name or the base URL's host: a page elsewhere that
   // rebinds its own DNS name to 127.0.0.1 would otherwise reach the local session (the security review of
@@ -344,7 +349,7 @@ export function createWebServer(deps: WebServerDeps): WebServer {
 
   // What other nodes open is asked when a page opens (node-chat D7), and the page waits for it, two seconds at most.
   if (far) app.use(async (req, _res, next) => {
-    if (req.method === 'GET' && !isApi(req) && !req.path.startsWith('/files/') && !req.path.startsWith('/node-files/')) await far.refresh();
+    if (req.method === 'GET' && !/^\/console\/?$/i.test(req.path) && !isApi(req) && !req.path.startsWith('/files/') && !req.path.startsWith('/node-files/')) await far.refresh();
     next();
   });
   /** A person in another node's project: what the conversations call them, and what an ask of theirs says of them. */
@@ -391,10 +396,11 @@ export function createWebServer(deps: WebServerDeps): WebServer {
   };
   const page = (req: Req, res: Response, shell: Omit<Shell, 'viewer' | 'projects'>, content: ReturnType<typeof homePage>, status = 200) => {
     const { orgs, farNav, projects, personal, kept, cur } = orgCtx(req, shell.org);
+    const consoleLink = !!orgs?.add && canOpenConsole(req.session!.user);
     const org = cur.id;
     if (org !== kept) res.append('Set-Cookie', cookieHeader(ORG_COOKIE, org, { secure, maxAgeMs: ORG_MAX_AGE_MS }));
     // A page of another node's conversation has that conversation's buttons and no other, so it is signed for it (buttons.ts).
-    res.status(status).type('html').send(signButtons(cfg.sessionSecret, layout({ ensembles:deps.ensembles?.(req.session!), personal, viewer: viewerOf(req.session!), projects, ...(orgs ? { orgs } : {}), ...(farNav ? { far: farNav } : {}), ...sidebarFor(req.session!.user), now: new Date(now()).toISOString(), verbs: VERBS, maxFileMb: cfg.maxFileMb, ...shell, org }, content), farOf(shell.stream?.conv)));
+    res.status(status).type('html').send(signButtons(cfg.sessionSecret, layout({ consoleLink, ensembles:deps.ensembles?.(req.session!), personal, viewer: viewerOf(req.session!), projects, ...(orgs ? { orgs } : {}), ...(farNav ? { far: farNav } : {}), ...sidebarFor(req.session!.user), now: new Date(now()).toISOString(), verbs: VERBS, maxFileMb: cfg.maxFileMb, ...shell, org }, content), farOf(shell.stream?.conv)));
   };
   /** The organisation of one of this node's projects, for this viewer. */
   const orgOfProject = (req: Req, p: ProjectConfig): string => orgOf(p, deps.orgs?.nav(req.session!.user));
@@ -433,7 +439,7 @@ export function createWebServer(deps: WebServerDeps): WebServer {
       ...cur.projects.map((p) => digest(ownRoom(p), history.conversation(roomConv(p.slug)), user, `/p/${encodeURIComponent(p.slug)}`)),
       ...(cur.far?.rooms ?? []).map((r) => digest(farPlace(r), far!.copies.conversation(r.conv), farViewer(user))),
     ];
-    const manual = renderHomeView(view.kind === 'home' ? { ...view, projects: mine, prefix: '' } : { kind: 'home', projects: mine, prefix: '' }, roomUrl, { list: false });
+    const manual = renderHomeView(view.kind === 'home' ? { ...view, projects: mine, prefix: '' } : { kind: 'home', projects: mine, prefix: '' }, roomUrl, { list: false, console: canOpenConsole(req.session!.user) });
     page(req, res, { title: 'Home', home: true, org: cur.id }, homePage(h`${homeProjectsHtml(rows, nameOf)}${homeManual(manual)}`));
   });
 
@@ -450,8 +456,58 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     app.get('/node', (req: Req, res) => {
       const r = picture(req.session!.user);
       if (!r.ok) return void page(req, res, { title: 'Node' }, nodeRefusedPage(markdownToHtml(r.why)), 403);
-      page(req, res, { title: `Node ${r.picture.node}` }, nodePage(r.picture, waiting(req.session!.user).map((v) => renderMessageView(v).html), { map: !!deps.node?.map }));
+      page(req, res, { title: `Node ${r.picture.node}` }, nodePage(r.picture, waiting(req.session!.user).map((v) => renderMessageView(v).html), { map: !!deps.node?.map, console: canOpenConsole(req.session!.user) }));
     });
+
+    const inspect = deps.node.console;
+    if (inspect) {
+      app.get('/console', (req: Req, res) => {
+        const { user } = req.session!;
+        const deny = () => page(req, res, { title: 'Access denied' }, nodeRefusedPage(markdownToHtml('A node operator is required to open this page.')), 403);
+        if (!canOpenConsole(user)) return deny();
+        const r = picture(user);
+        if (!r.ok) return deny();
+        const cards = waiting(user);
+        const data = inspect.read(r.picture, user, cards.map(v => v.proposal), deps.orgs?.nav(user));
+        if (!data) return deny();
+        page(req, res, { title: `Agent console · ${r.picture.node}`, console: true },
+          consolePage(data, cards.map(v => renderMessageView(v).html), !!deps.node?.map));
+      });
+
+      // The public picture grants no access to prompts. Re-read both permissions on
+      // every call, including after this user has already opened the console.
+      app.post('/api/console/:operation', async (req: Req, res) => {
+        const { operation } = req.params;
+        if (operation !== 'start' && operation !== 'tools' && operation !== 'need' && operation !== 'installation') return void res.status(404).json({ error: 'not found' });
+        const { user } = req.session!;
+        const r = canOpenConsole(user) && picture(user);
+        if (!r || !r.ok) return void res.status(403).json({ error: 'Node operator access required.' });
+        if (!req.is('application/json')) return void res.status(400).json({ error: 'Expected JSON.' });
+        if (operation === 'start') {
+          const input = startInput(req.body);
+          if (!input) return void res.status(400).json({ error: 'Invalid start preview.' });
+          const preview = inspect.start(r.picture, user, input);
+          if (!preview) return void res.status(404).json({ error: 'This project or entry point is unavailable.' });
+          return void res.json(preview);
+        }
+        if (operation === 'installation' || operation === 'tools') {
+          // Both paths can wait on another node. A sign-out in another tab revokes
+          // this cookie even if the person remains an operator.
+          const active = () => !expired(req.session!);
+          const result = operation === 'installation'
+            ? await inspect.installation(r.picture, user, req.body)
+            : await inspect.change(r.picture, user, req.body, active);
+          if (!active()) return void res.status(401).json({ error: 'not signed in' });
+          if (!canOpenConsole(user) || !picture(user).ok) return void res.status(403).json({ error: 'Node operator access required.' });
+          return void (result.ok ? res.json(result) : res.status(409).json({ error: result.why }));
+        }
+        const { id, action } = req.body ?? {};
+        if (typeof id !== 'string' || (action !== 'plan' && action !== 'dismiss') || Object.keys(req.body).length !== 2)
+          return void res.status(400).json({ error: 'Invalid request.' });
+        if (!inspect.decideNeed(user, id, action === 'plan')) return void res.status(409).json({ error: 'This request is no longer available.' });
+        res.json({ ok: true });
+      });
+    }
   }
 
   /** A room's threads as this viewer may see them, the newest root first (a page that cannot hold them all keeps those). */
@@ -695,7 +751,7 @@ export function createWebServer(deps: WebServerDeps): WebServer {
     app.get('/map', (req: Req, res) => {
       const r = map.read(req.session!.user);
       if (!r.ok) return void page(req, res, { title: 'Map' }, nodeRefusedPage(markdownToHtml(r.why)), 403);
-      page(req, res, { title: `Map of ${r.map.node}`, map: { library: library.path } }, mapPage(r.map));
+      page(req, res, { title: `Map of ${r.map.node}`, map: { library: library.path } }, mapPage(r.map, canOpenConsole(req.session!.user)));
     });
     app.get('/map/stream', (req: Req, res) => {
       const person = req.session!.user;
@@ -1049,6 +1105,11 @@ export function createWebServer(deps: WebServerDeps): WebServer {
   app.use((req: Req, res) => (isApi(req) ? res.status(404).json({ error: 'not found' }) : notFound(req, res, 'page')));
   app.use((err: unknown, req: Req, res: Response, _next: NextFunction) => {
     const status = (err as { status?: number }).status ?? 500;
+    // A JSON parser can include a fragment of a draft in its exception message.
+    if (/^\/api\/console\//i.test(req.path)) {
+      if (status >= 500) log.error(`web console: request failed (${status})`);
+      return void res.status(status).json({ error: status === 413 ? 'Preview too large.' : 'Could not process this console request.' });
+    }
     if (status === 413 && req.path === '/upload') {
       const name = typeof req.query.name === 'string' ? req.query.name.slice(0, 200) : 'the file';
       return void res.status(413).json({ error: `${name} is too large (limit ${cfg.maxFileMb} MB)` });

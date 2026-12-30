@@ -28,6 +28,8 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ConfigJson } from './changes.js';
+import { agentConsole } from './chat/web/console.js';
+import type { Config } from './config.js';
 import type { LocalNodes } from './messaging/local.js';
 import { formatNodeThing, type WireEnvelope } from './messaging/protocol.js';
 import { orgKeyPath, signinsDir } from './org/orgs.js';
@@ -475,12 +477,14 @@ test('shared-tools "From another node" — server holds `bluefin:group:staff cal
 
 // ── an operator of another node (blocks 4, 6, 7) ─────────────────────────────────────────────────────────
 
-/** Mira, on server's command line, asks laptop to show a thing: no door asks another node for its picture yet, so the ask goes out on server's link as such a door would send it. */
-const seeFromServer = (w: World, on: Parameters<typeof formatNodeThing>[0]) => w.server.plane.link.send('laptop', { act: 'see', on: formatNodeThing(on) }, { org: 'bluefin', person: CLI_PERSON });
+/** Mira on server requests the same versioned context view as the console. */
+const seeFromServer = (w: World, on: Parameters<typeof formatNodeThing>[0]) => {
+  const entry = w.server.plane.contexts().find(c => c.name === 'bluefin')!.entry.number;
+  return w.server.plane.link.send('laptop', { act: 'see', on: formatNodeThing(on), input: { installation: 1, entry } }, { org: 'bluefin', person: CLI_PERSON });
+};
 
 test(
   'remoteOperatorTest — Mira on server sees nothing of laptop as a node, and laptop\'s Bluefin context with `caldora` only; she may change `caldora` once Owen lets Bluefin\'s operators change that context, and never `harborsite`',
-  { todo: 'no node acts on a `see` ask from another node yet (node-login 7.1, 7.2): laptop answers Mira\'s `see context` with `refused: not allowed` (its record: "nothing on laptop acts on `see context` from another node"), so she is shown nothing' },
   async (t) => {
     const w = await world(t);
     // askAs("server", "mira", "bluefin", See, ANode("laptop"), NoEdit); deliverSent(0)
@@ -543,8 +547,45 @@ async function remoteOperatorChanges(w: World): Promise<void> {
   safe(w);
 }
 
-test('remoteOperatorTest, its changes (the `see` steps wait for node-login 7.2) — Mira on server may change `caldora` on laptop once Owen lets Bluefin\'s operators change that context, and never `harborsite`', async (t) => {
-  await remoteOperatorChanges(await world(t));
+test('one web operator, two provider accounts on the same pair of nodes. The installation decides each scoped edit', async t => {
+  const w = await world(t, { harborOn: 'vm' });
+  await joins(w, w.vm, w.server, 'bluefin', { running: true });
+  await login(w, w.vm, p.bluefin, MIRA, 'bluefin', { running: true });
+  await login(w, w.vm, p.harbor, OWEN_HARBOR, 'harbor', { running: true });
+  await listed(w.bluefin, [w.server, w.laptop, w.vm], w.since);
+  const { plane, store, reg } = w.vm;
+  const api = agentConsole({ plane, store, reg, cfg: {} as Config, person: u => 'web:' + u });
+  const result = plane.picture(LOCAL_PERSON, 'chat');
+  assert.ok(result.ok);
+  const pic = result.picture;
+  const directory = api.read(pic, LOCAL_USER, [])!.installations;
+  const bindingOf = (org: string) => directory.find(g => g.org === org)?.members.find(m => m.node === 'laptop')?.binding;
+  const bluefin = bindingOf('bluefin'), harbor = bindingOf('harbor');
+  assert.ok(bluefin && harbor);
+  assert.notEqual(bluefin, harbor);
+  const inspect = async (binding: string) => {
+    const read = await api.installation(pic, LOCAL_USER, { binding });
+    assert.ok(read.ok && 'view' in read, JSON.stringify(read));
+    return read.view.projects;
+  };
+  assert.equal((await api.installation(pic, 'visitor', { binding: bluefin })).ok, false);
+  assert.deepEqual((await inspect(harbor)).map(x => x.slug), ['harborsite']);
+  const before = await inspect(bluefin);
+  assert.deepEqual(before.map(x => x.slug), ['caldora']);
+  assert.equal(before[0]!.edit, undefined);
+  const allowed = await aven(w.laptop, 'allow', 'bluefin:group:operators change project:caldora');
+  assert.equal(allowed.status, 0, allowed.text);
+  const revision = (await inspect(bluefin))[0]!.edit!.revision;
+  const edit = { slug: 'caldora', action: 'unplug', entry: 'notes', revision };
+  assert.equal((await api.installation(pic, LOCAL_USER, { binding: harbor, edit })).ok, false);
+  assert.deepEqual(await api.installation(pic, LOCAL_USER, { binding: bluefin, edit }), { ok: true, changed: true });
+  assert.deepEqual((await inspect(bluefin))[0]!.tools, ['server/monitoring']);
+  assert.deepEqual(w.laptop.tools('caldora'), ['server/monitoring']);
+  assert.equal(w.laptop.history().length, 1);
+  assert.equal(lines(w.laptop, l => l.via === 'link' && l.act === 'change' && l.answer === 'done')[0]?.person, MIRA);
+  assert.equal(lines(w.laptop, l => l.via === 'link' && l.act === 'see' && l.org === 'harbor')[0]?.person, OWEN_HARBOR);
+  assert.equal(w.vm.history().length, 0);
+  safe(w);
 });
 
 // ── leaving an organisation (blocks 2, 3) ────────────────────────────────────────────────────────────────

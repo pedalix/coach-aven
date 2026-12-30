@@ -31,7 +31,9 @@ import { createAuthority, type Authority, type Link, type Organisations, type To
 import { createChange, createChangeConfig, reachedText, type Change, type ChangeConfig, type FitsFacts, type Opens, type RemoteChanges } from './changeconfig.js';
 import { createRemoteCalls } from './remotecall.js';
 import { writtenByAsk, type ConfigJson } from './changes.js';
-import { configFingerprint } from './inventory.js';
+import { configFingerprint, nodeToolEntry } from './inventory.js';
+import { createInstallations, type Installations } from './installationlink.js';
+import { toolProblem } from './toolmatrix.js';
 import { commandLineHelps, endpointGroups } from './messaging/projectpath.js';
 import { endpointEnv } from './messaging/config.js';
 import { isLoopback, parseListen } from './mcphttp.js';
@@ -110,6 +112,8 @@ export interface Plane {
   link: NodeLink;
   /** The tools plugged into projects, for their sessions and for a person's own client. */
   tools: ToolServer;
+  /** A scoped view and reviewed changes at a member node. */
+  installations?: Installations;
   /**
    * Another node's tools as this node keeps them (the catalogue): what each lists, and whether its holder holds it
    * risky (`riskyTool`, for the authority: such a call waits for an approval here first). Until it is set such a tool
@@ -395,6 +399,18 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
     clock,
   });
   link.onAsk('call tool', calls.handler);
+  const installations = createInstallations({
+    node, link, proofOf, clock, contexts: () => contexts, record: rules.record, registry: () => reg.current,
+    version: () => configStore?.read().ok ? store.getConfigLoaded()?.fingerprint : undefined,
+    ready: t => {
+      try {
+        return !toolProblem(nodeToolEntry(t, name => !!env[name], (tool, name) => !!secretValue(tool, name, env)));
+      } catch {
+        return false;
+      }
+    },
+  });
+  link.onAsk('see context', installations.inspect);
   const changes = ((): Plane['changes'] => {
     if (!configStore) return undefined;
     const facts = (): FitsFacts => {
@@ -411,7 +427,7 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
     const listed = <O>(outcome: O): O => (void tools.refresh(), outcome);
     const made: Change = async (asks, via, by, expect) => listed(await change(asks, via, by, expect));
     // A change asked by a member node is decided here, through the same way in (chat-write-path D17).
-    receiveChanges(link, { change: made, registry: () => reg.current, env, provider: (org) => contexts.some((c) => c.name === org && hasProvider(c.entry)) });
+    receiveChanges(link, { change: made, installation: installations.edit(made), registry: () => reg.current, env, provider: (org) => contexts.some((c) => c.name === org && hasProvider(c.entry)) });
     return {
       store: configStore,
       changeConfig: (asks, via, expect) => listed(changeConfig(asks, via, expect)),
@@ -533,6 +549,7 @@ export async function createPlane(deps: PlaneDeps): Promise<Plane | undefined> {
     activity,
     link,
     tools,
+    installations,
     remote(r) {
       remote = r;
     },

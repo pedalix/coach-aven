@@ -349,6 +349,7 @@ body.out { min-height: 100vh; }
 .map-page .map-switch button { padding: 8px 14px; border-radius: 7px; color: var(--muted); font-weight: 600; }
 .map-page .map-switch button[aria-pressed=true] { color: var(--accent); background: var(--bot); }
 #map-query { margin-left: auto; width: min(300px, 30%); min-width: 120px; border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; font: inherit; background: var(--side); color: var(--ink); }
+.map-console-link { display: inline-block; font-size: 13px; font-weight: 600; margin-top: 8px; }
 .map-bar .live, .map-bar a, .map-foot { font-size: 12px; white-space: nowrap; }
 .map-bar .live::before { content: ''; display: inline-block; width: 7px; height: 7px; background: var(--map-amber); border-radius: 50%; margin-right: 7px; }
 .map-bar .live.on::before { background: var(--map-door); box-shadow: 0 0 0 4px color-mix(in srgb,var(--map-door) 13%,transparent); }
@@ -464,7 +465,8 @@ section.page:has(.map-page) .nav-toggle:hover { background: #334865; }
   .map-foot { padding: 7px 10px; font-size: 11px; }
   #map-count { display: none; }
   #map-trail { padding: 5px 10px; }
-  .map-bar a { display: none; }
+  .map-bar a:not(#map-console) { display: none; }
+  #map-console { margin-left: auto; }
 }
 
 .map-page .map-tabs { display: flex; gap: 5px; border-bottom: 1px solid var(--line); margin: 14px 0; }

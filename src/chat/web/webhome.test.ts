@@ -39,10 +39,13 @@ test('the operator-controls bullets only with the flag', () => {
   assert.doesNotMatch(webHomeBullets().join('\n'), /\/model|\/effort|\/operators/);
 });
 
-test('the rules line only with the rules, the changes line only with writes; off, the list is what it was', () => {
+test('the rules and console lines only with the rules, the changes line only with writes; off, the list is what it was', () => {
   const added = (o: { rules?: boolean; writes?: boolean }) => webHomeBullets(o).filter((b) => !webHomeBullets().includes(b));
   assert.deepEqual(webHomeBullets({ rules: false, writes: false }), webHomeBullets());
   assert.equal(added({ rules: true }).length, 1);
+  assert.doesNotMatch(webHomeBullets(ALL).join('\n'), /Agent console/);
+  assert.doesNotMatch(webHomeBullets({ console: true }).join('\n'), /Agent console/);
+  assert.match(webHomeBullets({ rules: true, console: true }).join('\n'), /Agent console.*Node or Map/);
   assert.equal(added({ writes: true }).length, 1);
   assert.deepEqual(verbsIn(added({ rules: true }).join('\n'), '`/'), new Set(['rules', 'allow', 'revoke']));
   assert.deepEqual(verbsIn(added({ writes: true }).join('\n'), '`/'), new Set(['plug', 'unplug', 'undo', 'add']));
