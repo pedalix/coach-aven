@@ -1147,6 +1147,7 @@ test('ensemble navigation and every read or command are gated at request time, i
 
 test('only node operators see the console, its links and API. Prompts stay out of HTML and proposal buttons are signed', async () => {
   let allowed = true, operator = true;
+  let whileWaiting: (() => Promise<void>) | undefined;
   const calls: string[] = [];
   const card = { kind: 'proposal' as const, proposal: { id: 'p1', node: 'server', project: 'shop', edits: [{ plug: 'tracker' }] }, state: 'pending' as const };
   const attack = '</script><img src=x onerror=alert(1)>';
@@ -1166,9 +1167,16 @@ test('only node operators see the console, its links and API. Prompts stay out o
     installation: async (_pic, _user, body) => {
       calls.push('installation');
       if ((body as { revoke?: boolean }).revoke) operator = false;
+      await whileWaiting?.();
       return { ok: true, changed: true };
     },
-    change: async () => { calls.push('change'); return { ok: false, why: 'stale' }; },
+    change: async (_pic, _user, _body, active) => {
+      calls.push('change');
+      assert.equal(active(), true);
+      await whileWaiting?.();
+      assert.equal(active(), !whileWaiting);
+      return { ok: false, why: 'stale' };
+    },
     decideNeed: (_user, id, plan) => { calls.push('need'); return id === 'n' && plan; },
   };
   const w = harness({}, fakeOidc(), { node: {
@@ -1243,6 +1251,18 @@ test('only node operators see the console, its links and API. Prompts stay out o
     assert.equal((await get('owen', '/console')).status, 403);
     for (const path of ['start', 'tools', 'need', 'installation']) assert.equal((await post(path, body)).status, 403);
     assert.deepEqual(calls, ['start', 'start', 'change', 'need', 'installation', 'installation']);
+    allowed = true;
+    whileWaiting = async () => {
+      const cookie = sessionCookie('owen');
+      await new Promise(resolve => setTimeout(resolve, 5));
+      const logout = await fetch(base + '/logout', { method: 'POST', redirect: 'manual', headers: { cookie, 'x-csrf': csrf('owen', cookie) } });
+      assert.equal(logout.status, 303);
+    };
+    for (const op of ['installation', 'tools']) {
+      const response = await post(op, {});
+      assert.equal(response.status, 401, 'signed out in another tab during ' + op);
+      assert.deepEqual(await response.json(), { error: 'not signed in' });
+    }
   } finally {
     await w.server.close();
   }

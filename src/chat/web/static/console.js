@@ -12,11 +12,12 @@
   const labels = new Map(data.tools.map((row, i) => [row, i]));
   const imported = new Map();
   const project = slug => projects.find(p => p.slug === slug);
-  const first = projects.find(p => !p.team);
+  const canStart = p => !!p && !p.team && !p.ambiguous;
+  const first = projects.find(canStart);
   const canPreview = !!first;
   let active = project(query.get('project')) ?? first ?? projects[0];
   const groups = data.installations;
-  let view = query.get('view') === 'nodes' ? 'nodes' : query.get('view') === 'tools' || !canPreview || active?.team ? 'tools' : 'start';
+  let view = query.get('view') === 'nodes' ? 'nodes' : query.get('view') === 'tools' || !canStart(active) ? 'tools' : 'start';
   const date = at => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   // Use the same breakpoint as the grid, including when chat navigation is open.
   const narrow = () => getComputedStyle(root).getPropertyValue('--ac-compact').trim() === '1';
@@ -105,7 +106,7 @@
     nav.replaceChildren();
     if (canPreview) nav.append(tab('Agent start', view === 'start', () => {
       if (view === 'start') return;
-      if (active.team) active = first;
+      if (!canStart(active)) active = first;
       openStart(active);
     }, 'bot'));
     nav.append(tab('Tools', view === 'tools', () => {
@@ -127,7 +128,7 @@
 
   // One project draft across all entry points. Examples and trigger instructions
   // are scoped to a single route. Refreshing or leaving the page discards all three.
-  const drafts = new Map();
+  const drafts = new Map(), lastRoute = new Map();
   const draftKey = (slug, field, id) => JSON.stringify([slug, field, field === 'projectDraft' ? '' : id]);
   const draft = (slug, field, id) => drafts.get(draftKey(slug, field, id));
   let routeId = query.get('entry') || undefined;
@@ -141,13 +142,13 @@
     }, signal);
   }
   function openStart(p, id) {
-    if (!p || p.team) return;
+    if (!canStart(p)) return;
     if (active !== p || view !== 'start') {
       mode = 'layers';
       otherId = undefined;
     }
     active = p;
-    routeId = id;
+    routeId = id ?? lastRoute.get(p.slug);
     view = 'start';
     header();
     renderStart(true);
@@ -171,6 +172,7 @@
       const current = rendered ?? await preview(slug, routeId, signal);
       if (signal.aborted) return;
       routeId = current.route;
+      lastRoute.set(slug, routeId);
       const others = current.routes.filter(r => r.id !== routeId);
       if (!others.length) mode = mode === 'compare' ? 'layers' : mode;
       if (!others.some(r => r.id === otherId)) otherId = (others.find(r => r.id === 'youtrack' || r.id === 'asana') ?? others[0])?.id;
@@ -196,6 +198,7 @@
       content.replaceChildren(div('ac-card ac-pad', empty('Preview unavailable', e.message),
         line(button('Try again', () => renderStart(true)), button('Reset preview', () => {
           for (const key of drafts.keys()) if (JSON.parse(key)[0] === slug) drafts.delete(key);
+          lastRoute.delete(slug);
           routeId = undefined; mode = 'layers'; renderStart(true);
         }))));
     } finally {
@@ -214,7 +217,7 @@
   }
   const glyph = (name, tone = '') => div('ac-glyph ' + tone, icon(name));
   function startNav(v) {
-    const choices = projects.filter(p => !p.team).map(p => [p.slug, p.slug]);
+    const choices = projects.filter(canStart).map(p => [p.slug, p.slug]);
     const pick = select('Project', active.slug, choices, slug => openStart(project(slug)));
     const chooseRoute = id => { routeId = id; renderStart(true); };
     const dropdown = select('Entry point', routeId, v.routes.map(r => {
@@ -671,7 +674,7 @@
         access.append(div('', why[ll.calls] || 'Supplied by CoachAven when the session opens.'));
       } else access.append(div('', 'Not connected to this project.'));
       if (row.risky) access.append(badge('Every call requires approval', 'warn'));
-      if (active && !active.team) access.append(button('Inspect agent start →', () => openStart(active), 'ac-link'));
+      if (canStart(active)) access.append(button('Inspect agent start →', () => openStart(active), 'ac-link'));
       if (!pending.some(item => !item.idea)) access.append(connection(row, active, ll));
       panel.append(access);
     } else panel.append(hint('No local project can use this entry in its current organisation.'));
@@ -698,10 +701,12 @@
           else {
             for (const list of [inbox, byCell.get(item.row + '/' + item.project), byRow.get(item.row)]) list.splice(list.indexOf(item), 1);
             tools = indexedTools();
-            selected = undefined;
-            mobileDetail = false;
+            if (selected === item) {
+              selected = undefined;
+              mobileDetail = false;
+            }
           }
-          renderTools();
+          if (view === 'tools') renderTools();
         } catch (e) {
           card.append(div('ac-note warn', e.message));
           buttons.forEach(b => b.disabled = false);
@@ -713,6 +718,7 @@
     return card;
   }
   function connection(row, p, link) {
+    if (p.ambiguous) return hint('Duplicate project slug. Give each project a unique slug before editing connections.');
     if (!['shared', 'memory', 'remote'].includes(row.kind) || p.team) return hint('This entry is managed at its source.');
     if (!data.revision || data.pending) return hint('Changes unavailable. Check CONFIG_WRITES and the loaded configuration.');
     if (!link && row.problem) return hint('Resolve the issue above before connecting.');
@@ -903,9 +909,9 @@
       section('Local projects', badge(projects.length)));
     if (!projects.length) body.append(hint('No projects are loaded on this installation.'));
     for (const p of projects) {
-      const meta = [p.org, p.team ? 'Team' : p.agent, quantity(p.tools.length, 'shared tool')].filter(Boolean).join(' · ');
+      const meta = [p.org, p.ambiguous ? 'Duplicate project slug' : p.team ? 'Team' : p.agent, quantity(p.tools.length, 'shared tool')].filter(Boolean).join(' · ');
       body.append(div('ac-node-project ac-between', stack(el('strong', '', p.slug), small(meta)), line(
-        !p.team && button('Agent start', () => openStart(p)), button('Tools', () => openTools(p.slug)))));
+        canStart(p) && button('Agent start', () => openStart(p)), button('Tools', () => openTools(p.slug)))));
     }
   }
 

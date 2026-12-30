@@ -18,7 +18,7 @@ import { Store } from '../../state.js';
 import { createToolServer } from '../../toolserve.js';
 import { agentConsole } from './console.js';
 
-function setup(t: TestContext) {
+function setup(t: TestContext, own = () => '') {
   const dir = mkdtempSync(join(tmpdir(), 'aven-console-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, 'projects.config.json'), markdown = join(dir, 'projects.d', 'shop.md');
@@ -34,7 +34,8 @@ function setup(t: TestContext) {
   const reg = { current: loadProjects(path, env) };
   const settings: NodeSettings = { installation: 'laptop', surfaces: [{ name: 'web', home: 'local', operators: u => u === 'owen' }], operatorControls: true };
   const booted = rulesAtBoot(true, store, settings, env)!;
-  const authority = createAuthority({ settings, registry: () => reg.current, state: store, journal: booted.journal, record: booted.record, clock: Date.now, tz: 'UTC' });
+  const authority = createAuthority({ settings, registry: () => reg.current, state: store, journal: booted.journal, record: booted.record, clock: Date.now, tz: 'UTC',
+    organisations: { holds: () => false, member: () => false, validSignIns: () => [], projectOrg: own } });
   const config = createConfigStore({ path, env, registry: reg, state: store });
   const change = createChange({ authority, store: config, env, facts: () => ({ node: 'laptop', held: [], sandboxes: [] }) });
   const denyFetch = async (): Promise<Response> => assert.fail('no MCP request during inspection');
@@ -88,11 +89,11 @@ test('connect and disconnect share the real authorised writer. An old tab, a dir
   const revision = api.read(pic, 'owen', [])!.revision;
   assert.ok(revision);
   const body = { slug: 'shop', action: 'plug', entry: 'orders', revision };
-  assert.equal((await api.change(pic, 'sam', body)).ok, false);
+  assert.equal((await api.change(pic, 'sam', body, () => true)).ok, false);
   for (const bad of [{ entry: 'direct' }, { entry: 'peer/orders' }, { slug: 'missing' }, { action: 'define' }, { action: 'unplug' },
-    { url: 'https://elsewhere.example' }, { revision: 'older' }]) assert.equal((await api.change(pic, 'owen', { ...body, ...bad })).ok, false);
+    { url: 'https://elsewhere.example' }, { revision: 'older' }]) assert.equal((await api.change(pic, 'owen', { ...body, ...bad }, () => true)).ok, false);
   assert.equal(configFingerprint(path), revision);
-  const result = await api.change(pic, 'owen', body);
+  const result = await api.change(pic, 'owen', body, () => true);
   assert.ok(result.ok, JSON.stringify(result));
   assert.deepEqual(reg.current.projects[0].tools, ['orders']);
   assert.match(readFileSync(path, 'utf8'), /Registry fallback/);
@@ -101,18 +102,58 @@ test('connect and disconnect share the real authorised writer. An old tab, a dir
   const history = config.read();
   assert.ok(history.ok);
   assert.equal(history.history.length, 1);
-  assert.equal((await api.change(picture(), 'owen', { ...body, action: 'unplug' })).ok, false);
+  assert.equal((await api.change(picture(), 'owen', { ...body, action: 'unplug' }, () => true)).ok, false);
   const fresh = { ...body, action: 'unplug', revision: api.read(picture(), 'owen', [])!.revision };
   assert.notEqual(fresh.revision, revision);
-  const removed = await api.change(picture(), 'owen', fresh);
+  const removed = await api.change(picture(), 'owen', fresh, () => true);
   assert.ok(removed.ok, JSON.stringify(removed));
   assert.deepEqual(reg.current.projects[0].tools ?? [], []);
   const after = api.read(picture(), 'owen', [])!.revision;
   cfg.configWrites = false;
-  assert.equal((await api.change(picture(), 'owen', { ...body, revision: after })).ok, false);
+  assert.equal((await api.change(picture(), 'owen', { ...body, revision: after }, () => true)).ok, false);
   cfg.configWrites = true;
   writeFileSync(markdown, 'Changed by hand.');
   assert.equal(api.read(picture(), 'owen', [])!.revision, undefined);
-  assert.equal((await api.change(picture(), 'owen', { ...body, revision: after })).ok, false);
+  assert.equal((await api.change(picture(), 'owen', { ...body, revision: after }, () => true)).ok, false);
   assert.equal(readFileSync(markdown, 'utf8'), 'Changed by hand.');
+});
+
+test('a session revoked while preparing a change cannot write the config', async t => {
+  const { api, picture, path, config } = setup(t);
+  const pic = picture();
+  const revision = api.read(pic, 'owen', [])!.revision;
+  const body = { slug: 'shop', action: 'plug', entry: 'orders', revision };
+  let checked = false;
+  const result = await api.change(pic, 'owen', body, () => { checked = true; return false; });
+  assert.equal(checked, true);
+  assert.equal(result.ok, false);
+  assert.equal(configFingerprint(path), revision);
+  const history = config.read();
+  assert.ok(history.ok);
+  assert.equal(history.history.length, 0);
+});
+
+test('duplicate slugs cannot select a different project for preview or editing', async t => {
+  const { api, picture, reg, path } = setup(t);
+  reg.current.projects.push({ ...reg.current.projects[0], repos: ['org/other'], tools: ['orders'] });
+  const pic = picture();
+  const data = api.read(pic, 'owen', [])!;
+  assert.deepEqual(data.projects.map(p => p.ambiguous), [true, true]);
+  assert.deepEqual(data.tools.find(t => t.name === 'orders')?.eligible, []);
+  assert.equal(api.start(pic, 'owen', { slug: 'shop' }), undefined);
+  const body = { slug: 'shop', action: 'plug', entry: 'orders', revision: data.revision };
+  assert.equal((await api.change(pic, 'owen', body, () => true)).ok, false);
+  assert.equal(configFingerprint(path), data.revision);
+});
+
+test('method requests follow the effective organisation, including a change of DEFAULT_ORG', t => {
+  let org = 'north';
+  const { api, picture, store } = setup(t, () => org);
+  store.addToolNeed('thread:1', { slug: 'shop', org, entry: 'direct', direct: true, method: 'status' });
+  const read = () => api.read(picture(), 'owen', [])!;
+  assert.equal(read().projects[0].org, 'north');
+  assert.ok(read().needs[0].row >= 0);
+  org = 'south';
+  assert.equal(read().projects[0].org, 'south');
+  assert.equal(read().needs[0].row, -1);
 });

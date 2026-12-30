@@ -6,7 +6,7 @@ import type { Messaging } from './messaging/service.js';
 import { messagingTools } from './messaging/tools.js';
 import type { NodePicture } from './picture.js';
 import type { ProjectConfig } from './projects.js';
-import { needRow, proposalRow, SEND_METHODS, SOURCE_METHODS, toolMatrix, type MatrixExtras } from './toolmatrix.js';
+import { canConnect, needRow, proposalRow, SEND_METHODS, SOURCE_METHODS, toolMatrix, type MatrixExtras } from './toolmatrix.js';
 
 const at = '2030-01-01T10:00:00Z';
 const projects: ProjectConfig[] = [
@@ -118,4 +118,11 @@ test('the names of the served functions match the executable messaging and repli
   assert.equal(host.links.length, 1, 'declared overrides stay out of the built-in row');
   assert.deepEqual(host.links[0].methods, ['brain_history', 'propose_change', ...names]);
   assert.deepEqual(rows.find(t => t.name === 'sources')?.links[0].sources, ['asana']);
+});
+
+test('a bot-owned server name can never be plugged in, including from another node', () => {
+  for (const kind of ['shared', 'remote'] as const) {
+    for (const name of ['sources', 'host']) assert.equal(canConnect({ name, kind, org: 'north' }, projects[1]), false);
+    assert.equal(canConnect({ name: 'tracker', kind, org: 'north' }, projects[1]), true);
+  }
 });

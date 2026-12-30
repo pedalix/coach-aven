@@ -3,7 +3,8 @@
 Open **Agent console** from *Node*, or choose a project or a tool in *Map*. The direct address
 is `/console` on a web chat with `RULES=1`. The entire console requires a local node operator
 with `see` on that node. **Refresh** takes another snapshot. Download drafts you want to keep
-before leaving.
+before leaving. If two local projects have the same slug, the console disables their start
+previews and connection edits until each has a unique slug.
 
 ## Which installations can I manage from here?
 
@@ -75,7 +76,8 @@ agent runs. Team assignments have separate instructions per member and are outsi
 
 Choose **Edit draft** on a project, webhook or routine. Review the changed lines, then choose
 **Preview draft**. A project draft applies to every entry point in this tab. The other drafts
-and examples belong to the selected entry point. **Reset** abandons that draft.
+and examples belong to the selected entry point. Returning from **Tools** or **Installations**
+restores that project's last entry point and example. **Reset** abandons that draft.
 **Download draft** saves Markdown for a project or text for a trigger. Review the file against the
 original before using your normal configuration process. The base prompt and tracker templates
 are code.
@@ -135,7 +137,9 @@ If the project already has the tool, the agent can instead identify a missing fu
 
 Use the exact entry, including `holder/name` for a remote tool. A suggestion can only concern
 the caller's own connection. Repeats count together within the workspace, organisation and
-project. Operators can **Plan** or **Dismiss** a suggestion. Neither action grants access,
+project. A project that inherits its organisation keeps separate suggestions across a change of
+`DEFAULT_ORG`. Older suggestions stay in **Requests** without marking the new connection.
+Operators can **Plan** or **Dismiss** a suggestion. Neither action grants access,
 calls an MCP, creates a ticket or installs code. Suggestions expire after 90 days without a
 repeat, with up to 50 distinct suggestions per project in that workspace and organisation
 and 1,000 per node.

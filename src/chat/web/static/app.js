@@ -768,7 +768,8 @@
   bindMain();
   // Other pages need just the time of the last answer. An open private page gets
   // the conversation from its own stream, and a background tab need not poll.
-  var personalLink = document.querySelector('nav.side a[data-personal]');
+  // Opening the operator console must not contact a holder until a node is selected.
+  var personalLink = !/^\/console\/?$/i.test(location.pathname) && document.querySelector('nav.side a[data-personal]');
   if (personalLink && personalLink.getAttribute('data-conv') !== conv) {
     var checking = false;
     function checkPersonal() {

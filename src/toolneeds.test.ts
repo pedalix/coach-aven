@@ -8,15 +8,15 @@ import { goalText, mergeNeed, requestedMethod, type ToolNeed } from './toolneeds
 
 const shop = { slug: 'shop', repos: [], organisation: 'acme', mcp: [{ name: 'direct', url: 'https://test.example' }], tools: ['peer/orders'] };
 const need = { tool: 'peer/orders', method: 'status' };
-const request = requestedMethod(shop, { need, goal: 'Find the order status.' })!;
+const request = requestedMethod(shop, { need, goal: 'Find the order status.' }, shop.organisation)!;
 
 test('a method suggestion is limited to a connected tool of its originating project, without a change', () => {
   assert.deepEqual(request, { slug: 'shop', org: 'acme', entry: 'peer/orders', direct: false, method: 'status', goal: 'Find the order status.' });
-  assert.equal(requestedMethod(shop, { need: { ...need, tool: 'direct' } })?.direct, true);
+  assert.equal(requestedMethod(shop, { need: { ...need, tool: 'direct' } }, shop.organisation)?.direct, true);
   for (const bad of [null, [], {}, { ...need, method: '../run' }, { ...need, tool: 'orders' }, { ...need, method: 'two lines\n' }, { ...need, extra: true }])
-    assert.equal(requestedMethod(shop, { need: bad }), undefined);
+    assert.equal(requestedMethod(shop, { need: bad }, shop.organisation), undefined);
   for (const args of [{ need, goal: 5 }, { need, undo: true }, { need, plug: 'notes' }, { need, project: 'another' }])
-    assert.equal(requestedMethod(shop, args), undefined);
+    assert.equal(requestedMethod(shop, args, shop.organisation), undefined);
   for (const goal of ['  ', 'a'.repeat(241), 'a\nb', 'a\u202eb', null]) assert.equal(goalText(goal), undefined);
   assert.match(goalText('Read with ghp_' + 'X'.repeat(36))!, /REDACTED/);
 });

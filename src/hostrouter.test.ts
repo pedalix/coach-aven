@@ -572,7 +572,7 @@ const LAPTOP_FILE: ConfigJson = {
 const OWEN_THREAD = 'thread:1733832000.0001';
 const ROUTINE = 'cron:r1:caldora';
 
-function writesOn(o: { remote?: RemoteChanges; kept?: (org: string) => readonly string[]; manages?: boolean } = {}) {
+function writesOn(o: { remote?: RemoteChanges; kept?: (org: string) => readonly string[]; manages?: boolean; own?: () => string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'hostrouter-writes-'));
   const path = join(dir, 'projects.config.json');
   writeFileSync(path, configText(LAPTOP_FILE));
@@ -592,7 +592,9 @@ function writesOn(o: { remote?: RemoteChanges; kept?: (org: string) => readonly 
   const config = createConfigStore({ path, env, registry: reg, state });
   const change = createChange({ authority, store: config, env, facts: () => ({ node: 'laptop', held: ['bluefin', 'harbor'], sandboxes: state.projectSlugs() }) });
   // `vm` is a member node: one of Bluefin's nodes, as the link knows them.
-  const members = { check: authority.check, projectMay: authority.projectMay, facts: (t: number) => ({ ...authority.facts(t), nodes: [...authority.facts(t).nodes, 'vm'] }) };
+  const members = { check: authority.check, projectMay: authority.projectMay, facts: (t: number) => ({
+    ...authority.facts(t), nodes: [...authority.facts(t).nodes, 'vm'], ...(o.own && { projectOrg: o.own }),
+  }) };
   const changes: ChangesChat = { node: 'laptop', surface: 'slack', authority: members, change, config, proposals: state, sandboxes: () => state.projectSlugs(), secretSet: () => false, ...(o.remote ? { remote: o.remote } : {}), ...(o.kept ? { kept: o.kept } : {}) };
   const cards: { key: string; view: MessageView }[] = [];
   const proposals = agentProposals(changes, {
@@ -730,6 +732,23 @@ test('a call wrong in itself is refused saying what is wrong, and nothing is kep
   assert.match((await w.propose({ plug: 'notes', unplug: 'notes' })).text, /^propose_change takes exactly one of/);
   assert.match((await w.propose({ add: { ...add, slug: 'clientsite', repos: ['bluefin/clientsite;rm -rf /'] } })).text, /is not a repository/);
   assert.deepEqual([w.stored(), w.cards], [[], []]);
+});
+
+test('propose_change keeps method suggestions apart across a switch of the default organisation', async () => {
+  let org = 'north';
+  const w = writesOn({ own: () => org });
+  delete w.caldora.organisation;
+  w.caldora.tools = ['notes'];
+  const need = { tool: 'notes', method: 'by_topic' };
+  assert.equal((await w.propose({ need, goal: 'Find the order' })).isError, false);
+  w.state.decideToolNeed(w.state.listToolNeeds()[0].id, true);
+  org = 'south';
+  assert.equal((await w.propose({ need })).isError, false);
+  const requests = w.state.listToolNeeds();
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests.map(r => [r.org, r.count, r.goal, r.planned]).sort(), [
+    ['north', 1, 'Find the order', true], ['south', 1, undefined, undefined],
+  ]);
 });
 
 test('propose_change separates a missing method from a request to change a connection', async () => {

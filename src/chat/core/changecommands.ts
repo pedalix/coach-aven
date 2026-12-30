@@ -597,7 +597,8 @@ export function agentProposals(deps: ChangesChat, session: AgentProposalDeps): P
   return async (caller: HostCaller, args) => {
     if (args.need !== undefined) {
       const p = session.needs?.project(caller.slug);
-      const need = p && requestedMethod(p, args, servedServers(p));
+      // Bind feedback now, even when the project inherits the node's own organisation.
+      const need = p && requestedMethod(p, args, deps.authority.facts(now(deps)).projectOrg({ kind: 'project', name: p.slug }), servedServers(p));
       if (!session.needs || !need) return refused('Use need alone with a tool already connected to this project, a method name and an optional one-line goal.');
       return session.needs.store.addToolNeed(caller.conversationKey, need, now(deps))
         ? { text: 'Noted for the operators. No tool or permission changed.' }

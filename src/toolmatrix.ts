@@ -8,7 +8,7 @@ import type { ProposalCard } from './chat/views.js';
 import { PROPOSE_CHANGE } from './hosttools.js';
 import type { McpEntry, NodeToolEntry } from './inventory.js';
 import type { McpTool } from './mcpprobe.js';
-import { inOrganisation, nodeToolsOf } from './nodetools.js';
+import { BOT_SERVERS, inOrganisation, nodeToolsOf } from './nodetools.js';
 import type { ProjectConfig } from './projects.js';
 import type { NodePicture } from './picture.js';
 import { scrubText } from './scrub.js';
@@ -71,7 +71,7 @@ export function toolProblem(t: NodeToolEntry | McpEntry): string | undefined {
 /** Project fields as written, as in parsePluggedTools. An implicit own organisation
  * does not enable a cross-node plug. The writer still judges every edit afresh. */
 export function canConnect(row: Pick<MatrixRow, 'kind' | 'name' | 'org'>, p: ProjectConfig): boolean {
-  if (p.ensemble || p.mcp?.some(m => m.name === row.name) || p.tools?.some(t => t.split('/').at(-1) === row.name)) return false;
+  if (BOT_SERVERS.includes(row.name) || p.ensemble || p.mcp?.some(m => m.name === row.name) || p.tools?.some(t => t.split('/').at(-1) === row.name)) return false;
   if (row.kind === 'remote') return !!p.organisation && p.organisation === row.org;
   if (row.kind === 'memory') return inOrganisation({ name: row.name, organisation: row.org }, p.organisation);
   return row.kind === 'shared';

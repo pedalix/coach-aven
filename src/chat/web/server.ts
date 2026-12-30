@@ -490,14 +490,15 @@ export function createWebServer(deps: WebServerDeps): WebServer {
           if (!preview) return void res.status(404).json({ error: 'This project or entry point is unavailable.' });
           return void res.json(preview);
         }
-        if (operation === 'installation') {
-          const result = await inspect.installation(r.picture, user, req.body);
-          // The remote check can take seconds. Access here may have changed in the meantime.
+        if (operation === 'installation' || operation === 'tools') {
+          // Both paths can wait on another node. A sign-out in another tab revokes
+          // this cookie even if the person remains an operator.
+          const active = () => !expired(req.session!);
+          const result = operation === 'installation'
+            ? await inspect.installation(r.picture, user, req.body)
+            : await inspect.change(r.picture, user, req.body, active);
+          if (!active()) return void res.status(401).json({ error: 'not signed in' });
           if (!canOpenConsole(user) || !picture(user).ok) return void res.status(403).json({ error: 'Node operator access required.' });
-          return void (result.ok ? res.json(result) : res.status(409).json({ error: result.why }));
-        }
-        if (operation === 'tools') {
-          const result = await inspect.change(r.picture, user, req.body);
           return void (result.ok ? res.json(result) : res.status(409).json({ error: result.why }));
         }
         const { id, action } = req.body ?? {};

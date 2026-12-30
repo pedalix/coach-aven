@@ -25,7 +25,7 @@ export function goalText(value: unknown): string | undefined {
 }
 
 /** Nothing about a project the caller cannot reach is looked up or returned. */
-export function requestedMethod(project: ProjectConfig, args: Record<string, unknown>, served: readonly string[] = []): Need | undefined {
+export function requestedMethod(project: ProjectConfig, args: Record<string, unknown>, org: string, served: readonly string[] = []): Need | undefined {
   const need = args.need;
   if (!need || typeof need !== 'object' || Array.isArray(need) || Object.keys(args).some(k => k !== 'need' && k !== 'goal')) return;
   if (Object.keys(need).some(k => k !== 'tool' && k !== 'method')) return;
@@ -36,7 +36,7 @@ export function requestedMethod(project: ProjectConfig, args: Record<string, unk
   if (!direct && !served.includes(tool) && !project.tools?.includes(tool)) return;
   const goal = goalText(args.goal);
   if (args.goal !== undefined && !goal) return;
-  return { slug: project.slug, entry: tool, direct, method, ...(project.organisation ? { org: project.organisation } : {}), ...(goal ? { goal } : {}) };
+  return { slug: project.slug, entry: tool, direct, method, ...(org ? { org } : {}), ...(goal ? { goal } : {}) };
 }
 
 export const currentNeeds = (all: readonly ToolNeed[], now: number): ToolNeed[] =>
