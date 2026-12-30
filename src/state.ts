@@ -5,6 +5,7 @@ import type { ConfigEdit } from './changes.js';
 import type { Thing } from './rules.js';
 import { statePath } from './paths.js';
 import { splitTeam } from './teamkeys.js';
+import { currentNeeds, mergeNeed, type Need, type ToolNeed } from './toolneeds.js';
 import type { TeamAccess } from './access.js';
 import type { GrantRecord } from './grants.js';
 import type { ChatSetValue, OperatorEntry } from './operators.js';
@@ -48,6 +49,8 @@ export interface ChatRecord {
   // routine's, a poller's, another agent's task — or a record from before this field.
   owner?: string;
   sessionId?: string; // Claude conversation id (for --resume)
+  /** The latest process started for this chat. A reattach keeps the original stamp. */
+  instructions?: import('./sessionprompt.js').SessionVersion;
   // The sandbox session command driving this thread's persistent claude process. Lets a
   // restarted bot REATTACH to it (it keeps running in the sandbox) instead of spawning a
   // duplicate — see ClaudeSession.attach.
@@ -225,6 +228,7 @@ interface StateShape {
   // Not `proposals`: that key is the retired dispatch's, dropped at every load. Absent until the first proposal, which
   // only CONFIG_WRITES=1 makes.
   changeProposals?: Record<string, ChangeProposal>;
+  toolNeeds?: ToolNeed[];
   // The link between nodes (OpenSpec node-login D5, D7, D10; src/messaging/nodelink.ts). Absent until the node first
   // holds an organisation: an installation in no organisation never writes it.
   link?: LinkState;
@@ -238,6 +242,8 @@ interface StateShape {
  */
 export interface ChangeProposal {
   id: string;
+  /** Optional, one line for local operators only. Never used to form an ask. */
+  goal?: string;
   node?: string;
   /** The project the edits are about: the slug, on `node` when that is set. */
   project: string;
@@ -446,6 +452,28 @@ export class Store {
     else if (this.data.configLoaded) delete this.data.configLoaded;
     else return;
     this.save();
+  }
+
+  // Method suggestions never become changes, even when marked as planned. Like proposals,
+  // they belong to the conversation's workspace. The chat key itself is not retained here.
+  listToolNeeds(now = Date.now()): ToolNeed[] {
+    return currentNeeds(this.data.toolNeeds ?? [], now);
+  }
+
+  addToolNeed(key: string, need: Need, now = Date.now()): boolean {
+    const next = mergeNeed(this.data.toolNeeds ?? [], need, splitTeam(key).tenantId, now, randomBytes(12).toString('hex'));
+    if (!next) return false;
+    this.data.toolNeeds = next;
+    this.save();
+    return true;
+  }
+
+  decideToolNeed(id: string, plan: boolean): boolean {
+    const needs = this.listToolNeeds();
+    if (!needs.some(n => n.id === id)) return false;
+    this.data.toolNeeds = plan ? needs.map(n => n.id === id ? { ...n, planned: true } : n) : needs.filter(n => n.id !== id);
+    this.save();
+    return true;
   }
 
   // ── change proposals (OpenSpec chat-write-path D8): a change held in its conversation for a person's Apply ──
@@ -746,12 +774,14 @@ export class Store {
     held: HeldMessage[];
     marks: Record<string, Marks>;
     changeProposals: ChangeProposal[];
+    toolNeeds?: ToolNeed[];
   } {
     const mine = <T extends { teamId?: string }>(rs: T[]) => rs.filter((r) => r.teamId === tenantId);
     return {
       tasks: { out: mine(Object.values(this.data.messaging?.out ?? {})), in: mine(Object.values(this.data.messaging?.in ?? {})) },
       held: mine(Object.values(this.data.messaging?.held ?? {})),
       changeProposals: mine(Object.values(this.data.changeProposals ?? {})),
+      ...(this.data.toolNeeds ? { toolNeeds: mine(this.listToolNeeds()) } : {}),
       marks: Object.fromEntries(Object.entries(this.data.messaging?.marks ?? {}).filter(([k]) => splitTeam(k).tenantId === tenantId)),
       chats: mine(Object.values(this.data.chats ?? {})),
       routines: mine(Object.values(this.data.routines ?? {})),
@@ -776,6 +806,11 @@ export class Store {
       }
       for (const [k, r] of Object.entries(m.held ?? {})) if (r.teamId === tenantId) { delete m.held![k]; counts.held!++; }
       for (const k of Object.keys(m.marks ?? {})) if (splitTeam(k).tenantId === tenantId) { delete m.marks![k]; counts.marks!++; }
+    }
+    if (this.data.toolNeeds) {
+      const before = this.data.toolNeeds.length;
+      this.data.toolNeeds = this.data.toolNeeds.filter(n => n.teamId !== tenantId);
+      counts.toolNeeds = before - this.data.toolNeeds.length;
     }
     const proposals = this.data.changeProposals; // counted only where a proposal was ever made, as messaging's are
     if (proposals) {
@@ -1016,6 +1051,11 @@ export class Store {
         delete m!.held![k];
         dropped++;
       }
+    }
+    if (this.data.toolNeeds) {
+      const before = this.data.toolNeeds.length;
+      this.data.toolNeeds = this.listToolNeeds(now);
+      dropped += before - this.data.toolNeeds.length;
     }
     for (const [k, p] of Object.entries(this.data.changeProposals ?? {})) {
       if (old(p.at)) {

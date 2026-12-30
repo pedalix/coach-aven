@@ -12,6 +12,7 @@
 
 import { applyProposal, dismissProposal, showDecision, waiting } from '../core/changecommands.js';
 import { createOperate } from '../core/operate.js';
+import { agentConsole } from './console.js';
 import { viewer, probe, probeEnsemble } from '../node/personal.js';
 import { servePersonal } from './personal.js';
 import { workspaces } from './ensemble.js';
@@ -86,7 +87,7 @@ export const webSurface: SurfacePlugin = {
         boundOnly: () => true,
       },
       hasHome: true,
-      async wire({ personal, cfg, store, reg, engine, channels, pollers, messaging, surface, plane, nodes, changes, orgsRead }: SharedDeps): Promise<WiredSurface> {
+      async wire({ personal, cfg, store, reg, engine, channels, pollers, messaging, surface, plane, nodes, changes, orgsRead, inspection }: SharedDeps): Promise<WiredSurface> {
         // The control plane (RULES=1): the node's authority answers `/allow|revoke|rules` and a risky call's approval.
         const rules = plane ? { authority: plane.authority, surface: 'web' as const, tasks: openTasksOf(messaging.messaging, store), orgs: plane.people } : undefined;
         /** A person of this chat as the node's rules name them. */
@@ -120,6 +121,7 @@ export const webSurface: SurfacePlugin = {
         const presser = (user: string) => ({ user, tenant: org, home: org });
         const nodeOf = (p: NonNullable<typeof plane>): NonNullable<Parameters<typeof createWebServer>[0]['node']> => ({
           picture: (user) => p.picture(person(user), 'chat'),
+          console: agentConsole({ cfg, store, reg, plane: p, changes, inspection, person }),
           // The page *Map* (OpenSpec topology-map): the same picture, drawn as the model's kinds, with what the web chat
           // lists of other nodes' projects as it keeps them (no refresh: that would ask other nodes and make a page wait).
           map: {

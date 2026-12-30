@@ -205,6 +205,12 @@
       for (const [direction, key] of [['From', e.source], ['To', e.target]]) body.append(entry(nodes.get(key), 'map-entry', direction));
       return;
     }
+    if (get('console') && ((n.kind === 'project' && n.parent === local) || n.kind === 'tool')) {
+      const project = n.kind === 'project';
+      const link = element('a', 'map-console-link', project ? 'Agent start & tools →' : 'Find in tool catalogue →');
+      link.href = '/console?' + new URLSearchParams(project ? { project: n.label } : { view: 'tools', tool: n.id });
+      body.append(link);
+    }
     const connections = adjacent.get(id);
     const tabs = element('div', 'map-tabs');
     const info = element('section'), access = element('section'), links = element('section');

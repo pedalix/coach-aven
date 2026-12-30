@@ -60,6 +60,8 @@ export interface Shell {
   refresh?: string;
   /** The page *Map* (OpenSpec topology-map): the drawing library's address; the page fills the whole frame. */
   map?: { library: string };
+  console?: boolean;
+  consoleLink?: boolean;
 }
 
 /** A conversation's pages as they are drawn: a room or a private conversation of a project here, or the room of another node's project. */
@@ -375,7 +377,7 @@ export function layout(shell: Shell, content: Html, assets: AssetUrls): string {
     ? h`<aside class="rail" aria-label="Organisations">${list.map((o) => h`<a class="org-pick t${String(mark(o.title).tone)}${o.id === cur.id ? ' active' : ''}${o.held?.signIn ? ' sign-in' : ''}" href="/?org=${encodeURIComponent(o.id)}" data-org-id="${o.id}" title="${o.title}${o.held?.signIn ? ' — not signed in' : ''}"><span class="org-mark">${mark(o.title).initials}</span></a>`)}</aside>`
     : raw('');
   const menu = v
-    ? h`<details class="org-menu"><summary><span class="name">${cur.title}</span><span class="caret" aria-hidden="true">▾</span></summary><div class="menu"><p class="viewer-line"><span class="viewer">${v.name ?? v.user}</span></p>${list.map((o) => orgTools(o, o.id === cur.id))}<button type="button" class="btn small" id="notify" title="Browser notifications for answers while this tab is in the background">Desktop notifications</button>${shell.orgs?.add ? h`<a class="btn small node-link" href="/node">Node</a><button type="button" class="btn small add-org" data-org="add">Add organisation</button>` : ''}<form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="${v.csrf}"><button type="submit" class="btn small">Sign out</button></form></div></details>`
+    ? h`<details class="org-menu"><summary><span class="name">${cur.title}</span><span class="caret" aria-hidden="true">▾</span></summary><div class="menu"><p class="viewer-line"><span class="viewer">${v.name ?? v.user}</span></p>${list.map((o) => orgTools(o, o.id === cur.id))}<button type="button" class="btn small" id="notify" title="Browser notifications for answers while this tab is in the background">Desktop notifications</button>${shell.consoleLink && shell.orgs?.add ? h`<a class="btn small" href="/console">Agent console</a>` : ''}${shell.orgs?.add ? h`<a class="btn small node-link" href="/node">Node</a><button type="button" class="btn small add-org" data-org="add">Add organisation</button>` : ''}<form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="${v.csrf}"><button type="submit" class="btn small">Sign out</button></form></div></details>`
     : raw('');
   const ensembles = shell.ensembles?.map(e => h`<a class="home-link${shell.ensemble === e.path ? ' active' : ''}" href="${e.path}" title="Ensemble · ${e.slug}">${ICON.lock} <span class="private-name">${e.slug}</span>${e.peer ? h`<span class="far">${e.peer}</span>` : ''}</a>`) ?? [];
   const nav = v
@@ -384,7 +386,7 @@ export function layout(shell: Shell, content: Html, assets: AssetUrls): string {
   // A page that is not a conversation (Home, the page Node, a refusal) gets the same frame: a header, its body scrolling.
   const body = !v
     ? h`<main class="out-page" id="main">${content}</main>`
-    : h`<main class="main" id="main">${shell.stream ? content : shell.map ? h`<section class="page">${convHead(shell.title, '')}${content}</section>` : h`<section class="page">${convHead(shell.title, '')}<div class="feed page-body">${content}</div></section>`}</main>`;
+    : h`<main class="main" id="main">${shell.stream ? content : shell.map || shell.console ? h`<section class="page">${convHead(shell.title, '')}${content}</section>` : h`<section class="page">${convHead(shell.title, '')}<div class="feed page-body">${content}</div></section>`}</main>`;
   const cls = [v ? 'in' : 'out', rail.html ? 'has-rail' : '', shell.stream?.panel ? 'has-panel' : '', shell.home ? 'nav-home' : ''].filter(Boolean).join(' ');
   const s = shell.stream;
   const streamUrl = s ? `/stream?conv=${encodeURIComponent(s.conv)}${s.thread ? `&thread=${encodeURIComponent(s.thread)}` : ''}${s.panel ? `&panel=${encodeURIComponent(s.panel)}` : ''}` : '';
@@ -406,6 +408,7 @@ ${shell.refresh ? h`<meta http-equiv="refresh" content="0;url=${shell.refresh}">
 <link rel="stylesheet" href="${assets.css}" id="__________cytoscape_stylesheet">
 <script src="${assets.head}"></script>
 ${shell.map ? h`<script src="${shell.map.library}" defer></script><script src="${assets.map}" defer></script>`.html : ''}
+${shell.console ? h`<link rel="stylesheet" href="${assets.consoleCss}"><script src="${assets.console}" id="ac-client" data-tool-list="${assets.toolList}" defer></script>`.html : ''}
 ${shell.ensemble ? h`<link rel="stylesheet" href="${assets.ensembleCss}"><script src="${assets.ensemble}" defer></script>`.html : ''}
 </head>
 <body class="${cls}">

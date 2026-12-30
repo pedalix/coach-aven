@@ -18,6 +18,7 @@ import type { Interactions } from '../core/interactions.js';
 import { History } from './history.js';
 import { allowLocalFiles } from '../../attachments.js';
 import { webDriver } from './driver.js';
+import type { AgentConsole } from './console.js';
 import { log } from '../../log.js';
 import { COMMAND_THREAD_NOTE, createWebServer, keyMatches, LOCAL_USER, type WebServer } from './server.js';
 import { csrfToken, sealSession, SESSION_COOKIE, type Identity, type Oidc, type Session } from './auth.js';
@@ -951,6 +952,7 @@ test('without the rules there is no page Node and no JSON of it', async () => {
   try {
     assert.equal((await fetch(`${at}/node`, { headers: { cookie: sessionCookie('owen') } })).status, 404);
     assert.equal((await fetch(`${at}/api/node`, { headers: { cookie: sessionCookie('owen') } })).status, 404);
+    assert.equal((await fetch(`${at}/console`, { headers: { cookie: sessionCookie('owen') } })).status, 404);
   } finally {
     await w.server.close();
   }
@@ -1141,4 +1143,86 @@ test('ensemble navigation and every read or command are gated at request time, i
   allowed = false;
   assert.equal((await send(csrf('operator',cookie))).status,404);
   assert.deepEqual(calls,[{op:'read',after:4,offset:0,run:undefined},{op:'pause',id:'cmd'}]);
+});
+
+test('console gates every POST, keeps prompts out of HTML and the node API, and uses signed proposal buttons', async () => {
+  let allowed = true, operator = true;
+  const calls: string[] = [];
+  const card = { kind: 'proposal' as const, proposal: { id: 'p1', node: 'server', project: 'shop', edits: [{ plug: 'tracker' }] }, state: 'pending' as const };
+  const attack = '</script><img src=x onerror=alert(1)>';
+  const inspect: AgentConsole = {
+    operator: user => operator && user === 'owen',
+    read: (pic, user) => ({ node: pic.node, at: pic.at, pending: false, operator: inspect.operator(user),
+      tools: [{ kind: 'direct', holder: 'here', name: attack, entry: attack, links: [] }], projects: [], proposals: [], needs: [] }),
+    start: (_pic, _user, input) => {
+      calls.push('start');
+      if (input.slug !== 'shop') return;
+      return {
+        slug: 'shop', route: 'web', surface: 'web', files: false, routes: [], project: { value: 'secret project instructions', version: 'v1', source: 'json' },
+        base: 'base', mcp: [], system: input.projectDraft ?? 'original', turn: 'sample', redacted: false,
+        sessions: { matching: 0, previous: 0, unknown: 0, latest: [] },
+      };
+    },
+    change: async () => { calls.push('change'); return { ok: false, why: 'stale' }; },
+    decideNeed: (_user, id, plan) => { calls.push('need'); return id === 'n' && plan; },
+  };
+  const w = harness({}, fakeOidc(), { node: {
+    console: inspect, picture: () => allowed ? { ok: true, picture: PICTURE } : { ok: false, why: 'no access' },
+    waiting: user => user === 'owen' ? [card] : [],
+  } });
+  const base = `http://127.0.0.1:${(await w.server.listen()).port}`;
+  const get = (user: string, path: string) => fetch(base + path, { headers: { cookie: sessionCookie(user) } });
+  const post = (name: string, data: unknown, user = 'owen', extra: Record<string, string> = {}) => {
+    const cookie = sessionCookie(user);
+    return fetch(base + '/api/console/' + name, { method: 'POST', headers: { cookie, 'content-type': 'application/json', 'x-csrf': csrf(user, cookie), ...extra },
+      body: typeof data === 'string' ? data : JSON.stringify(data) });
+  };
+  try {
+    assert.equal((await fetch(base + '/api/console/start', { method: 'POST' })).status, 401);
+    const res = await get('owen', '/console');
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.match(res.headers.get('content-security-policy')!, /script-src 'self'/);
+    const html = await res.text();
+    assert.match(html, /\/assets\/console\.[a-f0-9]{64}\.js/);
+    assert.match(html, /\/assets\/console\.[a-f0-9]{64}\.css/);
+    assert.doesNotMatch(html, /<img src=x|secret project instructions/);
+    const block = /id="ac-data">([^<]+)<\/script>/.exec(html)![1];
+    assert.equal(JSON.parse(block).tools[0].name, attack);
+    assert.equal(/data-action="proposal_apply" data-value="p1" data-sig="([^"]+)"/.exec(html)?.[1], buttonSig(SECRET, 'proposal_apply', 'p1'));
+    assert.doesNotMatch(await (await get('sam', '/console')).text(), /proposal_apply/);
+    assert.match(await (await get('owen', '/node')).text(), /href="\/console"/);
+    assert.doesNotMatch(await (await get('owen', '/api/node')).text(), /secret project instructions|ac-data/);
+    const body = { slug: 'shop', projectDraft: 'Preview only' };
+    assert.equal((await post('start', body, 'owen', { 'x-csrf': '' })).status, 403);
+    assert.equal((await post('start', body, 'owen', { 'sec-fetch-site': 'cross-site' })).status, 403);
+    for (const path of ['start', 'tools', 'need']) assert.equal((await post(path, body, 'sam')).status, 403);
+    assert.deepEqual(calls, []);
+    const start = await post('start', body);
+    assert.equal(start.status, 200);
+    assert.equal(start.headers.get('cache-control'), 'no-store');
+    assert.equal((await start.json() as { system: string }).system, 'Preview only');
+    assert.equal((await post('start', { ...body, config: {} })).status, 400);
+    assert.equal((await post('start', { slug: 'missing' })).status, 404);
+    const malformed = await post('start', '{"slug": "shop", "projectDraft":private-draft}');
+    assert.equal(malformed.status, 400);
+    assert.equal(malformed.headers.get('cache-control'), 'no-store');
+    assert.doesNotMatch(await malformed.text(), /private-draft/);
+    const large = await post('start', { slug: 'shop', sample: 'ü'.repeat(40_000) });
+    assert.equal(large.status, 413);
+    assert.equal(large.headers.get('cache-control'), 'no-store');
+    assert.doesNotMatch(await large.text(), /üü/);
+    assert.equal((await post('tools', {})).status, 409);
+    assert.equal((await post('need', { id: 'n', action: 'plan' })).status, 200);
+    assert.equal((await post('need', { id: 'n', action: 'apply' })).status, 400);
+    assert.equal((await post('need', { id: 'n', action: 'plan', plug: 'orders' })).status, 400);
+    operator = false;
+    for (const path of ['start', 'tools', 'need']) assert.equal((await post(path, body)).status, 403, 'the operator role changed with the tab open');
+    operator = true;
+    allowed = false;
+    assert.equal((await get('owen', '/console')).status, 403);
+    for (const path of ['start', 'tools', 'need']) assert.equal((await post(path, body)).status, 403);
+    assert.deepEqual(calls, ['start', 'start', 'change', 'need']);
+  } finally {
+    await w.server.close();
+  }
 });

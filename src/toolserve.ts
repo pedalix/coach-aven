@@ -51,7 +51,15 @@ export interface ToolServerDeps {
   remote?: RemoteTools;
 }
 
+interface LastListing {
+  at: string;
+  functions: readonly McpTool[];
+  failed?: true;
+}
+
 export interface ToolServer {
+  /** Inspection never starts a probe or keeps an upstream error. Only positive listings are reused by sessions. */
+  cached?(name: string): LastListing | undefined;
   /** The MCP functions of one entry of the project's `tools` field; none when they cannot be had now. */
   functions(project: ProjectConfig, entry: string): Promise<readonly McpTool[]>;
   /** The MCP functions of one of THIS node's tools, by name, whatever project plugs it: what the node tells a member node that asks what it opens. */
@@ -88,7 +96,7 @@ export const notReachable = (entry: string): ToolResult =>
   toolError(`${NOT_REACHABLE}: \`${entry}\` is another node's tool, and this node does not call other nodes' tools yet`);
 
 export function createToolServer(d: ToolServerDeps): ToolServer {
-  const listed = new WeakMap<NodeTool, readonly McpTool[]>();
+  const listed = new WeakMap<NodeTool, LastListing>();
   const listing = new WeakMap<NodeTool, Promise<readonly McpTool[]>>();
   /** The node's own tool or memory an entry names, in the registry in force. */
   const own = (name: string) => nodeToolsOf(d.registry()).find((t) => t.name === name);
@@ -96,16 +104,18 @@ export function createToolServer(d: ToolServerDeps): ToolServer {
   /** What the definition's server lists: the kept answer, or one listing, shared by whoever asks while it runs. */
   function functionsOf(tool: NodeTool): Promise<readonly McpTool[]> {
     const kept = listed.get(tool);
-    if (kept) return Promise.resolve(kept);
+    if (kept?.functions.length) return Promise.resolve(kept.functions);
     const running = listing.get(tool);
     if (running) return running;
     const asked = listNodeTool(tool, LIST_MS, d.credentials)
       .then((r) => {
+        const at = new Date().toISOString();
         if (!r.ok) {
+          listed.set(tool, { at, functions: [], failed: true });
           log.warn(`tool "${tool.name}": its functions could not be listed (${r.reason}); a session that opens now sees none`);
           return [];
         }
-        if (r.functions.length) listed.set(tool, r.functions);
+        listed.set(tool, { at, functions: r.functions });
         return r.functions;
       })
       .finally(() => listing.delete(tool));
@@ -120,6 +130,10 @@ export function createToolServer(d: ToolServerDeps): ToolServer {
   }
 
   return {
+    cached(name) {
+      const t = own(name);
+      return t?.kind === 'defined' ? listed.get(t.tool) : undefined;
+    },
     async functions(project, entry) {
       const { node, name } = entryOf(entry);
       if (node !== undefined) return d.remote ? d.remote.functions(node, name, project) : [];

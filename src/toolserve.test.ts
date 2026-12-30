@@ -60,12 +60,17 @@ test('entryOf: `<name>` is the node\'s own, `<node>/<name>` another node\'s', ()
 test('the node\'s own tool: its functions as its server lists them to its credential (no hint kept), asked once per definition; a reload\'s new definition is asked again', async () => {
   const w = server((m) => listing(m));
   const s = serve(w.fetchFn);
+  assert.equal(s.server.cached!('notes'), undefined);
+  assert.equal(w.asked('tools/list').length, 0, 'inspection must never start a listing');
   const fns = await s.server.functions(CALDORA, 'notes');
+  assert.deepEqual(s.server.cached!('notes')?.functions, fns);
+  assert.ok(Date.parse(s.server.cached!('notes')!.at));
   assert.deepEqual(fns, [{ name: 'search', description: 'search the notes', inputSchema: { type: 'object' } }]);
   assert.equal(w.asked('tools/list')[0]!.headers.authorization, `Bearer ${MARK}`, 'listed with the tool\'s credential');
   await s.server.functions(OPS, 'notes');
   assert.equal(w.asked('tools/list').length, 1, 'kept: the next session is not a round trip');
   s.registry.current = { ...s.registry.current, tools: tools() }; // /aven reload parses the definitions anew
+  assert.equal(s.server.cached!('notes'), undefined, 'a previous definition has no bearing on the new one');
   await s.server.functions(CALDORA, 'notes');
   assert.equal(w.asked('tools/list').length, 2);
 });
@@ -102,6 +107,8 @@ test('a listing that failed or listed nothing is not kept: the next session asks
   const w = server((m) => (up ? listing(m) : new Response(MARK, { status: 502 })));
   const s = serve(w.fetchFn);
   assert.deepEqual(await s.server.functions(CALDORA, 'notes'), []);
+  assert.equal(s.server.cached!('notes')?.failed, true);
+  assert.doesNotMatch(JSON.stringify(s.server.cached!('notes')), new RegExp(MARK));
   up = true;
   assert.equal((await s.server.functions(CALDORA, 'notes')).length, 1);
   assert.equal(w.asked('tools/list').length, 2);

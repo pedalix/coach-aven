@@ -17,6 +17,7 @@ export function webAssets(read: (name: string) => Buffer) {
     return `/assets/${versioned}`;
   };
   const urls = { css: add('app.css'), head: add('head.js'), app: add('app.js'), map: add('map.js'),
+    console: add('console.js'), consoleCss: add('console.css'), toolList: add('tool-list.js'),
     ensemble: add('ensemble.js'), ensembleCss: add('ensemble.css') };
   return { urls, files };
 }

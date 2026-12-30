@@ -5,12 +5,12 @@
 
 import type { TopologyMap } from '../../topologymap.js';
 import { mapLayout } from './maplayout.js';
-import { Html, h, raw } from './webformat.js';
+import { Html, h, raw, scriptJson } from './webformat.js';
 
 /** The map as JSON that is safe inside a `<script type="application/json">`: no `<` anywhere, so no `</script>`. */
-export const mapJson = (map: TopologyMap & Partial<ReturnType<typeof mapLayout>>): string => JSON.stringify(map).replace(/</g, '\\u003c').replace(/[\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`);
+export const mapJson = (map: TopologyMap & Partial<ReturnType<typeof mapLayout>>): string => scriptJson(map);
 
-export function mapPage(map: TopologyMap): Html {
+export function mapPage(map: TopologyMap, consoleLink = false): Html {
   return h`<div class="map-page">
 <svg aria-hidden="true" width="0" height="0" class="map-symbols">
   <symbol id="map-icon-local" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></symbol>
@@ -24,6 +24,7 @@ export function mapPage(map: TopologyMap): Html {
   </nav>
   <input id="map-query" type="search" aria-label="Search topology" placeholder="Search projects, tools, rules…">
   <span class="live" id="map-live" role="status">Connecting…</span>
+  ${consoleLink ? h`<a href="/console" id="map-console">Agent console</a>` : ''}
   <a href="/node">Node tables</a>
 </div>
 <div id="map-notice" role="status" hidden></div>

@@ -62,12 +62,7 @@ The bot SHALL attribute every host tool call to the project and conversation of 
 - **THEN** the task is recorded for the session's project and conversation, and the receiving agent sees the session's agent as the sender
 
 ### Requirement: Host tools run no side effect on their own
-Host tools SHALL run deterministic code in the bot. Each host tool SHALL do one of three things:
-- read bot state (`agents`, `get_task`, `brain_history`);
-- exchange task messages with another agent (`send_message`, `request_input`, `cancel_task`);
-- put a change before a person, who applies it or not (`propose_change`).
-
-No other host tool SHALL execute a side effect on its own. A plugged tool's server (`shared-tools`) SHALL NOT be a host tool: what its calls do is its holder's.
+Host tools SHALL run deterministic code in the bot. They may only read bot state, exchange task messages or put a change or suggestion before a person. They SHALL NOT apply changes. A plugged tool's server belongs to its holder and is outside this set.
 
 #### Scenario: Task message without a button
 - **WHEN** an agent configured to send calls `send_message` with a target that accepts it, from a conversation that carries no other domain's data
@@ -78,7 +73,7 @@ No other host tool SHALL execute a side effect on its own. A plugged tool's serv
 - **THEN** the call returns an error and the task is unchanged
 
 #### Scenario: A proposal changes nothing
-- **WHEN** a session calls `propose_change`
+- **WHEN** a session calls `propose_change` for a configuration edit
 - **THEN** a proposal waits in the session's conversation, and no file of the configuration is written until a person who may make the change applies it
 
 ### Requirement: The gate for a task message
@@ -109,3 +104,21 @@ Where a session's `host` server lists `propose_change`, its answer to the sessio
 #### Scenario: Nothing is said without the tool
 - **WHEN** the bot may not write its configuration, or the conversation is a shadow conversation
 - **THEN** `host` answers the handshake without instructions, byte for byte as today
+
+### Requirement: A session can identify a missing function
+Where `propose_change` is available, a session MAY submit `need` with a tool of its own project and a method name. The bot SHALL reject any target project or edit alongside it. An optional short goal on a suggestion or proposal SHALL be for local operators only and SHALL NOT form part of a change ask.
+
+#### Scenario: A method request
+- **WHEN** the agent of `shop` asks for `issue_history` on its connected `tracker`
+- **THEN** local operators can plan or dismiss the suggestion without an Apply action, a call or a grant
+
+#### Scenario: A tool on another project
+- **WHEN** the sender names a project or a tool absent from its own project
+- **THEN** the suggestion is refused without looking up another project
+
+### Requirement: Requests for a method stay bounded
+The bot SHALL group repeated suggestions for the same method and connection within the workspace, organisation and project. It SHALL count repeats, expire entries after 90 days of inactivity, limit distinct entries to 50 per such project and 1,000 per node, and include them in workspace export and purge.
+
+#### Scenario: A second session needs the same method
+- **WHEN** the same workspace and project repeat a planned suggestion
+- **THEN** its count increases and the plan remains in place

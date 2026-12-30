@@ -102,6 +102,7 @@ export interface ToolDef {
   inputSchema: Record<string, unknown>;
 }
 export const TOOLS: ToolDef[];
+export function sourcesInstructions(zone: string): string;
 
 export function runSearch(db: DatabaseSync, args: Record<string, unknown>): { mode: string; note?: string; hits: Record<string, unknown>[] };
 export function runGet(db: DatabaseSync, args: Record<string, unknown>): Record<string, unknown>;

@@ -596,6 +596,7 @@ function writesOn(o: { remote?: RemoteChanges; kept?: (org: string) => readonly 
   const changes: ChangesChat = { node: 'laptop', surface: 'slack', authority: members, change, config, proposals: state, sandboxes: () => state.projectSlugs(), secretSet: () => false, ...(o.remote ? { remote: o.remote } : {}), ...(o.kept ? { kept: o.kept } : {}) };
   const cards: { key: string; view: MessageView }[] = [];
   const proposals = agentProposals(changes, {
+    needs: { project: slug => reg.current.projects.find(p => p.slug === slug), store: state },
     speaker: (key) => (key === OWEN_THREAD ? 'U0OWEN' : undefined), // a routine's session: nobody spoke
     post: async (key, view) => (cards.push({ key, view }), { conv: 'C0CALDORA', id: `m${cards.length}`, thread: key.slice('thread:'.length) }),
   });
@@ -608,7 +609,7 @@ function writesOn(o: { remote?: RemoteChanges; kept?: (org: string) => readonly 
     return { text: r.result.content[0]!.text, isError: r.result.isError };
   };
   const stored = (): ChangeProposal[] => Object.values((JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')) as { changeProposals?: Record<string, ChangeProposal> }).changeProposals ?? {});
-  return { dir, path, router, caldora, cards, propose, stored };
+  return { dir, path, router, caldora, cards, propose, stored, state };
 }
 const PROPOSED_ANSWER = { text: 'proposed: it waits for a person', isError: false };
 
@@ -729,4 +730,30 @@ test('a call wrong in itself is refused saying what is wrong, and nothing is kep
   assert.match((await w.propose({ plug: 'notes', unplug: 'notes' })).text, /^propose_change takes exactly one of/);
   assert.match((await w.propose({ add: { ...add, slug: 'clientsite', repos: ['bluefin/clientsite;rm -rf /'] } })).text, /is not a repository/);
   assert.deepEqual([w.stored(), w.cards], [[], []]);
+});
+
+test('propose_change separates a missing method from a request to change a connection', async () => {
+  const w = writesOn();
+  const before = readFileSync(w.path, 'utf8');
+  const goal = 'Search this week’s notes';
+  assert.deepEqual(await w.propose({ plug: 'notes', goal }), PROPOSED_ANSWER);
+  assert.equal(w.stored()[0].goal, goal);
+  assert.doesNotMatch(JSON.stringify(w.cards), /Search this week/);
+  const need = { tool: 'notes', method: 'by_topic' };
+  assert.ok((await w.propose({ need, goal })).isError, 'this session has no notes yet');
+  w.caldora.tools = ['notes'];
+  assert.ok((await w.propose({ need, project: 'harborsite' })).isError);
+  assert.ok((await w.propose({ need, unplug: 'notes' })).isError);
+  assert.ok((await w.propose({ need, goal: 'first\nsecond' })).isError);
+  assert.equal((await w.propose({ need, goal })).isError, false);
+  assert.equal((await w.propose({ need })).isError, false);
+  const requests = w.state.listToolNeeds();
+  assert.equal(requests.length, 1);
+  assert.deepEqual([requests[0].method, requests[0].goal, requests[0].slug, requests[0].count], ['by_topic', goal, 'caldora', 2]);
+  assert.equal((await w.propose({ need: { tool: 'host', method: 'by_tag' } })).isError, false);
+  assert.equal((await w.propose({ need: { tool: 'sources', method: 'by_tag' } })).isError, true);
+  assert.equal(w.state.listToolNeeds().length, 2);
+  assert.equal(w.cards.length, 1);
+  assert.equal(w.stored().length, 1);
+  assert.equal(readFileSync(w.path, 'utf8'), before);
 });

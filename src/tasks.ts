@@ -26,7 +26,7 @@ import {
   skillOrigins,
 } from './project.js';
 import type { HostServerRoute } from './hosttools.js';
-import { buildHostSystemPrompt, buildSystemPrompt } from './prompt.js';
+import { instructionVersion, sessionPrompt, type SessionVersion } from './sessionprompt.js';
 import { collectOutbox, type OutboundFile } from './outbox.js';
 import type { GitFlow, McpServerSpec } from './projects.js';
 import { bitbucketRepos, githubRepos } from './repohost.js';
@@ -34,7 +34,7 @@ import { composerAuthJson, resolveComposerAuth, type ComposerAuthConfig } from '
 import { resolveSandboxOptions, type SandboxOptions } from './sandboxopts.js';
 import { FactStore } from './facts.js';
 import { eachLimit } from './pool.js';
-import { reachableDependencyRepos, scanDependencyRepos, tokenRepos } from './deps.js';
+import { scanDependencyRepos, tokenRepos } from './deps.js';
 import { recordSessionCommands, scanProjectSkills } from './skills.js';
 import { memoryRepoDir, mirrorMemory, readSnapshotFile, restoreMemoryIfEmpty, type MirrorExec, type MirrorResult } from './memjournal.js';
 import { mirrorCodexTranscript, restoreCodexTranscript } from './codexjournal.js';
@@ -457,7 +457,7 @@ export async function openChat(
     // spawned with (or reattached in), for the chat record.
     // `sessionId`: a Codex session's thread id, known at the open — kept at once, so a conversation whose first turn
     // never settled (canceled: its process is ended) still resumes its thread after a restart of the bot.
-    onOpen?: (info: { sessionKey: string; cmdId: string; ledger: boolean; sessionId?: string }) => void;
+    onOpen?: (info: { sessionKey: string; cmdId: string; ledger: boolean; sessionId?: string; instructions?: SessionVersion }) => void;
     // The message ledger (agent-messaging D13): a fresh session is spawned with it when `ledger`
     // (the project has a `messaging` configuration); a reattach follows `attachLedger`, the mode the
     // running process was spawned with (the chat record), never the current configuration.
@@ -533,41 +533,25 @@ export async function openChat(
   let idleNotify: ((text: string) => void) | undefined;
   // The prompt is built when a session opens: a Codex prompt names the project's account in its attribution lines, known
   // only after seedRepoAuth has looked it up (github.ts ensureGitIdentity) — as Claude's --settings take it at spawn.
-  const buildPrompt = (codexPrompt: boolean): string => host
-    ? buildHostSystemPrompt({
-        slug: opts.slug,
-        cwd,
-        filesRoot: handleFilesRoot(prep.sandbox),
-        projectPrompt: opts.systemPrompt,
-        slackUrl: opts.slackUrl,
-        sourcesEnabled,
-        ...(opts.messagingSend ? { messagingSend: true } : {}),
-        ...(opts.outbox ? { outbox: true } : {}),
-      })
-    : buildSystemPrompt({
-    slug: opts.slug,
-    cwd,
-    repos: opts.repos,
-    projectPrompt: opts.systemPrompt,
-    slackUrl: opts.slackUrl,
-    packageRepos: reachableDependencyRepos(opts.repos, facts.dependsOnRepos(opts.slug)),
-    sourcesEnabled,
-    ...(opts.messagingSend ? { messagingSend: true } : {}),
-    gitFlow: opts.gitFlow,
-    ...(bitbucketRepos(opts.repos).length ? { bitbucketRepos: bitbucketRepos(opts.repos) } : {}),
-    ...(cfg.github.kind === 'none' ? { noGitHub: true } : {}),
-    ...(cfg.github.kind === 'app' ? { githubApp: true } : {}),
-    ...(opts.outbox ? { outbox: true } : {}),
-    // Resolved again here (loadProjects already validated it) so the prompt sees the same
-    // dind answer as the dockerd guard in prepareChat.
-    sandbox: resolveSandboxOptions(opts.sandbox),
-    ...(codexPrompt ? { codex: attributionSettings(gitIdentityOf(cfg)) } : {}),
-  });
+  let systemVersion = '';
+  const buildPrompt = (codexPrompt: boolean): string => {
+    const text = sessionPrompt(opts, {
+      cwd, ...(host ? { hostFilesRoot: handleFilesRoot(prep.sandbox) } : {}),
+      github: cfg.github.kind, dependencies: host ? [] : facts.dependsOnRepos(opts.slug),
+      sourcesEnabled, messagingSend: opts.messagingSend, outbox: opts.outbox, slackUrl: opts.slackUrl,
+      ...(codexPrompt ? { codex: attributionSettings(gitIdentityOf(cfg)) } : {}),
+    });
+    systemVersion = instructionVersion(text);
+    return text;
+  };
   const systemPrompt = codex ? '' : buildPrompt(false);
-  const emitOpen = () => {
+  const emitOpen = (started = false) => {
     const a = session?.attachInfo();
     const thread = codex ? session!.sessionId() : undefined;
-    if (a) opts.onOpen?.({ ...a, ledger: session!.hasLedger(), ...(thread ? { sessionId: thread } : {}) });
+    if (a) opts.onOpen?.({
+      ...a, ledger: session!.hasLedger(), ...(thread ? { sessionId: thread } : {}),
+      ...(started ? { instructions: { at: new Date().toISOString(), project: instructionVersion(opts.systemPrompt), system: systemVersion } } : {}),
+    });
   };
 
   // Wake the sandbox (the bot's idle stop stops it when idle, idlestop.ts) + re-seed the CC
@@ -647,7 +631,7 @@ export async function openChat(
     await s.open();
     if (s.resumeDropped()) droppedResume = true;
     session = s;
-    emitOpen();
+    emitOpen(true);
     return s;
   }
 
@@ -767,7 +751,7 @@ export async function openChat(
       session.onLedgerMismatch = opts.onLedgerMismatch;
       session.onTool = opts.onTool;
       await session.open();
-      emitOpen();
+      emitOpen(true);
       return session;
     });
   }

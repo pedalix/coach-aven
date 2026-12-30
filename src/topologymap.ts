@@ -110,6 +110,13 @@ export function foreignKinds(map: Pick<TopologyMap, 'nodes' | 'edges'>): string[
 }
 
 export const edgeId = (source: string, target: string): string => `${source}->${target}`;
+
+/** Stable deep links between the map and the console. The map groups a holder's
+ * advertisements by name. The console keeps a separate row for each organisation. */
+export function toolMapId(name: string, origin?: { project: string } | { holder: string }): string {
+  if (!origin) return 'tool:' + name;
+  return 'project' in origin ? 'project:' + origin.project + '/mcp:' + name : 'node:' + origin.holder + '/tool:' + name;
+}
 const DOOR_NAMES: Record<string, string> = { slack: 'Slack', teams: 'Teams', web: 'the web', whatsapp: 'WhatsApp' };
 const when = (iso: string): string => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 
@@ -297,7 +304,7 @@ export function topologyMap(pic: NodePicture, far: readonly FarProject[] = [], m
       if (d.whatsapp) join('door:whatsapp', id, REACHES);
     }
     for (const e of p.mcp) {
-      const tid = `${id}/mcp:${e.name}`;
+      const tid = toolMapId(e.name, { project: p.slug });
       const refs = refLines(e);
       add({ id: tid, kind: 'tool', label: e.name, parent: me, summary: p.slug + ' · MCP · ' + e.kind }, {
         title: `${e.name} (an MCP entry of ${p.slug})`, kind: 'tool',
@@ -323,7 +330,7 @@ export function topologyMap(pic: NodePicture, far: readonly FarProject[] = [], m
 
   // ── the node's own tools ──
   for (const t of inv.tools ?? []) {
-    const id = `tool:${t.name}`;
+    const id = toolMapId(t.name);
     const refs = refLines(t as NodeToolEntry);
     const into = inv.projects.filter((p) => p.tools?.some((x) => x.name === t.name && !x.holder)).map((p) => p.slug);
     add({ id, kind: 'tool', label: t.name, parent: me, summary: t.risky ? 'Approval required' : 'Shared · ' + t.kind }, {
@@ -341,7 +348,7 @@ export function topologyMap(pic: NodePicture, far: readonly FarProject[] = [], m
   // The shared-tool catalogue synthesises memory tools. They are absent from the registry's tool definitions.
   for (const p of inv.projects) for (const t of p.tools ?? []) {
     if (t.holder || !t.name.startsWith(MEMORY_PREFIX)) continue;
-    const id = 'tool:' + t.name;
+    const id = toolMapId(t.name);
     add({ id, kind: 'tool', label: t.name, parent: me, summary: 'Project memory' }, {
       title: 'Memory of ' + t.name.slice(MEMORY_PREFIX.length), kind: 'tool',
       sections: [{ heading: 'Rules on it', lines: rowsOn(id).map(rowLine) }],
@@ -393,7 +400,7 @@ export function topologyMap(pic: NodePicture, far: readonly FarProject[] = [], m
   for (const k of inv.kept ?? []) {
     const nid = other(k.holder, { heading: `Cached tools in ${k.organisation} (answered ${when(k.at)})`, lines: k.tools.map((t) => `tool ${t.name}${t.risky ? ' (risky)' : ''}`) });
     for (const t of k.tools) {
-      const id = `${nid}/tool:${t.name}`;
+      const id = toolMapId(t.name, { holder: k.holder });
       add({ id, kind: 'tool', label: t.name, parent: nid, summary: 'Last advertised · ' + k.holder }, {
         title: `${t.name} (${k.holder}'s tool)`, kind: 'tool', sections: [],
       });
@@ -405,7 +412,7 @@ export function topologyMap(pic: NodePicture, far: readonly FarProject[] = [], m
     for (const t of p.tools ?? []) {
       if (!t.holder) continue;
       const nid = other(t.holder, { heading: `Plugged into ${p.slug}`, lines: [`tool ${t.name}`] });
-      const tid = `${nid}/tool:${t.name}`;
+      const tid = toolMapId(t.name, { holder: t.holder });
       const lost = !t.kept?.lists;
       add({ id: tid, kind: 'tool', label: t.name, parent: nid }, { title: `${t.name} (${t.holder}'s tool)`, kind: 'tool', sections: [] });
       if (lost) {

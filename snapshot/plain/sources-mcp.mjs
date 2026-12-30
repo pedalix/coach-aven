@@ -140,7 +140,20 @@ export function normalizeTime(v, edge, tz = LOCAL_TZ) {
 }
 // Shared wording for every tool that takes a window.
 // The project's zone is the store's (`stats.tz`); the name here is only the default for a store that names none.
-const ZONE_DOC = `the project's time zone (stats.tz; ${LOCAL_TZ} unless the project names one)`;
+const zoneDoc = tz => `the project's time zone (stats.tz; ${tz} unless the project names one)`;
+const ZONE_DOC = zoneDoc(LOCAL_TZ);
+
+// The console and the worker can have different default zones. Share the actual handshake
+// text while keeping the runtime instruction fixed at the worker's startup zone.
+export function sourcesInstructions(zone) {
+  return (
+    'Read-only, scrubbed replica of this project\'s connected sources. Search first, then `get` the refs you ' +
+    `need; cite permalinks. Redaction markers are final. An ISO date is a whole day in ${zoneDoc(resolveTz(zone))}. ` +
+    'Call transcripts are never inlined: `transcript` pages them. `unanswered` and `stuck` are the readouts for ' +
+    'what waits for a reply and what stopped moving — quote their rows instead of rebuilding the lists.'
+  );
+}
+const SERVER_INSTRUCTIONS = sourcesInstructions(LOCAL_TZ);
 const WINDOW_DOC = `since/until: ISO date = whole day in ${ZONE_DOC}, or a datetime (zone-less = wall time there; Z/offset as given)`;
 
 // Build the SELECT for `search`. Returns { sql, params, mode } where mode is 'fts' (ranked by
@@ -2763,11 +2776,7 @@ export function handleMessage(msg, dbPath) {
           protocolVersion: version,
           capabilities: { tools: {} },
           serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
-          instructions:
-            'Read-only, scrubbed replica of this project\'s connected sources. Search first, then `get` the refs you ' +
-            `need; cite permalinks. Redaction markers are final. An ISO date is a whole day in ${ZONE_DOC}. ` +
-            'Call transcripts are never inlined: `transcript` pages them. `unanswered` and `stuck` are the readouts for ' +
-            'what waits for a reply and what stopped moving — quote their rows instead of rebuilding the lists.',
+          instructions: SERVER_INSTRUCTIONS,
         });
       }
       case 'notifications/initialized':
